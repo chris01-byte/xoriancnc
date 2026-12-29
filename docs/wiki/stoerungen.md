@@ -75,6 +75,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
 | „Welches Profil gilt, steht nicht mehr in …“ | Unter **„Konfiguration“** beim richtigen Profil **„Wieder verwenden“** oder **„Entwurf fortsetzen“** drücken, prüfen und aktivieren |
 | „… ist erst ein Entwurf“ oder „Es ist noch kein Profil aktiviert“ | Beim ersten Start genannt, hatte das Profil Warnungen. Unter **„Konfiguration“** **„Entwurf fortsetzen“** drücken, prüfen, jede Warnung lesen und bestätigen, dann aktivieren |
+| „… zählt nicht, denn es gibt schon andere Entwürfe“ | Beim Start ist jetzt eine andere Datei genannt als beim ersten Mal. Wieder die erste nennen, oder unter **„Konfiguration“** den Entwurf fortsetzen |
 | „… zählt nicht mehr, nur noch der Entwurf …“ | Diese Datei und der Entwurf unter **„Konfiguration“** lauten verschieden, und es gilt der Entwurf. Dort nachsehen, ob jeder Wert stimmt, vor allem Schritte je Millimeter und Verfahrwege, und erst dann aktivieren |
 | „… geht nicht als Name für ein Profil“ | Die Datei so umbenennen, wie die Meldung es vorschlägt, und mit dem neuen Namen starten oder installieren |
 | „Das aktive Profil … lässt sich nicht laden.“ | Die Datei fehlt oder ist nicht lesbar. Ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen |

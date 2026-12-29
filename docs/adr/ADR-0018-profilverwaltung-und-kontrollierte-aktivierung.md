@@ -32,12 +32,14 @@ Beim allerersten Start gilt das genannte Profil sofort, aber nur ohne Warnungen 
 jemand sie unter „Konfiguration" gelesen und bestätigt hat. Sonst liefe eine Maschine ohne
 Endschalter los, und niemand hätte es gesagt bekommen.
 
-Solange niemand diesen Entwurf ändert, nimmt jeder Start die Datei neu (B-228). Wer nach den
-Warnungen die Datei berichtigt, bestätigte sonst die alten Werte. Die Metadaten halten dazu unter
-`from_file` fest, welcher Entwurf noch unverändert aus der Datei stammt. Die erste Änderung löscht
-das, noch bevor der neue Text geschrieben ist. Danach zählt nur der Entwurf, und die Meldung und
-`--check` sagen, dass die Datei anders lautet. Ein Entwurf, der sich an anderer Stelle geändert hat,
-wird aus einer noch offenen Seite nicht überschrieben.
+Solange niemand diesen Entwurf ändert, nimmt jeder Start die Datei neu, auch „Steuerung neu
+starten" (B-228). Wer nach den Warnungen die Datei berichtigt, bestätigte sonst die alten Werte. Die
+Metadaten halten dazu unter `from_file` Namen und Prüfsumme dieses Entwurfs fest. Lautet er anders,
+gleich ob auf der Seite oder von Hand in der Ablage geändert, zählt nur noch er. Ebenso, sobald es
+einen zweiten gibt. Eine Datei mit anderem Namen zählt dann auch nicht: Wer noch einmal installiert
+und sein Profil nicht nennt, bekäme sonst den Simulator. In jedem dieser Fälle sagen es die Meldung
+und `--check`. Ein Entwurf, der sich an anderer Stelle geändert hat, wird aus einer noch offenen Seite
+nicht überschrieben.
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete

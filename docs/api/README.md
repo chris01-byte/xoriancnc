@@ -242,8 +242,8 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
-| `spindle_off` | `confirm` | Das Programm schneidet, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Als Schnitt gilt jeder Vorschub unterhalb der größten Höhe, aus der das Programm zu einem Schnitt hinabfährt. Nicht gefragt wird, wer nur hebt, wer im Vorschub hinabfährt und von dort im Eilgang zur Seite oder mit laufender Spindel weiter hinab, und wer antastet |
-| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm und nach „Stopp" gilt keine mehr |
+| `spindle_off` | `confirm` | Das Programm fährt im Vorschub, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Gefragt wird bei jedem Vorschub zur Seite oder nach unten, nur nicht, wenn Z dabei ganz oben bleibt. Wie hoch das Teil reicht, weiß der Service nicht. Antasten (`G38`) zählt nicht, danach fragt `probing` |
+| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm und nach „Stopp" gilt keine mehr. Oder das Programm nennt nach einem Werkzeugwechsel kein neues `S`: Dann läuft sie so schnell wie mit dem Werkzeug davor. Lässt sie sich nur ein- und ausschalten, fragt niemand, dort ändert das `S` nichts |
 | `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
@@ -396,8 +396,8 @@ bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy`
 
 Beim allerersten Start gilt das Profil aus `--profile` ohne diesen Weg, aber nur, wenn es keine
 Warnungen hat. Sonst legt der Service es als Entwurf ab, und die Steuerung bleibt aus, bis es jemand
-aktiviert. Bis zur ersten Änderung an einem Entwurf nimmt jeder Start die Datei neu, danach zählt sie
-nicht mehr (ADR-0018). Ein `PUT` mit demselben Text ist keine Änderung.
+aktiviert. Bis dieser Entwurf anders lautet oder ein weiterer dazukommt, nimmt jeder Start die Datei
+neu, auch `control.restart`. Danach zählt sie nicht mehr (ADR-0018).
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer

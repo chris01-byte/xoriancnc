@@ -80,13 +80,17 @@ sie sonst weiter, wenn die Kette abschaltet.
 1. **Gerechnet wird immer,** wie schnell die Spindel schon sein kann, mit Vorzeichen, denn beim Umkehren braucht sie
    doppelt so lange. Was sie nach dem Ausschalten tut, weiß niemand. Also laufen zwei Rechnungen: In der einen läuft
    sie aus, in der anderen beginnt sie wieder bei null, wie ein Umrichter oder ein Schrittausgang. Die langsamere zählt.
-2. **Meldet der Umrichter seine Drehzahl, zählt das zusätzlich,** solange die Spindel Strom hat. Allein genügt es nicht:
-   Nach einem neuen Wert meldet er noch einen Augenblick lang den alten als erreicht, und mehr will LinuxCNC nicht
-   wissen. Im Stand meldet er nichts, und ein Schnitt ohne Spindel wartete sonst ohne Ende.
+2. **Meldet der Umrichter seine Drehzahl, zählt das zusätzlich.** Allein genügt es nicht: Nach einem neuen Wert meldet er
+   noch einen Augenblick lang den alten als erreicht, und mehr will LinuxCNC nicht wissen.
 3. **Soll sie laufen und hat keine Freigabe, steht der Vorschub,** etwa bei `S0`.
 
+**Ist sie ausgeschaltet, wartet nichts.** LinuxCNC fragt auch dann, nach jedem `S`, und mit einem `S` endet jeder Lauf. Ein
+Umrichter im Stand meldet nichts, und die nächste getippte Fahrt stand ohne Ende (B-209). Oder sie fuhr erst Sekunden
+später los, wenn niemand mehr damit rechnete (B-240).
+
 **An einem Relais gibt es nur eine Drehzahl.** Bei `output = "on_off"` ist das `rpm_max`, gleich welches `S` im Programm
-steht. Der Hochlauf dauert also immer gleich lang.
+steht. Der Hochlauf dauert also immer gleich lang. Sie gilt auch nach jedem Lauf weiter, bei jeder anderen Spindel gilt
+danach keine (B-225, B-238).
 
 **An der 7i76E schaltet `spinena` immer mit.** Ohne diese Klemme gibt die Karte keine Spannung für die Drehzahl aus,
 auch wenn das Profil die Spindel an einer anderen einschaltet.

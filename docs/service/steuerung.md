@@ -169,9 +169,10 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
-| Hier schneidet das Programm mit stehender Spindel | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster |
-| Hier schneidet das Programm, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
-| Hier schneidet das Programm, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr |
+| Hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es dort nur durch die Luft geht |
+| Nach dem Werkzeugwechsel schaltet das Programm die Spindel ein, ohne eine neue Drehzahl zu nennen | Sie läuft so schnell wie mit dem Werkzeug davor. Ein `S` ergänzen, neu laden |
+| Hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
+| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
@@ -366,7 +367,9 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   LinuxCNC verknüpft sie bitweise mit dem Schalter von `M51` (`motion/control.c`), wohl ein Versehen. Nach `M49` oder
   `M51 P0` bremst also keiner von beiden. `motion.feed-hold` hängt dagegen an `M53` (B-198).
 - **Nach einer neuen Drehzahl fragt LinuxCNC `spindle.0.at-speed` nur, bis es einmal wahr ist,** und zwar vor dem nächsten
-  Weg mit Vorschub. Was der Umrichter vorher oder mitten im Schnitt meldet, zählt nicht (B-200).
+  Weg mit Vorschub. Was der Umrichter vorher oder mitten im Schnitt meldet, zählt nicht (B-200). Es fragt auch nach einem
+  `S` bei ausgeschalteter Spindel. Dann meldet der Echtzeitteil sofort „erreicht“, sonst fiele die nächste getippte Fahrt
+  um den ganzen Hochlauf verspätet (B-240).
 - **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
   außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins
@@ -421,8 +424,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Nach „Aus" fällt der Status auf einen früheren Nullpunkt zurück**, manchmal auf den des
   vorigen Programms. Anzeigen und sichern darf man nur `machine.offsets`.
 - **Diese Werte überleben auch das Programmende:** der Zähler von `M98 … L` (B-87), Punkte eines
-  `G5.2` ohne `G5.3` (B-89), `#<_value>`, `#<_rpm>`, der Stand von `M70` und jeder Parameter. `F`
-  dagegen gilt im nächsten Programm nicht mehr.
+  `G5.2` ohne `G5.3` (B-89), `#<_value>`, `#<_rpm>` und jeder Parameter. Auch der Stand von `M70`: `M72` schaltete danach
+  die Spindel ein. Deshalb endet jeder Lauf mit `M71` (B-236). `F` dagegen gilt im nächsten Programm nicht mehr.
 - **`G64 P` ersetzt Bögen durch Geraden**, wenn die letzte Umdrehung kurz ist (B-88). `Q0`
   schaltet das ab. `M72` und das Ende eines Unterprogramms mit `M73` holen ein früheres `G64 P`
   zurück, und das Vorschaumodul meldet das nicht.

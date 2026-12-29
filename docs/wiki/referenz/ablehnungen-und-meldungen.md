@@ -63,8 +63,8 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
 | `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |
-| `spindle_off` | das Programm schneidet, während die Spindel steht: vor dem ersten M3 oder M4, nach M5 oder nach einem Werkzeugwechsel |
-| `spindle_speed_unset` | die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat |
+| `spindle_off` | das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5 oder nach einem Werkzeugwechsel |
+| `spindle_speed_unset` | die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der des Werkzeugs davor |
 | `spindle_speed_limited` | das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt |
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |

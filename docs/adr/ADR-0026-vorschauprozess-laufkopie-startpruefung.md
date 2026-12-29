@@ -131,8 +131,8 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `probing`: Das Programm tastet an, die Bahn danach ist unbekannt | bestätigen |
 | `tapping`: Gewinde mit `G33.1`, die Achse fährt tiefer als programmiert | bestätigen |
 | `tapping_cycle`: Gewinde mit `G74` oder `G84`, Spindel und Achse sind nicht gekoppelt | bestätigen |
-| `spindle_off`: Das Programm schneidet, während die Spindel steht, etwa nach `M6` ohne neues `M3` | bestätigen |
-| `spindle_speed_unset`: Die Spindel läuft, ohne dass das Programm ein `S` genannt hat | bestätigen |
+| `spindle_off`: Das Programm fährt im Vorschub, während die Spindel steht, etwa nach `M6` ohne neues `M3` | bestätigen |
+| `spindle_speed_unset`: Die Spindel läuft, ohne dass das Programm ein `S` genannt hat, oder nach einem Werkzeugwechsel mit dem des Werkzeugs davor | bestätigen |
 | `spindle_speed_limited`: Das Programm verlangt eine Drehzahl, die es an dieser Spindel nicht gibt (ADR-0029) | bestätigen |
 | `unset_parameter`: Das Programm liest einen Wert, den es nicht selbst gesetzt hat | bestätigen |
 | `preview_failed`: Keine Vorschau, nichts davon ist geprüft | bestätigen |
@@ -300,13 +300,17 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   hinterlässt: Modale G-Codes und mit `M49` bis `M51` gesperrte Regler stellt der Abgleich vor dem
   Start zurück, ein alter Vorschub gilt nicht weiter. Die letzte Drehzahl galt weiter, und `M3`
   ohne `S` nahm sie (B-133), nach einem Abbruch sogar eine, die LinuxCNC erst vorausgelesen hatte.
-  Seit dem 29.12.2026 endet jeder Lauf mit `M5 S0`, danach gilt keine mehr (B-225). Auch eine
+  Seit dem 29.12.2026 endet jeder Lauf mit `M5 S0`, danach gilt keine mehr (B-225). Dahinter steht
+  `M71`: Was ein Programm sich mit `M70` gemerkt hat, überlebte es sonst, und `M72` in MDI schaltete
+  die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238). Auch eine
   Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
   Länge passte (B-134). Danach fragt die Prüfung.
-- **Stehende Spindel.** Ein Vorschub ist noch kein Schnitt, manche Programme parken so. Wie hoch das
-  Teil reicht, steht nirgends. Die Prüfung nimmt die größte Höhe, aus der das Programm irgendwo zu
-  einem Schnitt hinabfährt. Darunter fragt sie. Zuerst galt jede Höhe als frei, in der es im Eilgang
-  zur Seite ging. Neben dem Teil ist das schon die Schnitttiefe, und es blieb still (B-224).
+- **Stehende Spindel.** Die Prüfung fragt bei jedem Vorschub zur Seite oder nach unten. Frei ist nur,
+  was ganz oben an Z bleibt, wo auch die Werkzeuge gewechselt werden. Ein Vorschub ist noch kein
+  Schnitt, manche Programme parken so, und dann ist die Frage überflüssig. Aber wie hoch das Teil
+  reicht, steht in keinem Programm. Zweimal hat die Prüfung es aus den Höhen im Programm
+  geschlossen, und beide Male schnitt ein stehender Fräser ohne Rückfrage (B-224, B-235). Bei den 269
+  Beispielen, die LinuxCNC mitbringt, kommt durch die einfache Regel keine einzige Frage dazu.
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
   (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt

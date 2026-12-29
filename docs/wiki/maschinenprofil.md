@@ -112,7 +112,7 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
 
 **Danach an der Maschine prüfen:** **„Funktionstests“** beim aktiven Profil bietet den Richtungstest der X-Achse an und
 zeigt dahinter, welcher Endschalter gerade ausgelöst ist. Beides gibt es nur, solange im Editor genau das steht, womit
-die Maschine läuft. Wer den Text ändert, muss auch die Haken neu setzen.
+die Maschine läuft. Wer den Text ändert oder die Steuerung neu startet, muss auch die Haken neu setzen.
 
 **Zurück zu einem früheren Profil:** Maschine ausschalten, dann unter **„Konfiguration“** in der Liste bei ihm
 **„Wieder verwenden“** drücken, danach **„Prüfen“** und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
@@ -124,9 +124,9 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > [!IMPORTANT]
 > Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal,
 > und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
-> Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand einen Entwurf geändert
-> hat, darf man stattdessen die Datei berichtigen und XorianCNC neu starten. Danach zählt sie nicht mehr, und die Meldung
-> sagt es.
+> Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand den Entwurf geändert
+> hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Danach zählt sie nicht mehr,
+> und die Meldung sagt es.
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 
