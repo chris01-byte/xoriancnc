@@ -718,8 +718,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Assistent: löscht den Kommentar in der Zeile, die er ändert',
-        'const line = before + JSON.stringify(value) + behind;',
-        'const line = before + JSON.stringify(value);',
+        ' + behind.replace(',
+        " + ''.replace(",
+      ],
+      [
+        'Assistent: ein erledigtes „TODO“ sperrt das Profil weiter',
+        "behind.replace(/\\s*#.*TODO.*/, '')",
+        'behind',
       ],
       [
         'Assistent: hält einen Namen, den er nicht lesen kann, für leer',
@@ -744,13 +749,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
-        '    setToml(change);\n    forgetAnswers();\n',
-        '    setToml(change);\n',
+        "typeof change === 'string' ? change : change(text) }));\n    forgetAnswers();\n",
+        "typeof change === 'string' ? change : change(text) }));\n",
       ],
       [
         'Profil: ein altes Prüfergebnis steht unter einem neuen Namen',
-        '    setProfileName(name);\n    forgetAnswers();\n',
-        '    setProfileName(name);\n',
+        '    edit(() => ({ name }));\n    forgetAnswers();\n',
+        '    edit(() => ({ name }));\n',
       ],
       [
         'Profil: „gültig“ gilt auch für das, was jemand während der Prüfung tippt',
@@ -759,18 +764,58 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: bestätigte Warnungen gelten beim nächsten Profil weiter',
-        'setChecks(nothingChecked);',
-        'setChecks((current) => ({ ...nothingChecked, warnings: current.warnings }));',
+        '      setChecks(nothingChecked);\n',
+        '',
       ],
       [
-        'Profil: „Not-Aus ist geprüft“ gilt beim nächsten Profil weiter',
-        'setChecks(nothingChecked);',
-        'setChecks((current) => ({ ...current, warnings: [] }));',
+        'Profil: „Not-Aus ist geprüft“ gilt weiter, wenn jemand den Text ändert',
+        '    setChecks(({ warnings }) => ({ ...nothingChecked, warnings }));\n',
+        '',
+      ],
+      [
+        'Profil: Funktionstests gibt es auch zu einem Text, der nicht läuft',
+        'const testStepsAllowed = isActive && toml === activeToml;',
+        'const testStepsAllowed = isActive;',
+      ],
+      [
+        'Profil: wer die Ansicht wechselt, verliert alles Geschriebene',
+        'const hasOpened = useRef(opened > 0);',
+        'const hasOpened = useRef(false);',
+      ],
+      [
+        'Profil: Ungespeichertes geht ohne Frage verloren',
+        'toml === stored.text ? void open(opening) : setWaiting(opening);',
+        'void open(opening);',
+      ],
+      [
+        'Profil: eine späte Antwort beim Speichern gilt für den nächsten Entwurf',
+        'current.opened === opened ? { stored: { name, text: toml } } : {}',
+        'current.opened >= 0 ? { stored: { name, text: toml } } : {}',
+      ],
+      [
+        'Profil: ohne Liste lässt sich trotzdem schreiben',
+        "{isLoading || profiles === null ? null : mode === 'wizard' ? (",
+        "{isLoading ? null : mode === 'wizard' ? (",
+      ],
+      [
+        'Profil: lässt sich aktivieren, während der Auftrag läuft',
+        "const isBusy = isActivating || activation?.state === 'starting';",
+        "const isBusy = activation?.state === 'starting';",
+      ],
+      [
+        'Profil: lässt sich aktivieren, während die Steuerung neu startet',
+        "const isBusy = isActivating || activation?.state === 'starting';",
+        'const isBusy = isActivating;',
+      ],
+      [
+        'Assistent: zweimal „Weiter“ überspringt einen Schritt',
+        'current.opened === opened ? { step: step + 1 } : {}',
+        'current.opened === opened ? { step: current.step + 1 } : {}',
       ],
       [
         'Profil: der erste Text der Liste verdrängt ein schon geprüftes Profil',
-        '        if (edits.current === asked) {\n          show(',
-        '        if (first !== undefined) {\n          show(',
+        '        if (edits.current === asked) {\n          const name',
+        '        if (first !== undefined) {\n          const name',
       ],
       [
         'Profil: geöffnet wird, was zuletzt ankommt',
@@ -779,18 +824,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: lässt sich ausfüllen, bevor es geladen ist',
-        "{loading ? null : mode === 'wizard' ? (",
+        "{isLoading || profiles === null ? null : mode === 'wizard' ? (",
         "{mode === 'wizard' ? (",
       ],
       [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',
-        'if (known !== undefined && name !== ownDraft) {',
+        'if (known?.draft === true && name !== stored.name) {',
         'if (false) {',
       ],
       [
         'Profil: ein neuer Entwurf lässt sich nur einmal speichern',
-        '      setOwnDraft(name);\n',
-        '',
+        '? { stored: { name, text: toml } } : {}',
+        '? { stored: { ...current.stored, text: toml } } : {}',
       ],
       [
         'Profil: die Taste sagt nicht, welches aktiv wird',
@@ -829,18 +874,28 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: Prüfen überschreibt ein früheres Profil',
-        'if (known !== undefined && !known.draft) {',
+        'if (known?.draft === false) {',
         'if (false) {',
       ],
       [
         'Profil: ein geändertes früheres Profil gilt als unverändert',
-        'const isUnchanged = (await api.read(name)) === toml;',
-        'const isUnchanged = true;',
+        'return present === toml ? name : null;',
+        'return name;',
+      ],
+      [
+        'Profil: der alte Text kommt zurück, obwohl der Entwurf inzwischen berichtigt ist',
+        'if (present !== null && present !== stored.text && present !== toml) {',
+        'if (false) {',
+      ],
+      [
+        'Profil: das eigene Speichern gilt als das eines anderen',
+        'present !== stored.text && present !== toml',
+        'present !== stored.text',
       ],
       [
         'Profil: zurück zu einem früheren führt kein Knopf',
-        '{profile.draft || profile.active ? null : (',
-        '{profile.name !== null ? null : (',
+        '[de.configuration.reuse, { from, name, step: last }]',
+        '[de.configuration.newDraft, { from, name, step: last }]',
       ],
       [
         'Profil: ein Entwurf heißt wie ein anderes Profil',

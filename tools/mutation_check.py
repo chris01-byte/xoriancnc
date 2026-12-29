@@ -1915,21 +1915,23 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist der Vermerk über das aktive Profil weg, startet still das erste",
         PROFILE_MANAGER,
-        "        if known and (known != [name] or self.read(name) != text):\n",
+        '        if known and state["from_file"] is None and not is_the_same:\n',
         "        if False:\n",
     ),
     Mutation(
         "Einen beschädigten Vermerk über das aktive Profil kann niemand reparieren",
         PROFILE_MANAGER,
-        '        except ProfileStoreError:\n            return {"active": None, "drafts": []}\n',
+        "        except ProfileStoreError:\n"
+        '            return {"active": None, "drafts": [], "from_file": None}\n',
         "        except ZeroDivisionError:\n            raise\n",
     ),
     Mutation(
         "Nach einem beschädigten Vermerk lässt sich das richtige Profil überschreiben",
         PROFILE_MANAGER,
-        '        except ProfileStoreError:\n            return {"active": None, "drafts": []}\n',
         "        except ProfileStoreError:\n"
-        '            return {"active": None, "drafts": self._names()}\n',
+        '            return {"active": None, "drafts": [], "from_file": None}\n',
+        "        except ProfileStoreError:\n"
+        '            return {"active": None, "drafts": self._names(), "from_file": None}\n',
     ),
     Mutation(
         "Beim ersten Start gilt ein Profil, dessen Warnungen niemand gelesen hat",
@@ -1938,22 +1940,90 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n            self._write_state(",
     ),
     Mutation(
-        "Beim zweiten Start fehlt angeblich der Vermerk über das Profil",
+        "Ist der Entwurf geändert, zählt beim nächsten Start trotzdem die Datei",
         PROFILE_MANAGER,
-        '        if not set(known).isdisjoint(state["drafts"]):\n',
+        '        if not is_open or set(known).isdisjoint(state["drafts"]):\n',
+        "        if True:\n",
+    ),
+    Mutation(
+        "Wer die Datei berichtigt, bestätigt trotzdem den Entwurf davor",
+        PROFILE_MANAGER,
+        '        is_open = state["active"] is None and state["from_file"] is None\n',
+        '        is_open = state["active"] is None\n',
+    ),
+    Mutation(
+        "Dass die Datei anders lautet als der Entwurf, sagt niemand",
+        PROFILE_MANAGER,
+        "        if self._holds(name, _text_of(first)):\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Dass eine ganz andere Datei nicht zählt, sagt niemand",
+        PROFILE_MANAGER,
+        '            return f"{_NOBODY_CHOSE} {first} zählt nicht, '
+        'denn es gibt schon andere Entwürfe."\n',
+        "            return _NOBODY_CHOSE\n",
+    ),
+    Mutation(
+        "Einen Entwurf mit falschen Umlauten kann niemand mehr ersetzen",
+        PROFILE_MANAGER,
+        "        except ProfileStoreError:\n            return False\n",
+        "        except ZeroDivisionError:\n            return False\n",
+    ),
+    Mutation(
+        "Schon das Durchblättern im Assistenten zählt als Änderung",
+        PROFILE_MANAGER,
+        "        if is_known and self._holds(name, text):\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Auch einen geänderten Entwurf ersetzt beim nächsten Start die Datei",
+        PROFILE_MANAGER,
+        '        if not is_draft or state["from_file"] is not None:\n',
+        "        if not is_draft:\n",
+    ),
+    Mutation(
+        "Eine Datei mit einem Fehler nimmt der Maschine den Bildschirm",
+        PROFILE_MANAGER,
+        "            if not drafts:\n                raise\n",
+        "            raise\n",
+    ),
+    Mutation(
+        "Eine andere Datei lässt den Entwurf davor als früheres Profil zurück",
+        PROFILE_MANAGER,
+        "        self._write_state(active=name, drafts=drafts - {name})\n",
+        "        self._write_state(active=name, drafts=set())\n",
+    ),
+    Mutation(
+        "Dass der Dateiname nicht passt, fällt erst nach dem Installieren auf",
+        APP,
+        "        profile_name_of(first_profile)  # Lieber jetzt ablehnen, als später "
+        "ohne Profil dastehen.\n",
+        "        pass\n",
+    ),
+    Mutation(
+        "Das Installieren verschweigt, dass die Datei nicht mehr zählt",
+        APP,
+        "        print(instead)\n",
+        "        pass\n",
+    ),
+    Mutation(
+        "Zwei Profile teilen sich einen Ordner mit Nullpunkten",
+        APP,
+        "        return configured / profile.runtime_name\n",
+        "        return configured\n",
     ),
     Mutation(
         "Beim Installieren steht nicht da, dass die Steuerung noch nicht startet",
         APP,
-        "    if active is None and profile.warnings:\n",
-        "    if False:\n",
+        "    elif profile.warnings:\n",
+        "    elif False:\n",
     ),
     Mutation(
         "Jedes Update zählt die längst bestätigten Warnungen wieder auf",
         APP,
-        "    if active is None and profile.warnings:\n",
-        "    if profile.warnings:\n",
+        "    if active is not None:\n        return\n",
+        "",
     ),
     Mutation(
         "Ein Profil in anderer Zeichenkodierung beendet den Service",
@@ -9068,8 +9138,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein früheres Profil lässt sich überschreiben",
         PROFILE_MANAGER,
-        "            if name in self._names():\n",
-        "            if False:\n",
+        "        if is_known and not is_draft:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Ein neuer Entwurf gilt nach einem Stromausfall als altes Profil",

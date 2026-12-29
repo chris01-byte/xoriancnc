@@ -7,6 +7,11 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
+        'Was in einem Profil geschrieben ist, überlebt keinen Wechsel der Ansicht',
+        'draft={profileDraft}',
+        'draft={null}',
+      ],
+      [
         'Im Netz nennt das Zustandsfeld Tasten, die es dort nicht gibt',
         'describeMachine(state, isObserver)',
         'describeMachine(state)',
