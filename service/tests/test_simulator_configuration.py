@@ -193,7 +193,6 @@ def test_every_configuration_contains_the_same_release_chain(
     """# SAFETY: Ohne Lebenszeichen bremst der Echtzeitteil und nimmt dann die Freigabe weg."""
     hal = _generate(repository_root, tmp_path, controller).hal_path.read_text(encoding="utf-8")
     lines = hal.splitlines()
-    command = "spindle.0.on" if controller == "sim" else "xorian-spindle-turns.or"
 
     for line in (
         "setp xorian-pulse.width 0.15",
@@ -207,7 +206,8 @@ def test_every_configuration_contains_the_same_release_chain(
         "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
         "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
         "net xorian-release xorian-gate.and => motion.enable xorian-spindle.in-00",
-        f"net xorian-spindle-command {command} => xorian-spindle.in-02",
+        # Nach einem Abbruch nennt LinuxCNC noch eine Drehzahl, aber „on“ bleibt aus.
+        "net xorian-spindle-on spindle.0.on => xorian-spindle.in-02",
         "net xorian-spindle-enable xorian-spindle.and",
     ):
         assert lines.count(line) == 1, line
@@ -254,7 +254,9 @@ def test_the_request_of_linuxcnc_clears_the_confirmation(
     gates = dict(zip(names, kinds, strict=True))
     # Karte und Antriebe sind zwei weitere Bedingungen der Freigabe.
     assert gates["xorian-gate"] == ("0x102" if controller == "sim" else "0x104")
-    assert (gates["xorian-spindle"], gates["xorian-echo"]) == ("0x103", "0x101")
+    # Die Spindel einer Karte braucht außerdem eine Drehzahl.
+    assert gates["xorian-spindle"] == ("0x103" if controller == "sim" else "0x104")
+    assert gates["xorian-echo"] == "0x101"
     assert gates["xorian-no-tool-change"] == "0x801"
     for line in (
         "addf xorian-no-tool-change servo-thread",

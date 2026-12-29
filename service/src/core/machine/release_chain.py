@@ -60,12 +60,12 @@ class Timing:
         return self.release_ends_after + 0.2
 
 
-def gates(conditions: Sequence[str] = ()) -> dict[str, int]:
+def gates(conditions: Sequence[str] = (), spindle_conditions: Sequence[str] = ()) -> dict[str, int]:
     """Nenne die logischen Glieder der Kette. LinuxCNC lädt ``logic`` nur einmal, deshalb lädt sie
     der Generator zusammen mit seinen eigenen."""
     return {
         "xorian-gate": AND | (2 + len(conditions)),
-        "xorian-spindle": AND | 3,
+        "xorian-spindle": AND | (3 + len(spindle_conditions)),
         "xorian-echo": AND | 1,
     }
 
@@ -102,13 +102,14 @@ def wiring_lines(
     timing: Timing,
     *,
     conditions: Sequence[str] = (),
-    spindle_command: str = "spindle.0.on",
+    spindle_conditions: Sequence[str] = (),
 ) -> list[str]:
     """Verdrahte die Kette. ``axes_enabled`` ist das Signal hinter ``motion.motion-enabled``.
 
-    ``conditions`` sind Signale, die für die Freigabe wahr sein müssen, etwa die der Karte. Der
-    Maschinenprozess verbindet seine Pins später mit ``xorian-heartbeat``, ``xorian-arm``,
-    ``xorian-heartbeat-ok`` und ``xorian-heartbeat-echo``.
+    ``conditions`` sind Signale, die für die Freigabe wahr sein müssen, etwa die der Karte.
+    ``spindle_conditions`` müssen es nur für die der Spindel sein. Der Maschinenprozess verbindet
+    seine Pins später mit ``xorian-heartbeat``, ``xorian-arm``, ``xorian-heartbeat-ok`` und
+    ``xorian-heartbeat-echo``.
     """
     return [
         f"setp xorian-pulse.width {BRAKE_AFTER_SECONDS}",
@@ -131,6 +132,10 @@ def wiring_lines(
         f"net xorian-release xorian-gate.and => {RELEASE_PIN} xorian-spindle.in-00",
         "# A dead milltask leaves the spindle command set, so the output needs the chain, too.",
         f"net {axes_enabled} => xorian-spindle.in-01",
-        f"net xorian-spindle-command {spindle_command} => xorian-spindle.in-02",
+        "net xorian-spindle-on spindle.0.on => xorian-spindle.in-02",
+        *(
+            f"net {signal} => xorian-spindle.in-{number:02d}"
+            for number, signal in enumerate(spindle_conditions, start=3)
+        ),
         "net xorian-spindle-enable xorian-spindle.and",
     ]

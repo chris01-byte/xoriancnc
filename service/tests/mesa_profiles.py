@@ -11,6 +11,12 @@ from typing import Any
 from config.profile import MachineProfile, load_profile
 
 BOARDS = ("7i76e", "7i95", "7i96s")
+SPINDLES = (
+    *(("7i76e", output) for output in ("analog", "step_dir", "on_off")),
+    *(("7i95", output) for output in ("step_dir", "on_off")),
+    *(("7i96s", output) for output in ("analog", "step_dir", "on_off")),
+)
+"""Jede Ansteuerung der Spindel, die es an jeder Karte gibt."""
 _TIMES = {"pulse_ns": 2500, "pause_ns": 2500, "dir_setup_ns": 5000, "dir_hold_ns": 5000}
 
 
@@ -82,6 +88,12 @@ def document(board: str = "7i76e") -> dict[str, Any]:
         "spindle": spindle,
         "coolant": {"flood": {"output": 2}, "mist": {"output": 3}},
     }
+
+
+def driven_by(output: str) -> dict[str, object]:
+    """Nenne die Änderungen am Profil für diese Ansteuerung der Spindel."""
+    clock = {"channel": 3, "steps_per_rev": 200, **_TIMES} if output == "step_dir" else None
+    return {"spindle__output": output, "spindle__step_dir": clock}
 
 
 def changed(source: Mapping[str, Any], changes: Mapping[str, object]) -> dict[str, Any]:

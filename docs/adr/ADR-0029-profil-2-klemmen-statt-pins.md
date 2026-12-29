@@ -67,14 +67,22 @@ referenziert.
 fuhr dann noch (B-94). Jetzt ist es die Zeit, in der die langsamste Achse aus voller Fahrt steht, höchstens
 eine Sekunde.
 
+**Strom bekommt die Spindel nur mit dreierlei:** Die Freigabekette gibt frei, LinuxCNC hat sie eingeschaltet, und es
+gibt eine Drehzahl in einer Richtung, in die sie kann. Keines davon genügt allein. Eingeschaltet ist sie auch bei `S0`.
+Und eine Drehzahl mit Richtung nennt LinuxCNC nach jedem Abbruch noch einmal, weil es das `M3` weiter hinten schon
+gelesen hat. Eine frühere Fassung hörte nur darauf: Nach „Stopp“ lief die Spindel weiter, und stand sie gerade, lief sie
+an. Der Ausgang für die Drehrichtung fällt mit ab. An einem Umrichter mit den Klemmen „vorwärts“ und „rückwärts“ liefe
+sie sonst weiter, wenn die Kette abschaltet.
+
 **Der Vorschub wartet auf die Spindel.** LinuxCNC fragt dafür nur einen einzigen Pin, und ohne Draht heißt der
 „erreicht“. Deshalb steht er hier auf dreierlei:
 
 1. **Gerechnet wird immer,** wie schnell die Spindel schon sein kann, mit Vorzeichen, denn beim Umkehren braucht sie
    doppelt so lange. Was sie nach dem Ausschalten tut, weiß niemand. Also laufen zwei Rechnungen: In der einen läuft
    sie aus, in der anderen beginnt sie wieder bei null, wie ein Umrichter oder ein Schrittausgang. Die langsamere zählt.
-2. **Meldet der Umrichter seine Drehzahl, zählt das zusätzlich.** Allein genügt es nicht: Nach einem neuen Wert meldet
-   er noch einen Augenblick lang den alten als erreicht, und mehr will LinuxCNC nicht wissen.
+2. **Meldet der Umrichter seine Drehzahl, zählt das zusätzlich,** solange die Spindel Strom hat. Allein genügt es nicht:
+   Nach einem neuen Wert meldet er noch einen Augenblick lang den alten als erreicht, und mehr will LinuxCNC nicht
+   wissen. Im Stand meldet er nichts, und ein Schnitt ohne Spindel wartete sonst ohne Ende.
 3. **Soll sie laufen und hat keine Freigabe, steht der Vorschub,** etwa bei `S0`.
 
 **An einem Relais gibt es nur eine Drehzahl.** Bei `output = "on_off"` ist das `rpm_max`, gleich welches `S` im Programm

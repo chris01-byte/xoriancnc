@@ -2205,6 +2205,36 @@ def test_after_a_program_neither_spindle_nor_coolant_goes_on(last: Block, state:
     assert (bench.machine.spindle_speed, bench.machine.flood) == (0.0, 0)
 
 
+@pytest.mark.parametrize("stopped_in", ["program", "program_paused"])
+def test_a_stop_leaves_no_spindle_command_behind(stopped_in: str) -> None:
+    """# SAFETY: LinuxCNC liest weit voraus und nennt nach einem Abbruch noch einmal die Drehzahl.
+    Die Anzeige sagte dann „läuft“, und das nächste ``S`` in MDI galt für ``M3`` (B-207)."""
+    bench = _in_program([Spindle(1), Move(2, 300.0), Move(3, 10.0)])
+    bench.run_for(0.3)
+    if stopped_in == "program_paused":
+        assert bench.request("program.pause")["status"] == "accepted"
+        bench.run_until("program_paused")
+    bench.machine.speed_read_ahead = 12000.0
+
+    assert bench.request("program.stop")["status"] == "accepted"
+
+    spindle = bench.status["machine"]["spindle"]  # type: ignore[index]
+    assert (spindle["direction"], spindle["rpm_set"]) == ("stopped", 0.0)
+    bench.run_until("idle")
+    assert bench.machine.spindle_speed == bench.machine.speed_read_ahead == 0.0
+
+
+def test_a_program_leaves_a_spindle_alone_that_was_switched_on_by_hand() -> None:
+    bench = Bench().ready().homed().loaded([Move(1, 20.0), End(2)])
+    bench.machine.spindle_speed = 12000.0
+    bench.run_for(0.1)
+
+    assert bench.request("program.start", checked_range=None)["status"] == "accepted"
+    bench.run_for(0.2)
+
+    assert bench.machine.spindle_speed == 12000.0
+
+
 def test_a_regular_end_is_not_aborted() -> None:
     bench = _in_program([Spindle(1), Move(2, 10.0), End(3)])
     bench.machine.calls.clear()

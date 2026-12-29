@@ -89,12 +89,12 @@ def _is_still_at(linuxcnc: ModuleType, stat: Any, step_from: tuple[int, int]) ->
 def spindle_shall_turn(stat: Any) -> bool:
     """Melde, ob LinuxCNC gerade eine Drehzahl verlangt. ``M3 S0`` ist noch keine."""
     spindle = stat.spindle[0]
-    return bool(spindle["enabled"] and spindle["speed"] * spindle["override"])
+    return _spindle_direction(spindle) != "stopped" and spindle["override"] != 0
 
 
 def spindle_or_coolant_on(stat: Any) -> bool:
     """Melde, ob Spindel oder Kühlmittel eingeschaltet sind."""
-    return bool(stat.spindle[0]["enabled"] or stat.flood or stat.mist)
+    return bool(stat.spindle[0]["direction"] or stat.flood or stat.mist)
 
 
 def speeds(stat: Any) -> tuple[float, ...]:
@@ -119,6 +119,7 @@ def machine_document(
     ``offsets`` gelten für die nächste Bewegung. Nach einem Abbruch nennt LinuxCNC erst noch andere.
     """
     spindle = stat.spindle[0]
+    direction = _spindle_direction(spindle)
     machine = _coordinates(stat.actual_position)
     return {
         "machine_state": _power(linuxcnc, stat.task_state),
@@ -143,8 +144,8 @@ def machine_document(
             "spindle": _percentage(spindle["override"], 200.0),
         },
         "spindle": {
-            "direction": _spindle_direction(spindle),
-            "rpm_set": abs(float(spindle["speed"])),
+            "direction": direction,
+            "rpm_set": 0.0 if direction == "stopped" else abs(float(spindle["speed"])),
             "rpm_word": float(stat.settings[2]),
             "switched_at": spindle_switched_at,
         },
@@ -206,7 +207,9 @@ def _mode(linuxcnc: ModuleType, task_mode: int) -> MachineMode:
 
 
 def _spindle_direction(spindle: Mapping[str, Any]) -> str:
-    if not spindle["enabled"] or math.isclose(spindle["speed"], 0.0, abs_tol=1e-9):
+    # SAFETY: Not by „enabled“, that only means that there is a speed. After every abort LinuxCNC
+    # repeats the last one, and a spindle at rest looked as if it were running (B-207).
+    if not spindle["direction"] or math.isclose(spindle["speed"], 0.0, abs_tol=1e-9):
         return "stopped"
     return "ccw" if spindle["direction"] < 0 else "cw"
 

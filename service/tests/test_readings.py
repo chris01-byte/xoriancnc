@@ -98,35 +98,38 @@ def test_an_active_estop_never_looks_like_switched_off(task_state: int, expected
     [
         ({"enabled": 1, "speed": 500.0, "direction": 1, "override": 1.0}, "cw"),
         ({"enabled": 1, "speed": -500.0, "direction": -1, "override": 1.0}, "ccw"),
-        ({"enabled": 0, "speed": 500.0, "direction": 1, "override": 1.0}, "stopped"),
-        ({"enabled": 1, "speed": 0.0, "direction": 0, "override": 1.0}, "stopped"),
+        ({"enabled": 0, "speed": 0.0, "direction": 0, "override": 1.0}, "stopped"),
+        ({"enabled": 0, "speed": 0.0, "direction": 1, "override": 1.0}, "stopped"),  # M3 S0
+        # So steht es da, wenn ein Programm vor seinem M5 abgebrochen wurde.
+        ({"enabled": 1, "speed": 500.0, "direction": 0, "override": 1.0}, "stopped"),
     ],
 )
 def test_the_spindle_direction(spindle: dict[str, float], direction: str) -> None:
+    """# SAFETY: „Läuft“ neben einer Spindel, die steht, ist so falsch wie umgekehrt (B-207)."""
     machine = _document(spindle=(spindle,), settings=(0.0, 600.0, 12000.0))
 
     assert machine["spindle"] == {
         "direction": direction,
-        "rpm_set": abs(spindle["speed"]),
+        "rpm_set": 0.0 if direction == "stopped" else abs(spindle["speed"]),
         "rpm_word": 12000.0,
         "switched_at": 12.5,
     }
 
 
 @pytest.mark.parametrize(
-    ("enabled", "speed", "override", "turns"),
+    ("direction", "speed", "override", "turns"),
     [
         (1, 12000.0, 1.0, True),
-        (1, -12000.0, 0.5, True),
-        (0, 12000.0, 1.0, False),
+        (-1, -12000.0, 0.5, True),
+        (0, 12000.0, 1.0, False),  # nach einem Abbruch
         (1, 0.0, 1.0, False),  # M3 S0. Erst das nächste S setzt sie in Gang,
         (1, 12000.0, 0.0, False),  # und hier der Regler.
     ],
 )
 def test_when_the_spindle_shall_turn(
-    enabled: int, speed: float, override: float, turns: bool
+    direction: int, speed: float, override: float, turns: bool
 ) -> None:
-    spindle = {"enabled": enabled, "speed": speed, "override": override}
+    spindle = {"direction": direction, "speed": speed, "override": override}
     assert readings.spindle_shall_turn(SimpleNamespace(spindle=(spindle,))) is turns
 
 

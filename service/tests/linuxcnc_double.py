@@ -270,6 +270,10 @@ class LinuxCncDouble:
         self.motion_line = self.current_line = 0
         self.task_paused = 0
         self.spindle_speed = 0.0
+        self.speed_read_ahead = 0.0
+        """Diese Drehzahl nennt es nach einem Abbruch noch einmal, denn sein ``M5`` war noch nicht
+        gelesen. Eingeschaltet ist sie damit nicht."""
+        self._only_names_the_speed = False
         self.flood = self.mist = 0
         self.block_delete = True
         self.feedrate_value = self.rapidrate_value = self.spindle_value = 1.0
@@ -403,12 +407,13 @@ class LinuxCncDouble:
 
     @property
     def spindle(self) -> tuple[dict[str, float], ...]:
-        turning = int(self.spindle_speed > 0)
+        # Ein ``enabled`` heißt in LinuxCNC nur, dass es eine Drehzahl gibt.
+        has_speed = int(self.spindle_speed > 0)
         return (
             {
-                "enabled": turning,
+                "enabled": has_speed,
                 "speed": self.spindle_speed,
-                "direction": turning,
+                "direction": 0 if self._only_names_the_speed else has_speed,
                 "override": self.spindle_value,
                 "override_enabled": self.spindle_override_enabled,
             },
@@ -524,7 +529,7 @@ class LinuxCncDouble:
                 self._blocks.pop(0)
                 return
             if isinstance(block, Spindle):
-                self.spindle_speed = block.speed
+                self.spindle_speed, self._only_names_the_speed = block.speed, False
             elif isinstance(block, ToolChange):
                 if self.requested_tool is None and self._block_until is None:
                     self.requested_tool, self._block_until = block.tool, now
@@ -593,7 +598,8 @@ class LinuxCncDouble:
 
     def abort_everything(self) -> None:
         self.abort_motion()
-        self.spindle_speed, self.flood, self.mist = 0.0, 0, 0
+        self.spindle_speed, self.flood, self.mist = self.speed_read_ahead, 0, 0
+        self._only_names_the_speed = True
 
     def abort_motion(self) -> None:
         """Mehr bricht ein Wechsel der Betriebsart nicht ab. Die Spindel dreht weiter."""
@@ -768,6 +774,8 @@ class CommandDouble:
             machine.report("Must be in MDI mode to issue MDI command")
         elif machine.block_delete and line.lstrip().startswith("/"):
             return
+        elif line == "M5":
+            machine.spindle_speed = machine.speed_read_ahead = 0.0
         elif line.startswith("G10 L20"):
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):

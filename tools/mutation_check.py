@@ -2690,8 +2690,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Spindel, die mit S0 eingeschaltet ist, gilt als drehend",
         READINGS,
-        'spindle["enabled"] and spindle["speed"] * spindle["override"]',
-        'spindle["enabled"]',
+        'if not spindle["direction"] or math.isclose(spindle["speed"], 0.0, abs_tol=1e-9):',
+        'if not spindle["direction"]:',
     ),
     Mutation(
         "Eine Spindel im Linkslauf gilt als stehend",
@@ -7940,7 +7940,7 @@ FAULTS: tuple[Mutation, ...] = (
         "Die Freigabe der Spindel hängt nicht an der Freigabekette",
         MESA_HAL,
         "f\"net xorian-spindle-enable => {' '.join(dict.fromkeys(enables))}\"",
-        "f\"net xorian-spindle-command => {' '.join(dict.fromkeys(enables))}\"",
+        "f\"net xorian-spindle-on => {' '.join(dict.fromkeys(enables))}\"",
     ),
     Mutation(
         "Der Vorschub wartet nicht auf die gerechnete Drehzahl",
@@ -7957,8 +7957,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "M4 schaltet eine Spindel ein, die nur rechts herum kann",
         MESA_HAL,
-        'self._spindle_command = "spindle.0.forward"',
-        'self._spindle_command = "spindle.0.on"',
+        "        if spindle.can_reverse:\n",
+        "        if True:\n",
     ),
     Mutation(
         "Die Pulszeiten des Antriebs erreichen die Karte nicht",
@@ -8336,8 +8336,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem kurzen Halt rechnet der Hochlauf dort weiter, wo die Spindel war",
         MESA_HAL,
-        '"net xorian-spindle-is-off xorian-spindle-off.nand => xorian-restarting.load "',
-        '"net xorian-spindle-is-off xorian-spindle-off.nand => "',
+        'is_off = ["xorian-restarting.load", "xorian-no-wait.in-01"]',
+        'is_off = ["xorian-no-wait.in-01"]',
     ),
     Mutation(
         "Dass eine Spindel beim Umkehren noch ausläuft, zählt nicht",
@@ -8361,7 +8361,61 @@ FAULTS: tuple[Mutation, ...] = (
         "Der Hochlauf zählt schon, bevor die Spindel Strom hat",
         MESA_HAL,
         '"net xorian-spindle-enable => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
-        '"net xorian-spindle-command => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
+        '"net xorian-spindle-has-speed => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
+    ),
+    Mutation(
+        "Nach einem Stopp läuft die Spindel weiter oder sogar an",
+        RELEASE_CHAIN,
+        '        "net xorian-spindle-on spindle.0.on => xorian-spindle.in-02",\n',
+        '        "net xorian-spindle-on spindle.0.on",\n        "setp xorian-spindle.in-02 1",\n',
+    ),
+    Mutation(
+        "Ein Relais zieht auch bei S0 an",
+        RELEASE_CHAIN,
+        'f"net {signal} => xorian-spindle.in-{number:02d}"',
+        'f"setp xorian-spindle.in-{number:02d} 1"',
+    ),
+    Mutation(
+        "Bei M4 steht eine Spindel, die Takt und Richtung bekommt",
+        MESA_HAL,
+        "        if spindle.can_reverse:\n",
+        "        if spindle.reverse is not None:\n",
+    ),
+    Mutation(
+        "Der Ausgang für die Drehrichtung bleibt an, wenn die Kette abschaltet",
+        MESA_HAL,
+        '"net xorian-spindle-enable => xorian-spindle-back.in-01"',
+        '"setp xorian-spindle-back.in-01 1"',
+    ),
+    Mutation(
+        "Ein Schnitt ohne Spindel wartet auf eine Meldung des Umrichters",
+        MESA_HAL,
+        '            is_off.append("xorian-reported.in-01")\n',
+        "",
+    ),
+    Mutation(
+        "Nach einem Stopp sagt die Anzeige, dass die Spindel läuft",
+        READINGS,
+        'if not spindle["direction"] or',
+        'if not spindle["enabled"] or',
+    ),
+    Mutation(
+        "Neben einer stehenden Spindel steht noch ihre Drehzahl",
+        READINGS,
+        '0.0 if direction == "stopped" else abs(float(spindle["speed"]))',
+        'abs(float(spindle["speed"]))',
+    ),
+    Mutation(
+        "Nach einem Stopp glaubt der Interpreter noch an sein M3",
+        OPERATIONS,
+        '            yield from self._enter("M5")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Vor jedem Programm geht eine von Hand eingeschaltete Spindel aus",
+        OPERATIONS,
+        "        if not self._aligned:\n            # SAFETY: The spindle stands since",
+        "        if True:\n            # SAFETY: The spindle stands since",
     ),
     Mutation(
         "Der Schrittkanal der Spindel läuft schneller hoch, als das Profil sagt",

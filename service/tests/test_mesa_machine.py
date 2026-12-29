@@ -13,6 +13,7 @@ import pytest
 
 from core.simulator import linuxcnc_available
 from tests.hal.mesa_rig import AT_SPEED, ESTOP, MesaRig
+from tests.hal.observer import SPINDLE_OUTPUT, Observer
 from tests.hal.rig import halcmd
 from tests.mesa_profiles import BOARDS, closed
 
@@ -308,6 +309,61 @@ def test_the_spindle_goes_off_with_the_release(mill: MesaRig) -> None:
     mill.wait(lambda: mill.place(0) > 12.0, "Vorschub", 5.0)
     mill.current(4, False)
     mill.wait(lambda: not mill.output("7i76.0.0.spinena"), "Spindel aus", 0.5)
+
+
+# So weit liest LinuxCNC nicht voraus. Drückt jemand „Stopp“, kennt es das M5 am Ende noch nicht.
+_LONG = "".join(f"G1 X{10 + number % 2} F600\n" for number in range(4000)) + "M5\nM2\n"
+
+
+@pytest.mark.parametrize(
+    ("beginning", "stopped_in"),
+    [
+        ("M3 S12000\nG1 X12 F600\n", "program"),
+        # Sie steht, weil jemand von Hand etwas richtet. Er drückt „Stopp“, und sie läuft an.
+        ("M3 S12000\nG1 X12 F600\nM5\nM0\nM3\n", "program_paused"),
+        ("S12000\nG1 X60 F600\nM3\n", "program"),
+    ],
+    ids=["in the cut", "in a pause", "on the way"],
+)
+def test_after_a_stop_the_spindle_stands(tmp_path: Path, beginning: str, stopped_in: str) -> None:
+    """# SAFETY: LinuxCNC nennt nach jedem Abbruch noch einmal die Drehzahl, mit der Richtung aus
+    einem M3, das es schon gelesen hat. Kurze Programme zeigen es nicht (B-207)."""
+    with MesaRig(tmp_path, spindle__at_speed=None) as mill:
+        mill.make_ready()
+        with Observer(tmp_path / "samples.jsonl") as observer:
+            mill.start_program(f"G21 G90\n{beginning}{_LONG}")
+            mill.wait(lambda: mill.place(0) > 5.0, "Achse fährt", 10.0)
+            mill.until(stopped_in, 5.0)
+            time.sleep(0.5)
+
+            mill.accept("program.stop")
+            mill.until("idle", 5.0)
+            stopped_at = time.monotonic()
+            time.sleep(1.0)
+            shown = mill.machine["spindle"]
+            assert (shown["direction"], shown["rpm_set"]) == ("stopped", 0.0)
+            # Auch eine Drehzahl allein setzt sie nicht in Gang.
+            mill.accept("mdi.execute", line="S8000")
+            time.sleep(0.5)
+            later = [s for s in observer.samples() if s.time >= stopped_at]
+        assert len(later) > 100
+        assert not any(sample.pins[SPINDLE_OUTPUT] for sample in later)
+
+
+def test_a_line_without_the_spindle_waits_for_no_report(mill: MesaRig) -> None:
+    """Der Umrichter meldet im Stand nichts, und LinuxCNC merkt sich das Warten über M5 und
+    „Stopp“ hinweg. X stand ohne Ende da (B-209)."""
+    mill.make_ready()
+    mill.current(AT_SPEED, True)
+    mill.start_program(_CUT)
+    mill.wait(lambda: mill.place(0) > 2.0, "Achse fährt", 10.0)
+    mill.accept("program.stop")
+    mill.current(AT_SPEED, False)
+    mill.until("idle", 5.0)
+
+    mill.move("G53 G1 X40 F1200")
+
+    assert mill.place(0) == pytest.approx(40.0, abs=0.1)
 
 
 # ---- Weg vom Endschalter -------------------------------------------------------------------------

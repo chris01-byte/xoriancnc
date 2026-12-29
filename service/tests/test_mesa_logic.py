@@ -13,12 +13,17 @@ import pytest
 
 from core.configuration import generate_machine_configuration
 from tests.hal.netlist import CYCLE_SECONDS, Netlist
-from tests.mesa_profiles import BOARDS, closed, load
+from tests.mesa_profiles import BOARDS, SPINDLES, closed, driven_by, load
 
 _ENABLES = {
     "7i76e": "hm2_7i76e.0.7i76.0.0.spinena",
     "7i95": "hm2_7i95.0.ssr.00.out-00",
     "7i96s": "hm2_7i96s.0.ssr.00.out-00",
+}
+_REVERSES = {
+    "7i76e": "hm2_7i76e.0.7i76.0.0.spindir",
+    "7i95": "hm2_7i95.0.ssr.00.out-01",
+    "7i96s": "hm2_7i96s.0.ssr.00.out-01",
 }
 _AT_SPEED = "hm2_7i76e.0.7i76.0.0.input-13"
 _BEAT_EVERY_SECONDS = 0.04
@@ -55,7 +60,7 @@ class Mill:
                 self.hal["xorian-echo.in-00"] = not self.hal["xorian-echo.in-00"]
             self.hal.run()
 
-    def spindle(self, code: str, speed: float = 0.0) -> None:
+    def spindle(self, code: str, speed: float = 0.0, *, is_on: bool | None = None) -> None:
         """Schalte die Spindel mit M3, M4 oder M5. Rechnet wie ``motion/control.c``."""
         speed = 0.0 if code == "M5" else abs(speed)
         if speed:
@@ -63,7 +68,7 @@ class Mill:
             speed = min(max(speed, lowest), float(self._limits["MAX_FORWARD_VELOCITY"]))
         signed = -speed if code == "M4" else speed
         for pin, value in {
-            "on": code != "M5",
+            "on": code != "M5" if is_on is None else is_on,
             "forward": signed > 0,
             "reverse": signed < 0,
             "speed-out": signed,
@@ -73,10 +78,21 @@ class Mill:
             self.hal[f"spindle.0.{pin}"] = value
         self.run()
 
+    def stop_a_program(self, last_read: str, speed: float) -> None:
+        """Brich ein Programm ab. LinuxCNC schaltet die Spindel aus und nennt danach noch einmal die
+        Drehzahl, mit der Richtung, die es im Programm zuletzt gelesen hat."""
+        self.spindle("M5")
+        self.spindle(last_read, speed, is_on=False)
+
     @property
     def is_on(self) -> bool:
         """Melde, ob die Spindel wirklich Strom bekommt."""
         return bool(self.hal[_ENABLES[self.board]])
+
+    @property
+    def runs_backwards(self) -> bool:
+        """Melde, ob der Ausgang für die Drehrichtung eingeschaltet ist."""
+        return bool(self.hal[_REVERSES[self.board]])
 
     def waits(self, at_most: float = 10.0) -> float | None:
         """Sage, wie lange ein Vorschub jetzt warten müsste. ``None``: länger als ``at_most``."""
@@ -173,15 +189,8 @@ def test_a_relay_knows_only_one_speed(tmp_path: Path, speed: float, reverse: obj
 
 
 def _with_a_relay(directory: Path, reverse: object = None) -> Mill:
-    relay: dict[str, object] = {"spindle__output": "on_off", "spindle__step_dir": None}
-    return Mill(
-        directory,
-        "7i95",
-        spindle__at_speed=None,
-        spindle__reverse=reverse,
-        spindle__spinup_s=4,
-        **relay,
-    )
+    relay = {**driven_by("on_off"), "spindle__reverse": reverse, "spindle__spinup_s": 4}
+    return Mill(directory, "7i95", spindle__at_speed=None, **relay)
 
 
 @pytest.mark.parametrize("board", BOARDS)
@@ -210,6 +219,61 @@ def test_a_spindle_that_cannot_reverse_stands_and_so_does_the_feed(tmp_path: Pat
     mill.spindle("M4", 12000)
     assert not mill.is_on
     assert mill.waits() is None
+
+
+@pytest.mark.parametrize("last_read", ["M3", "M4"])
+@pytest.mark.parametrize(("board", "output"), SPINDLES)
+def test_a_stopped_program_leaves_the_spindle_off(
+    tmp_path: Path, board: str, output: str, last_read: str
+) -> None:
+    """# SAFETY: Nach „Stopp“ lief sie weiter. Stand sie gerade für einen Werkzeugwechsel von Hand,
+    lief sie erst dadurch an (B-207)."""
+    mill = Mill(tmp_path, board, spindle__at_speed=None, **driven_by(output))
+    mill.spindle("M3", 12000)
+    mill.run(3.0)
+    mill.stop_a_program(last_read, 12000)
+    assert not mill.is_on
+    assert not mill.runs_backwards
+    # Die nächste Zeile ohne Spindel wartet höchstens, bis diese ausgelaufen ist.
+    assert mill.waits(3.0) is not None
+    assert not mill.is_on
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_a_clock_alone_can_turn_her_back(tmp_path: Path, board: str) -> None:
+    """# SAFETY: Mit Takt und Richtung braucht sie keinen eigenen Ausgang dafür. Sie blieb stehen,
+    die Anzeige sagte „links“, und bei G84 steckte der Bohrer im Loch (B-208)."""
+    clock_only = {**driven_by("step_dir"), "spindle__reverse": None, "spindle__at_speed": None}
+    mill = Mill(tmp_path, board, **clock_only)
+    mill.spindle("M4", 12000)
+    assert mill.is_on
+    assert mill.waits() == pytest.approx(1.0, abs=0.01)
+
+
+def test_a_drive_at_rest_has_nothing_to_report(tmp_path: Path) -> None:
+    """Sonst wartete die nächste Zeile mit G1 nach einem „Stopp“ ohne Ende (B-209)."""
+    mill = Mill(tmp_path)
+    mill.spindle("M3", 12000)
+    mill.run(1.5)
+    mill.hal[_AT_SPEED] = 1
+    mill.run(0.01)
+    assert mill.waits() == 0.0
+    mill.spindle("M5")
+    mill.hal[_AT_SPEED] = 0
+    assert mill.waits() == pytest.approx(1.0, abs=0.02)
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_the_direction_ends_with_the_release(tmp_path: Path, board: str) -> None:
+    """# SAFETY: Hat der Umrichter eine Klemme „rückwärts“, hielte sie die Spindel sonst am Laufen,
+    wenn die Freigabekette abschaltet."""
+    mill = Mill(tmp_path, board, spindle__at_speed=None)
+    mill.spindle("M4", 12000)
+    assert mill.is_on and mill.runs_backwards
+    mill.is_alive = False
+    mill.run(2.0)
+    assert not mill.is_on
+    assert not mill.runs_backwards
 
 
 def test_without_a_spindle_nobody_waits(tmp_path: Path) -> None:

@@ -172,6 +172,7 @@ _ORDER = (
     "watchdog.process",
     "xorian-gate",
     "xorian-spindle",
+    "xorian-spindle-back",
     "xorian-spindle-off",
     "xorian-spindle-driven",
     "xorian-coasting",
@@ -243,7 +244,7 @@ def test_a_torn_wire_at_a_normally_closed_contact_counts_as_actuated(
         ("joint.0.neg-lim-sw-in", 1),
         ("joint.0.home-sw-in", 3),
         ("joint.0.amp-fault-in", 4),
-        ("xorian-speed.in-03", 13),
+        ("xorian-reported.in-00", 13),
         ("spindle.0.amp-fault-in", 14),
     ):
         assert wiring.source_of(pin) == f"hm2_7i76e.0.7i76.0.0.input-{number:02d}{suffix}"
@@ -396,7 +397,7 @@ def test_the_speed_reaches_the_card_in_its_own_way(tmp_path: Path) -> None:
     assert small.settings["hm2_7i96s.0.pwmgen.00.scale"] == "24000"
     clock = _wiring(tmp_path, "7i95")
     channel = "hm2_7i95.0.stepgen.03"
-    assert clock.pins["xorian-spindle-turns"] == [
+    assert clock.pins["xorian-spindle-clock"] == [
         "spindle.0.speed-out-rps",
         f"{channel}.velocity-cmd",
     ]
@@ -410,13 +411,11 @@ def test_the_speed_reaches_the_card_in_its_own_way(tmp_path: Path) -> None:
 def test_a_spindle_without_a_reverse_output_never_turns_for_m4(tmp_path: Path) -> None:
     """# SAFETY: Sonst liefe sie rechts herum, obwohl das Programm links verlangt."""
     wiring = _wiring(tmp_path, spindle__reverse=None)
-    assert wiring.pins["xorian-spindle-command"] == ["spindle.0.forward", "xorian-spindle.in-02"]
+    assert wiring.pins["xorian-spindle-has-speed"] == ["xorian-spindle.in-03", "spindle.0.forward"]
     both = _wiring(tmp_path)
-    assert both.pins["xorian-spindle-command"] == [
-        "xorian-spindle-turns.or",
-        "xorian-spindle.in-02",
-    ]
-    assert both.pins["xorian-spindle-reverse"][-1] == "hm2_7i76e.0.7i76.0.0.spindir"
+    assert both.pins["xorian-spindle-has-speed"][1] == "xorian-spindle-turns.or"
+    direction = both.pins["xorian-spindle-back"]
+    assert direction == ["xorian-spindle-back.and", "hm2_7i76e.0.7i76.0.0.spindir"]
 
 
 @pytest.mark.parametrize("board", BOARDS)
