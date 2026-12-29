@@ -252,13 +252,14 @@ def test_reports_every_mistake_at_once(tmp_path: Path) -> None:
     assert paths == {"axes.x.travel_min_mm", "spindle.enable.output", "axes.y.drive.channel"}
 
 
-def test_machine_zero_has_to_be_the_top_of_z(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("bottom", "top"), [(0, 120), (-125, -5)])
+def test_machine_zero_has_to_be_the_top_of_z(tmp_path: Path, bottom: int, top: int) -> None:
     """# SAFETY: Vor jedem Werkzeugwechsel fährt Z auf null. Mit 0 bis 120 führe es in den Tisch,
-    auch wenn oben der Referenzschalter liegt."""
-    wanted = changed(document(), {"axes.z.travel_min_mm": 0, "axes.z.travel_max_mm": 120})
+    auch wenn oben der Referenzschalter liegt, mit -125 bis -5 oben aus seinem Weg heraus."""
+    wanted = changed(document(), {"axes.z.travel_min_mm": bottom, "axes.z.travel_max_mm": top})
     (issue,) = _refused(tmp_path, wanted).issues
-    assert (issue.path, issue.expected, issue.found) == ("axes.z.travel_max_mm", "0", "120")
-    assert "Statt travel_min_mm = 0 also -120" in issue.message
+    assert (issue.path, issue.expected, issue.found) == ("axes.z.travel_max_mm", "0", str(top))
+    assert f"Statt travel_min_mm = {bottom} also -120" in issue.message
 
 
 @pytest.mark.parametrize("numbers", [(2, 2, 0), (1, 3, 0), (3, 3, 2), (2, 2, 2)])
