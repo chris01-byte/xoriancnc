@@ -17,6 +17,8 @@ from config.issues import ProfileIssue, schema_issues
 
 PROFILE_VERSION: Final = 2
 DEFAULT_BACKOFF_MM: Final = 1.0
+_LEAST_ACCELERATION: Final = 20.0
+"""So viel verlangt der Vertrag seit der zweiten Fassung."""
 
 Contact = Literal["normally_closed", "normally_open"]
 
@@ -355,9 +357,9 @@ def _upgraded(path: Path, document: dict[str, Any]) -> dict[str, Any]:
         changed["axes"] = {name: _upgraded_axis(axis) for name, axis in axes.items()}
     probe = changed.get("probe")
     if isinstance(probe, dict) and isinstance(probe.get("input"), dict):
-        signal = probe["input"]
-        contact = "normally_closed" if signal.get("invert") else "normally_open"
-        changed["probe"] = {**probe, "input": {"input": signal.get("gpio"), "contact": contact}}
+        contact = "normally_closed" if probe["input"].get("invert") else "normally_open"
+        # Im Simulator hängt der Taster an keiner Klemme, und so hohe Nummern gibt es nicht mehr.
+        changed["probe"] = {**probe, "input": {"input": 0, "contact": contact}}
     return {"profile_version": PROFILE_VERSION, **changed}
 
 
@@ -367,6 +369,9 @@ def _upgraded_axis(axis: object) -> object:
     changed = _without(axis, "drive", "limits")
     if isinstance(changed.get("homing"), dict):
         changed["homing"] = {"method": "switch", **changed["homing"]}
+    acceleration = changed.get("max_accel_mm_s2")
+    if isinstance(acceleration, int | float) and 0 < acceleration < _LEAST_ACCELERATION:
+        changed["max_accel_mm_s2"] = _LEAST_ACCELERATION
     return changed
 
 

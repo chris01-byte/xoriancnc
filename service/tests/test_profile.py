@@ -84,6 +84,22 @@ def test_a_simulator_profile_of_the_first_version_still_loads(
         load_profile(path)
 
 
+def test_what_the_first_version_allowed_the_simulator_still_loads(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Sonst stünde jemand nach dem Update ohne Steuerung da."""
+    old = repository_root / "service" / "tests" / "fixtures" / "sim-erste-fassung.toml"
+    text = old.read_text(encoding="utf-8")
+    slow = text.replace("max_accel_mm_s2 = 300.0", "max_accel_mm_s2 = 5.0")
+    slow = re.sub(r"gpio = \d+", "gpio = 70", slow)
+    assert slow.count("= 5.0") > 1 and "gpio = 70" in slow
+    path = tmp_path / "old.toml"
+    path.write_text(slow, encoding="utf-8")
+    profile = load_profile(path)
+    assert profile.axes["x"].max_accel_mm_s2 == 20.0
+    assert profile.probe is not None and profile.probe.input.input == 0
+
+
 def test_a_card_profile_of_the_first_version_is_refused(tmp_path: Path) -> None:
     """Es nannte Pins, die es an den Klemmen nicht gibt. Raten wäre hier gefährlich."""
     wanted = document()
@@ -327,6 +343,17 @@ def test_what_only_the_data_sheet_knows_is_never_invented(tmp_path: Path, missin
     assert (issue.path, issue.found) == (missing, "nichts")
 
 
+@pytest.mark.parametrize("name", ["pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns"])
+@pytest.mark.parametrize("path", ["axes.x.drive", "spindle.step_dir"])
+def test_microseconds_are_not_taken_for_nanoseconds(tmp_path: Path, path: str, name: str) -> None:
+    """# SAFETY: Wer 5 statt 5000 einträgt, bekäme Pulse, die kein Antrieb erkennt. Der Motor steht,
+    und die Anzeige läuft (B-203)."""
+    for value in (5, 99):
+        (issue,) = _refused(tmp_path, changed(document("7i95"), {f"{path}.{name}": value})).issues
+        assert (issue.path, issue.found) == (f"{path}.{name}", str(value))
+        assert "100" in issue.expected
+
+
 def test_the_estop_feedback_has_to_be_normally_closed(tmp_path: Path) -> None:
     """# SAFETY: Mit einem Schließer sähe ein abgerissener Draht aus wie ein freier Not-Aus."""
     wanted = changed(document(), {"safety.estop_feedback": opened(0)})
@@ -485,6 +512,8 @@ def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
         {"axes.x.drive.enable": {"output": 2, "inverted": False}},
         {**together, "axes.y.drive.enable": {"output": 5, "inverted": False}},
         {"spindle.reverse": {"output": "spinena"}},
+        # Sie schaltet mit der Spindel ein, auch wenn deren Freigabe woanders hängt.
+        {"spindle.enable": {"output": 0}, "coolant.mist": {"output": "spinena"}},
     ):
         (issue,) = _refused(tmp_path, changed(document(), change)).issues
         assert issue.expected == "ein freier Ausgang", change
@@ -523,6 +552,7 @@ def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
             "spindle.at_speed",
             "höchstens 2 s",
         ),
+        ({"spindle.fault": None}, "no_spindle_fault", "spindle.fault", "fahren weiter"),
         (
             {"spindle.at_speed": closed(13)},
             "at_speed_normally_closed",
@@ -530,10 +560,21 @@ def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
             "",
         ),
         (
-            {"axes.x.max_velocity_mm_min": 6000, "axes.x.max_accel_mm_s2": 50},
+            {
+                "axes.x.max_velocity_mm_min": 6000,
+                "axes.x.max_accel_mm_s2": 50,
+                "axes.x.homing.velocity_mm_min": 300,
+            },
             "slow_braking",
             "axes.x.max_accel_mm_s2",
             "4.0 s und 200 mm",
+        ),
+        # 50 mm/s bei 200 mm/s² sind 6,25 mm, dazu 3 ms, bis LinuxCNC den Schalter bemerkt.
+        (
+            {"axes.x.homing.velocity_mm_min": 3000, "axes.x.max_accel_mm_s2": 200},
+            "homing_overrun",
+            "axes.x.homing.velocity_mm_min",
+            "bis zu 6,4 mm hinter ihren Schalter",
         ),
     ],
 )
@@ -545,6 +586,30 @@ def test_warns_of_what_is_allowed_but_has_consequences(
     (warning,) = load_profile(file).warnings
     assert (warning.code, warning.path) == (code, path)
     assert text in warning.message
+
+
+def test_the_advice_for_a_slower_search_is_right(tmp_path: Path) -> None:
+    """Wer sich daran hält, sieht die Warnung nicht mehr."""
+    fast: dict[str, object] = {"axes__x__max_accel_mm_s2": 200, "axes__z__max_accel_mm_s2": 50}
+    fast["axes__z__max_velocity_mm_min"] = 1200
+    warnings = load(
+        tmp_path,
+        **fast,
+        axes__x__homing__velocity_mm_min=3000,
+        axes__z__homing__velocity_mm_min=1200,
+    ).warnings
+    advice = {}
+    for warning in warnings:
+        found = re.search(r"Mit (\d+) mm/min wäre es höchstens 1 mm", warning.message)
+        assert found is not None, warning.message
+        advice[warning.path.replace(".", "__")] = int(found[1])
+    assert advice == {
+        "axes__x__homing__velocity_mm_min": 1160,
+        "axes__z__homing__velocity_mm_min": 590,
+    }
+    assert load(tmp_path, **fast, **advice).warnings == ()
+    for path, speed in advice.items():
+        assert len(load(tmp_path, **fast, **{**advice, path: speed + 20}).warnings) == 1
 
 
 def test_a_changed_value_is_another_warning(tmp_path: Path) -> None:

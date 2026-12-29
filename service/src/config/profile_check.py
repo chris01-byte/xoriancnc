@@ -27,6 +27,11 @@ from config.profile import (
 LONGEST_BRAKING_SECONDS: Final = 1.0
 """Länger lässt die Freigabekette den Achsen ohne Aufsicht nicht zum Bremsen (ADR-0024)."""
 
+HARMLESS_OVERRUN_MM: Final = 1.0
+"""So viel Platz ist hinter jedem Schalter."""
+# So lange dauert es, bis LinuxCNC einen Schalter bemerkt und die Karte wieder etwas anderes tut.
+_NOTICED_AFTER_SECONDS: Final = 0.003
+
 # SAFETY: The step generator needs a reserve to catch up after a late cycle. Without it the axis
 # falls behind at full speed, and LinuxCNC stops the program with a following error.
 STEP_RATE_RESERVE: Final = 1.25
@@ -320,6 +325,11 @@ def _may_share(profile: MachineProfile, uses: Sequence[_Use]) -> bool:
 def _output_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
     card = profile.card
     known: dict[Terminal, tuple[str, bool | None]] = {}
+    spindle, voltage = profile.spindle, card.analog_terminal
+    if spindle.output == "analog" and voltage is not None:
+        # SAFETY: It is on whenever the spindle shall turn, whatever else hangs there. The enable of
+        # the spindle itself may be the same one.
+        known[voltage] = ("spindle.enable", None)
     for path, terminal, inverted in _outputs(profile):
         if not card.has_output(terminal):
             names = ", ".join(card.spindle_terminals)
@@ -422,6 +432,7 @@ def _card_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
                     f"Achse {label} hat am {where} Ende keinen Endschalter. Verliert sie Schritte "
                     "oder stimmt ihre Referenz nicht, fährt sie dort bis an den Anschlag.",
                 )
+        yield from _overrun_warnings(name, axis)
         if isinstance(axis.homing, ManualHoming):
             yield ProfileWarning(
                 "manual_reference",
@@ -451,6 +462,34 @@ def _card_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
     yield from _contact_warnings(profile)
 
 
+def _overrun_warnings(name: str, axis: AxisProfile) -> Iterator[ProfileWarning]:
+    """Rechne vor, wie weit die Achse hinter ihrem Referenzschalter noch fährt.
+
+    SAFETY: She brakes only when he has tripped. Behind him there may be nothing but her end stop,
+    and only the operator knows how far away that is.
+    """
+    if not isinstance(axis.homing, SwitchHoming):
+        return
+    speed, braking = axis.homing.velocity_mm_min / 60.0, axis.max_accel_mm_s2
+    way = speed * _NOTICED_AFTER_SECONDS + speed**2 / (2.0 * braking)
+    if way <= HARMLESS_OVERRUN_MM:
+        return
+    # Die Geschwindigkeit, bei der genau so viel herauskommt.
+    slower = braking * (
+        math.sqrt(_NOTICED_AFTER_SECONDS**2 + 2.0 * HARMLESS_OVERRUN_MM / braking)
+        - _NOTICED_AFTER_SECONDS
+    )
+    yield ProfileWarning(
+        "homing_overrun",
+        f"axes.{name}.homing.velocity_mm_min",
+        f"Beim Referenzieren fährt Achse {name.upper()} noch bis zu {_millimetres(way)} hinter "
+        "ihren Schalter, bis sie steht. Ist dort weniger Platz, trifft sie den Endschalter oder "
+        f"den Anschlag. Mit {math.floor(slower * 6.0) * 10} mm/min wäre es höchstens "
+        f"{HARMLESS_OVERRUN_MM:g} mm.",
+        f"{speed:g}/{braking:g}",
+    )
+
+
 def _spindle_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
     spindle = profile.spindle
     if spindle.at_speed is None and spindle.fault is None:
@@ -461,6 +500,14 @@ def _spindle_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
             f"nach der gerechneten Hochlaufzeit, höchstens {spindle.spinup_s:g} s, auch wenn sie "
             "steht.",
             f"{spindle.spinup_s:g}",
+        )
+    elif spindle.fault is None:
+        yield ProfileWarning(
+            "no_spindle_fault",
+            "spindle.fault",
+            "Bleibt die Spindel im Schnitt stehen, erfährt es die Steuerung nicht, denn „Drehzahl "
+            "erreicht“ zählt nur, bevor der Vorschub beginnt. Die Achsen fahren weiter, und das "
+            "Werkzeug bricht.",
         )
     if spindle.at_speed is not None and spindle.at_speed.is_normally_closed:
         yield ProfileWarning(
@@ -568,6 +615,11 @@ def _not_finite(profile: MachineProfile) -> Iterator[ProfileIssue]:
 
 def _number(value: float) -> str:
     return f"{value:.10g}"
+
+
+def _millimetres(distance: float) -> str:
+    """Schreibe einen Weg, nie zu kurz."""
+    return f"{math.ceil(distance * 10.0) / 10.0:.1f} mm".replace(".", ",")
 
 
 def _kilohertz(frequency: float) -> str:
