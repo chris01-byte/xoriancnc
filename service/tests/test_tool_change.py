@@ -305,7 +305,8 @@ def test_the_line_does_not_jump_back_after_the_change(
     """Steht Z schon oben, fährt vor dem Wechsel nichts. LinuxCNC nannte danach wieder die Zeile
     davor, solange die Spindel hochlief. Im Einzelsatz bis zum nächsten Druck auf „Weiter“."""
     text = "G21 G90\nG1 X20 Z-10 F3000\nG53 G0 Z0\nT1 M6\nM3 S2000\nG4 P0.5\nG0 X60\nM2\n"
-    _start(workplace, text, _NO_LENGTH)
+    asked = (_NO_LENGTH, "spindle_off")
+    _start(workplace, text, *asked)
     _wait_for_the_change(workplace)
     waiting = workplace.program
     _confirm(workplace)
@@ -318,7 +319,7 @@ def test_the_line_does_not_jump_back_after_the_change(
     workplace.rig.until("idle")
     workplace.accept("program.set_single_block", enabled=True)
     try:
-        _start(workplace, text, _NO_LENGTH)
+        _start(workplace, text, *asked)
         seen = []
         while workplace.rig.activity != "idle":
             seen.append(workplace.program)

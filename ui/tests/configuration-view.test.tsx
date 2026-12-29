@@ -381,12 +381,15 @@ ip = "10.0.0.5"
       expect(await screen.findByRole('alert')).toBeInTheDocument();
       expect(screen.getByText('2/6')).toBeInTheDocument();
     };
+    const address = (value: string) =>
+      fireEvent.change(screen.getByLabelText(de.configuration.mesaIp), { target: { value } });
+    await refused();
+    address('10.0.0.5');
     await refused();
     fireEvent.click(button(de.configuration.boards['7i95']));
+    address('');
     await refused();
-    fireEvent.change(screen.getByLabelText(de.configuration.mesaIp), {
-      target: { value: '10.0.0.5' },
-    });
+    address('10.0.0.5');
     fireEvent.click(button(de.configuration.next));
     await screen.findByText('3/6');
   });

@@ -972,6 +972,35 @@ def test_the_speeds_a_program_wants_are_noticed(
     assert summary.standing_spindle_line == standing
 
 
+def test_the_preview_knows_when_linuxcnc_holds_a_move_back() -> None:
+    """So meldet das echte Modul die letzte Fahrt mit Radiuskorrektur: nach dem M5, mit ihrer Zeile
+    und dem Stand von danach."""
+    text = ProgramText(b"S900 M3\nG41 D1\nG1 X9\nM5\nG40\nG1 X8")
+    view = View()
+    recorder = make_recorder(text=text, view=view)
+
+    def cuts(x_mm: float) -> None:
+        recorder.straight_feed(*inches(x_mm, 0.0, 0.0), *(0.0,) * 6)
+
+    begin_line(recorder, 1)
+    begin_line(recorder, 2, spindle=3, speed=900.0)
+    view.is_compensating = True
+    begin_line(recorder, 3, spindle=3, speed=900.0)
+    begin_line(recorder, 4, spindle=3, speed=900.0)
+    begin_line(recorder, 5, spindle=5, speed=900.0)
+    recorder.next_line(state_of(3, spindle=5, speed=900.0))
+    cuts(9.0)
+    view.is_compensating = False
+    begin_line(recorder, 6, spindle=5, speed=900.0)
+    assert recorder._spindle.off_line is None
+    # Nichts ist mehr zurückgehalten. In einer Schleife kommt Zeile 3 jetzt ohne Spindel.
+    recorder.next_line(state_of(3, spindle=5, speed=900.0))
+    cuts(5.0)
+    begin_line(recorder, 6, spindle=5, speed=900.0)
+    summary = recorder.finish()
+    assert (summary.spindle_off_line, summary.spindle_off_from_start_line) == (3, None)
+
+
 def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
     """Mit Fräserradiuskorrektur kommt eine Fahrt erst, wenn LinuxCNC die nächsten gelesen hat, auch
     ein M5. Das Beispiel von Gmoccapy hätte sonst ohne Grund gefragt."""
@@ -1010,6 +1039,8 @@ def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
         ("T5 M6\nG0 X9\nG1 Z-1\nG1 X8", None, 3),
         ("T5 M6\nG1 X9", None, None),  # Vor dem Wechsel fuhr Z ganz nach oben.
         ("M5\nG1 X9", None, 2),
+        # Beim Antasten steht sie mit Absicht.
+        ("G38.2 X9\nG38.2 Z-9\nG0 Z5", None, None),
         # Im selben Satz schaltet LinuxCNC zuerst.
         ("M3 S900\nG1 X9\nM5 G1 X8", None, 3),
         ("G1 X9 M3 S900\nG1 X8", None, None),

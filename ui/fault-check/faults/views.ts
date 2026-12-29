@@ -703,7 +703,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Assistent: „Simulator“ lässt Karte und Adresse stehen',
         "controller === 'mesa' ? [] : ['board', 'ip']",
-        '[]',
+        "controller === 'mesa' ? [] : ['ip']",
       ],
     ],
   },
