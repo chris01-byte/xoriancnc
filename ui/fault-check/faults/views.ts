@@ -749,13 +749,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
-        "typeof change === 'string' ? change : change(text) }));\n    forgetAnswers();\n",
-        "typeof change === 'string' ? change : change(text) }));\n",
+        '      revision: before + 1,\n',
+        '',
+      ],
+      [
+        'Profil: Antworten und Haken gelten auch für einen anderen Text',
+        'return [held.subject === subject ? held.value : nothing, hold] as const;',
+        'return [held.value, hold] as const;',
       ],
       [
         'Profil: ein altes Prüfergebnis steht unter einem neuen Namen',
-        '    edit(() => ({ name }));\n    forgetAnswers();\n',
-        '    edit(() => ({ name }));\n',
+        'edit((current) => ({ name, revision: current.revision + 1 }));',
+        'edit(() => ({ name }));',
       ],
       [
         'Profil: „gültig“ gilt auch für das, was jemand während der Prüfung tippt',
@@ -764,13 +769,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: bestätigte Warnungen gelten beim nächsten Profil weiter',
-        '      setChecks(nothingChecked);\n',
-        '',
+        '        opened: current.opened + 1,\n',
+        '        opened: 1,\n',
       ],
       [
         'Profil: „Not-Aus ist geprüft“ gilt weiter, wenn jemand den Text ändert',
-        '    setChecks(({ warnings }) => ({ ...nothingChecked, warnings }));\n',
-        '',
+        'const atTheMachine = `${seen.changes} ${revision}`;',
+        'const atTheMachine = `${seen.changes}`;',
+      ],
+      [
+        'Profil: „Not-Aus ist geprüft“ gilt weiter, wenn die Steuerung neu startet',
+        'const atTheMachine = `${seen.changes} ${revision}`;',
+        'const atTheMachine = `${revision}`;',
       ],
       [
         'Profil: Funktionstests gibt es auch zu einem Text, der nicht läuft',
@@ -779,8 +789,23 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: wer die Ansicht wechselt, verliert alles Geschriebene',
-        'const hasOpened = useRef(opened > 0);',
-        'const hasOpened = useRef(false);',
+        "isUntouched.current = opened === 0 && toml === '';",
+        'isUntouched.current = true;',
+      ],
+      [
+        'Profil: was jemand ohne ein einziges Profil anfängt, ist nach einem Wechsel weg',
+        "isUntouched.current = opened === 0 && toml === '';",
+        'isUntouched.current = opened === 0;',
+      ],
+      [
+        'Profil: nach dem Verlassen der Ansicht kommt noch ein anderes in den Editor',
+        '    () => () => {\n      edits.current += 1;\n    },\n',
+        '    () => () => undefined,\n',
+      ],
+      [
+        'Profil: nach einem Neustart der Steuerung nennt die Liste noch das alte',
+        'if (!hasSwitched && (!isRunning || wasRunning)) {',
+        'if (!hasSwitched) {',
       ],
       [
         'Profil: Ungespeichertes geht ohne Frage verloren',
@@ -789,8 +814,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine späte Antwort beim Speichern gilt für den nächsten Entwurf',
-        'current.opened === opened ? { stored: { name, text: toml } } : {}',
-        'current.opened >= 0 ? { stored: { name, text: toml } } : {}',
+        '(current.opened === opened ? change(current) : {})',
+        '(current.opened >= 0 ? change(current) : {})',
       ],
       [
         'Profil: ohne Liste lässt sich trotzdem schreiben',
@@ -799,13 +824,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: lässt sich aktivieren, während der Auftrag läuft',
-        "const isBusy = isActivating || activation?.state === 'starting';",
+        "const isBusy = activatingSince === seen.changes || activation?.state === 'starting';",
         "const isBusy = activation?.state === 'starting';",
       ],
       [
+        'Profil: lässt sich noch einmal aktivieren, bis der Status den Wechsel zeigt',
+        'isAccepted ? showsActivationAfterMs : 0',
+        'isAccepted ? 0 : 0',
+      ],
+      [
         'Profil: lässt sich aktivieren, während die Steuerung neu startet',
-        "const isBusy = isActivating || activation?.state === 'starting';",
-        'const isBusy = isActivating;',
+        "const isBusy = activatingSince === seen.changes || activation?.state === 'starting';",
+        'const isBusy = activatingSince === seen.changes;',
       ],
       [
         'Assistent: zweimal „Weiter“ überspringt einen Schritt',
@@ -828,14 +858,19 @@ export const viewFaults: readonly FaultyFile[] = [
         "{mode === 'wizard' ? (",
       ],
       [
+        'Profil: überschreibt, was ein anderes Gerät inzwischen angelegt hat',
+        'const descriptors = await api.list();\n      setProfiles(descriptors);\n      const known = descriptors.find(',
+        'const known = profiles?.find(',
+      ],
+      [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',
-        'if (known?.draft === true && name !== stored.name) {',
+        'if (known?.draft === true && !own.some((one) => one.name === name)) {',
         'if (false) {',
       ],
       [
-        'Profil: ein neuer Entwurf lässt sich nur einmal speichern',
-        '? { stored: { name, text: toml } } : {}',
-        '? { stored: { ...current.stored, text: toml } } : {}',
+        'Profil: auch was gespeichert ist, geht angeblich verloren',
+        '      keep(() => ({ stored: now }));\n',
+        '',
       ],
       [
         'Profil: die Taste sagt nicht, welches aktiv wird',
@@ -851,16 +886,6 @@ export const viewFaults: readonly FaultyFile[] = [
         'Profil: ein gespeicherter Entwurf bekommt still einen anderen Namen',
         '  if (/^[a-z][a-z0-9-]{0,63}$/.test(value)) return value;\n',
         '',
-      ],
-      [
-        'Assistent: „Das passt.“ steht neben einer anderen Adresse',
-        '    setDetection(null);\n',
-        '',
-      ],
-      [
-        'Assistent: „Das passt.“ kommt zu spät und gilt für eine andere Karte',
-        '      if (edits.current === asked) {\n        setDetection(answer);\n      }\n',
-        '      setDetection(answer);\n',
       ],
       [
         'Assistent: zeigt zu einem Entwurf die Endschalter der laufenden Maschine',
@@ -884,13 +909,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der alte Text kommt zurück, obwohl der Entwurf inzwischen berichtigt ist',
-        'if (present !== null && present !== stored.text && present !== toml) {',
+        'if (present !== null && present !== toml && !own.some(({ text }) => text === present)) {',
         'if (false) {',
       ],
       [
         'Profil: das eigene Speichern gilt als das eines anderen',
-        'present !== stored.text && present !== toml',
-        'present !== stored.text',
+        'const own = [stored, ...sent];',
+        'const own = [stored];',
       ],
       [
         'Profil: zurück zu einem früheren führt kein Knopf',

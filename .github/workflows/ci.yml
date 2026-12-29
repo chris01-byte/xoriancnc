@@ -151,7 +151,7 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 115
+            minimum: 120
           # Zwei Hälften einer Datei. Zusammen brauchten sie über eine halbe Stunde.
           - name: Nullpunkte und Verschiebungen
             platform-tests: false

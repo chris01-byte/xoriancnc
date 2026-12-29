@@ -312,7 +312,8 @@ async def _run_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
 
 
 async def _run_without_a_listener(repository_root: Path, tmp_path: Path) -> None:
-    ToolTableStore(tmp_path / "runtime").replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
+    tools = ToolTableStore(tmp_path / "runtime" / "sim")
+    tools.replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
     supervisor, server, program_store = _supervised_server(repository_root, tmp_path)
     notes = [f"Zeile {number}" for number in range(20)]
     program_store.put(
@@ -390,7 +391,8 @@ def _supervised_server(
 
 
 async def _run_failure_and_restart(repository_root: Path, tmp_path: Path) -> None:
-    ToolTableStore(tmp_path / "runtime").replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
+    tools = ToolTableStore(tmp_path / "runtime" / "sim")
+    tools.replace([_tool(1, 1, "end_mill", 20.0, 6.0, "")])
     supervisor, server, program_store = _supervised_server(repository_root, tmp_path)
     program_store.put("long.ngc", LONG_PROGRAM)
     program_store.put("tools.ngc", "G21 G90\nT1 M6\nG43 H1\nG0 X10 Y10 Z-20\nM2\n")

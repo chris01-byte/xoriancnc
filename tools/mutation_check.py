@@ -297,8 +297,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ganz oben steht scheinbar schon die Spitze statt der Achse",
         RECORDER,
-        "ends_on_top=end[2] + self._tool_offset[2] > -_ON_TOP_MM,",
-        "ends_on_top=end[2] > -_ON_TOP_MM,",
+        "        return point[2] + self._tool_offset[2] > -_ON_TOP_MM\n",
+        "        return point[2] > -_ON_TOP_MM\n",
     ),
     Mutation(
         "Nur X zählt als Fahrt zur Seite",
@@ -309,8 +309,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jede Gerade gilt als Eilgang",
         RECORDER,
-        'self._follow_approach(end, is_rapid=motion == "rapid", is_probe=is_probe)',
-        "self._follow_approach(end, is_rapid=True, is_probe=is_probe)",
+        'self._follow_approach([end], is_rapid=motion == "rapid", is_probe=is_probe)',
+        "self._follow_approach([end], is_rapid=True, is_probe=is_probe)",
     ),
     Mutation(
         "Ob die Spitze tief steht, vergleicht die Prüfung ohne die Werkzeuglänge",
@@ -909,7 +909,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schaltet ein Programm die Spindel ohne S ein, fragt niemand",
         PROGRAM_CHECK,
-        "    if preview.spindle_speed_line is not None:\n",
+        "    if situation.rpm_word != 0.0 and preview.spindle_speed_line is not None:\n",
         "    if False:\n",
     ),
     Mutation(
@@ -1658,13 +1658,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Losfahren in der Tiefe bemerkt niemand",
         RECORDER,
-        '        self._follow_approach(end, is_rapid=motion == "rapid", is_probe=is_probe)\n',
+        '        self._follow_approach([end], is_rapid=motion == "rapid", is_probe=is_probe)\n',
         "",
     ),
     Mutation(
         "Losfahren mit einem Bogen in der Tiefe bemerkt niemand",
         RECORDER,
-        "        self._follow_approach(points[-1], is_rapid=False, is_arc=True)\n",
+        "        self._follow_approach(points, is_rapid=False, is_arc=True)\n",
         "",
     ),
     Mutation(
@@ -1942,19 +1942,19 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist der Entwurf geändert, zählt beim nächsten Start trotzdem die Datei",
         PROFILE_MANAGER,
-        '        if not is_open or set(known).isdisjoint(state["drafts"]):\n',
+        '        if counts or set(known).isdisjoint(state["drafts"]):\n',
         "        if True:\n",
     ),
     Mutation(
         "Wer die Datei berichtigt, bestätigt trotzdem den Entwurf davor",
         PROFILE_MANAGER,
-        '        is_open = state["active"] is None and state["from_file"] is None\n',
-        '        is_open = state["active"] is None\n',
+        'state["active"] is not None or state["from_file"] == name\n',
+        'state["active"] is not None\n',
     ),
     Mutation(
         "Dass die Datei anders lautet als der Entwurf, sagt niemand",
         PROFILE_MANAGER,
-        "        if self._holds(name, _text_of(first)):\n",
+        "        if self.read(name) == _text_of(first):\n",
         "        if True:\n",
     ),
     Mutation(
@@ -1965,34 +1965,34 @@ FAULTS: tuple[Mutation, ...] = (
         "            return _NOBODY_CHOSE\n",
     ),
     Mutation(
-        "Einen Entwurf mit falschen Umlauten kann niemand mehr ersetzen",
+        "Auch einen geänderten Entwurf ersetzt beim nächsten Start die Datei",
         PROFILE_MANAGER,
-        "        except ProfileStoreError:\n            return False\n",
-        "        except ZeroDivisionError:\n            return False\n",
+        ' and origin.get("sha256") == self._digest(name)\n',
+        "\n",
     ),
     Mutation(
-        "Schon das Durchblättern im Assistenten zählt als Änderung",
+        "Wer beim Installieren sein Profil nicht nennt, bekommt den Simulator",
         PROFILE_MANAGER,
-        "        if is_known and self._holds(name, text):\n",
+        'state["from_file"] == name\n',
+        'state["from_file"] is not None\n',
+    ),
+    Mutation(
+        "„Steuerung neu starten“ übersieht, dass jemand die Datei berichtigt hat",
+        APP,
+        "        if profile.obstacle is not None and self._find_profile is not None:\n",
         "        if False:\n",
     ),
     Mutation(
-        "Auch einen geänderten Entwurf ersetzt beim nächsten Start die Datei",
-        PROFILE_MANAGER,
-        '        if not is_draft or state["from_file"] is not None:\n',
-        "        if not is_draft:\n",
+        "Dass im Entwurf noch die alten Werte stehen, sagt niemand",
+        APP,
+        "        if name == _UNKNOWN_PROFILE:\n            obstacle = (\n",
+        "        if False:\n            obstacle = (\n",
     ),
     Mutation(
         "Eine Datei mit einem Fehler nimmt der Maschine den Bildschirm",
-        PROFILE_MANAGER,
-        "            if not drafts:\n                raise\n",
-        "            raise\n",
-    ),
-    Mutation(
-        "Eine andere Datei lässt den Entwurf davor als früheres Profil zurück",
-        PROFILE_MANAGER,
-        "        self._write_state(active=name, drafts=drafts - {name})\n",
-        "        self._write_state(active=name, drafts=set())\n",
+        APP,
+        "        if name == _UNKNOWN_PROFILE and not store.list():\n",
+        "        if name == _UNKNOWN_PROFILE:\n",
     ),
     Mutation(
         "Dass der Dateiname nicht passt, fällt erst nach dem Installieren auf",
@@ -2113,8 +2113,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein ungültiges erstes Profil gilt für immer",
         PROFILE_MANAGER,
-        "        warnings = load_profile(source).warnings\n",
-        "        warnings = ()\n",
+        "        warnings, text = load_profile(source).warnings, _text_of(source)\n",
+        "        warnings, text = (), _text_of(source)\n",
     ),
     Mutation(
         "Wer Kennwörter rät, macht das Protokoll voll",
@@ -8038,8 +8038,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Vorschub wartet nicht auf die gerechnete Drehzahl",
         MESA_HAL,
-        '"net xorian-speed-reached xorian-speed.and => spindle.0.at-speed"',
-        '"net xorian-speed-reached xorian-speed.and"',
+        '"net xorian-speed-reached xorian-speed.and => xorian-may-feed.in-00"',
+        '"net xorian-speed-reached xorian-speed.and",\n            "setp xorian-may-feed.in-00 1"',
     ),
     Mutation(
         "Bei M4 gilt eine stehende Spindel als hochgelaufen",
@@ -8303,10 +8303,11 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein gerechnetes Signal sieht aus wie ein gemeldetes",
         MESA_HAL,
-        '            "net xorian-speed-reached xorian-speed.and => spindle.0.at-speed",\n'
+        '            "net xorian-feed-allowed xorian-may-feed.or => spindle.0.at-speed",\n'
         "        ]\n",
-        '            "net xorian-speed-reached xorian-speed.and => spindle.0.at-speed",\n'
-        '        ]\n        self.watched["at-speed"] = "xorian-speed-reached"\n',
+        '            "net xorian-feed-allowed xorian-may-feed.or => spindle.0.at-speed",\n'
+        "        ]\n"
+        '        self.watched["at-speed"] = "xorian-feed-allowed"\n',
     ),
     Mutation(
         "Ein fehlender Taster sieht aus wie ein freier",
@@ -8429,8 +8430,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem kurzen Halt rechnet der Hochlauf dort weiter, wo die Spindel war",
         MESA_HAL,
-        'is_off = ["xorian-restarting.load", "xorian-no-wait.in-01"]',
-        'is_off = ["xorian-no-wait.in-01"]',
+        'xorian-spindle-off.nand => xorian-restarting.load "\n',
+        'xorian-spindle-off.nand => "\n',
     ),
     Mutation(
         "Dass eine Spindel beim Umkehren noch ausläuft, zählt nicht",
@@ -8483,8 +8484,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Schnitt ohne Spindel wartet auf eine Meldung des Umrichters",
         MESA_HAL,
-        '            is_off.append("xorian-reported.in-01")\n',
-        "",
+        '"net xorian-spindle-not-on xorian-not-on.nand => xorian-may-feed.in-01"',
+        '"net xorian-spindle-not-on xorian-not-on.nand"',
     ),
     Mutation(
         "Nach einem Stopp sagt die Anzeige, dass die Spindel läuft",
@@ -8501,14 +8502,51 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Stopp glaubt der Interpreter noch an sein M3",
         OPERATIONS,
-        '            yield from self._enter("M5 S0")\n',
+        '            yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n',
         "            pass\n",
     ),
     Mutation(
         "Nach „Stopp“ gilt noch die Drehzahl eines anderen Fräsers",
         OPERATIONS,
-        '            yield from self._enter("M5 S0")\n',
+        '            yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n',
         '            yield from self._enter("M5")\n',
+    ),
+    Mutation(
+        "Was sich ein Programm mit M70 gemerkt hat, überlebt es",
+        OPERATIONS,
+        '            yield from self._enter("M71")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Nach „Stopp“ in Ruhe genügt ein M3 für die alte Drehzahl",
+        OPERATIONS,
+        'driver.now.mode != "manual" or speaks_of_the_spindle:',
+        'driver.now.mode != "manual":',
+    ),
+    Mutation(
+        "Nach „Stopp“ in Ruhe gilt ein getipptes S weiter",
+        OPERATIONS,
+        "            driver.spindle_or_coolant_on or readings.speed_word(stat) != "
+        "self._resting_speed\n",
+        "            driver.spindle_or_coolant_on\n",
+    ),
+    Mutation(
+        "Jedes „Stopp“ in Ruhe stellt den Interpreter neu ein",
+        OPERATIONS,
+        'driver.now.mode != "manual" or speaks_of_the_spindle:',
+        'driver.now.mode != "manual" or True:',
+    ),
+    Mutation(
+        "Hinter einem Relais sperrt jeder Lauf das nächste M3",
+        CONFIGURATION,
+        '    return spindle.rpm_max if spindle.output == "on_off" else 0.0\n',
+        "    return 0.0\n",
+    ),
+    Mutation(
+        "Auch ohne Relais gilt nach jedem Lauf die größte Drehzahl",
+        CONFIGURATION,
+        '    return spindle.rpm_max if spindle.output == "on_off" else 0.0\n',
+        "    return spindle.rpm_max\n",
     ),
     Mutation(
         "Vor jedem Programm geht eine von Hand eingeschaltete Spindel aus",
@@ -8645,14 +8683,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne jede Drehzahl wird nur gefragt",
         PROGRAM_CHECK,
-        "    if situation.rpm_word != 0.0:\n",
-        "    if True:\n",
+        "    if situation.rpm_word == 0.0 and preview.spindle_speed_feed_line is not None:\n",
+        "    if False:\n",
     ),
     Mutation(
         "Fehlt die Drehzahl nur bis zum ersten Vorschub, startet es nicht",
         PROGRAM_CHECK,
-        "    elif preview.spindle_speed_feed_line is not None:\n",
-        "    elif preview.spindle_speed_line is not None:\n",
+        "    if situation.rpm_word == 0.0 and preview.spindle_speed_feed_line is not None:\n",
+        "    if situation.rpm_word == 0.0 and preview.spindle_speed_line is not None:\n",
+    ),
+    Mutation(
+        "Mit T2 läuft die Spindel so schnell wie mit T1, und niemand fragt",
+        PROGRAM_CHECK,
+        "    if preview.carried_speed is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Hinter einem Relais fragt der Dialog nach einer Drehzahl, die dort nichts ändert",
+        PROGRAM_CHECK,
+        '    if situation.spindle.output == "on_off":\n        return  # Dort',
+        "    if False:\n        return  # Dort",
     ),
     Mutation(
         "Ein Programm mit M19 startet",
@@ -8701,7 +8751,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass die Spindel ohne S läuft, bemerkt die Vorschau nicht",
         SPINDLE_WATCH,
-        "        if is_on and not self._names_speed:\n",
+        "        if not self._names_speed:\n",
         "        if False:\n",
     ),
     Mutation(
@@ -8713,14 +8763,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "S0 zählt als kleinste Drehzahl",
         SPINDLE_WATCH,
-        "        elif is_on and rpm != 0:\n",
-        "        elif is_on:\n",
+        "        elif rpm != 0:\n",
+        "        elif True:\n",
     ),
     Mutation(
         "Auch eine Drehzahl bei stehender Spindel zählt",
         SPINDLE_WATCH,
-        "        elif is_on and rpm != 0:\n",
-        "        elif rpm != 0:\n",
+        "                self.off_from_start_line = self.off_from_start_line or line\n"
+        "            return\n",
+        "                self.off_from_start_line = self.off_from_start_line or line\n",
     ),
     Mutation(
         "Die kleinste Drehzahl ist die erste",
@@ -8760,145 +8811,110 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Wer das Werkzeug hebt, wird trotzdem nach der Spindel gefragt",
-        SPINDLE_WATCH,
-        "if height_mm < free_mm), None)",
-        "if height_mm < math.inf), None)",
-    ),
-    Mutation(
-        "Auch unter der freien Höhe fragt niemand nach der Spindel",
-        SPINDLE_WATCH,
-        "self._note_rest(line, min(begins_mm, ends_mm), self._has_switched)",
-        "self._note_rest(line, max(begins_mm, ends_mm), self._has_switched)",
-    ),
-    Mutation(
-        "Ein Eilgang in Schnitttiefe beweist, dass dort nichts ist",
-        SPINDLE_WATCH,
-        "        if is_rapid:\n            return\n",
-        "        if is_rapid:\n"
-        "            self._came_from_mm = ends_mm if is_sideways else self._came_from_mm\n"
-        "            return\n",
-    ),
-    Mutation(
-        "Wie hoch das Teil reicht, sagt nur das letzte Eintauchen",
-        SPINDLE_WATCH,
-        "        if is_sideways or (is_on and falls):\n"
-        "            self._reaches_mm = max(self._reaches_mm, self._came_from_mm)\n",
-        "        if is_sideways or (is_on and falls):\n"
-        "            self._reaches_mm = self._came_from_mm\n",
+        RECORDER,
+        "            goes_on = is_sideways or ends_mm < begins_mm - _SAME_PLACE_MM\n",
+        "            goes_on = True\n",
     ),
     Mutation(
         "Ein Eilgang zur Seite gilt als Schnitt",
-        SPINDLE_WATCH,
-        "        if is_rapid:\n            return\n",
-        "",
-    ),
-    Mutation(
-        "Wer langsam auf seine Höhe fährt, wird nach der Spindel gefragt",
-        SPINDLE_WATCH,
-        "            if not (plunges or glides):\n",
-        "            if not plunges:\n",
-    ),
-    Mutation(
-        "Eintauchen und dann im Eilgang weiter nach unten gilt als Anfahrt",
-        SPINDLE_WATCH,
-        "        glides = is_sideways and is_rapid and not falls\n",
-        "        glides = is_sideways and is_rapid\n",
+        RECORDER,
+        "        if not (is_rapid or is_probe):\n",
+        "        if not is_probe:\n",
     ),
     Mutation(
         "Ein Bohrer, der mit stehender Spindel eintaucht, fällt nicht auf",
-        SPINDLE_WATCH,
-        "            if not (plunges or glides):\n                self._count_plunges()\n",
-        "",
-    ),
-    Mutation(
-        "Endet das Programm nach dem Eintauchen, fragt niemand",
-        SPINDLE_WATCH,
-        "        self._count_plunges()\n        free_mm",
-        "        free_mm",
-    ),
-    Mutation(
-        "Eintauchen vor dem ersten M3 gilt als Schnitt danach",
-        SPINDLE_WATCH,
-        "(line, ends_mm, begins_mm, self._has_switched)",
-        "(line, ends_mm, begins_mm, True)",
+        RECORDER,
+        "            goes_on = is_sideways or ends_mm < begins_mm - _SAME_PLACE_MM\n",
+        "            goes_on = is_sideways\n",
     ),
     Mutation(
         "Ob das Programm die Spindel selbst ausgeschaltet hat, zählt nicht",
         SPINDLE_WATCH,
-        "min(begins_mm, ends_mm), self._has_switched)",
-        "min(begins_mm, ends_mm), False)",
+        "            if may_cut and self._has_switched:\n",
+        "            if False:\n",
     ),
     Mutation(
         "Mit S0 nach oben fahren sperrt nicht",
         SPINDLE_WATCH,
-        "            if is_on and not turns and not is_rapid:\n",
-        "            if is_on and not turns and is_sideways:\n",
+        "        elif feeds:\n",
+        "        elif may_cut:\n",
     ),
     Mutation(
         "Im Eilgang mit S0 sperrt schon",
         SPINDLE_WATCH,
-        "            if is_on and not turns and not is_rapid:\n",
-        "            if is_on and not turns:\n",
+        "        elif feeds:\n",
+        "        else:\n",
     ),
     Mutation(
-        "Vor einem Werkzeugwechsel steht Z nicht frei",
-        SPINDLE_WATCH,
-        "        self._stands_on_top = True\n",
-        "        pass\n",
-    ),
-    Mutation(
-        "Nach dem Bohren mit stehender Spindel kommt der Wechsel, und niemand fragt",
-        SPINDLE_WATCH,
-        "        self._count_plunges()\n        self._stands_on_top = True\n",
-        "        self._stands_on_top = True\n",
-    ),
-    Mutation(
-        "Wo die Spindel erst nach der langsamen Anfahrt anläuft, gilt die als Schnitt",
-        SPINDLE_WATCH,
-        "            if not (plunges or glides):\n",
-        "            if not glides:\n",
-    ),
-    Mutation(
-        "Wer zum Antasten langsam herunterkommt, wird nach der Spindel gefragt",
-        SPINDLE_WATCH,
-        'schneidet nicht."""\n        self._plunges.clear()\n',
-        'schneidet nicht."""\n',
-    ),
-    Mutation(
-        "Beginnt es mit einem Schnitt, gilt schon ein Millimeter darüber als frei",
-        SPINDLE_WATCH,
-        "        self._came_from_mm = math.inf\n",
-        "        self._came_from_mm = -math.inf\n",
+        "Auch ganz oben fragt es nach der Spindel",
+        RECORDER,
+        "self._spindle.feed(may_cut=goes_on and not stays_on_top)",
+        "self._spindle.feed(may_cut=goes_on)",
     ),
     Mutation(
         "Ein S vor dem ersten Vorschub kommt zu spät",
         SPINDLE_WATCH,
-        "            if any(not is_rapid for *_, is_rapid in self._moves):\n",
-        "            if True:\n",
+        "            if feeds:\n                self.unnamed_feed_line",
+        "            if True:\n                self.unnamed_feed_line",
     ),
     Mutation(
         "Fahrten sieht sich niemand auf eine stehende Spindel hin an",
         RECORDER,
-        "            self._spindle.move(begins_mm, ends_mm, is_sideways=is_sideways, "
-        "is_rapid=is_rapid)\n",
+        "            self._spindle.feed(may_cut=goes_on and not stays_on_top)\n",
         "            pass\n",
+    ),
+    Mutation(
+        "Ein Bogen taucht zwischen seinen Enden ein, und niemand fragt",
+        RECORDER,
+        "all(map(self._is_on_top, points))",
+        "self._is_on_top(end)",
+    ),
+    Mutation(
+        "Schräg vom höchsten Punkt hinab gilt als ganz oben",
+        RECORDER,
+        "self._is_on_top(start) and all(map(self._is_on_top, points))",
+        "self._is_on_top(start)",
+    ),
+    Mutation(
+        "Schräg bis ganz nach oben gilt als ganz oben",
+        RECORDER,
+        "self._is_on_top(start) and all(map(self._is_on_top, points))",
+        "all(map(self._is_on_top, points))",
+    ),
+    Mutation(
+        "Dass eine Drehzahl vom Werkzeug davor stammt, bemerkt die Vorschau nicht",
+        SPINDLE_WATCH,
+        "            if self._carries_speed:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine neue Drehzahl nach dem Wechsel gilt als die alte",
+        SPINDLE_WATCH,
+        "            self._has_cut_with_speed = self._carries_speed = False\n",
+        "            self._has_cut_with_speed = False\n",
+    ),
+    Mutation(
+        "Eine neue Drehzahl vor dem Wechsel gilt als die alte",
+        SPINDLE_WATCH,
+        "            self._has_cut_with_speed = self._carries_speed = False\n",
+        "            self._carries_speed = False\n",
+    ),
+    Mutation(
+        "Auch wo noch nichts geschnitten hat, gilt die Drehzahl als alt",
+        SPINDLE_WATCH,
+        "            self._carries_speed = self._has_cut_with_speed\n",
+        "            self._carries_speed = True\n",
     ),
     Mutation(
         "Auch beim Antasten soll die Spindel laufen",
         RECORDER,
-        "        if is_probe:\n            self._spindle.probe()\n",
-        "        if False:\n            self._spindle.probe()\n",
+        "        if not (is_rapid or is_probe):\n",
+        "        if not is_rapid:\n",
     ),
     Mutation(
         "Was ein Satz von der Spindel verlangt, sieht die Vorschau nicht",
         RECORDER,
         "        self._spindle.end_line(self.line, state.spindle, state.speed)\n",
-        "",
-    ),
-    Mutation(
-        "Was nach dem letzten Satz offen ist, fragt niemand",
-        RECORDER,
-        "        self._spindle.finish()\n",
         "",
     ),
     Mutation(
@@ -8912,12 +8928,6 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         "            self._spindle.catch_up()\n",
         "            pass\n",
-    ),
-    Mutation(
-        "Vor M6 merkt sich niemand, dass Z oben ist",
-        RECORDER,
-        "            self._spindle.lift_for_change()\n",
-        "",
     ),
     Mutation(
         "G96 bemerkt die Vorschau nicht",
@@ -9138,8 +9148,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein früheres Profil lässt sich überschreiben",
         PROFILE_MANAGER,
-        "        if is_known and not is_draft:\n",
-        "        if False:\n",
+        "            if name in self._names():\n",
+        "            if False:\n",
     ),
     Mutation(
         "Ein neuer Entwurf gilt nach einem Stromausfall als altes Profil",
