@@ -275,6 +275,8 @@ class LinuxCncDouble:
         self.speed_read_ahead = 0.0
         """Diese Drehzahl nennt es nach einem Abbruch noch einmal, denn sein ``M5`` war noch nicht
         gelesen. Eingeschaltet ist sie damit nicht."""
+        self.speed_word = 0.0
+        """Das letzte ``S``, das der Interpreter gelesen hat."""
         self._only_names_the_speed = False
         self.flood = self.mist = 0
         self.block_delete = True
@@ -397,7 +399,10 @@ class LinuxCncDouble:
     dtg = (0.0,) * 9
     tool_in_spindle = 0
     mcodes = (0, 5, -1)
-    settings = (0.0, 600.0, 0.0)
+
+    @property
+    def settings(self) -> tuple[float, float, float]:
+        return (0.0, 600.0, self.speed_word)
 
     @property
     def feedrate(self) -> float:
@@ -785,8 +790,10 @@ class CommandDouble:
             machine.report("Must be in MDI mode to issue MDI command")
         elif machine.block_delete and line.lstrip().startswith("/"):
             return
-        elif line == "M5":
+        elif match := re.fullmatch(r"M5(?: S(\d+))?", line):
             machine.spindle_speed = machine.speed_read_ahead = 0.0
+            if match[1] is not None:
+                machine.speed_word = float(match[1])
         elif line.startswith("G10 L20"):
             origin = machine.interpreter.origins[machine.interpreter.system]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):

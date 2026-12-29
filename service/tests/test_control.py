@@ -596,6 +596,17 @@ def test_never_starts_beside_a_foreign_linuxcnc(
         process.wait()
 
 
+def test_a_halrun_that_has_ended_is_not_open(tmp_path: Path) -> None:
+    """In einem Container holt einen beendeten Prozess vielleicht nie jemand ab (B-227)."""
+    halrun = tmp_path / "halrun"
+    halrun.write_text("#!/bin/sh\n", encoding="utf-8")
+    halrun.chmod(0o755)
+    with subprocess.Popen([str(halrun)]) as process:
+        assert _until(lambda: Path(f"/proc/{process.pid}/cmdline").read_bytes() == b"")
+        assert Path(f"/proc/{process.pid}/comm").read_text(encoding="utf-8") == "halrun\n"
+        assert not hal_is_open()
+
+
 def test_never_starts_beside_an_open_halrun(
     stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

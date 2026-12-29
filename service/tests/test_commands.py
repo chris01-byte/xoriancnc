@@ -728,6 +728,11 @@ def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
         ("M3", 900.0, False),
         ("M3 S900", 0.0, False),
         ("M3 S[#1+1]", 0.0, False),
+        # Läuft sie, wartet nach S0 der nächste Vorschub ohne Ende (B-226).
+        ("S0", 900.0, True),
+        ("G1 X9 F99 S0.0", 900.0, True),
+        ("M5 S0", 900.0, False),
+        ("S900", 0.0, False),
         ("M5", 0.0, False),
         ("(M3) G0 X9", 0.0, False),
     ],
@@ -749,7 +754,9 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         assert response["status"] == "accepted"
 
 
-@pytest.mark.parametrize("line", ["M[53] P0", "M#1", "g[33] z-9 k1", "G0 X9 M[2+1]"])
+@pytest.mark.parametrize(
+    "line", ["M[53] P0", "M#1", "g[33] z-9 k1", "G0 X9 M[2+1]", "M--53 P0", "Mabs[53] P0"]
+)
 def test_a_typed_code_is_a_number(profile: MachineProfile, line: str) -> None:
     """# SAFETY: Was er bedeutet, rechnet erst LinuxCNC aus. „M[53] P0“ nahm den Achsen die Bremse,
     und keine der Regeln für getippte Zeilen griff (B-215)."""
@@ -773,7 +780,18 @@ def test_a_speed_by_the_distance_is_not_typed(profile: MachineProfile) -> None:
     assert "Bitte G97 nehmen" in str(response["message"])
 
 
-@pytest.mark.parametrize("line", ["M53 P0", "G1 X9 m53p0 F99", "M98 P100"])
+def test_the_spindle_is_never_oriented(profile: MachineProfile) -> None:
+    """# SAFETY: „M19“ hält sie an, und dabei bleibt es. LinuxCNC zeigt weiter M3, und das nächste
+    ``S`` setzt sie wieder in Gang (B-227)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    response = asyncio.run(execute(service, "mdi.execute", {"line": "M19 R0"}))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "M19 dreht die Spindel an eine feste Stelle" in str(response["message"])
+    assert control.requests == []
+
+
+@pytest.mark.parametrize("line", ["M53 P0", "G1 X9 m53p0 F99", "M98 P100", "M+53 P0"])
 def test_no_typed_line_takes_the_brake_away(
     profile: MachineProfile, tmp_path: Path, line: str
 ) -> None:

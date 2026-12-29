@@ -988,9 +988,11 @@ class Operations:
         modes = self._typed_modes or PROGRAM_START_CODES
         if not self._aligned:
             # SAFETY: The spindle stands since the abort, but he still believes in the M3 he has
-            # read ahead. The next S would have started it (B-207). Not before every program: One
-            # that has been switched on by hand goes on turning.
-            yield from self._enter("M5")
+            # read ahead. The next S would have started it (B-207). The speed is just as strange:
+            # from the program before, or from a line behind the next tool change. With S0 nobody
+            # starts it without naming one (B-225). Not before every program: One that has been
+            # switched on by hand goes on turning.
+            yield from self._enter("M5 S0")
         for line in wanted.lines_to_restore(modes):
             yield from self._enter(line)
         yield from driver.until_settled()

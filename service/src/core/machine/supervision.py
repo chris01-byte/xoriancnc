@@ -76,7 +76,9 @@ def running_instances() -> dict[int, str]:
 
 def hal_is_open() -> bool:
     """Melde, ob jemand mit ``halrun`` arbeitet. ``halrun -U`` räumt nur auf."""
-    return any(_name(pid) == "halrun" and "-U" not in _arguments(pid) for pid in _process_ids())
+    # Ein Zombie hat keine Argumente mehr. Er arbeitet nicht.
+    running = (_arguments(pid) for pid in _process_ids() if _name(pid) == "halrun")
+    return any(arguments and "-U" not in arguments for arguments in running)
 
 
 def processes_of(ini: str, group: int) -> list[int]:

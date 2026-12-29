@@ -399,6 +399,45 @@ def test_after_a_stop_the_spindle_stands(tmp_path: Path, beginning: str, stopped
         assert not any(sample.pins[SPINDLE_OUTPUT] for sample in later)
 
 
+@pytest.mark.parametrize("ended_by", ["stop", "estop", "end"])
+def test_after_a_program_no_speed_applies(tmp_path: Path, ended_by: str) -> None:
+    """# SAFETY: „M3“ allein ließ den großen Fräser so schnell laufen wie den kleinen: aus dem
+    Programm davor oder aus einer Zeile, die LinuxCNC schon gelesen hatte (B-225)."""
+    with MesaRig(tmp_path, spindle__at_speed=None, spindle__spinup_s=4) as mill:
+        mill.make_ready()
+        mill.start_program("G21 G90\nM3 S18000\nG0 X12\nM5\nM2\n")
+        mill.until("idle", 10.0)
+        if ended_by == "stop":
+            mill.start_program("G21 G90\nG0 X14\nG0 X10\nM3 S6000\nG1 X30 F900\nM5\nM2\n")
+            mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)
+            mill.accept("program.stop")
+        elif ended_by == "estop":
+            mill.start_program("G21 G90\nM3 S6000\nG1 X60 F600\nM5\nM0\nM3 S24000\nG1 X0\nM2\n")
+            mill.wait(lambda: mill.place(0) > 13.0, "Vorschub", 10.0)
+            mill.current(ESTOP, False)
+            mill.until("estop", 5.0)
+            mill.current(ESTOP, True)
+            mill.make_ready()
+        mill.until("idle", 10.0)
+        mill.wait(lambda: mill.runtime.basis().rpm_word == 0.0, "keine Drehzahl", 5.0)
+
+        # Der Service lehnt es jetzt ab. Käme es doch durch, stünde die Spindel.
+        mill.accept("mdi.execute", line="M3")
+        time.sleep(0.5)
+        assert not mill.output("7i76.0.0.spinena")
+        mill.accept("mdi.execute", line="M3 S6000")
+        mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)
+        assert float(halcmd("getp", "hm2_7i76e.0.7i76.0.0.spinout")) == 6000.0
+
+        # Ebenso, wenn sie jemand von Hand eingeschaltet hat und anhält.
+        mill.accept("program.stop")
+        mill.wait(lambda: not mill.output("7i76.0.0.spinena"), "Spindel aus", 5.0)
+        time.sleep(0.5)
+        mill.accept("mdi.execute", line="S8000")
+        time.sleep(0.5)
+        assert not mill.output("7i76.0.0.spinena")
+
+
 def test_a_line_without_the_spindle_waits_for_no_report(mill: MesaRig) -> None:
     """Der Umrichter meldet im Stand nichts, und LinuxCNC merkt sich das Warten über M5 und
     „Stopp“ hinweg. X stand ohne Ende da (B-209)."""

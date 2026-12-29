@@ -19,6 +19,7 @@ from core.program_check import (
     BRAKE_STAYS_ON,
     SPINDLE_COUNTS_NO_TURNS,
     SPINDLE_FOLLOWS_X,
+    SPINDLE_NEVER_ORIENTS,
     SPINDLE_NEVER_REVERSES,
 )
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
@@ -44,10 +45,15 @@ def obstacle_to(
             "Bitte jeden G- und M-Befehl als Zahl eingeben. Was ein berechneter tut, kann hier "
             "niemand vorher prüfen."
         )
-    if block is not None and block.has("m", 3.0, 4.0):
+    if block is not None:
         speed = block.number("s") if block.has("s") else rpm_word
-        if speed == 0.0:
-            return "Ohne Drehzahl bliebe die Spindel stehen. Bitte eine nennen, etwa M3 S12000."
+        # Läuft sie, hielte auch „S0“ allein sie an, und der nächste Vorschub wartete ohne Ende.
+        wants_it = block.has("m", 3.0, 4.0) or (block.has("s") and not block.has("m", 5.0))
+        if wants_it and speed == 0.0:
+            return (
+                "Ohne Drehzahl bliebe die Spindel stehen. Bitte eine nennen, etwa M3 S12000. "
+                "Zum Ausschalten M5."
+            )
     for program in (typed, loaded if text.calls_another(1) else b""):
         if line_that_releases_the_brake(program) is not None:
             return BRAKE_STAYS_ON
@@ -59,6 +65,8 @@ def obstacle_to(
             return SPINDLE_COUNTS_NO_TURNS
         if use.surface_speed_line is not None:
             return SPINDLE_FOLLOWS_X
+        if use.orient_line is not None:
+            return SPINDLE_NEVER_ORIENTS
     return None
 
 
