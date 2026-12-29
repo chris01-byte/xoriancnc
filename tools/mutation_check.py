@@ -126,6 +126,7 @@ TOOL_TABLE_STORE = "core/tool_table.py"
 FIRST_TESTS = {
     PROCESS: ("test_machine_process.py", "test_operations.py"),
     JOGS: ("test_operations.py",),
+    PINS: ("test_pins.py",),
     DRIVER: ("test_operations.py",),
     OFFSETS: ("test_operations.py",),
     TOOL_CHANGE: ("test_operations.py",),
