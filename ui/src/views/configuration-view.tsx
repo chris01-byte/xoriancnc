@@ -52,18 +52,32 @@ export interface ProfileDraft {
   name: string;
   /** Wie viele schon geöffnet waren. Eine späte Antwort gehört vielleicht zu einem davor. */
   opened: number;
+  /** Steigt mit jeder Änderung an Name und Text, auch wenn jemand sie wieder zurücknimmt. */
+  revision: number;
   step: number;
   /** Was davon beim Service liegt, und unter welchem Namen, wenn es ein Entwurf ist. */
-  stored: { name: string | null; text: string };
+  stored: Stored;
+  /** Was die Seite davon gespeichert hat, auch wenn die Antwort noch aussteht oder verloren ging. */
+  sent: readonly Stored[];
   text: string;
 }
+
+interface Stored {
+  name: string | null;
+  text: string;
+}
+
+/** So viele Texte merkt sich die Seite. Mehr sind nie zugleich unterwegs. */
+const rememberedTexts = 5;
 
 const nothingOpen: ProfileDraft = {
   mode: 'wizard',
   name: 'draft-maschine',
   opened: 0,
+  revision: 0,
   step: 0,
   stored: { name: null, text: '' },
+  sent: [],
   text: '',
 };
 
@@ -73,6 +87,18 @@ interface Opening {
   mode?: ConfigurationMode;
   name: string;
   step: number;
+}
+
+/**
+ * Eine Antwort oder ein Haken, der nur zu genau diesem Gegenstand gehört. Zu jedem anderen steht
+ * wieder der Anfang da.
+ *
+ * SAFETY: Resetting them by hand was forgotten somewhere every time, and „Not-Aus ist geprüft“ stood
+ * next to another text (B-221, B-223, B-229).
+ */
+function useAnswer<Value>(subject: string, nothing: Value) {
+  const [held, hold] = useState({ subject, value: nothing });
+  return [held.subject === subject ? held.value : nothing, hold] as const;
 }
 
 /** Was der Bediener an der Maschine geprüft und zum Profil bestätigt hat. */
@@ -95,6 +121,8 @@ const nothingChecked: Checks = {
 
 const wizardSteps = de.configuration.steps;
 const axesStep = 2;
+/** Spätestens dann steht im Status, dass die Steuerung wechselt. */
+const showsActivationAfterMs = 3000;
 const switches = ['min', 'max', 'home'] as const;
 
 /**
@@ -109,18 +137,39 @@ export function ConfigurationView({
   status,
   activation = null,
 }: ConfigurationViewProps) {
-  const { mode, name: profileName, opened, step, stored, text: toml } = draft ?? nothingOpen;
+  const {
+    mode,
+    name: profileName,
+    opened,
+    revision,
+    sent,
+    step,
+    stored,
+    text: toml,
+  } = draft ?? nothingOpen;
   /** `null`, solange niemand weiß, welche es gibt. */
   const [profiles, setProfiles] = useState<ProfileDescriptor[] | null>(null);
   const [activeToml, setActiveToml] = useState<string | null>(null);
-  const [checks, setChecks] = useState(nothingChecked);
-  const [validation, setValidation] = useState<ProfileValidation | null>(null);
-  const [detection, setDetection] = useState<ControllerDetection | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isActivating, setIsActivating] = useState(false);
-  const [directionConfirmationOpen, setDirectionConfirmationOpen] = useState(false);
+
+  // Läuft die Steuerung wieder an, ist es vielleicht eine andere Maschine: ein anderes Gerät hat
+  // gewechselt, oder jemand hat inzwischen etwas umgesteckt.
+  const control = `${activation?.name} ${activation?.state} ${status !== null}`;
+  const [seen, setSeen] = useState({ control, changes: 0 });
+  if (seen.control !== control) setSeen({ control, changes: seen.changes + 1 });
+
+  const atTheMachine = `${seen.changes} ${revision}`;
+  const [validation, holdValidation] = useAnswer<ProfileValidation | null>(`${revision}`, null);
+  const [detection, holdDetection] = useAnswer<ControllerDetection | null>(`${revision}`, null);
+  // Eine Warnung nennt selbst, was sie meint. Ändert sich daran etwas, heißt sie anders.
+  const [warnings, holdWarnings] = useAnswer(`${opened}`, nothingChecked.warnings);
+  const [checkedThere, holdChecks] = useAnswer(atTheMachine, nothingChecked);
+  const [asksForDirection, holdDirection] = useAnswer(atTheMachine, false);
+  const checks = { ...checkedThere, warnings };
+  /** Seit diesem Stand der Steuerung läuft ein Auftrag, der im Status noch nicht zu sehen ist. */
+  const [activatingSince, setActivatingSince] = useState<number | null>(null);
   /** Was geöffnet wird, sobald der Bediener das Geschriebene aufgibt. */
   const [waiting, setWaiting] = useState<Opening | null>(null);
 
@@ -139,52 +188,56 @@ export function ConfigurationView({
     [onDraft],
   );
 
-  // SAFETY: An answer belongs to the text it was asked for, and to its name. Each one takes a moment,
-  // and somebody may go on typing or open another profile. Whoever asks compares this number. The
-  // same is true of what somebody has checked at the machine. A warning names what it is about.
+  // Wer auf eine Antwort wartet, vergleicht diese Zahl. Inzwischen hat vielleicht jemand
+  // weitergeschrieben, ein anderes Profil geöffnet oder die Ansicht verlassen.
   const edits = useRef(0);
-  const forgetAnswers = useCallback(() => {
-    edits.current += 1;
-    setValidation(null);
-    setDetection(null);
-    setChecks(({ warnings }) => ({ ...nothingChecked, warnings }));
-  }, []);
+  useEffect(
+    () => () => {
+      edits.current += 1;
+    },
+    [],
+  );
   const editText = (change: string | ((text: string) => string)) => {
-    edit(({ text }) => ({ text: typeof change === 'string' ? change : change(text) }));
-    forgetAnswers();
+    edits.current += 1;
+    edit(({ revision: before, text }) => ({
+      revision: before + 1,
+      text: typeof change === 'string' ? change : change(text),
+    }));
   };
   const editName = (name: string) => {
-    edit(() => ({ name }));
-    forgetAnswers();
+    edits.current += 1;
+    edit((current) => ({ name, revision: current.revision + 1 }));
   };
   const editField = <Name extends keyof ProfileFields>(
     name: Name,
     value: NonNullable<ProfileFields[Name]>,
   ) => editText((text) => writeField(text, name, value));
 
-  /**
-   * Legt ein Profil in den Editor.
-   *
-   * SAFETY: Whoever confirmed a warning or checked the emergency stop did so for the other profile.
-   */
-  const hasOpened = useRef(opened > 0);
+  /** Legt ein Profil in den Editor. */
   const show = useCallback(
     ({ from, mode: wanted, name, step: atStep }: Opening, text: string) => {
-      hasOpened.current = true;
+      edits.current += 1;
       edit((current) => ({
         mode: wanted ?? current.mode,
         name,
         opened: current.opened + 1,
+        revision: current.revision + 1,
         step: atStep,
         stored: { name: from.draft ? from.name : null, text },
+        sent: [],
         text,
       }));
-      forgetAnswers();
-      setChecks(nothingChecked);
       setIsLoading(false);
     },
-    [edit, forgetAnswers],
+    [edit],
   );
+
+  // SAFETY: Whatever stands there already is not replaced without a question, not even by the first
+  // opening of a view: Somebody may have begun without any profile (B-233).
+  const isUntouched = useRef(true);
+  useEffect(() => {
+    isUntouched.current = opened === 0 && toml === '';
+  }, [opened, toml]);
 
   const loadProfiles = useCallback(async () => {
     const asked = edits.current;
@@ -196,7 +249,7 @@ export function ConfigurationView({
       const first = descriptors.find((profile) => profile.draft) ?? active;
       const activeText = active === undefined ? '' : await api.read(active.name);
       setActiveToml(activeText);
-      if (first !== undefined && !hasOpened.current) {
+      if (first !== undefined && isUntouched.current) {
         const text = first.active ? activeText : await api.read(first.name);
         // SAFETY: Somebody may have opened another one meanwhile and checked it already.
         if (edits.current === asked) {
@@ -231,25 +284,24 @@ export function ConfigurationView({
     }
   }, [api]);
 
-  // Beim Öffnen der Ansicht ist die Liste schon frisch. Ohne Verbindung fehlt die Aktivierung nur.
-  const seenActivation = useRef(activation);
+  // Beim Öffnen der Ansicht ist die Liste schon frisch. Danach gilt vielleicht ein anderes Profil:
+  // Ein anderes Gerät hat es aktiviert, oder die Steuerung läuft jetzt mit einer berichtigten Datei.
+  // Der Text im Editor bleibt.
+  const activated = activation === null ? undefined : `${activation.name} ${activation.state}`;
+  const isReady = activation?.state === 'ready';
+  const isRunning = status !== null;
+  const before = useRef({ activated, isRunning });
   useEffect(() => {
-    const seen = seenActivation.current;
-    if (
-      activation === null ||
-      (activation.name === seen?.name && activation.state === seen.state)
-    ) {
+    const { activated: lastActivated, isRunning: wasRunning } = before.current;
+    // Ohne Verbindung fehlt die Aktivierung nur.
+    before.current = { activated: activated ?? lastActivated, isRunning };
+    const hasSwitched = isReady && activated !== lastActivated;
+    if (!hasSwitched && (!isRunning || wasRunning)) {
       return undefined;
     }
-    seenActivation.current = activation;
-    if (activation.state !== 'ready') {
-      return undefined;
-    }
-    // Erst jetzt nennt der Service das neue Profil aktiv. Der Text im Editor bleibt, vielleicht
-    // hat ein anderes Gerät das Profil aktiviert.
     const timer = window.setTimeout(() => void refreshList(), 0);
     return () => window.clearTimeout(timer);
-  }, [activation, refreshList]);
+  }, [activated, isReady, isRunning, refreshList]);
 
   const saveDraft = useCallback(async () => {
     const name = toProfileName(profileName);
@@ -257,8 +309,12 @@ export function ConfigurationView({
       edit(() => ({ name }));
     }
     try {
-      const known = profiles?.find((profile) => profile.name === name);
-      if (known?.draft === true && name !== stored.name) {
+      // Die Liste auf dieser Seite ist vielleicht Stunden alt.
+      const descriptors = await api.list();
+      setProfiles(descriptors);
+      const known = descriptors.find((profile) => profile.name === name);
+      const own = [stored, ...sent];
+      if (known?.draft === true && !own.some((one) => one.name === name)) {
         // Sonst wäre er weg, und niemand hätte gefragt.
         setError(interpolate(de.configuration.isTaken, { name }));
         return null;
@@ -270,24 +326,27 @@ export function ConfigurationView({
         setError(present === toml ? null : interpolate(de.configuration.isProtected, { name }));
         return present === toml ? name : null;
       }
-      if (present !== null && present !== stored.text && present !== toml) {
+      if (present !== null && present !== toml && !own.some(({ text }) => text === present)) {
         // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
         // would bring the old values back.
         setError(interpolate(de.configuration.isOutdated, { name }));
         return null;
       }
+      const now = { name, text: toml };
+      const keep = (change: (current: ProfileDraft) => Partial<ProfileDraft>) =>
+        // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
+        edit((current) => (current.opened === opened ? change(current) : {}));
+      keep((current) => ({ sent: [now, ...current.sent].slice(0, rememberedTexts) }));
       const descriptor = await api.save(name, toml);
       setProfiles((current) => replaceDescriptor(current ?? [], descriptor));
-      // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
-      edit((current) => (current.opened === opened ? { stored: { name, text: toml } } : {}));
-      setValidation(null);
+      keep(() => ({ stored: now }));
       setError(null);
       return name;
     } catch (cause) {
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, edit, opened, profileName, profiles, stored, toml]);
+  }, [api, edit, opened, profileName, sent, stored, toml]);
 
   const validate = useCallback(async () => {
     const checked = edits.current;
@@ -302,14 +361,14 @@ export function ConfigurationView({
         setNotice(de.configuration.changedMeanwhile);
         return null;
       }
-      setValidation(result);
+      holdValidation({ subject: `${revision}`, value: result });
       setError(null);
       return result;
     } catch (cause) {
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, saveDraft]);
+  }, [api, holdValidation, revision, saveDraft]);
 
   const next = async () => {
     const missing = whatIsMissing(step, { profileName, fields, checks, testStepsAllowed });
@@ -332,7 +391,7 @@ export function ConfigurationView({
 
   const open = async (opening: Opening) => {
     setWaiting(null);
-    forgetAnswers();
+    edits.current += 1;
     const asked = edits.current;
     try {
       const text = await api.read(opening.from.name);
@@ -351,17 +410,12 @@ export function ConfigurationView({
     toml === stored.text ? void open(opening) : setWaiting(opening);
 
   const detect = async () => {
-    const asked = edits.current;
     const name = await saveDraft();
     if (name === null) {
       return;
     }
     try {
-      const answer = await api.detect(name);
-      // SAFETY: Otherwise „Das passt.“ stands next to another card or another address.
-      if (edits.current === asked) {
-        setDetection(answer);
-      }
+      holdDetection({ subject: `${revision}`, value: await api.detect(name) });
       setError(null);
     } catch (cause) {
       setError(messageFrom(cause));
@@ -369,7 +423,8 @@ export function ConfigurationView({
   };
 
   const activate = async () => {
-    setIsActivating(true);
+    let isAccepted = false;
+    setActivatingSince(seen.changes);
     try {
       const result = await validate();
       // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
@@ -382,7 +437,8 @@ export function ConfigurationView({
         toProfileName(profileName),
         result.warnings.map(({ id }) => id),
       );
-      if (answer.status === 'rejected') {
+      isAccepted = answer.status === 'accepted';
+      if (!isAccepted) {
         setNotice(
           interpolate(de.configuration.activationRejected, { message: answer.message ?? '' }),
         );
@@ -390,12 +446,13 @@ export function ConfigurationView({
     } catch (cause) {
       setError(messageFrom(cause));
     } finally {
-      setIsActivating(false);
+      // Bis der Status den Wechsel zeigt, vergeht ein Augenblick.
+      window.setTimeout(() => setActivatingSince(null), isAccepted ? showsActivationAfterMs : 0);
     }
   };
 
   const runDirectionTest = async () => {
-    setDirectionConfirmationOpen(false);
+    holdDirection({ subject: atTheMachine, value: false });
     try {
       // SAFETY: One explicitly confirmed axis, 0.01 mm and 10 % feed override only.
       await sendCommand('override.set', { target: 'feed', value: 10 });
@@ -411,8 +468,11 @@ export function ConfigurationView({
     }
   };
 
-  const check = (change: Partial<Checks>) => setChecks((current) => ({ ...current, ...change }));
-  const isBusy = isActivating || activation?.state === 'starting';
+  const check = (change: Partial<Checks>) => {
+    holdWarnings({ subject: `${opened}`, value: change.warnings ?? warnings });
+    holdChecks({ subject: atTheMachine, value: { ...checks, ...change } });
+  };
+  const isBusy = activatingSince === seen.changes || activation?.state === 'starting';
 
   return (
     <section aria-label={de.configuration.title} className="configuration-view">
@@ -486,7 +546,7 @@ export function ConfigurationView({
           onCheck={check}
           onController={(value) => editField('controller', value)}
           onDetect={() => void detect()}
-          onDirectionTest={() => setDirectionConfirmationOpen(true)}
+          onDirectionTest={() => holdDirection({ subject: atTheMachine, value: true })}
           onMachineName={(value) => editField('machineName', value)}
           onMesaBoard={(value) => editField('mesaBoard', value)}
           onMesaIp={(value) => editField('mesaIp', value)}
@@ -518,10 +578,10 @@ export function ConfigurationView({
         />
       )}
 
-      {directionConfirmationOpen ? (
+      {asksForDirection ? (
         <ConfirmDialog
           confirmLabel={de.configuration.directionConfirm}
-          onCancel={() => setDirectionConfirmationOpen(false)}
+          onCancel={() => holdDirection({ subject: atTheMachine, value: false })}
           onConfirm={() => void runDirectionTest()}
           text={de.configuration.directionConfirmText}
           title={de.configuration.directionConfirmTitle}

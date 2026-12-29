@@ -527,6 +527,22 @@ ip = "10.0.0.5"
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('überschreibt auch keinen Entwurf, den ein anderes Gerät inzwischen angelegt hat', async () => {
+    // Die Liste auf dieser Seite ist vielleicht Stunden alt.
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const name = await screen.findByLabelText(de.configuration.profileName);
+    await api.save('neu', 'title = "Vom anderen Gerät"\n');
+    api.save.mockClear();
+
+    fireEvent.change(name, { target: { value: 'neu' } });
+    fireEvent.click(button(de.configuration.saveDraft));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('„neu“');
+    expect(api.save).not.toHaveBeenCalled();
+    expect(button(de.configuration.resume)).toBeInTheDocument();
+  });
+
   it('SAFETY: sagt „Das passt.“ nur zu der Karte und der Adresse, die gefragt war', async () => {
     const api = fakeApi();
     const fits = 'Unter 10.0.0.5 meldet sich eine 7I95T. Das passt.';
@@ -693,6 +709,34 @@ ip = "10.0.0.5"
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('hält einen eigenen Entwurf nicht für fremd, wenn die Antwort verloren ging', async () => {
+    // Danach half nur noch ein anderer Name, und der Entwurf blieb auf einem alten Stand stehen.
+    const api = fakeApi();
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
+    fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
+      target: { value: 'Neu' },
+    });
+    const keep = api.save.getMockImplementation();
+    api.save.mockImplementationOnce(async (name, text) => {
+      await keep?.(name, text);
+      throw new Error('Keine Verbindung.');
+    });
+    fireEvent.click(button(de.configuration.saveDraft));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
+    rerender(view(false));
+    rerender(view(true));
+    fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
+      target: { value: 'Noch neuer' },
+    });
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+    expect(await api.read('draft-sim')).toContain('Noch neuer');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('hält das eigene Speichern nicht für das eines anderen', async () => {
     // Beim zweiten Druck ist der Text schon da, die Antwort auf den ersten aber noch unterwegs.
     const api = fakeApi([{ name: 'fraese', active: false, draft: true }]);
@@ -742,6 +786,98 @@ ip = "10.0.0.5"
       '# eine Stunde Arbeit',
     );
     expect(screen.getByLabelText(de.configuration.profileName)).toHaveValue('fraese');
+  });
+
+  it('hebt auch auf, was jemand ohne ein einziges Profil anfängt', async () => {
+    // Die Liste war leer, der Entwurf angelegt und weiter berichtigt. Nach einem Wechsel der Ansicht
+    // stand still der gespeicherte Stand da, mit den falschen Schritten je Millimeter (B-233).
+    const api = fakeApi([]);
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
+    await screen.findByText(de.configuration.noProfiles);
+    fireEvent.click(button(de.configuration.expert));
+    const editor = () => screen.findByRole('textbox', { name: de.configuration.expert });
+    fireEvent.change(await editor(), { target: { value: 'steps_per_mm = 320' } });
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    fireEvent.change(await editor(), { target: { value: 'steps_per_mm = 800' } });
+    rerender(view(false));
+    rerender(view(true));
+    expect(await editor()).toHaveValue('steps_per_mm = 800');
+  });
+
+  it('SAFETY: legt nichts mehr in den Editor, wenn jemand die Ansicht verlassen hat', async () => {
+    // Die Antwort auf „Entwurf fortsetzen“ kam erst danach und ersetzte, was inzwischen dastand.
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false },
+      { name: 'alt', active: false, draft: true },
+    ]);
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
+    await screen.findByText('1/6');
+    let answer: (text: string) => void = () => undefined;
+    api.read.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(button(de.configuration.resume));
+    rerender(view(false));
+    rerender(view(true));
+    fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
+      target: { value: 'Neu' },
+    });
+    await act(async () => answer('# spät'));
+    expect(screen.getByLabelText(de.configuration.machineName)).toHaveValue('Neu');
+  });
+
+  it('SAFETY: vergisst den geprüften Not-Aus, sobald die Steuerung neu startet', async () => {
+    // Ein anderes Fenster aktivierte ein anderes Profil und dann wieder dieses. Der Haken stand noch
+    // da, und eine offene Rückfrage fuhr danach die X-Achse.
+    const api = fakeApi();
+    const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);
+    const view = (activation: ProfileActivationStatus | null, isRunning = true) => (
+      <Page
+        activation={activation}
+        api={api}
+        sendCommand={sendCommand}
+        status={isRunning ? baseStatus : null}
+      />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.functionTests));
+    const estop = () => screen.findByLabelText(de.configuration.estopReady);
+    const restarts = [
+      () => {
+        rerender(view({ name: 'fraese', state: 'ready', message: null }));
+        rerender(view({ name: 'sim', state: 'ready', message: null }));
+      },
+      () => {
+        rerender(view({ name: 'sim', state: 'ready', message: null }, false));
+        rerender(view({ name: 'sim', state: 'ready', message: null }));
+      },
+    ];
+    for (const restart of restarts) {
+      fireEvent.click(await estop());
+      fireEvent.click(button(de.configuration.directionTest));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      restart();
+      expect(await estop()).not.toBeChecked();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('zeigt nach einem Neustart der Steuerung, welches Profil jetzt gilt', async () => {
+    const api = fakeApi([{ name: 'fraese', active: false, draft: true }]);
+    const { rerender } = render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
+    await screen.findByText(de.configuration.draft);
+    // Datei berichtigt, „Steuerung neu starten“ gedrückt: Der Service hat es selbst aktiviert.
+    api.list.mockResolvedValue([{ name: 'fraese', active: true, draft: false }]);
+    rerender(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    expect(await screen.findByText(de.configuration.active)).toBeInTheDocument();
+    expect(screen.queryByText(de.configuration.draft)).not.toBeInTheDocument();
   });
 
   it('fragt, bevor Ungespeichertes verloren geht', async () => {
@@ -828,8 +964,13 @@ ip = "10.0.0.5"
     fireEvent.click(pressed);
     await waitFor(() => expect(api.activate).toHaveBeenCalledTimes(1));
     expect(apply()).toBeDisabled();
+    // Bis der Status den Wechsel zeigt, vergeht ein Augenblick.
+    await act(async () => {
+      answer(activated('draft-sim'));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(apply()).toBeDisabled();
     rerender(view({ name: 'draft-sim', state: 'starting', message: null }));
-    await act(async () => answer(activated('draft-sim')));
     expect(apply()).toBeDisabled();
     rerender(view({ name: 'draft-sim', state: 'rolled_back', message: 'Pin fehlt.' }));
     expect(apply()).toBeEnabled();
