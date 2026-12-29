@@ -140,6 +140,9 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 | `step_dir` | Servospindel mit Takt und Richtung | ein eigener Schrittkanal |
 | `on_off` | Relais, etwa für eine Oberfräse mit Drehknopf | `rpm_max` ist die Drehzahl, die am Knopf steht. Das `S` im Programm ändert daran nichts. Verlangt es eine andere, fragt der Startdialog nach |
 
+**Eine Oberfräse, die nur ihren eigenen Schalter hat, gehört an ein Relais.** Sonst schalten weder „Stopp“ noch die
+Freigabekette sie aus, und die Steuerung weiß nicht, ob sie läuft. Auch der Not-Aus muss ihr den Strom nehmen.
+
 **Der Vorschub wartet, bis die Spindel ihre Drehzahl haben kann.** Das rechnet LinuxCNC aus `spinup_s`: vom Stillstand
 bis zur größten Drehzahl die ganze Zeit, zu einer kleineren entsprechend kürzer, beim Umkehren doppelt so lang. Meldet
 der Umrichter „Drehzahl erreicht“ (`at_speed`), wartet er auch darauf.
