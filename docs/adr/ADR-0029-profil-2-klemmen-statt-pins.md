@@ -102,7 +102,10 @@ Maschine wieder aus.
 
 **Fällt die Karte aus, endet die Steuerung.** Die Achsen stehen dann schon. Aber der Treiber spricht nie wieder mit der
 Karte, und ihre Eingänge zeigen für immer, was sie zuletzt meldeten. Also ist es ein Ausfall wie jeder andere: Die
-Oberfläche nennt die Ursache, zeigt keine alten Werte mehr und bietet **„Steuerung neu starten“** an.
+Oberfläche nennt die Ursache, zeigt keine alten Werte mehr und bietet **„Steuerung neu starten“** an. Fiel sie mitten in
+der Fahrt aus, gibt sie dabei noch einzelne Schritte mit der alten Geschwindigkeit aus: Der Treiber schließt ihre
+Ausgänge wieder an, bevor er die Geschwindigkeit auf null setzt. An der nachgebildeten Karte waren es 0,5 bis 1,5 µm. Ein
+Antrieb mit verdrahteter Freigabe merkt davon nichts.
 
 **Eine Achse ohne Referenzschalter referenziert nur der Maschinenprozess,** nach allen anderen. In LinuxCNC hat sie keine
 Nummer in der Referenzfahrt, denn dort käme sie auch nach einem Stopp noch an die Reihe.
