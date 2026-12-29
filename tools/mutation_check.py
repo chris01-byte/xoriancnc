@@ -2899,7 +2899,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine falsche Referenz überlebt den Abbruch",
         OPERATIONS,
-        "self._halt(switch_off=isinstance(fault, WrongReferenceError))",
+        "self._halt(switch_off=isinstance(fault, UnsafeStateError))",
         "self._halt()",
     ),
     Mutation(
@@ -3262,9 +3262,12 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Nach einem Ausfall der Karte sehen ihre Schalter frei aus",
-        SIMULATOR,
-        '            if release["card"] is False:\n',
-        "            if False:\n",
+        PROCESS,
+        (
+            '        if self._chain.condition("card") is False:\n'
+            "            raise ControlFailedError(_CARD_FAILED)\n"
+        ),
+        "        pass\n",
     ),
     Mutation(
         "Eine andere Werkzeugtabelle mit derselben Nummer fällt nicht auf",
@@ -3864,7 +3867,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gescheiterter Vorgang lässt die Maschine weiterfahren",
         OPERATIONS,
-        "yield from self._halt(switch_off=isinstance(fault, WrongReferenceError))",
+        "yield from self._halt(switch_off=isinstance(fault, UnsafeStateError))",
         "pass",
     ),
     Mutation(
@@ -3912,8 +3915,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Referenzfahrt gilt nach der ersten Achse als beendet",
         OPERATIONS,
-        "return not driver.now.homing and all(driver.now.homed[joint] for joint in joints)",
-        "return not driver.now.homing",
+        "return not now.homing and all(now.homed[joint] for joint in joints)",
+        "return not now.homing",
     ),
     Mutation(
         "Schritt fährt in die Gegenrichtung",
@@ -8016,8 +8019,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Kette beweist sich nie, wenn die Antriebe beim Start stromlos sind",
         OPERATIONS,
-        "        if obstacle is None and not self._is_chain_proven:\n",
-        "        if False:\n",
+        "        if obstacle is None and not self._is_chain_proven:\n            # SAFETY",
+        "        if False:\n            # SAFETY",
     ),
     Mutation(
         "Während des Beweises kommen Lebenszeichen von woanders",
@@ -8054,7 +8057,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Kette, die sich nicht bewies, gilt als bewiesen",
         OPERATIONS,
-        "raise OperationError(self.obstacle_to_release() or str(error)) from error",
+        "raise OperationError(str(error)) from error",
         "print(error)",
     ),
     Mutation(
@@ -8066,14 +8069,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vom Endschalter weg: fährt auch weiter auf ihn zu",
         OPERATIONS,
-        '        if knows_the_way and at_min != (direction == "plus"):\n',
+        '        if at_min != at_max and at_min != (direction == "plus"):\n',
         "        if False:\n",
     ),
     Mutation(
-        "Vom Endschalter weg: fährt 5 mm, obwohl die Richtung unklar ist",
+        "Vom Endschalter weg: fährt 5 mm, obwohl unklar ist, welche Achse darauf steht",
         OPERATIONS,
-        "_LEAVES_A_LIMIT_BY_MM if knows_the_way else _FEELS_FOR_THE_WAY_BY_MM",
-        "_LEAVES_A_LIMIT_BY_MM",
+        "is_the_only_one = readings.tripped_limits(driver.stat) == 1",
+        "is_the_only_one = at_min != at_max",
     ),
     Mutation(
         "Vom Endschalter weg: fährt schnell",
@@ -8084,20 +8087,137 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein übergangener Endschalter bleibt nach einem Abbruch übergangen",
         OPERATIONS,
-        "        if readings.looks_past_limits(driver.stat):\n",
-        "        if False:\n",
+        (
+            "        if readings.looks_past_limits(driver.stat):\n"
+            '            driver.send("override_limits")\n'
+        ),
+        '        if False:\n            driver.send("override_limits")\n',
     ),
     Mutation(
         "Ein Endschalter, der ausgelöst blieb, gilt als frei",
         OPERATIONS,
-        "        if axis in still_on:\n",
-        "        if False:\n",
+        "        if still_on:\n            raise UnsafeStateError(\n",
+        "        if False:\n            raise UnsafeStateError(\n",
     ),
     Mutation(
         "Niemand sagt, dass noch eine zweite Achse auf ihrem Endschalter steht",
         OPERATIONS,
-        "        if still_on:\n",
+        "        if still_on and axis not in still_on:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Niemand sagt, dass eine andere Achse auf dem Schalter stehen kann",
+        OPERATIONS,
+        "        if still_on and not is_the_only_one:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Vom Endschalter weg: Nach einem Jog bewegt sie sich nicht",
+        OPERATIONS,
+        (
+            '        driver.send("mode", driver.linuxcnc.MODE_MANUAL)\n'
+            "        yield from driver.wait_for(\n"
+            "            lambda: ("
+        ),
+        "        yield from driver.wait_for(\n            lambda: True or (",
+    ),
+    Mutation(
+        "Vom Endschalter weg: LinuxCNC hält den Schalter weiter für ausgelöst",
+        OPERATIONS,
+        "            lambda: readings.looks_past_limits(driver.stat),\n            0.5,",
+        "            lambda: True,\n            0.5,",
+    ),
+    Mutation(
+        "Vom Endschalter weg: Sie fährt lange nach dem Loslassen los",
+        OPERATIONS,
+        "        if driver.clock() - begun > _STILL_MEANT_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Vom Endschalter weg: Eine abgebrochene Fahrt gilt als gelungen",
+        OPERATIONS,
+        "        if way < distance - _ON_TOP_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem Fehlschlag am Endschalter bleibt die Maschine eingeschaltet",
+        DRIVER,
+        "class UnsafeStateError(OperationError):",
+        "class UnsafeStateError(Exception):",
+    ),
+    Mutation(
+        "Eine Störung während des Beweises zählt als bewiesen",
+        RELEASE_PROOF,
+        (
+            "            if self._obstacle() is not None:\n"
+            "                steps.close()\n"
+            "                return False\n"
+        ),
+        "            if False:\n                return False\n",
+    ),
+    Mutation(
+        "Wer beim Start den Not-Aus drückt, bekommt keine Steuerung",
+        RELEASE_PROOF,
+        (
+            "                if self._obstacle() is not None:\n"
+            "                    return False\n"
+            "                raise\n"
+        ),
+        "                raise\n",
+    ),
+    Mutation(
+        "Nach einem gestörten Beweis geht die Maschine trotzdem an",
+        OPERATIONS,
+        (
+            "            if obstacle is None and not self._is_chain_proven:\n"
+            "                obstacle ="
+        ),
+        "            if False:\n                obstacle =",
+    ),
+    Mutation(
+        "Achsen ohne Referenzschalter gelten auch nach einem Stopp als referenziert",
+        CONFIGURATION,
+        "    velocity, sequence = 0.0, []\n",
+        '    velocity, sequence = 0.0, ["HOME_SEQUENCE = 2"]\n',
+    ),
+    Mutation(
+        "Achsen ohne Referenzschalter gelten schon vor den anderen als referenziert",
+        OPERATIONS,
+        "        if searching:\n            # Bei allen",
+        (
+            "        for joint in set(joints) - set(searching):\n"
+            '            driver.send("home", joint)\n'
+            "        if searching:\n"
+            "            # Bei allen"
+        ),
+    ),
+    Mutation(
+        "Achsen ohne Referenzschalter werden nie referenziert",
+        OPERATIONS,
+        "            if joint in searching:\n                continue\n",
+        "            if True:\n                continue\n",
+    ),
+    Mutation(
+        "Ohne Antwort der Karte gilt die Steuerung als bereit",
+        PROCESS,
+        '        if self._chain.condition("card") is False:\n            return _CARD_FAILED\n',
+        "        pass\n",
+    ),
+    Mutation(
+        "Ein gerechnetes Signal sieht aus wie ein gemeldetes",
+        MESA_HAL,
+        '            "net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed",\n        ]\n',
+        (
+            '            "net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed",\n'
+            "        ]\n"
+            '        self.watched["at-speed"] = "xorian-in-at-speed"\n'
+        ),
+    ),
+    Mutation(
+        "Ein fehlender Taster sieht aus wie ein freier",
+        SIMULATOR,
+        'return inputs.get("probe", False if is_imagined else None)',
+        'return inputs.get("probe", False)',
     ),
     Mutation(
         "Auch bei eingeschalteter Maschine fährt eine Achse vom Endschalter weg",
@@ -8138,14 +8258,36 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine getippte Zeile mit M4 erreicht eine Spindel, die nur rechts herum kann",
         TYPED_LINE,
-        "    if not spindle.can_reverse and",
-        "    if False and",
+        "        if turns_back and not spindle.can_reverse:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Eine getippte Zeile mit G95 erreicht eine Karte ohne Drehgeber",
         TYPED_LINE,
-        "    if not spindle.counts_turns and",
-        "    if False and",
+        "        if use.synchronized_line is not None and not spindle.counts_turns:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "M4 in einem gerufenen Unterprogramm fällt in MDI nicht auf",
+        TYPED_LINE,
+        'loaded if ProgramText(typed).calls_another(1) else b""',
+        'b""',
+    ),
+    Mutation(
+        "Ohne Vorschau fällt M4 nicht auf",
+        PROGRAM_CHECK,
+        "        findings.extend(_beyond_the_spindle(situation.asks_of_the_spindle, situation))\n",
+        "",
+    ),
+    Mutation(
+        "Ohne Vorschau erfährt die Startprüfung nicht, was das Programm verlangt",
+        PROGRAM_RUNNER,
+        (
+            "                    asks_of_the_spindle=spindle_use(copy.content)\n"
+            "                    if isinstance(result, PreviewError)\n"
+            "                    else SpindleUse(),\n"
+        ),
+        "",
     ),
     Mutation(
         "M4 fällt in der Vorschau nicht auf",
