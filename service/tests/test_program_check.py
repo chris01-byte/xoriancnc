@@ -540,25 +540,38 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
     assert finding.line == 8
 
 
-def test_a_speed_by_the_distance_never_starts(profile: MachineProfile) -> None:
-    """# SAFETY: „S200“ galt als 200 U/min. Bei X1 waren es 20000 (B-214)."""
+@pytest.mark.parametrize(
+    ("field", "words"),
+    [
+        # „S200“ galt als 200 U/min. Bei X1 waren es 20000 (B-214).
+        ("surface_speed_line", "G96"),
+        # Sie steht, und das Programm schneidet weiter (B-227).
+        ("orient_line", "M19"),
+    ],
+)
+def test_what_no_spindle_can_do_never_starts(
+    profile: MachineProfile, field: str, words: str
+) -> None:
+    """# SAFETY: LinuxCNC nimmt es an und sagt nichts dazu, auch im Simulator."""
     unseen = PreviewError("Das Programm ist endlos.", reason="preview_limit")
-    use = SpindleUse(surface_speed_line=3)
-    for preview in (Summary(INSIDE, surface_speed_line=3), unseen):
+    use = SpindleUse(**{field: 3})
+    for preview in (Summary(INSIDE, **{field: 3}), unseen):
         first = _find(profile, preview, asks_of_the_spindle=use)[0]
         assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
-        assert "G96" in first.message
+        assert words in first.message
 
 
 def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
     """# SAFETY: Der Vorschub begänne ohne sie, oder er wartete ohne Ende (B-197)."""
     for preview, words in (
-        (Summary(INSIDE, spindle_speed_line=3), "zurzeit gilt keine"),
+        (Summary(INSIDE, spindle_speed_line=2, spindle_speed_feed_line=3), "zurzeit gilt keine"),
         (Summary(INSIDE, standing_spindle_line=3), "mit S0 laufen"),
     ):
         (finding,) = _find(profile, preview)
         assert (finding.code, finding.line, finding.severity) == ("spindle_unable", 3, "block")
         assert words in finding.message
+    # Nennt es die Drehzahl noch vor dem ersten Vorschub, wartet nichts (B-226).
+    assert not _find(profile, Summary(INSIDE, spindle_speed_line=2))
 
 
 @pytest.mark.parametrize(

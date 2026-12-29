@@ -437,9 +437,13 @@ def test_an_offset_to_the_side_outlives_its_program(workplace: Workplace) -> Non
 
 
 def test_a_program_without_a_speed_takes_the_last_one(workplace: Workplace) -> None:
-    """# SAFETY: Sie überlebt das Ende. Der große Fräser liefe so schnell wie der kleine davor."""
+    """# SAFETY: LinuxCNC behält sie über das Ende hinaus. Der große Fräser liefe so schnell wie der
+    kleine davor. Deshalb gilt danach keine mehr, nur noch eine getippte (B-225)."""
     assert workplace.run_to_the_end("M3 S12000\nG4 P0.2\nM2\n") == "finished"
+    workplace.load("M3\nG1 X9 F3000\nM2\n")
+    assert codes(workplace.check()) == ["spindle_unable"]
     workplace.load("M3\nG4 P0.5\nM2\n")
+    workplace.type("S12000")
     check = workplace.check()
     assert codes(check) == ["spindle_speed_unset"]
     assert workplace.start(check)["reason"] == "confirmation_required"
@@ -462,16 +466,41 @@ _COMPENSATED = (
     ("text", "expected"),
     [
         (_TWO_TOOLS, [("spindle_off", 8)]),
-        ("G1 X9 F3000\nS900 M3\nG1 Z-9\nG1 X5\nG1 Z-1\nM5\nG1 X9 Y9\n", [("spindle_off", 1)]),
+        # Nur ein Stück gehoben, ist der Fräser vielleicht noch in seiner Nut.
+        (
+            "G1 X9 F3000\nS900 M3\nG1 Z-9\nG1 X5\nG1 Z-1\nM5\nG1 X9 Y9\n",
+            [("spindle_off", 1), ("spindle_off", 7)],
+        ),
         ("M3\nS900\nG1 X9 F3000\nS0\n", []),
         ("S900 M3\nG1 X9 F3000\nS0\nG1 X5\n", [("spindle_unable", 4)]),
+        # Bis zum S fährt es nur im Eilgang. Darauf wartet LinuxCNC nicht (B-226).
+        ("M3\nG0 X9\nS900\nG1 X5 F3000\n", []),
         ("S900 M3\nG[90+6] S200\nG1 X9 F3000\nG97\n", [("spindle_unable", 2)]),
+        ("S900 M3\nM19 R0\nG1 X9 F3000\n", [("spindle_unable", 2), ("spindle_off", 3)]),
+        # Neben dem Teil im Eilgang so tief hinab, wie es gleich schneidet (B-224).
+        ("S9 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG0 Y30\nG1 X60 F3000\n", [("spindle_off", 7)]),
+        (
+            "S9 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG42 G1 X20 Y9 F3000\nX60\nG40 X70\n",
+            [("spindle_off", 6)],
+        ),
         # Mit Radiuskorrektur kommt die letzte Fahrt erst, wenn LinuxCNC das M5 schon gelesen hat.
         (_COMPENSATED, []),
         # In Zeile 960 steht kein G96.
         ("S900 M3 F3000\n" + "G1 X9\nG1 X5\n" * 500, []),
     ],
-    ids=["second tool", "beginning", "S after M3", "S0", "G96", "held back", "long"],
+    ids=[
+        "second tool",
+        "beginning",
+        "S after M3",
+        "S0",
+        "S after a rapid",
+        "G96",
+        "M19",
+        "beside the part",
+        "G42 at depth",
+        "held back",
+        "long",
+    ],
 )
 def test_a_cut_needs_a_spindle_that_turns(
     workplace: Workplace, text: str, expected: list[tuple[str, int]]

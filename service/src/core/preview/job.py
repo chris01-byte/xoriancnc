@@ -365,12 +365,16 @@ class Summary:
     """Hier schneidet es, und ausgeschaltet hat es sie selbst, mit ``M5`` oder ``M6``."""
     spindle_speed_line: int | None = None
     """Hier schaltet es sie ein, und sie dreht mit einer Drehzahl, die es nicht genannt hat."""
+    spindle_speed_feed_line: int | None = None
+    """Ebenso, und so fährt es im Vorschub. Er wartet ohne Ende, wenn beim Start keine gilt."""
     standing_spindle_line: int | None = None
     """Hier fährt es im Vorschub, und sie soll mit ``S0`` laufen."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
     """und die größte."""
+    orient_line: int | None = None
+    """Hier soll sie an einer festen Stelle stehen bleiben (``M19``)."""
     reverse_line: int | None = None
     """Hier soll sie links herum laufen (``M4``)."""
     synchronized_line: int | None = None
@@ -438,9 +442,11 @@ class Summary:
             spindle_off_from_start_line=document["spindle_off_from_start_line"],  # type: ignore[arg-type]
             spindle_off_line=document["spindle_off_line"],  # type: ignore[arg-type]
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
+            spindle_speed_feed_line=document["spindle_speed_feed_line"],  # type: ignore[arg-type]
             standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
+            orient_line=document["orient_line"],  # type: ignore[arg-type]
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]
             synchronized_line=document["synchronized_line"],  # type: ignore[arg-type]
             surface_speed_line=document["surface_speed_line"],  # type: ignore[arg-type]

@@ -298,9 +298,15 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   auch, dass ein seither damit gesetzter Nullpunkt danach nicht mehr stimmt.
 - **Was sonst noch übrig bleibt.** Am echten LinuxCNC gemessen, was ein Programm nach seinem Ende
   hinterlässt: Modale G-Codes und mit `M49` bis `M51` gesperrte Regler stellt der Abgleich vor dem
-  Start zurück, ein alter Vorschub gilt nicht weiter. Die letzte Drehzahl schon, und `M3` ohne `S`
-  nimmt sie (B-133). Auch eine Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste
-  Programm 5 mm daneben, und die Länge passte (B-134). Nach beidem fragt die Prüfung.
+  Start zurück, ein alter Vorschub gilt nicht weiter. Die letzte Drehzahl galt weiter, und `M3`
+  ohne `S` nahm sie (B-133), nach einem Abbruch sogar eine, die LinuxCNC erst vorausgelesen hatte.
+  Seit dem 29.12.2026 endet jeder Lauf mit `M5 S0`, danach gilt keine mehr (B-225). Auch eine
+  Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
+  Länge passte (B-134). Danach fragt die Prüfung.
+- **Stehende Spindel.** Ein Vorschub ist noch kein Schnitt, manche Programme parken so. Wie hoch das
+  Teil reicht, steht nirgends. Die Prüfung nimmt die größte Höhe, aus der das Programm irgendwo zu
+  einem Schnitt hinabfährt. Darunter fragt sie. Zuerst galt jede Höhe als frei, in der es im Eilgang
+  zur Seite ging. Neben dem Teil ist das schon die Schnitttiefe, und es blieb still (B-224).
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
   (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt

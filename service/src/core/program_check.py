@@ -169,6 +169,10 @@ SPINDLE_FOLLOWS_X: Final = (
     "G96 rechnet die Drehzahl aus dem Abstand zu X0, wie es Drehmaschinen brauchen. Beim Fräsen "
     "wäre sie einmal viel zu klein und einmal viel zu groß. Bitte G97 nehmen und S in U/min nennen."
 )
+SPINDLE_NEVER_ORIENTS: Final = (
+    "M19 dreht die Spindel an eine feste Stelle. Dafür bräuchte sie einen Drehgeber, und den kennt "
+    "das Profil nicht. Sie bliebe nur stehen, und das Programm führe weiter."
+)
 SPINDLE_NEVER_REVERSES: Final = (
     "Hier soll die Spindel links herum laufen (M4). Das Profil nennt dafür keinen Ausgang "
     "(spindle.reverse), sie bliebe stehen."
@@ -459,6 +463,8 @@ def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> 
         yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
     if preview.surface_speed_line is not None:
         yield Finding("spindle_unable", SPINDLE_FOLLOWS_X, preview.surface_speed_line)
+    if preview.orient_line is not None:
+        yield Finding("spindle_unable", SPINDLE_NEVER_ORIENTS, preview.orient_line)
 
 
 def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
@@ -484,21 +490,22 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
             "Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Ein Fräser bräche ab.",
             preview.spindle_off_line,
         )
-    if preview.spindle_speed_line is not None:
-        begins = "Das Programm schaltet die Spindel ein, ohne eine Drehzahl (S) zu nennen"
-        if situation.rpm_word == 0.0:
-            yield Finding(
-                "spindle_unable",
-                f"{begins}, und zurzeit gilt keine. Sie bliebe stehen. Bitte im Programm ergänzen.",
-                preview.spindle_speed_line,
-            )
-        else:
+    begins = "Das Programm schaltet die Spindel ein, ohne eine Drehzahl (S) zu nennen"
+    if situation.rpm_word != 0.0:
+        if preview.spindle_speed_line is not None:
             yield Finding(
                 "spindle_speed_unset",
-                f"{begins}. LinuxCNC nimmt dann die letzte, auch die eines anderen Programms. "
+                f"{begins}. LinuxCNC nimmt dann die letzte, die jemand in MDI eingegeben hat. "
                 f"Zurzeit sind das {_rpm(situation.rpm_word)}.",
                 preview.spindle_speed_line,
             )
+    elif preview.spindle_speed_feed_line is not None:
+        # Kommt das S noch vor dem ersten Vorschub, dreht sie bis dahin nur noch nicht.
+        yield Finding(
+            "spindle_unable",
+            f"{begins}, und zurzeit gilt keine. Sie bliebe stehen. Bitte im Programm ergänzen.",
+            preview.spindle_speed_feed_line,
+        )
     slowest, fastest, spindle = preview.slowest_speed, preview.fastest_speed, situation.spindle
     if slowest is None or fastest is None:
         return

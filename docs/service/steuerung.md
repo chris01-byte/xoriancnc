@@ -171,8 +171,9 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Hier schneidet das Programm mit stehender Spindel | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster |
 | Hier schneidet das Programm, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
-| Hier schneidet das Programm, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung gilt zuerst keine |
+| Hier schneidet das Programm, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
+| M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
 | Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |

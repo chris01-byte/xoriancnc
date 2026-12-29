@@ -1414,7 +1414,11 @@ def test_the_check_knows_which_speeds_this_spindle_has(tmp_path: Path) -> None:
     shop = Shop(tmp_path, mesa_profiles.load(tmp_path, spindle__rpm_min=6000))
     fast, slow = SpindleSpeed(12000.0, 2), SpindleSpeed(500.0, 3)
     shop.previews.summary = replace(
-        shop.previews.summary, slowest_speed=slow, fastest_speed=fast, spindle_speed_line=4
+        shop.previews.summary,
+        slowest_speed=slow,
+        fastest_speed=fast,
+        spindle_speed_line=4,
+        spindle_speed_feed_line=4,
     )
     shop.load()
     assert _codes(shop.check()) == ["spindle_unable", "spindle_speed_limited"]

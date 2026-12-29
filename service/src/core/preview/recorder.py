@@ -324,6 +324,7 @@ class Recorder:
         self._tapping_cycle_line: int | None = None
         self._spindle = SpindleWatch()
         self._surface_speed_line: int | None = None
+        self._orient_line: int | None = None
         self._reverse_line: int | None = None
         self._synchronized_line: int | None = None
         self._sideways_offset: SidewaysOffset | None = None
@@ -379,9 +380,11 @@ class Recorder:
             spindle_off_from_start_line=self._spindle.off_from_start_line,
             spindle_off_line=self._spindle.off_line,
             spindle_speed_line=self._spindle.unnamed_speed_line,
+            spindle_speed_feed_line=self._spindle.unnamed_feed_line,
             standing_spindle_line=self._spindle.standing_line,
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
+            orient_line=self._orient_line,
             reverse_line=self._reverse_line,
             synchronized_line=self._synchronized_line,
             surface_speed_line=self._surface_speed_line,
@@ -611,6 +614,8 @@ class Recorder:
             self._tapping_cycle_line = self.line
         if block.has("m", 4.0) and self._reverse_line is None:
             self._reverse_line = self.line
+        if block.has("m", 19.0) and self._orient_line is None:
+            self._orient_line = self.line
         state, is_ahead = self._state, self._text.compensates and self._view.is_compensating
         self._spindle.read(self.line, block, state.spindle, state.speed, is_ahead=is_ahead)
         if block.has("g", *_SPLINES):
@@ -969,7 +974,9 @@ class Recorder:
         begins_mm, ends_mm = self._height(start), self._height(end)
         # Ein voller Kreis endet, wo er beginnt.
         is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM
-        if not is_probe:
+        if is_probe:
+            self._spindle.probe()
+        else:
             self._spindle.move(begins_mm, ends_mm, is_sideways=is_sideways, is_rapid=is_rapid)
         self._approach.follow(
             self.line,

@@ -917,27 +917,31 @@ def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_
 
 
 @pytest.mark.parametrize(
-    ("text", "line"),
+    ("text", "line", "feed_line"),
     [
-        ("G0 X9\nM3\nG1 X10", 2),
+        ("G0 X9\nM3\nG1 X10", 2, 2),
         # Auch ohne Schnitt: Der große Fräser vertrüge die Drehzahl des kleinen nicht.
-        ("M4\nG4 P9\nM5", 1),
-        ("M3 G0 X9\nS1000", 1),
+        ("M4\nG4 P9\nM5", 1, None),
+        ("M3 G0 X9\nS1000", 1, None),
+        # Gilt keine, steht sie nur bis zum S. Auf sie wartet erst ein Vorschub (B-226).
+        ("M3\nG0 X9\nS1000\nG1 X8", 1, None),
+        ("M3\nG0 X9\nG1 X8\nM5\nM3\nG1 X7", 1, 1),
         # Dazwischen geschieht nichts. Das sperrte jeden Start nach einem Neustart (B-213).
-        ("M4\nS1000\nG1 X9", None),
-        ("M3 S1000\nG1 X9", None),
-        ("S1000\nM3\nG1 X9", None),
-        ("S1000 M3\nM5\nM3\nG1 X9", None),
-        ("M5\nM8\nG0 X9", None),
-        ("M3", None),
+        ("M4\nS1000\nG1 X9", None, None),
+        ("M3 S1000\nG1 X9", None, None),
+        ("S1000\nM3\nG1 X9", None, None),
+        ("S1000 M3\nM5\nM3\nG1 X9", None, None),
+        ("M5\nM8\nG0 X9", None, None),
+        ("M3", None, None),
     ],
 )
 def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
-    tmp_path: Path, text: str, line: int | None
+    tmp_path: Path, text: str, line: int | None, feed_line: int | None
 ) -> None:
     """# SAFETY: LinuxCNC behält sie über das Ende hinaus. Der große Fräser liefe so schnell wie der
     kleine davor, und nach einem Neustart gar nicht."""
-    assert _interpret(tmp_path, f"F99 {text}\nM2\n")[1].spindle_speed_line == line
+    summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
+    assert (summary.spindle_speed_line, summary.spindle_speed_feed_line) == (line, feed_line)
 
 
 @pytest.mark.parametrize(
@@ -972,7 +976,8 @@ def test_the_speeds_a_program_wants_are_noticed(
     assert summary.standing_spindle_line == standing
 
 
-def test_the_preview_knows_when_linuxcnc_holds_a_move_back() -> None:
+@pytest.mark.parametrize("in_a_loop", [False, True])
+def test_the_preview_knows_when_linuxcnc_holds_a_move_back(in_a_loop: bool) -> None:
     """So meldet das echte Modul die letzte Fahrt mit Radiuskorrektur: nach dem M5, mit ihrer Zeile
     und dem Stand von danach."""
     text = ProgramText(b"S900 M3\nG41 D1\nG1 X9\nM5\nG40\nG1 X8")
@@ -992,13 +997,14 @@ def test_the_preview_knows_when_linuxcnc_holds_a_move_back() -> None:
     cuts(9.0)
     view.is_compensating = False
     begin_line(recorder, 6, spindle=5, speed=900.0)
-    assert recorder._spindle.off_line is None
-    # Nichts ist mehr zurückgehalten. In einer Schleife kommt Zeile 3 jetzt ohne Spindel.
-    recorder.next_line(state_of(3, spindle=5, speed=900.0))
-    cuts(5.0)
-    begin_line(recorder, 6, spindle=5, speed=900.0)
+    if in_a_loop:
+        # Nichts ist mehr zurückgehalten. Zeile 3 kommt noch einmal, jetzt ohne Spindel.
+        recorder.next_line(state_of(3, spindle=5, speed=900.0))
+        cuts(5.0)
+        begin_line(recorder, 6, spindle=5, speed=900.0)
     summary = recorder.finish()
-    assert (summary.spindle_off_line, summary.spindle_off_from_start_line) == (3, None)
+    assert summary.spindle_off_line == (3 if in_a_loop else None)
+    assert summary.spindle_off_from_start_line is None
 
 
 def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
@@ -1021,9 +1027,11 @@ def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
     assert (watch.standing_line, watch.slowest) == (None, SpindleSpeed(900.0, 1))
     reads(5, 3, 0.0, is_ahead=True)
     cuts(4, 5, 0.0)
+    watch.finish()
     assert (watch.standing_line, watch.off_line) == (4, None)
     watch.catch_up()
     cuts(4, 5, 0.0)
+    watch.finish()
     assert watch.off_line == 4
 
 
@@ -1037,28 +1045,49 @@ def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
         ("M3 S900\nG1 X9\nM5\nG1 X8", None, 4),
         # Auch wenn sie beim Start schon lief: M6 und M5 schalten sie aus.
         ("T5 M6\nG0 X9\nG1 Z-1\nG1 X8", None, 3),
-        ("T5 M6\nG1 X9", None, None),  # Vor dem Wechsel fuhr Z ganz nach oben.
+        ("T5 M6\nG1 X9\nG0 Z-1\nM3 S900\nG1 X8", None, None),  # Dort oben ist nichts.
         ("M5\nG1 X9", None, 2),
-        # Beim Antasten steht sie mit Absicht.
+        # Beim Antasten steht sie mit Absicht, auch auf dem langsamen Weg dorthin.
         ("G38.2 X9\nG38.2 Z-9\nG0 Z5", None, None),
+        ("G0 Z5\nG1 Z1\nG38.2 Z-9\nG0 Z5\nG1 Z1\nG38.2 Z-9\nG0 Z5", None, None),
         # Im selben Satz schaltet LinuxCNC zuerst.
         ("M3 S900\nG1 X9\nM5 G1 X8", None, 3),
         ("G1 X9 M3 S900\nG1 X8", None, None),
         # Gehoben, dann ausgeschaltet und im Vorschub geparkt: Dort oben ist nichts.
-        ("M3 S900\nG1 Z-1\nG1 X9\nG1 Z15\nM5\nG1 X0 Y0\nG1 Z20\nG1 X5", None, None),
+        ("M3 S900\nG1 Z-3\nG1 X9\nG1 Z15\nM5\nG1 X0 Y0\nG1 Z20\nG1 X5", None, None),
+        # Begann es gleich mit einem Schnitt, weiß niemand, wie hoch das Teil dort noch reicht.
+        ("M3 S900\nG1 X9\nG0 Z-1\nM5\nG1 X5", None, 5),
         ("M3 S900\nG1 Z-1\nG1 Z15\nM5\nG1 X0 Z14", None, 5),
         # Im Eilgang schräg hinauf, dann im Vorschub weiter: Auch dort ist nichts.
         ("M3 S900\nG1 Z-9\nG1 X9\nG0 X0 Z15\nM5\nG1 X5", None, None),
         ("M3 S900\nG1 Z-9\nG1 X9\nG0 X0 Z15\nM5\nG1 X5\nG1 Z14 X6", None, 7),
-        # Mit Vorschub schräg hinauf, das kann noch im Teil sein.
-        ("M3 S900\nG1 Z-9\nG1 X9 Z5\nM5\nG1 X5", None, 5),
+        # Mit Vorschub schräg hinauf: Es zählt nur, wie hoch.
+        ("M3 S900\nG1 Z-9\nG1 X9 Z5\nM5\nG1 X5", None, None),
+        ("M3 S900\nG1 Z-9\nG1 X9 Z-5\nM5\nG1 X5", None, 5),
         # Zur Seite in der Höhe, in der sie eben noch schnitt.
         ("M3 S900\nG1 Z15\nG1 X9\nG1 Z5\nG1 X8\nM5\nG1 X7", None, 7),
         ("G1 Z9\nG0 X9\nM3 S900\nG1 Z-1", None, None),
         ("G0 X9\nG0 Z-9\nG0 X8", None, None),
+        # Ein Eilgang zur Seite beweist nichts, er führt vielleicht am Teil vorbei (B-224).
+        ("T5 M6\nG0 X-9 Y5\nG0 Z-1\nG0 Y9\nG1 X9", None, 5),
+        ("G0 Z9\nG0 X-9\nG0 Z-1\nG0 Y9\nG1 X9", 5, None),
+        ("G0 X-9\nG1 Z-3\nG0 X-5\nG1 X9", 4, None),
+        # Ebenso wenig ein Heben, das in der Nut endet.
+        ("M3 S900\nG0 Z2\nG1 Z-6\nG1 X5\nG0 Z-3\nM5\nM0\nG1 X8", None, 8),
+        ("M3 S900\nG0 X-9\nG0 Z-1\nG1 X9\nM5\nM0\nG0 Y9\nG1 X-9", None, 8),
+        # Und auch nicht, dass es zwischen den Wänden einer Tasche langsam weiter hinabging.
+        (
+            "M3 S900\nG0 Z2\nG1 Z-2\nG1 X5\nG0 Z5\nG0 Z-1\nG1 Z-4\nG1 X9\nG0 Z-1\nM5\nG1 X5",
+            None,
+            11,
+        ),
+        # Erst nach dem Bohren mit stehender Spindel kommt der Wechsel.
+        ("G0 Z2\nM5\nG1 Z-9\nT5 M6\nG0 X9", None, 3),
         ("G0 Z15\nG0 X9 Z5\nG0 Z1\nG0 Z15", None, None),
         # Langsam auf die Höhe hinab, in der es im Eilgang zur Seite geht, war kein Schnitt.
         ("G1 Z-9\nG0 X9\nM3 S900\nG1 Z-20\nG0 Z-9\nM5\nG1 X0", None, None),
+        # Auch nicht, wenn sie dort anläuft und es weiter hinabgeht.
+        ("G0 Z9\nG1 Z2\nM3 S900\nG1 Z-3\nG1 X9", None, None),
         ("G1 Z-9\nM3 S900\nG1 X9", 1, None),
         ("G1 Z-9\nG1 Z-20\nG0 Z5\nG0 X9", 1, None),
         ("G1 Z-9", 1, None),
@@ -1085,6 +1114,11 @@ def test_a_cut_without_the_spindle_is_noticed(
         ("M[50+3] P0", 1),
         ("G0 X9\nm #7 p[0]", 2),
         ("M5(hier)3 (und) P0", 1),
+        # LinuxCNC liest ein Vorzeichen, eine Funktion und gerundet (B-227).
+        ("M+53 P0", 1),
+        ("G0 X9\nM (a) + 0 5(b)3 P+0", 2),
+        ("M--53 P0", 1),
+        ("MABS[53] P0", 1),
         ("M [#1] Q0\n#1=53 G0 X9", None),
         ("M53\nM53 P1", None),
         ("(M53 P0)\nG0 X9 ; M53 P0", None),
@@ -1104,6 +1138,13 @@ def test_a_spindle_that_shall_turn_left_is_noticed(
 ) -> None:
     """# SAFETY: Kann sie das nicht, steht sie, und der Vorschub wartet ohne Ende auf sie."""
     assert _interpret(tmp_path, f"{text}\nM2\n")[1].reverse_line == line
+
+
+def test_an_oriented_spindle_is_noticed(tmp_path: Path) -> None:
+    """# SAFETY: M19 hält sie an. LinuxCNC meldet der Vorschau weiter M3 (B-227)."""
+    summary = _interpret(tmp_path, "F99 S900 M3\nG1 X9\nM+19 R0\nG1 X8\nm019 R90\nM2\n")[1]
+    assert summary.orient_line == 3
+    assert _interpret(tmp_path, "S900 M3\nG0 X9\nM2\n")[1].orient_line is None
 
 
 def test_a_speed_by_the_distance_is_noticed() -> None:
@@ -1378,9 +1419,11 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         spindle_off_from_start_line=55,
         spindle_off_line=56,
         spindle_speed_line=44,
+        spindle_speed_feed_line=58,
         standing_spindle_line=50,
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
+        orient_line=59,
         reverse_line=48,
         synchronized_line=49,
         surface_speed_line=57,
@@ -1446,6 +1489,8 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
         ("G92.1", (("g", 92.1),)),
         ("G43 G41", (("g", 43.0), ("g", 41.0))),
         ("M02", (("m", 2.0),)),
+        ("G+43 X+1 M++53", (("g", 43.0), ("x", 1.0), ("m", 53.0))),
+        ("G+1 X+1 M+8", None),
         ("M30", (("m", 30.0),)),
         ("M100", (("m", 100.0),)),
         ("M[3]", (("m", None),)),
@@ -1489,6 +1534,9 @@ def test_the_marks_stand_where_linuxcnc_reports_them() -> None:
         ("; G33\n\nG84 Z-9 R2\nG 033.1 Z1 K1\nG76 P1", SpindleUse(None, 3, 4)),
         ("G74 Z-9\r\nM3 S1 m4", SpindleUse(2, 1, None)),
         ("G97 S1 M3\n(G96)\ng 096 d9 s2\nG96", SpindleUse(surface_speed_line=3)),
+        ("M20\nM 1(a)9 R0", SpindleUse(orient_line=2)),
+        ("M+4\nG+84 Z1\nG+33 Z1\nG+96 S2", SpindleUse(1, 2, 3, 4)),
+        ("G(x)9 5 (M4)\nG(M4)1", SpindleUse(None, None, 1)),
         ("M40 M3\nG0 X4\nG43 H4\nT4 M6\nG1 X#4 M5\nG91.1", SpindleUse()),
         ("#<m4> = 1\n(G95, siehe M4)\nG1 X[#<m4> + 4]", SpindleUse()),
     ],

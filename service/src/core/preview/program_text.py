@@ -32,6 +32,7 @@ _LONGEST_LINE: Final = 252
 _NO_CODE: Final = re.compile(rb"\([^)]*\)|;.*|\s")
 _BEFORE_SEMICOLON: Final = re.compile(rb"((?:[^(;]|\([^)]*\))*);")
 _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
+_PLUS: Final = re.compile(rb"([a-z])\++(?=[\d.])")
 
 # Jeder Satz mit T und mit jedem G oder M, das nicht als harmlos bekannt ist. Eine harmlose Zeile
 # darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
@@ -69,19 +70,27 @@ _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 _SETS_ZERO: Final = re.compile(rb"g(?:0*(?:10|92)(?!\d)|\D)")
 # Für ein Programm ohne Vorschau. Auch ein Kommentar darf auffallen.
 _MAY_SHIFT: Final = re.compile(
-    rb"g[ \t]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t]*0*98(?!\d)|^[ \t]*o.*call",
+    rb"g[ \t+]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t+]*0*98(?!\d)|^[ \t]*o.*call",
     re.IGNORECASE | re.MULTILINE,
 )
-# Dasselbe für Codes, die nicht jede Spindel kann. Ob es wirklich einer ist, sagt erst der Satz.
-_MAY_NEED_THE_SPINDLE: Final = re.compile(
-    rb"^.*[mg][ \t]*0*(?:4|33|74|76|84|95|96)(?!\d).*$", re.IGNORECASE | re.MULTILINE
-)
-# Zwischen Buchstabe und Ziffern dürfen Leerzeichen und Kommentare stehen, und LinuxCNC rechnet auch
-# die Nummer aus.
-_MAY_RELEASE_THE_BRAKE: Final = re.compile(
-    rb"^.*m(?:[ \t0]|\([^)\n]*\))*(?:5(?:[ \t]|\([^)\n]*\))*3|[\[#]).*$",
-    re.IGNORECASE | re.MULTILINE,
-)
+
+
+def _lines_that_may_name(word: bytes) -> re.Pattern[bytes]:
+    """Finde Zeilen mit diesem Wort. Ob es wirklich dasteht, sagt erst der zerlegte Satz.
+
+    Leerzeichen und Kommentare dürfen darin überall stehen, vor der Nummer auch Nullen und
+    Vorzeichen.
+    """
+    gap = rb"(?:[ \t]|\([^)\n]*\))*"
+    code = re.sub(rb"(?<=\d)(?=\d)", lambda _: gap, word).replace(
+        b"~", rb"(?:[ \t0+-]|\([^)\n]*\))*"
+    )
+    return re.compile(rb"^.*%b.*$" % code, re.IGNORECASE | re.MULTILINE)
+
+
+_MAY_NEED_THE_SPINDLE: Final = _lines_that_may_name(rb"[mg]~(?:4|19|33|74|76|84|95|96)(?!\d)")
+# LinuxCNC rechnet die Nummer auch aus, sogar mit einer Funktion.
+_MAY_RELEASE_THE_BRAKE: Final = _lines_that_may_name(rb"m~(?:53|[\[#a-z])")
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
@@ -180,6 +189,8 @@ class SpindleUse:
     """Eine Achse folgt ihrer Drehung: ``G33``, ``G33.1``, ``G76``, ``G95``."""
     surface_speed_line: int | None = None
     """``G96``: Ihre Drehzahl folgt dem Abstand zu X0."""
+    orient_line: int | None = None
+    """``M19``: Sie soll an einer festen Stelle stehen bleiben."""
 
 
 def spindle_use(program: bytes) -> SpindleUse:
@@ -203,6 +214,8 @@ def spindle_use(program: bytes) -> SpindleUse:
             found.setdefault("synchronized_line", number)
         if block.has("g", 96.0):
             found.setdefault("surface_speed_line", number)
+        if block.has("m", 19.0):
+            found.setdefault("orient_line", number)
     return SpindleUse(**found)
 
 
@@ -213,8 +226,8 @@ class ProgramText:
         self._original = for_linuxcnc(program).split(b"\n")
         self._lines = [_NO_CODE.sub(b"", line).lower() for line in self._original]
         """Ohne Kommentare, Leerzeichen und Großbuchstaben."""
-        self._codes = [_NAMES.sub(b"", line) if b"<" in line else line for line in self._lines]
-        """Auch ohne Namen: In ``#<t1>`` steht kein Werkzeug."""
+        self._codes = [_without_names_and_plus(line) for line in self._lines]
+        """In ``#<t1>`` steht kein Werkzeug, und ``M+53`` ist ``M53``."""
         self._watched = bytearray(
             _WATCHED.search(line) is not None and _O_WORD.match(line) is None
             for line in self._codes
@@ -475,6 +488,12 @@ class ProgramText:
         if len(found) != 1 or _READ_BY_NUMBER.search(line) is not None:
             return None
         return f"#{found.pop()}"
+
+
+def _without_names_and_plus(line: bytes) -> bytes:
+    if b"<" in line:
+        line = _NAMES.sub(b"", line)
+    return _PLUS.sub(rb"\1", line) if b"+" in line else line
 
 
 def _parsed(code: bytes) -> Block:

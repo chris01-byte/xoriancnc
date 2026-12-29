@@ -675,7 +675,7 @@ def _program_state(status: Mapping[str, object]) -> str | None:
 
 
 _PROGRAM_WITH_DWELL = """G21
-G90
+G90 M3 S6000
 G0 X10 Y10 Z-5
 G1 X20 Y10 F400
 G4 P1
