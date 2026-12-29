@@ -652,6 +652,27 @@ export const viewFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'state/profile-text.ts',
+    tests: ['configuration-view'],
+    faults: [
+      [
+        'Assistent: liest nur Angaben in doppelten Anführungszeichen',
+        'return plain ?? null;',
+        'return null;',
+      ],
+      [
+        'Assistent: übersieht einen Abschnitt mit Leerzeichen in der Klammer',
+        '`^\\\\s*\\\\[\\\\s*${section}\\\\s*\\\\]`',
+        '`^\\\\[${section}\\\\]$`',
+      ],
+      [
+        'Assistent: schreibt eine Angabe ein zweites Mal dazu',
+        'lines.splice(at, isThere ? 1 : 0, line);',
+        'lines.splice(at, 0, line);',
+      ],
+    ],
+  },
+  {
     file: 'views/configuration-view.tsx',
     tests: ['configuration-view'],
     faults: [
@@ -659,6 +680,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'Richtungstest fährt ohne das Häkchen zum Not-Aus',
         '<TouchButton disabled={!props.estopReady} onClick={props.onDirectionTest} tone="danger">',
         '<TouchButton onClick={props.onDirectionTest} tone="danger">',
+      ],
+      [
+        'Profil: Speichern schreibt den Assistenten in den Text',
+        'await api.save(name, toml)',
+        "await api.save(name, writeField(toml, 'controller', 'sim'))",
+      ],
+      [
+        'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
+        '    // SAFETY: A result belongs to the text that was checked.\n    setValidation(null);\n',
+        '',
       ],
       [
         'Profil: eine bestätigte Warnung genügt für alle',

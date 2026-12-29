@@ -62,6 +62,49 @@ describe('ConfigurationView', () => {
     ).toBeInTheDocument();
   });
 
+  it('SAFETY: lässt im Expertenmodus jedes Zeichen stehen', async () => {
+    // Aus einem Profil für eine Karte wurde still eines für den Simulator, samt „gültig“.
+    const saved: string[] = [];
+    const api = {
+      ...fakeApi(),
+      save: (name: string, text: string) => {
+        saved.push(text);
+        return Promise.resolve({ name, draft: true, active: false });
+      },
+    };
+    render(<ConfigurationView api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByText('sim');
+    fireEvent.click(button(de.configuration.expert));
+    const text = `# Meine Fräse
+[machine]
+name = "Meine \\"Große\\""  # mit Kommentar
+
+[ controller ]
+type = 'mesa'
+board = "7i95"
+ip = "10.0.0.5"
+`;
+    const editor = screen.getByRole('textbox', { name: de.configuration.expert });
+    fireEvent.change(editor, { target: { value: text } });
+    fireEvent.click(button(de.configuration.validate));
+    await screen.findByText(de.configuration.valid);
+    expect(saved).toEqual([text]);
+    // SAFETY: Das Ergebnis galt dem Text von eben, nicht dem nächsten.
+    fireEvent.change(editor, { target: { value: `${text}# neu` } });
+    expect(screen.queryByText(de.configuration.valid)).not.toBeInTheDocument();
+
+    // Der Assistent zeigt, was im Text steht, und ändert nur, was jemand dort ändert.
+    fireEvent.click(button(de.configuration.wizard));
+    const machineName = screen.getByLabelText(de.configuration.machineName);
+    expect(machineName).toHaveValue('Meine "Große"');
+    fireEvent.change(machineName, { target: { value: 'Neu' } });
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('2/6');
+    expect(button(de.configuration.boards['7i95'])).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText(de.configuration.mesaIp)).toHaveValue('10.0.0.5');
+    expect(saved.at(-1)).toBe(`${text.replace(/name = .*/, 'name = "Neu"')}# neu`);
+  });
+
   it('fordert vor dem Richtungstest eine zusätzliche Bestätigung an', async () => {
     const api = fakeApi();
     const sendCommand = vi.fn<CommandSender>().mockImplementation(acceptedCommand);

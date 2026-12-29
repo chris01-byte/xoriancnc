@@ -17,6 +17,12 @@ import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import {
+  readFields,
+  writeField,
+  type ControllerType,
+  type ProfileFields,
+} from '../state/profile-text';
 
 interface ConfigurationViewProps {
   api: ProfileApi;
@@ -27,7 +33,6 @@ interface ConfigurationViewProps {
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
-type ControllerType = 'sim' | 'mesa';
 
 const wizardSteps = de.configuration.steps;
 const switches = ['min', 'max', 'home'] as const;
@@ -48,10 +53,6 @@ export function ConfigurationView({
   const [toml, setToml] = useState('');
   const [activeToml, setActiveToml] = useState('');
   const [step, setStep] = useState(0);
-  const [machineName, setMachineName] = useState('');
-  const [controller, setController] = useState<ControllerType>('sim');
-  const [mesaBoard, setMesaBoard] = useState<MesaBoard>(mesaBoards[0]);
-  const [mesaIp, setMesaIp] = useState('192.168.1.121');
   const [axesChecked, setAxesChecked] = useState(false);
   const [limitsChecked, setLimitsChecked] = useState(false);
   const [spindleChecked, setSpindleChecked] = useState(false);
@@ -71,6 +72,15 @@ export function ConfigurationView({
   const profileIsActive = selectedProfile?.active ?? false;
   const testStepsAllowed = profileIsActive;
   const diff = useMemo(() => profileDiff(activeToml, toml), [activeToml, toml]);
+  const { controller, machineName, mesaBoard, mesaIp } = useMemo(() => readFields(toml), [toml]);
+
+  const editText = (change: string | ((text: string) => string)) => {
+    setToml(change);
+    // SAFETY: A result belongs to the text that was checked.
+    setValidation(null);
+  };
+  const editField = <Name extends keyof ProfileFields>(name: Name, value: ProfileFields[Name]) =>
+    editText((text) => writeField(text, name, value));
 
   const loadProfiles = useCallback(
     async (preferredName?: string) => {
@@ -88,7 +98,6 @@ export function ConfigurationView({
           setActiveToml(activeText);
           if (initial === null) {
             setToml(activeText);
-            setMachineName(readTomlString(activeText, 'machine', 'name') ?? 'Maschine');
             setProfileName(`draft-${toProfileName(active.name)}`);
           }
         }
@@ -100,10 +109,6 @@ export function ConfigurationView({
               ? `draft-${toProfileName(initial.name)}`
               : initial.name,
           );
-          setMachineName(readTomlString(text, 'machine', 'name') ?? 'Maschine');
-          setController(readTomlString(text, 'controller', 'type') === 'mesa' ? 'mesa' : 'sim');
-          setMesaBoard(readMesaBoard(text));
-          setMesaIp(readTomlString(text, 'controller', 'ip') ?? '192.168.1.121');
         }
         setError(null);
       } catch (cause) {
@@ -158,10 +163,8 @@ export function ConfigurationView({
     if (name !== profileName) {
       setProfileName(name);
     }
-    const preparedToml = wizardToml(toml, machineName, controller, mesaBoard, mesaIp);
     try {
-      const descriptor = await api.save(name, preparedToml);
-      setToml(preparedToml);
+      const descriptor = await api.save(name, toml);
       setProfiles((current) => replaceDescriptor(current, descriptor));
       setValidation(null);
       setError(null);
@@ -170,7 +173,7 @@ export function ConfigurationView({
       setError(messageFrom(cause));
       return null;
     }
-  }, [api, controller, machineName, mesaBoard, mesaIp, profileName, toml]);
+  }, [api, profileName, toml]);
 
   const validate = useCallback(async () => {
     const name = await saveDraft();
@@ -222,10 +225,6 @@ export function ConfigurationView({
       const text = await api.read(descriptor.name);
       setToml(text);
       setProfileName(descriptor.name);
-      setMachineName(readTomlString(text, 'machine', 'name') ?? 'Maschine');
-      setController(readTomlString(text, 'controller', 'type') === 'mesa' ? 'mesa' : 'sim');
-      setMesaBoard(readMesaBoard(text));
-      setMesaIp(readTomlString(text, 'controller', 'ip') ?? '192.168.1.121');
       setValidation(null);
       setNotice(null);
       setError(null);
@@ -240,10 +239,6 @@ export function ConfigurationView({
       const text = await api.read(descriptor.name);
       setToml(text);
       setProfileName(nextDraftName(descriptor.name, profiles));
-      setMachineName(readTomlString(text, 'machine', 'name') ?? 'Maschine');
-      setController(readTomlString(text, 'controller', 'type') === 'mesa' ? 'mesa' : 'sim');
-      setMesaBoard(readMesaBoard(text));
-      setMesaIp(readTomlString(text, 'controller', 'ip') ?? '192.168.1.121');
       setValidation(null);
       setNotice(null);
       setError(null);
@@ -374,14 +369,14 @@ export function ConfigurationView({
           mesaIp={mesaIp}
           onAxesChecked={setAxesChecked}
           onConfirmed={setConfirmed}
-          onController={setController}
+          onController={(value) => editField('controller', value)}
           onDetect={() => void detect()}
           onDirectionTest={() => setDirectionConfirmationOpen(true)}
           onEstopReady={setEstopReady}
           onLimitsChecked={setLimitsChecked}
-          onMachineName={setMachineName}
-          onMesaBoard={setMesaBoard}
-          onMesaIp={setMesaIp}
+          onMachineName={(value) => editField('machineName', value)}
+          onMesaBoard={(value) => editField('mesaBoard', value)}
+          onMesaIp={(value) => editField('mesaIp', value)}
           onNext={() => void next()}
           onPrevious={() => setStep((current) => Math.max(current - 1, 0))}
           onSave={() => void saveDraft()}
@@ -403,7 +398,7 @@ export function ConfigurationView({
           onConfirmed={setConfirmed}
           onName={setProfileName}
           onSave={() => void saveDraft()}
-          onToml={setToml}
+          onToml={editText}
           onValidate={() => void validate()}
           profileName={profileName}
           toml={toml}
@@ -860,79 +855,6 @@ function stepIsValid(
     return !values.testStepsAllowed || values.spindleChecked;
   }
   return true;
-}
-
-function wizardToml(
-  source: string,
-  machineName: string,
-  controller: ControllerType,
-  mesaBoard: string,
-  mesaIp: string,
-): string {
-  let result = setTomlValue(source, 'machine', 'name', machineName);
-  result = setTomlValue(result, 'controller', 'type', controller);
-  if (controller === 'mesa') {
-    result = setTomlValue(result, 'controller', 'board', mesaBoard);
-    result = setTomlValue(result, 'controller', 'ip', mesaIp);
-  } else {
-    result = removeTomlValue(result, 'controller', 'board');
-    result = removeTomlValue(result, 'controller', 'ip');
-  }
-  return result;
-}
-
-function setTomlValue(source: string, section: string, key: string, value: string): string {
-  const lines = source.split('\n');
-  const sectionLine = lines.findIndex((line) => line.trim() === `[${section}]`);
-  const serialized = `${key} = ${JSON.stringify(value)}`;
-  if (sectionLine === -1) {
-    return `${source.trimEnd()}\n\n[${section}]\n${serialized}\n`;
-  }
-  for (let index = sectionLine + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line === undefined || line.trim().startsWith('[')) {
-      break;
-    }
-    if (new RegExp(`^\\s*${key}\\s*=`).test(line)) {
-      lines[index] = serialized;
-      return lines.join('\n');
-    }
-  }
-  lines.splice(sectionLine + 1, 0, serialized);
-  return lines.join('\n');
-}
-
-function removeTomlValue(source: string, section: string, key: string): string {
-  const lines = source.split('\n');
-  const sectionLine = lines.findIndex((line) => line.trim() === `[${section}]`);
-  if (sectionLine === -1) {
-    return source;
-  }
-  for (let index = sectionLine + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (line === undefined || line.trim().startsWith('[')) {
-      break;
-    }
-    if (new RegExp(`^\\s*${key}\\s*=`).test(line)) {
-      lines.splice(index, 1);
-      break;
-    }
-  }
-  return lines.join('\n');
-}
-
-function readTomlString(source: string, section: string, key: string): string | null {
-  const sectionExpression = new RegExp(
-    `\\[${section.replace('.', '\\.')}]([\\s\\S]*?)(?:\\n\\[|$)`,
-  );
-  const body = source.match(sectionExpression)?.[1];
-  const match = body?.match(new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, 'm'));
-  return match?.[1] ?? null;
-}
-
-function readMesaBoard(source: string): MesaBoard {
-  const board = readTomlString(source, 'controller', 'board');
-  return mesaBoards.find((known) => known === board) ?? mesaBoards[0];
 }
 
 function toProfileName(value: string): string {
