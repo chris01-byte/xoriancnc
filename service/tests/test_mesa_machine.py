@@ -217,17 +217,62 @@ def test_the_feed_waits_until_the_drive_reports_the_speed(mill: MesaRig) -> None
     mill.until("idle", 10.0)
     assert not mill.output("7i76.0.0.spinena")
 
+    # SAFETY: Meldet er noch die Drehzahl von eben, zählt die gerechnete Zeit (B-200).
+    mill.move("G53 G0 X10")
+    mill.start_program(_CUT)
+    mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)
+    assert 0.8 < _waits(mill, 10.0) < 1.6
+    mill.until("idle", 10.0)
+
+
+def _waits(mill: MesaRig, x_mm: float) -> float:
+    """Miss, wie lange X von jetzt an noch an dieser Stelle steht."""
+    begun = time.monotonic()
+    mill.wait(lambda: mill.place(0) > x_mm + 0.02, "Vorschub", 8.0)
+    return time.monotonic() - begun
+
 
 def test_without_a_signal_the_feed_waits_for_the_calculated_time(tmp_path: Path) -> None:
-    """Von 0 auf 24000 in 2 s, auf 12000 also in 1 s."""
+    """Von 0 auf 24000 in 2 s, auf 12000 also in 1 s.
+
+    # SAFETY: Beim Umkehren sind es 2 s, sonst schneidet sie, bevor sie wieder dreht (B-196).
+    """
     with MesaRig(tmp_path, spindle__at_speed=None) as mill:
         mill.make_ready()
         mill.move("G53 G0 X10")
-        mill.start_program(_CUT)
+        mill.start_program("G21 G90\nM3 S12000\nG1 X12 F600\nM4\nG1 X14 F600\nM5\nM2\n")
         mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)
-        begun = time.monotonic()
-        mill.wait(lambda: mill.place(0) > 10.02, "Vorschub", 5.0)
-        assert 0.8 < time.monotonic() - begun < 1.6
+        assert 0.8 < _waits(mill, 10.0) < 1.6
+        mill.wait(lambda: mill.output("7i76.0.0.spindir"), "links herum", 5.0)
+        assert 1.8 < _waits(mill, 12.0) < 2.6
+        mill.until("idle", 10.0)
+
+
+def test_a_spindle_without_a_speed_holds_the_feed_back(tmp_path: Path) -> None:
+    """# SAFETY: „M3 S0“ lehnt schon der Service ab. Kommt es doch durch, weil LinuxCNC die Zahl
+    erst ausrechnet, steht wenigstens der Vorschub (B-197)."""
+    with MesaRig(tmp_path, spindle__at_speed=None) as mill:
+        mill.make_ready()
+        assert mill.request("mdi.execute", line="M3").reason is None, "Das prüft der Service."
+        mill.until("idle")
+        assert not mill.output("7i76.0.0.spinena")
+        x = mill.place(0)
+        mill.accept("mdi.execute", line=f"G53 G1 X{x + 5:.3f} F600")
+        time.sleep(1.5)
+        assert mill.place(0) == pytest.approx(x, abs=0.01)
+        mill.accept("program.stop")
+        mill.until("idle")
+
+
+def test_a_relay_always_takes_the_whole_time(tmp_path: Path) -> None:
+    """# SAFETY: Mit S100 begann der Vorschub nach 35 ms statt nach 1 s (B-197)."""
+    relay: dict[str, object] = {"spindle__output": "on_off", "spindle__step_dir": None}
+    with MesaRig(tmp_path, "7i95", spindle__at_speed=None, spindle__spinup_s=1, **relay) as mill:
+        mill.make_ready()
+        mill.move("G53 G0 X10")
+        mill.start_program(_CUT.replace("S12000", "S100"))
+        mill.wait(lambda: mill.output("ssr.00.out-00"), "Spindel ein", 5.0)
+        assert 0.8 < _waits(mill, 10.0) < 1.6
         mill.until("idle", 10.0)
 
 
@@ -244,6 +289,15 @@ def test_a_spindle_driven_by_steps_ramps_up(tmp_path: Path) -> None:
         assert float(halcmd("getp", f"{channel}.velocity-fb")) == pytest.approx(200.0, abs=6.0)
         mill.until("idle", 10.0)
         assert not mill.output("stepgen.03.enable")
+
+        # SAFETY: Nach einem kurzen Halt beginnt der Schrittkanal wieder bei null (B-196).
+        mill.move("G53 G0 X10")
+        mill.start_program(_CUT.replace("G1", "G1 X12 F600\nM5\nG4 P0.3\nM3\nG1", 1))
+        mill.wait(lambda: mill.place(0) > 11.9, "Vorschub", 5.0)
+        mill.wait(lambda: not mill.output("stepgen.03.enable"), "Spindel aus", 5.0)
+        mill.wait(lambda: mill.output("stepgen.03.enable"), "Spindel ein", 5.0)
+        assert 0.8 < _waits(mill, 12.0) < 1.6
+        mill.until("idle", 10.0)
 
 
 def test_the_spindle_goes_off_with_the_release(mill: MesaRig) -> None:
@@ -280,7 +334,7 @@ def test_an_axis_leaves_her_limit_switch(tmp_path: Path) -> None:
         assert refused.message == (
             "Endschalter ausgelöst: Achse X. Bitte zuerst von dort wegfahren."
         )
-        mill.accept("axis.leave_limit", axis="x", direction="plus")
+        mill.leave_limit("x", "plus")
         mill.until("idle", 10.0)
 
         assert mill.place(0) == pytest.approx(0.5, abs=0.05)
@@ -311,7 +365,7 @@ def test_an_axis_leaves_her_limit_switch_in_the_middle_of_the_work(
         stands_at = mill.place(0)
         mill.events()
 
-        mill.accept("axis.leave_limit", axis="x", direction="minus")
+        mill.leave_limit("x", "minus")
         mill.until("idle", 10.0)
 
         assert mill.place(0) == pytest.approx(stands_at - 5.0, abs=0.05)
@@ -333,7 +387,7 @@ def test_limit_switches_of_several_axes_on_one_input(tmp_path: Path) -> None:
         mill.wait(lambda: halcmd("getp", "joint.2.pos-lim-sw-in") == "TRUE", "ausgelöst", 2.0)
         before = mill.place(2)
 
-        mill.accept("axis.leave_limit", axis="z", direction="minus")
+        mill.leave_limit("z", "minus")
         texts: list[str] = []
 
         def says_so() -> bool:
@@ -399,7 +453,7 @@ def test_with_both_ends_on_one_input_she_goes_one_millimetre(tmp_path: Path) -> 
         mill.tear_wire(1)
         mill.wait(lambda: halcmd("getp", "joint.0.neg-lim-sw-in") == "TRUE", "ausgelöst", 2.0)
         begun = mill.place(0)
-        mill.accept("axis.leave_limit", axis="x", direction="minus")
+        mill.leave_limit("x", "minus")
         texts: list[str] = []
 
         def says_so() -> bool:

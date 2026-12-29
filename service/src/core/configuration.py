@@ -205,7 +205,7 @@ def _render_ini(profile: MachineProfile, notes: Sequence[str]) -> str:
         "JOINTS = 3",
         "",
         "[SPINDLE_0]",
-        f"MIN_FORWARD_VELOCITY = {number_text(profile.spindle.rpm_min)}",
+        f"MIN_FORWARD_VELOCITY = {number_text(_slowest_speed(profile))}",
         f"MAX_FORWARD_VELOCITY = {number_text(profile.spindle.rpm_max)}",
     ]
 
@@ -312,6 +312,16 @@ def _home_values(axis: AxisProfile) -> tuple[float, float]:
     if homing.direction == "minus":
         return axis.travel_min_mm - homing.backoff_mm, axis.travel_min_mm
     return axis.travel_max_mm + homing.backoff_mm, axis.travel_max_mm
+
+
+def _slowest_speed(profile: MachineProfile) -> float:
+    """Nenne die kleinste Drehzahl, die LinuxCNC der Spindel gibt.
+
+    SAFETY: Behind a relay there is only one, whatever S says. With a small S the feed would begin
+    long before the spindle has run up (B-197).
+    """
+    spindle = profile.spindle
+    return spindle.rpm_max if spindle.output == "on_off" else spindle.rpm_min
 
 
 def _homing_lines(axis: AxisProfile) -> list[str]:

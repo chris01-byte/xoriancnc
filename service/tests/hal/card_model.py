@@ -320,10 +320,11 @@ def main() -> None:
         elapsed, previous = now - previous, now
         if world["bite-watchdog"]:
             board["watchdog.has_bit"] = True
-        board["packet-error-exceeded"] = world["lose-packets"]
-        # Ein ausgelöster Watchdog trennt alle Ausgänge und beendet den Datenverkehr:
-        # Die Achsen stehen, und alle Pins der Karte behalten ihren letzten Wert.
-        if board["watchdog.has_bit"]:
+        if world["lose-packets"]:
+            board["packet-error-exceeded"] = True
+        # Beides beendet den Datenverkehr, und der Watchdog der Karte trennt alle Ausgänge: Die
+        # Achsen stehen, und alle Pins behalten ihren letzten Wert.
+        if board["watchdog.has_bit"] or board["packet-error-exceeded"]:
             continue
         for channel, generator in enumerate(generators):
             prefix = f"stepgen.{channel:02d}."

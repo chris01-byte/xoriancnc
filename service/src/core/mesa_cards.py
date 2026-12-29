@@ -21,7 +21,8 @@ class AnalogOutput:
     """Pins und Parameter, die einmal gesetzt werden. ``nan`` steht für die größte Drehzahl."""
     speed: str
     """Hier kommt die Drehzahl in U/min hinein."""
-    enable: str | None = None
+    enable: str
+    """Ohne diesen Pin gibt die Karte nichts aus."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,8 @@ CARD_PINS: Final[Mapping[str, CardPins]] = {
                 "7i76.0.0.spinout-minlim": 0.0,
             },
             speed="7i76.0.0.spinout",
+            # Ohne sie bleibt die Spannung 0 (forum.linuxcnc.org, Thema 50856).
+            enable="7i76.0.0.spinena",
         ),
         link_state="sserial.port-0.port_state",
     ),

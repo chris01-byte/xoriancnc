@@ -23,6 +23,8 @@ class Card:
     has_analog_output: bool
     spindle_terminals: tuple[str, ...] = ()
     """Ausgänge nur für die Spindel, die auf der Karte einen Namen statt einer Nummer haben."""
+    analog_terminal: str | None = None
+    """Nur wenn dieser Ausgang an ist, gibt die Karte eine Spannung für die Drehzahl aus."""
 
     def has_output(self, terminal: int | str) -> bool:
         """Melde, ob es diese Ausgangsklemme gibt."""
@@ -41,6 +43,8 @@ CARDS: Final[Mapping[str, Card]] = {
         step_channels=5,
         has_analog_output=True,
         spindle_terminals=("spinena", "spindir"),
+        # Das sagt der Entwickler der Karten, nicht ihr Handbuch zu LinuxCNC (ADR-0029).
+        analog_terminal="spinena",
     ),
     "7i95": Card(
         label="7i95",

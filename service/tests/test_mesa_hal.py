@@ -168,11 +168,15 @@ _ORDER = (
     "xorian-card",
     "motion-command-handler",
     "motion-controller",
-    "xorian-spindle-ramp",
-    "xorian-speed",
+    "xorian-spindle-turns",
     "watchdog.process",
     "xorian-gate",
     "xorian-spindle",
+    "xorian-spindle-off",
+    "xorian-spindle-driven",
+    "xorian-coasting",
+    "xorian-coasting-there",
+    "xorian-speed",
 )
 
 
@@ -239,7 +243,7 @@ def test_a_torn_wire_at_a_normally_closed_contact_counts_as_actuated(
         ("joint.0.neg-lim-sw-in", 1),
         ("joint.0.home-sw-in", 3),
         ("joint.0.amp-fault-in", 4),
-        ("spindle.0.at-speed", 13),
+        ("xorian-speed.in-03", 13),
         ("spindle.0.amp-fault-in", 14),
     ):
         assert wiring.source_of(pin) == f"hm2_7i76e.0.7i76.0.0.input-{number:02d}{suffix}"
@@ -370,10 +374,16 @@ def test_nothing_starts_the_spindle_past_the_release_chain(tmp_path: Path, board
     assert pins[0] == "xorian-spindle.and"
     extra = {"7i95": "stepgen.03.enable", "7i96s": "pwmgen.00.enable"}
     wanted = [enable, *([extra[board]] if board in extra else [])]
-    assert pins[1:] == [f"{prefix}.{name}" for name in wanted]
-    assert [line for line in wiring.lines if "spindle.0.on" in line] == [
-        "net xorian-spindle-command spindle.0.on => xorian-spindle.in-02"
-    ]
+    assert [pin for pin in pins if pin.startswith("hm2_")] == [f"{prefix}.{n}" for n in wanted]
+
+
+def test_the_voltage_for_the_speed_needs_its_own_terminal(tmp_path: Path) -> None:
+    """An der 7i76E bleibt die Spannung sonst 0, und die Spindel steht mit Freigabe (B-204)."""
+    wiring = _wiring(tmp_path, spindle__enable={"output": 0})
+    outputs = [pin for pin in wiring.pins["xorian-spindle-enable"] if pin.startswith("hm2_")]
+    assert outputs == [f"hm2_7i76e.0.7i76.0.0.{name}" for name in ("output-00", "spinena")]
+    relay = _wiring(tmp_path, spindle__enable={"output": 0}, spindle__output="on_off")
+    assert not any("spinena" in line for line in relay.lines)
 
 
 def test_the_speed_reaches_the_card_in_its_own_way(tmp_path: Path) -> None:
@@ -390,37 +400,33 @@ def test_the_speed_reaches_the_card_in_its_own_way(tmp_path: Path) -> None:
         "spindle.0.speed-out-rps",
         f"{channel}.velocity-cmd",
     ]
-    # 24000 U/min sind 400 Umdrehungen je Sekunde, erreicht in 2 s.
+    # 24000 U/min sind 400 Umdrehungen je Sekunde, erreicht in 2 s und nicht schneller.
     values = {name: clock.settings[f"{channel}.{name}"] for name in _STEP_SETTINGS}
     assert (values["control-type"], values["position-scale"]) == ("1", "200")
-    assert (values["maxvel"], values["maxaccel"]) == ("500", "250")
+    assert (values["maxvel"], values["maxaccel"]) == ("500", "200")
     assert "num_stepgens=4" in next(line for line in clock.lines if "hm2_eth" in line)
 
 
 def test_a_spindle_without_a_reverse_output_never_turns_for_m4(tmp_path: Path) -> None:
     """# SAFETY: Sonst liefe sie rechts herum, obwohl das Programm links verlangt."""
-    wiring = _wiring(tmp_path, spindle__reverse=None, spindle__at_speed=None)
+    wiring = _wiring(tmp_path, spindle__reverse=None)
     assert wiring.pins["xorian-spindle-command"] == ["spindle.0.forward", "xorian-spindle.in-02"]
-    # Und die gerechnete Drehzahl erreicht ihren Sollwert dann nie, der Vorschub wartet.
-    assert wiring.pins[wiring.signal_at("xorian-speed.in1")] == [
-        "spindle.0.speed-out",
-        "xorian-speed.in1",
-    ]
     both = _wiring(tmp_path)
-    assert both.pins["xorian-spindle-reverse"] == [
-        "spindle.0.reverse",
-        "hm2_7i76e.0.7i76.0.0.spindir",
+    assert both.pins["xorian-spindle-command"] == [
+        "xorian-spindle-turns.or",
+        "xorian-spindle.in-02",
     ]
+    assert both.pins["xorian-spindle-reverse"][-1] == "hm2_7i76e.0.7i76.0.0.spindir"
 
 
-def test_without_a_signal_the_feed_waits_for_the_calculated_speed(tmp_path: Path) -> None:
-    """# SAFETY: Ein freier Pin heißt für LinuxCNC „erreicht“, und der Vorschub begänne sofort."""
-    wiring = _wiring(tmp_path, spindle__at_speed=None)
-    assert wiring.settings["xorian-spindle-ramp.maxv"] == "12000"
-    assert wiring.pins[wiring.signal_at("spindle.0.at-speed")][0] == "xorian-speed.out"
-    assert wiring.pins["xorian-spindle-estimate"] == ["xorian-spindle-ramp.out", "xorian-speed.in2"]
-    # Gemeldet hat das niemand, also steht es auch nicht in der Diagnose.
-    assert "INPUT = at-speed" not in wiring.generated.ini_path.read_text("utf-8")
+@pytest.mark.parametrize("board", BOARDS)
+def test_what_nobody_reports_is_not_shown(tmp_path: Path, board: str) -> None:
+    """Gerechnet ist nicht gemeldet. Wie der Vorschub wartet, prüft ``test_mesa_logic.py``."""
+    for reported, changes in ((True, {}), (False, {"spindle__at_speed": None})):
+        wiring = _wiring(tmp_path, board, **changes)
+        ini = wiring.generated.ini_path.read_text("utf-8")
+        assert ("INPUT = at-speed" in ini) is reported
+        assert wiring.pins[wiring.signal_at("spindle.0.at-speed")][0] == "xorian-speed.and"
 
 
 def test_drives_may_share_an_inverted_enable(tmp_path: Path) -> None:
