@@ -719,6 +719,50 @@ def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
             assert response["status"] == "accepted"
 
 
+@pytest.mark.parametrize(
+    ("line", "rpm_word", "is_refused"),
+    [
+        ("M3", 0.0, True),
+        ("M4", 0.0, True),
+        ("G0 X9 M3 S0", 900.0, True),
+        ("M3", 900.0, False),
+        ("M3 S900", 0.0, False),
+        ("M3 S[#1+1]", 0.0, False),
+        ("M5", 0.0, False),
+        ("(M3) G0 X9", 0.0, False),
+    ],
+)
+def test_nobody_switches_the_spindle_on_without_a_speed(
+    profile: MachineProfile, line: str, rpm_word: float, is_refused: bool
+) -> None:
+    """# SAFETY: Sie stünde, LinuxCNC zeigte „läuft“, und nach einem Neustart gilt keine (B-197)."""
+    control = FakeMachineControl()
+    control.rpm_word = rpm_word
+    response = asyncio.run(
+        execute(command_service(control, profile), "mdi.execute", {"line": line})
+    )
+    if is_refused:
+        assert (response["status"], response["reason"]) == ("rejected", "not_available")
+        assert "Ohne Drehzahl bliebe die Spindel stehen" in str(response["message"])
+        assert control.requests == []
+    else:
+        assert response["status"] == "accepted"
+
+
+@pytest.mark.parametrize("line", ["M53 P0", "G1 X9 m53p0 F99", "M98 P100"])
+def test_no_typed_line_takes_the_brake_away(
+    profile: MachineProfile, tmp_path: Path, line: str
+) -> None:
+    """# SAFETY: Es gälte auch noch im nächsten Programm (B-198)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    service.programs._copy = RunCopy("a.ngc", tmp_path, b"O100\nM53 P0\nM99\n", tmp_path)
+    response = asyncio.run(execute(service, "mdi.execute", {"line": line}))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "M53 P0 ist gesperrt" in str(response["message"])
+    assert control.requests == []
+
+
 def _y_is_referenced_by_hand(directory: Path) -> MachineProfile:
     changes: dict[str, object] = {
         "axes__y__homing": {"method": "manual", "at_mm": 0},

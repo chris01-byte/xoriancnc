@@ -145,6 +145,7 @@ def machine_document(
         "spindle": {
             "direction": _spindle_direction(spindle),
             "rpm_set": abs(float(spindle["speed"])),
+            "rpm_word": float(stat.settings[2]),
             "switched_at": spindle_switched_at,
         },
         # Ganz vorn steht kein Code, sondern die Zeilennummer.

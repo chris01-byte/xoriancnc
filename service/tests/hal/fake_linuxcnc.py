@@ -25,6 +25,8 @@ CALLS_FILE = "calls.txt"
 LANGUAGE_FILE = "language.txt"
 PID_FILE = "pid.txt"
 WAKE_FILE = "wake.txt"
+OUTPUT_FILE = "output.txt"
+"""Das gibt es aus, bevor es am Drehbuch ``broken`` scheitert."""
 SERVE = "ready\nserve"
 
 _START_SCRIPT = """#!/bin/sh
@@ -33,7 +35,7 @@ ini="$2"
 cd "$(dirname "$ini")" || exit 1
 echo "Starting LinuxCNC..."
 if grep -q "^broken" "{directory}/{scenario}"; then
-    echo "xoriancnc.hal:12: Pin 'nonsense' does not exist"
+    cat "{directory}/{output}"
     exit 1
 fi
 # Nur Drehbuch und Buchführung kommen von hier. Den Socket nennt das Startprogramm des Service.
@@ -53,12 +55,16 @@ def install(directory: Path, scenario: str = SERVE) -> str:
         _START_SCRIPT.format(
             directory=directory,
             scenario=SCENARIO_FILE,
+            output=OUTPUT_FILE,
             python=sys.executable,
             module=Path(__file__).resolve(),
         ),
         encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    (directory / OUTPUT_FILE).write_text(
+        "xoriancnc.hal:12: Pin 'nonsense' does not exist\n", encoding="utf-8"
+    )
     play(directory, scenario)
     return str(script)
 
@@ -178,7 +184,12 @@ def status(activity: str) -> dict[str, object]:
             "finished_command": None,
             "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
             "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
-            "spindle": {"direction": "stopped", "rpm_set": 0.0, "switched_at": None},
+            "spindle": {
+                "direction": "stopped",
+                "rpm_set": 0.0,
+                "rpm_word": 0.0,
+                "switched_at": None,
+            },
             "home_switches": {"x": False, "y": False, "z": False},
             "program": {
                 "state": "none",

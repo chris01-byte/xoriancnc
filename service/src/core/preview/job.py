@@ -287,6 +287,14 @@ class Unsupported:
 
 
 @dataclass(frozen=True)
+class SpindleSpeed:
+    """Mit dieser Drehzahl läuft die Spindel, zuerst ab dieser Zeile."""
+
+    rpm: float
+    line: int
+
+
+@dataclass(frozen=True)
 class SlantingMove:
     """Hier fahren X und Y mit, obwohl der Satz keine von beiden nennt."""
 
@@ -353,6 +361,12 @@ class Summary:
     """Gewinde mit ``G74`` oder ``G84``. Spindel und Achse wissen nichts voneinander."""
     spindle_speed_line: int | None = None
     """Hier läuft die Spindel an, ohne dass das Programm vorher eine Drehzahl nennt."""
+    standing_spindle_line: int | None = None
+    """Hier soll sie laufen, aber das Programm nennt ``S0``."""
+    slowest_speed: SpindleSpeed | None = None
+    """Die kleinste Drehzahl, die es selbst verlangt,"""
+    fastest_speed: SpindleSpeed | None = None
+    """und die größte."""
     reverse_line: int | None = None
     """Hier soll sie links herum laufen (``M4``)."""
     synchronized_line: int | None = None
@@ -416,6 +430,9 @@ class Summary:
             tapping_line=document["tapping_line"],  # type: ignore[arg-type]
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
+            standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
+            slowest_speed=_spindle_speed(document["slowest_speed"]),
+            fastest_speed=_spindle_speed(document["fastest_speed"]),
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]
             synchronized_line=document["synchronized_line"],  # type: ignore[arg-type]
             slanting_move=_slanting_move(document["slanting_move"]),
@@ -430,6 +447,10 @@ class Summary:
             ),
             seconds=Seconds(**document["seconds"]),  # type: ignore[arg-type]
         )
+
+
+def _spindle_speed(document: object) -> SpindleSpeed | None:
+    return SpindleSpeed(**document) if document else None  # type: ignore[arg-type]
 
 
 def _unsupported(document: object) -> Unsupported | None:

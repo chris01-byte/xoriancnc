@@ -25,7 +25,12 @@ from core.preview.job import (
     StartState,
     Summary,
 )
-from core.preview.program_text import SpindleUse, may_shift, spindle_use
+from core.preview.program_text import (
+    SpindleUse,
+    line_that_releases_the_brake,
+    may_shift,
+    spindle_use,
+)
 from core.preview.service import Preview, PreviewOutdatedError, PreviewService
 from core.program_check import (
     Finding,
@@ -92,6 +97,8 @@ class MachineBasis:
     """Die Datei, die LinuxCNC offen hat."""
     start: StartState
     overrides: Mapping[str, float]
+    rpm_word: float
+    """Die zuletzt genannte Drehzahl. Ohne ein S läuft die Spindel mit ihr an."""
     tools: Mapping[int, ToolData]
     """Die Werkzeuge, mit denen LinuxCNC rechnet, nach ihrer Nummer."""
     aborted_change: AbortedChange | None
@@ -299,8 +306,9 @@ class ProgramRunner:
                     in_spindle=basis.start.tool,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
-                    can_reverse=self._profile.spindle.can_reverse,
-                    counts_turns=self._profile.spindle.counts_turns,
+                    spindle=self._profile.spindle,
+                    rpm_word=basis.rpm_word,
+                    brake_line=line_that_releases_the_brake(copy.content),
                     asks_of_the_spindle=spindle_use(copy.content)
                     if isinstance(result, PreviewError)
                     else SpindleUse(),

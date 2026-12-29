@@ -26,7 +26,7 @@ def add_field(
 
 def spindle_field(machine: Mapping[str, object], measured: SpindleTelemetry) -> dict[str, object]:
     """Füge zusammen, was LinuxCNC von der Spindel verlangt und was der Umrichter misst."""
-    wanted = {name: value for name, value in machine.items() if name != "switched_at"}
+    wanted = {name: machine[name] for name in ("direction", "rpm_set")}
     at_rest = _is_at_rest(
         measured,
         cast(float | None, machine["switched_at"]),

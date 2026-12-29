@@ -10,7 +10,7 @@ from typing import Any, get_args
 
 import pytest
 
-from config.profile import MachineProfile, load_profile
+from config.profile import MachineProfile, SpindleProfile, load_profile
 from core.preview.job import (
     Extent,
     OtherZero,
@@ -19,6 +19,7 @@ from core.preview.job import (
     Seconds,
     SidewaysOffset,
     SlantingMove,
+    SpindleSpeed,
     Summary,
     Unsupported,
     UnsupportedKind,
@@ -488,19 +489,24 @@ def test_tapping_must_be_confirmed(profile: MachineProfile) -> None:
     assert "Ausgleichsfutter" in finding.message
 
 
+SPINDLE = SpindleProfile(6000.0, 24000.0, output="analog", enable=0, reverse=1, spinup_s=2.0)
+"""Eine an einer Karte. Ihre Umdrehungen zählt niemand."""
+ONE_WAY = replace(SPINDLE, reverse=None)
+
+
 @pytest.mark.parametrize(
-    ("preview", "missing", "words"),
+    ("preview", "spindle", "words"),
     [
-        (Summary(INSIDE, reverse_line=3), "can_reverse", "links herum laufen (M4)"),
-        (Summary(INSIDE, tapping_cycle_line=3), "can_reverse", "kehrt die Spindel um"),
-        (Summary(INSIDE, synchronized_line=3), "counts_turns", "im Takt der Spindel"),
+        (Summary(INSIDE, reverse_line=3), ONE_WAY, "links herum laufen (M4)"),
+        (Summary(INSIDE, tapping_cycle_line=3), ONE_WAY, "kehrt die Spindel um"),
+        (Summary(INSIDE, synchronized_line=3), SPINDLE, "im Takt der Spindel"),
     ],
 )
 def test_what_the_spindle_cannot_do_never_starts(
-    profile: MachineProfile, preview: Summary, missing: str, words: str
+    profile: MachineProfile, preview: Summary, spindle: SpindleProfile, words: str
 ) -> None:
     """# SAFETY: LinuxCNC wartet dann ohne Ende auf sie, vielleicht mitten im Werkstück."""
-    first = _find(profile, preview, **{missing: False})[0]
+    first = _find(profile, preview, spindle=spindle)[0]
 
     assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
     assert words in first.message
@@ -508,14 +514,69 @@ def test_what_the_spindle_cannot_do_never_starts(
     # Ohne Vorschau sagt es der Text.
     lines = {name: 3 for name in vars(SpindleUse()) if getattr(preview, name) == 3}
     unseen = PreviewError("Das Programm ist endlos.", reason="preview_limit")
-    found = _find(profile, unseen, asks_of_the_spindle=SpindleUse(**lines), **{missing: False})
+    found = _find(profile, unseen, asks_of_the_spindle=SpindleUse(**lines), spindle=spindle)
     assert [(f.code, f.line) for f in found if f.blocks] == [("spindle_unable", 3)]
 
 
 def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> None:
     """# SAFETY: Der große Fräser liefe so schnell wie der kleine aus dem Programm davor."""
-    (finding,) = _find(profile, Summary(INSIDE, spindle_speed_line=3))
+    (finding,) = _find(profile, Summary(INSIDE, spindle_speed_line=3), rpm_word=12000.0)
     assert (finding.code, finding.line, finding.severity) == ("spindle_speed_unset", 3, "confirm")
+    assert "Zurzeit sind das 12000 U/min." in finding.message
+
+
+def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
+    """# SAFETY: Der Vorschub begänne ohne sie, oder er wartete ohne Ende (B-197)."""
+    for preview, words in (
+        (Summary(INSIDE, spindle_speed_line=3), "zurzeit gilt keine"),
+        (Summary(INSIDE, standing_spindle_line=3), "mit S0"),
+    ):
+        (finding,) = _find(profile, preview)
+        assert (finding.code, finding.line, finding.severity) == ("spindle_unable", 3, "block")
+        assert words in finding.message
+
+
+@pytest.mark.parametrize(
+    ("output", "slowest", "fastest", "found"),
+    [
+        ("analog", 6000.0, 24000.0, []),
+        ("analog", 500.0, 24000.0, [(1, "500 U/min. Langsamer als 6000 U/min")]),
+        ("analog", 6000.0, 30000.0, [(2, "30000 U/min. Schneller als 24000 U/min")]),
+        ("analog", 500.0, 30000.0, [(1, "Langsamer als"), (2, "Schneller als")]),
+        # Ein Relais kennt nur eine Drehzahl. Jede andere stellt jemand an der Spindel ein.
+        ("on_off", 24000.0, 24000.0, []),
+        ("on_off", 12000.0, 12000.0, [(1, "verlangt 12000 U/min. Diese Spindel lässt sich nur")]),
+        ("on_off", 8000.0, 24000.0, [(1, "verlangt 8000 bis 24000 U/min.")]),
+    ],
+)
+def test_a_speed_the_spindle_does_not_have_must_be_confirmed(
+    profile: MachineProfile,
+    output: Any,
+    slowest: float,
+    fastest: float,
+    found: list[tuple[int, str]],
+) -> None:
+    """# SAFETY: LinuxCNC nimmt still die nächste. Ein Gewindebohrer dreht dann viel zu schnell."""
+    preview = Summary(
+        INSIDE, slowest_speed=SpindleSpeed(slowest, 1), fastest_speed=SpindleSpeed(fastest, 2)
+    )
+    findings = _find(profile, preview, spindle=replace(SPINDLE, output=output))
+    assert [(f.code, f.severity) for f in findings] == [("spindle_speed_limited", "confirm")] * len(
+        found
+    )
+    for finding, (line, words) in zip(findings, found, strict=True):
+        assert finding.line == line
+        assert words in finding.message
+
+
+@pytest.mark.parametrize("has_preview", [True, False])
+def test_no_program_takes_the_brake_away(profile: MachineProfile, has_preview: bool) -> None:
+    """# SAFETY: Fällt die Steuerung danach aus, verlören die Achsen ihre Freigabe in voller Fahrt
+    (B-198)."""
+    unseen = PreviewError("Das Programm ist endlos.", reason="preview_limit")
+    first = _find(profile, Summary(INSIDE) if has_preview else unseen, brake_line=7)[0]
+    assert (first.code, first.line, first.severity) == ("unsupported_code", 7, "block")
+    assert "M53 P0 ist gesperrt" in first.message
 
 
 def test_an_offset_that_pushes_the_tool_sideways_must_be_confirmed(profile: MachineProfile) -> None:

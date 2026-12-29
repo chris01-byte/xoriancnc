@@ -55,7 +55,7 @@ from core.tool_table import (
     ToolTableSnapshot,
     ToolTableStore,
 )
-from core.typed_line import act_of, beyond_the_spindle
+from core.typed_line import act_of, obstacle_to
 from core.zero_points import Act, ZeroPoints, origin_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
@@ -266,8 +266,11 @@ class MachineCommandService:
         elif action == "mdi.execute":
             line = str(params["line"])
             loaded = self.programs.copy
-            obstacle = beyond_the_spindle(
-                line, self._profile.spindle, b"" if loaded is None else loaded.content
+            obstacle = obstacle_to(
+                line,
+                self._profile.spindle,
+                self._control.basis().rpm_word,
+                b"" if loaded is None else loaded.content,
             )
             if obstacle is not None:
                 raise CommandRejectedError("not_available", obstacle)

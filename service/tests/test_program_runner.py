@@ -15,7 +15,7 @@ import pytest
 from config.profile import MachineProfile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
-from core.preview.job import Extent, PreviewError, Summary, UsedTool
+from core.preview.job import Extent, PreviewError, SpindleSpeed, Summary, UsedTool
 from core.preview.service import PreviewOutdatedError
 from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
@@ -1407,6 +1407,28 @@ def test_the_check_knows_what_the_spindle_of_this_machine_can_do(tmp_path: Path)
         shop.previews.summary = summary
         shop.load()
         assert _codes(shop.check()) == ["spindle_unable"] * expected
+
+
+def test_the_check_knows_which_speeds_this_spindle_has(tmp_path: Path) -> None:
+    """# SAFETY: Und ob gerade überhaupt eine gilt (B-197)."""
+    shop = Shop(tmp_path, mesa_profiles.load(tmp_path, spindle__rpm_min=6000))
+    fast, slow = SpindleSpeed(12000.0, 2), SpindleSpeed(500.0, 3)
+    shop.previews.summary = replace(
+        shop.previews.summary, slowest_speed=slow, fastest_speed=fast, spindle_speed_line=4
+    )
+    shop.load()
+    assert _codes(shop.check()) == ["spindle_unable", "spindle_speed_limited"]
+    shop.control.rpm_word = 12000.0
+    assert _codes(shop.check()) == ["spindle_speed_unset", "spindle_speed_limited"]
+
+
+def test_a_program_that_takes_the_brake_away_never_starts(shop: Shop) -> None:
+    """# SAFETY: Das sagt sein Text, auch wo die Vorschau nichts davon merkt (B-198)."""
+    shop.store.put("part.ngc", "G21 G90\nG1 X9 F99\nM53 P0\nM2\n")
+    shop.load()
+    data = shop.check()["data"]
+    assert isinstance(data, dict)
+    assert [(one["code"], one["line"]) for one in data["findings"]] == [("unsupported_code", 3)]
 
 
 def test_only_where_the_spindle_leads_the_path_is_unknown(shop: Shop) -> None:

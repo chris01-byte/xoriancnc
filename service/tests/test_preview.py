@@ -33,6 +33,7 @@ from core.preview.job import (
     Seconds,
     SidewaysOffset,
     SlantingMove,
+    SpindleSpeed,
     StartState,
     Summary,
     ToolData,
@@ -42,7 +43,15 @@ from core.preview.job import (
     WrongLength,
     job_from_options,
 )
-from core.preview.program_text import MARK, Block, ProgramText, SpindleUse, may_shift, spindle_use
+from core.preview.program_text import (
+    MARK,
+    Block,
+    ProgramText,
+    SpindleUse,
+    line_that_releases_the_brake,
+    may_shift,
+    spindle_use,
+)
 from core.preview.recorder import Limits, Recorder
 from core.preview.worker import write_document, write_route
 from core.route import Route
@@ -925,6 +934,54 @@ def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
     assert _interpret(tmp_path, f"{text}\nM2\n")[1].spindle_speed_line == line
 
 
+@pytest.mark.parametrize(
+    ("text", "slowest", "fastest", "standing"),
+    [
+        ("S900 M3\nG0 X9\nS1200\nS600\nS900", (600, 4), (1200, 3), None),
+        ("S900\nM4\nM5", (900, 2), (900, 2), None),
+        # Was gilt, solange sie steht, zählt nicht. Auch zum Wechseln hält sie an.
+        ("S1 M5\nS900 M3\nM5 S2\nS700 M3\nT5 M6\nS3", (700, 4), (900, 2), None),
+        ("S0 M3\nG0 X9", None, None, 1),
+        ("S900 M3\nS0\nS0", (900, 1), (900, 1), 2),
+        ("S0\nM5\nS900 M3", (900, 3), (900, 3), None),
+        # Eine von früher gilt für dieses Programm nicht als seine.
+        ("M3\nG0 X9", None, None, None),
+        ("G0 X9", None, None, None),
+    ],
+)
+def test_the_speeds_a_program_wants_are_noticed(
+    tmp_path: Path,
+    text: str,
+    slowest: tuple[float, int] | None,
+    fastest: tuple[float, int] | None,
+    standing: int | None,
+) -> None:
+    """# SAFETY: Was die Spindel nicht kann, ändert LinuxCNC still, und mit S0 steht sie."""
+    summary = _interpret(tmp_path, f"{text}\nM2\n")[1]
+    assert summary.slowest_speed == (None if slowest is None else SpindleSpeed(*slowest))
+    assert summary.fastest_speed == (None if fastest is None else SpindleSpeed(*fastest))
+    assert summary.standing_spindle_line == standing
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G0 X9\nM53 P0", 2),
+        ("m053p0.", 1),
+        ("G1 X9 M 5 3 P 0", 1),
+        ("M53 P#1", 1),  # Den Wert rechnet erst LinuxCNC aus.
+        ("M53\nM53 P1", None),
+        ("(M53 P0)\nG0 X9 ; M53 P0", None),
+        ("M530 P0\nM5\nM3 P0", None),
+        ("", None),
+    ],
+)
+def test_nothing_takes_the_brake_away(text: str, line: int | None) -> None:
+    """# SAFETY: Nach M49 ist ``feed-hold`` der einzige Eingang, über den die Freigabekette ein
+    Programm geregelt bremst. M53 P0 schaltet ihn ab (B-198)."""
+    assert line_that_releases_the_brake(text.encode()) == line
+
+
 @pytest.mark.parametrize(("text", "line"), [("G0 X9\nS900 M4\nM4", 2), ("S900 M3\nM5", None)])
 def test_a_spindle_that_shall_turn_left_is_noticed(
     tmp_path: Path, text: str, line: int | None
@@ -1184,6 +1241,9 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         slanting_move_in_air=replace(slanting, line=25),
         rounding_line=26,
         spindle_speed_line=44,
+        standing_spindle_line=50,
+        slowest_speed=SpindleSpeed(51.0, 52),
+        fastest_speed=SpindleSpeed(53.0, 54),
         reverse_line=48,
         synchronized_line=49,
         sideways_offset=SidewaysOffset(45, 46.0, 47.0),

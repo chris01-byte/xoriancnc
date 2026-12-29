@@ -1,4 +1,4 @@
-"""Was eine MDI-Zeile an Nullpunkten setzt, und ob die Spindel sie ausführen kann.
+"""Was eine MDI-Zeile an Nullpunkten setzt, und ob diese Maschine sie ausführen kann.
 
 SAFETY: The numbers in LinuxCNC do not tell. „G10 L2 P1 X145“ may store the very number that is
 there already, and still somebody expects another place. With a button the service knows what is
@@ -8,21 +8,39 @@ meant. A typed line only says what it touches, and the next start asks about tha
 from __future__ import annotations
 
 from config.profile import SpindleProfile
-from core.preview.program_text import SYSTEM_CODES, Block, ProgramText, spindle_use
-from core.program_check import SPINDLE_COUNTS_NO_TURNS, SPINDLE_NEVER_REVERSES
+from core.preview.program_text import (
+    SYSTEM_CODES,
+    Block,
+    ProgramText,
+    line_that_releases_the_brake,
+    spindle_use,
+)
+from core.program_check import BRAKE_STAYS_ON, SPINDLE_COUNTS_NO_TURNS, SPINDLE_NEVER_REVERSES
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
 
 
-def beyond_the_spindle(line: str, spindle: SpindleProfile, loaded: bytes = b"") -> str | None:
-    """Nenne, was die Spindel laut Profil an dieser Zeile nicht kann.
+def obstacle_to(
+    line: str, spindle: SpindleProfile, rpm_word: float, loaded: bytes = b""
+) -> str | None:
+    """Nenne, warum es diese Zeile hier nicht gibt.
 
     ``loaded`` ist das geladene Programm, denn eine Zeile kann eines seiner Unterprogramme rufen.
+    ``rpm_word`` ist die zuletzt genannte Drehzahl.
 
-    SAFETY: LinuxCNC would accept it, show a running spindle and wait for it without an end.
+    SAFETY: LinuxCNC would accept what the spindle cannot do, show a running spindle and wait for it
+    without an end.
     """
     typed = line.encode("utf-8")
-    for text in (typed, loaded if ProgramText(typed).calls_another(1) else b""):
-        use = spindle_use(text)
+    text = ProgramText(typed)
+    block = text.block(1)
+    if block is not None and block.has("m", 3.0, 4.0):
+        speed = block.number("s") if block.has("s") else rpm_word
+        if speed == 0.0:
+            return "Ohne Drehzahl bliebe die Spindel stehen. Bitte eine nennen, etwa M3 S12000."
+    for program in (typed, loaded if text.calls_another(1) else b""):
+        if line_that_releases_the_brake(program) is not None:
+            return BRAKE_STAYS_ON
+        use = spindle_use(program)
         turns_back = use.reverse_line is not None or use.tapping_cycle_line is not None
         if turns_back and not spindle.can_reverse:
             return SPINDLE_NEVER_REVERSES

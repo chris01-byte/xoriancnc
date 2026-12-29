@@ -103,11 +103,12 @@ def test_an_active_estop_never_looks_like_switched_off(task_state: int, expected
     ],
 )
 def test_the_spindle_direction(spindle: dict[str, float], direction: str) -> None:
-    machine = _document(spindle=(spindle,))
+    machine = _document(spindle=(spindle,), settings=(0.0, 600.0, 12000.0))
 
     assert machine["spindle"] == {
         "direction": direction,
         "rpm_set": abs(spindle["speed"]),
+        "rpm_word": 12000.0,
         "switched_at": 12.5,
     }
 

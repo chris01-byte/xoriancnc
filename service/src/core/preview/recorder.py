@@ -25,6 +25,7 @@ from core.preview.job import (
     Seconds,
     SidewaysOffset,
     SlantingMove,
+    SpindleSpeed,
     StartState,
     Summary,
     Unsupported,
@@ -61,6 +62,8 @@ _TAPPING_CYCLES: Final = (74.0, 84.0)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
 _UNFINISHED_MODES: Final = frozenset({870, 880})
 _TAPPING_MODES: Final = frozenset({740, 840})
+_TURNING: Final = frozenset({3, 4})
+"""M3 oder M4 gilt."""
 _THREADS: Final = (33.0, 33.1, 76.0)
 """Hier bestimmt die Spindel, wie schnell die Achse fährt."""
 _THREAD_MODES: Final = frozenset({330, 331, 760})
@@ -321,6 +324,9 @@ class Recorder:
         self._tapping_cycle_line: int | None = None
         self._names_speed = False
         self._spindle_speed_line: int | None = None
+        self._standing_spindle_line: int | None = None
+        self._slowest_speed: SpindleSpeed | None = None
+        self._fastest_speed: SpindleSpeed | None = None
         self._reverse_line: int | None = None
         self._synchronized_line: int | None = None
         self._sideways_offset: SidewaysOffset | None = None
@@ -373,6 +379,9 @@ class Recorder:
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
             spindle_speed_line=self._spindle_speed_line,
+            standing_spindle_line=self._standing_spindle_line,
+            slowest_speed=self._slowest_speed,
+            fastest_speed=self._fastest_speed,
             reverse_line=self._reverse_line,
             synchronized_line=self._synchronized_line,
             slanting_move=_first(self._slanting),
@@ -441,6 +450,7 @@ class Recorder:
         self._end_line(state)
         if self._sequence > 0:
             self._notice_cycle(state)
+            self._notice_speed(state)
         self._state = state
         self._sequence = int(state.sequence_number)
         self.line = max(1, self._sequence)
@@ -626,6 +636,23 @@ class Recorder:
             self._refuse("unfinished_cycle")
         elif state.motion_mode in _TAPPING_MODES and self._tapping_cycle_line is None:
             self._tapping_cycle_line = self.line
+
+    def _notice_speed(self, state: Any) -> None:
+        """Merke dir, wie schnell die Spindel nach diesem Satz läuft.
+
+        SAFETY: LinuxCNC gives the spindle the next speed it can have and says nothing. With S0 it
+        shows a running spindle that stands.
+        """
+        if not self._names_speed or state.spindle not in _TURNING:
+            return
+        now = SpindleSpeed(abs(state.speed), self.line)
+        if now.rpm == 0.0:
+            self._standing_spindle_line = self._standing_spindle_line or now.line
+            return
+        if self._slowest_speed is None or now.rpm < self._slowest_speed.rpm:
+            self._slowest_speed = now
+        if self._fastest_speed is None or now.rpm > self._fastest_speed.rpm:
+            self._fastest_speed = now
 
     def _notice_zero(self, block: Block) -> None:
         """Bemerke, wenn der Nullpunkt davon abhängt, wo die Maschine beim Start steht.

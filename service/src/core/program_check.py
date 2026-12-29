@@ -5,6 +5,7 @@ Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -12,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from config.profile import AxisProfile
+from config.profile import AxisProfile, SpindleProfile
 from core.configuration import LIMIT_MARGIN_MM
 from core.preview.job import (
     Extent,
@@ -55,6 +56,7 @@ FindingCode = Literal[
     "tapping",
     "tapping_cycle",
     "spindle_speed_unset",
+    "spindle_speed_limited",
     "unset_parameter",
     "preview_failed",
     "corners_rounded",
@@ -80,6 +82,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tapping",
         "tapping_cycle",
         "spindle_speed_unset",
+        "spindle_speed_limited",
         "unset_parameter",
         "preview_failed",
     }
@@ -153,6 +156,11 @@ _UNSUPPORTED: Final[Mapping[str, str]] = {
         "Fehler ab."
     ),
 }
+BRAKE_STAYS_ON: Final = (
+    "M53 P0 ist gesperrt. Fällt die Steuerung aus, bremst der Echtzeitteil die Achsen über den "
+    "Eingang, den diese Zeile abschaltet."
+)
+SPINDLE_WOULD_STAND: Final = "Hier soll die Spindel mit S0 laufen. Sie bliebe stehen."
 SPINDLE_NEVER_REVERSES: Final = (
     "Hier soll die Spindel links herum laufen (M4). Das Profil nennt dafür keinen Ausgang "
     "(spindle.reverse), sie bliebe stehen."
@@ -240,12 +248,13 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
-    can_reverse: bool = True
-    """Die Spindel kann laut Profil links herum laufen,"""
-    counts_turns: bool = True
-    """und LinuxCNC zählt ihre Umdrehungen."""
+    spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, math.inf))
+    rpm_word: float = 0.0
+    """Diese Drehzahl gilt, solange das Programm keine nennt."""
     asks_of_the_spindle: SpindleUse = field(default_factory=SpindleUse)
     """Was ein Programm ohne Vorschau von ihr verlangt. Sonst sagt es die Vorschau."""
+    brake_line: int | None = None
+    """Hier schaltet das Programm mit ``M53 P0`` die geregelte Bremse der Freigabekette ab."""
 
 
 @dataclass(frozen=True)
@@ -326,6 +335,8 @@ def find_problems(
 ) -> tuple[Finding, ...]:
     """Prüfe eine Vorschau vom jetzigen Stand aus. Sperrende Befunde zuerst, Hinweise zuletzt."""
     findings: list[Finding] = []
+    if situation.brake_line is not None:
+        findings.append(Finding("unsupported_code", BRAKE_STAYS_ON, situation.brake_line))
     if unsafe is not None:
         line, reason = unsafe
         findings.append(Finding("unsafe_code", f"Diese Zeile ist gesperrt. {reason}", line))
@@ -392,16 +403,7 @@ def find_problems(
                     preview.tapping_cycle_line,
                 )
             )
-        if preview.spindle_speed_line is not None:
-            findings.append(
-                Finding(
-                    "spindle_speed_unset",
-                    "Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl (S) zu "
-                    "nennen. LinuxCNC nimmt dann die letzte, auch die eines anderen Programms, und "
-                    "nach einem Neustart 0. Für dieses Werkzeug kann das falsch sein.",
-                    preview.spindle_speed_line,
-                )
-            )
+        findings.extend(_speeds(preview, situation))
         if preview.unset_parameter is not None:
             findings.append(_unset(preview.unset_parameter))
         if preview.rounding_line is not None:
@@ -433,7 +435,7 @@ def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> 
     SAFETY: LinuxCNC takes both and says nothing. The spindle stands still, and the feed waits for
     it without an end, perhaps in the middle of the workpiece.
     """
-    if not situation.can_reverse:
+    if not situation.spindle.can_reverse:
         if preview.reverse_line is not None:
             yield Finding("spindle_unable", SPINDLE_NEVER_REVERSES, preview.reverse_line)
         if preview.tapping_cycle_line is not None:
@@ -443,8 +445,65 @@ def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> 
                 "Ausgang (spindle.reverse).",
                 preview.tapping_cycle_line,
             )
-    if not situation.counts_turns and preview.synchronized_line is not None:
+    if not situation.spindle.counts_turns and preview.synchronized_line is not None:
         yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
+
+
+def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
+    """Finde Drehzahlen, die fehlen oder die es an dieser Spindel nicht gibt.
+
+    SAFETY: LinuxCNC says nothing about any of it. A small drill at the highest speed or a cutter in
+    a spindle that stands breaks.
+    """
+    if preview.standing_spindle_line is not None:
+        yield Finding("spindle_unable", SPINDLE_WOULD_STAND, preview.standing_spindle_line)
+    if preview.spindle_speed_line is not None:
+        begins = "Das Programm schaltet die Spindel ein, ohne vorher eine Drehzahl (S) zu nennen"
+        if situation.rpm_word == 0.0:
+            yield Finding(
+                "spindle_unable",
+                f"{begins}, und zurzeit gilt keine. Sie bliebe stehen. Bitte im Programm ergänzen.",
+                preview.spindle_speed_line,
+            )
+        else:
+            yield Finding(
+                "spindle_speed_unset",
+                f"{begins}. LinuxCNC nimmt dann die letzte, auch die eines anderen Programms. "
+                f"Zurzeit sind das {_rpm(situation.rpm_word)}.",
+                preview.spindle_speed_line,
+            )
+    slowest, fastest, spindle = preview.slowest_speed, preview.fastest_speed, situation.spindle
+    if slowest is None or fastest is None:
+        return
+    if spindle.output == "on_off":
+        if slowest.rpm == fastest.rpm == spindle.rpm_max:
+            return
+        wanted = _rpm(fastest.rpm)
+        if slowest.rpm != fastest.rpm:
+            wanted = f"{slowest.rpm:.0f} bis {wanted}"
+        yield Finding(
+            "spindle_speed_limited",
+            f"Das Programm verlangt {wanted}. Diese Spindel lässt sich nur ein- und ausschalten. "
+            "Bitte nachsehen, welche Drehzahl an ihr eingestellt ist.",
+            min(slowest.line, fastest.line),
+        )
+        return
+    limited = (
+        (slowest, "Langsamer", spindle.rpm_min, slowest.rpm < spindle.rpm_min),
+        (fastest, "Schneller", spindle.rpm_max, fastest.rpm > spindle.rpm_max),
+    )
+    for speed, beyond, limit, is_limited in limited:
+        if is_limited:
+            yield Finding(
+                "spindle_speed_limited",
+                f"Das Programm verlangt {_rpm(speed.rpm)}. {beyond} als {_rpm(limit)} läuft diese "
+                "Spindel laut Profil nicht. LinuxCNC nimmt dann diese Drehzahl und sagt nichts.",
+                speed.line,
+            )
+
+
+def _rpm(speed: float) -> str:
+    return f"{abs(speed):.0f} U/min"
 
 
 def _pushed_sideways(offset: SidewaysOffset) -> Finding:

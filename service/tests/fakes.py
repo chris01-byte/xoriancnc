@@ -130,6 +130,8 @@ class FakeMachineControl:
         """Was der Umrichter über die Spindel sagt."""
         self.spindle_direction = "stopped"
         self.spindle_switched_at: float | None = None
+        self.rpm_word = 0.0
+        """Das zuletzt genannte S."""
 
         self.control_state: ControlState = "connected"
         self.control_failure: ControlFailure | None = None
@@ -223,6 +225,7 @@ class FakeMachineControl:
             "spindle": {
                 "direction": spindle["direction"],
                 "rpm_set": spindle["rpm_set"],
+                "rpm_word": self.rpm_word,
                 "switched_at": self.spindle_switched_at,
             },
             "home_switches": {axis: limits["home"] for axis, limits in self.limits.items()},
@@ -276,6 +279,7 @@ class FakeMachineControl:
                 next((tool for tool in self.tools.tools if tool.number == self.tool_number), None),
             ),
             overrides=dict(self.overrides),
+            rpm_word=self.rpm_word,
             tools={tool.number: tool for tool in self.tools.tools},
             aborted_change=self.aborted_change,
             run_interrupted=self.run_interrupted,

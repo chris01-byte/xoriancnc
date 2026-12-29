@@ -33,7 +33,7 @@ MISSING_TOOL = "Requested tool {} not found in the tool table"
 NOT_A_NUMBER = "Calculation resulted in 'not a number'"
 
 
-_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed")
+_NO_STATE = ("motion_mode", "path_mode", "feed_mode", "distance_mode", "speed", "spindle")
 
 
 class FakeGcode:
@@ -101,7 +101,7 @@ class FakeGcode:
         saved = Path(canon.parameter_file).read_text(encoding="ascii").split()
         values = {name: float(value) for name, value in zip(saved[::2], saved[1::2], strict=False)}
         state = {"motion_mode": 800, "path_mode": 640, "feed_mode": 940, "speed": 0.0}
-        state["distance_mode"] = 900
+        state |= {"distance_mode": 900, "spindle": 5}
         self._state, number = state, 0
         begin = time.monotonic()
         while number < len(lines):
@@ -189,6 +189,10 @@ class FakeGcode:
         code = next((name for name in ("49", "53") if f"G{name}" in line), words.get("G"))
         if "F" in words:
             canon.set_feed_rate(float(words["F"]) / MM)
+        # Von Spindel und Drehzahl meldet das Modul nichts, sie stehen nur im Zustand.
+        self._state["speed"] = float(words.get("S", self._state["speed"]))
+        if words.get("M") in {"3", "4", "5", "6"}:
+            self._state["spindle"] = int(words["M"]) if words["M"] != "6" else 5
         places = {number: place for place, number in self._index.items()} | {0: 0}
         for tool in (int(words[letter]) for letter in "TH" if letter in words):
             if tool not in places:
