@@ -85,7 +85,9 @@ Eingang teilen. Das geht, siehe [Fehler und Warnungen](#fehler-und-warnungen).
 
 **Anschluss:** Die Karte braucht am Rechner einen eigenen Netzwerkanschluss, ohne Router oder Switch dazwischen. Er
 bekommt eine feste Adresse im selben Netz, zur Karte `192.168.1.121` etwa `192.168.1.1`. Die 7i76E braucht außerdem 24 V
-an ihren Klemmen, bevor die Steuerung startet.
+an ihren Klemmen, bevor die Steuerung startet. **Weder diese 24 V noch der Strom der Karte dürfen am Not-Aus hängen.** Er
+nimmt nur den Antrieben und der Spindel die Leistung. Sonst fällt mit jedem Not-Aus die Karte aus, und die Steuerung
+muss neu starten.
 
 **Antwortet die Karte?** Im Assistenten fragt **„Steuerung erkennen“** die Karte nach ihrem Namen und sagt, ob sie zum
 Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nicht.
