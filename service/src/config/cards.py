@@ -7,7 +7,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from ipaddress import IPv4Address, IPv4Network
+from typing import Final, TypeGuard
+
+_OWN_NETWORKS: Final = tuple(
+    map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"))
+)
 
 
 @dataclass(frozen=True)
@@ -63,3 +68,15 @@ CARDS: Final[Mapping[str, Card]] = {
         has_analog_output=True,
     ),
 }
+
+
+def is_card_address(address: object) -> TypeGuard[str]:
+    """Kann dort eine Karte am eigenen Netzwerkkabel hängen?"""
+    # SAFETY: The driver sends a thousand packets a second to this address. Beyond the own network
+    # they would reach a stranger.
+    try:
+        return isinstance(address, str) and any(
+            IPv4Address(address) in network for network in _OWN_NETWORKS
+        )
+    except ValueError:
+        return False

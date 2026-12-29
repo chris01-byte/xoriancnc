@@ -278,12 +278,14 @@ def test_says_which_card_answers(
     assert asked == ["10.9.9.9"]
 
 
-@pytest.mark.parametrize("address", ["", "10.9.9", "karte.local", "10.9.9.9; reboot", 5])
-def test_asks_only_a_real_address(repository_root: Path, tmp_path: Path, address: object) -> None:
+@pytest.mark.parametrize("address", ["", "10.9.9", "karte.local", "10.9.9.9; reboot", 5, "8.8.8.8"])
+def test_asks_only_an_address_of_the_own_network(
+    repository_root: Path, tmp_path: Path, address: object
+) -> None:
     manager = _manager(repository_root, tmp_path, _Activator(), pytest.fail)
     wanted = mesa_profiles.changed(mesa_profiles.document(), {"controller.ip": address})
     manager.put("fraese", mesa_profiles.as_toml(wanted))
-    assert "Kartentyp und Adresse" in manager.detect("fraese").message
+    assert "eine Adresse im eigenen Netz" in manager.detect("fraese").message
 
 
 async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None:

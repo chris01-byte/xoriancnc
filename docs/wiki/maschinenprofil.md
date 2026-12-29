@@ -119,7 +119,7 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 | Angabe | Woher |
 |---|---|
 | Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt `backoff_mm` außerhalb des Verfahrwegs, ohne Angabe 1 mm. Lieber einige Millimeter weniger als bis zum Anschlag |
-| Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen |
+| Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen. Unter 1 lehnt die Prüfung ab, das wären meist Millimeter je Schritt |
 | Pulszeiten (`pulse_ns`, `pause_ns`, `dir_setup_ns`, `dir_hold_ns`) | Datenblatt des Antriebs, in Nanosekunden. 2,5 µs sind 2500. Unter 100 lehnt die Prüfung ab, das wäre meist eine Angabe in µs. Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach |
 | Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten. Aus beiden folgt auch, wie lange die Achsen bei einem Ausfall noch bremsen dürfen |
 | Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Alles andere muss man bestätigen |

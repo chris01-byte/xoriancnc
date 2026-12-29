@@ -11,6 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Final, Literal
 
+from config.cards import is_card_address
 from config.issues import ProfileIssue
 from config.profile import (
     AxisProfile,
@@ -195,6 +196,13 @@ def _probe_issues(profile: MachineProfile, probe: ProbeProfile) -> Iterator[Prof
 
 def _card_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
     card, estop, spindle = profile.card, profile.estop_feedback, profile.spindle
+    if not is_card_address(profile.controller_ip):
+        yield ProfileIssue(
+            "controller.ip",
+            "eine Adresse mit 10., 172.16. bis 172.31., 192.168. oder 169.254. am Anfang",
+            f"„{profile.controller_ip}“",
+            "Nur solche gibt es im eigenen Netz. Alle anderen gehören Fremden oder niemandem.",
+        )
     if estop is not None and not estop.is_normally_closed:
         # SAFETY: With a normally open contact a torn wire looks like a released button.
         yield ProfileIssue(

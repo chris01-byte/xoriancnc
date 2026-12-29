@@ -73,6 +73,7 @@ RELEASE_PROOF = "core/machine/release_proof.py"
 MESA_CARDS = "core/mesa_cards.py"
 MESA_HAL = "core/mesa_hal.py"
 PROFILE_CHECK = "config/profile_check.py"
+CARDS = "config/cards.py"
 PROGRAM_STORE = "core/program_store.py"
 PROCESS = "core/machine/process.py"
 OPERATIONS = "core/machine/operations.py"
@@ -151,6 +152,7 @@ FIRST_TESTS = {
     APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
     PROFILE_CHECK: ("test_profile.py",),
+    CARDS: ("test_profile.py", "test_profile_management.py"),
     MESA_HAL: ("test_mesa_logic.py", "test_mesa_hal.py"),
     MESA_CARDS: ("test_mesa_hal.py",),
     RELEASE_PROOF: ("test_machine_process.py",),
@@ -8564,8 +8566,32 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein altes Simulatorprofil mit träger Achse lädt nicht mehr",
         PROFILE,
-        "0 < acceleration < _LEAST_ACCELERATION",
-        "False",
+        "min(max(value, least), most)",
+        "min(value, most)",
+    ),
+    Mutation(
+        "Ein altes Simulatorprofil mit rasender Achse lädt nicht mehr",
+        PROFILE,
+        "min(max(value, least), most)",
+        "max(value, least)",
+    ),
+    Mutation(
+        "Die Karte darf im Internet stehen",
+        PROFILE_CHECK,
+        "    if not is_card_address(profile.controller_ip):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Service fragt auch im Internet nach einer Karte",
+        PROFILE_MANAGER,
+        "        if board not in CARDS or not is_card_address(address):\n",
+        "        if board not in CARDS or not address:\n",
+    ),
+    Mutation(
+        "Statt der eigenen Netze gilt jede Adresse von 172 an",
+        CARDS,
+        '"172.16.0.0/12"',
+        '"172.0.0.0/8"',
     ),
     Mutation(
         "Ein altes Simulatorprofil mit hoher Tasternummer lädt nicht mehr",

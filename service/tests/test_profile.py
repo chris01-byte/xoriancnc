@@ -91,12 +91,15 @@ def test_what_the_first_version_allowed_the_simulator_still_loads(
     old = repository_root / "service" / "tests" / "fixtures" / "sim-erste-fassung.toml"
     text = old.read_text(encoding="utf-8")
     slow = text.replace("max_accel_mm_s2 = 300.0", "max_accel_mm_s2 = 5.0")
+    slow = slow.replace("max_velocity_mm_min = 3000.0", "max_velocity_mm_min = 1e9", 1)
     slow = re.sub(r"gpio = \d+", "gpio = 70", slow)
     assert slow.count("= 5.0") > 1 and "gpio = 70" in slow
     path = tmp_path / "old.toml"
     path.write_text(slow, encoding="utf-8")
     profile = load_profile(path)
-    assert profile.axes["x"].max_accel_mm_s2 == 20.0
+    assert (profile.axes["x"].max_accel_mm_s2, profile.axes["y"].max_accel_mm_s2) == (20.0, 20.0)
+    assert profile.axes["x"].max_velocity_mm_min == 200_000.0
+    assert profile.axes["y"].max_velocity_mm_min == 3000.0
     assert profile.probe is not None and profile.probe.input.input == 0
 
 
@@ -211,11 +214,16 @@ def test_a_profile_brings_no_commands(repository_root: Path, tmp_path: Path) -> 
 _GENERAL = [
     ({"axes.x.travel_min_mm": 400}, "axes.x.travel_min_mm", "unter 400"),
     ({"axes.x.travel_max_mm": -1}, "axes.x.travel_min_mm", "unter -1"),
+    ({"axes.x.travel_max_mm": 400_000}, "axes.x.travel_max_mm", "höchstens 20000"),
+    ({"axes.z.travel_min_mm": -120_000}, "axes.z.travel_min_mm", "mindestens -20000"),
     ({"axes.y.homing.velocity_mm_min": 9000}, "axes.y.homing.velocity_mm_min", "also 3000"),
     ({"axes.z.homing.backoff_mm": 15, "axes.z.travel_min_mm": -10}, "axes.z.homing.backoff_mm", ""),
     ({"spindle.rpm_min": 30000}, "spindle.rpm_min", "also 24000"),
     ({"axes.x.max_accel_mm_s2": 19.9}, "axes.x.max_accel_mm_s2", "mindestens 20"),
-    ({"axes.x.travel_max_mm": float("inf")}, "axes.x.travel_max_mm", "endliche"),
+    ({"axes.x.max_accel_mm_s2": 50_001}, "axes.x.max_accel_mm_s2", "höchstens 50000"),
+    ({"axes.x.max_velocity_mm_min": 200_001}, "axes.x.max_velocity_mm_min", "höchstens 200000"),
+    ({"axes.x.travel_max_mm": float("inf")}, "axes.x.travel_max_mm", "höchstens 20000"),
+    ({"spindle.rpm_max": float("inf")}, "spindle.rpm_max", "endliche"),
     ({"axes.x.max_velocity_mm_min": float("nan")}, "axes.x.max_velocity_mm_min", "endliche"),
     ({"machine.name": "Eins\u00a0Zwei"}, "machine.name", "druckbare"),
     ({"machine.name": ""}, "machine.name", "mindestens 1"),
@@ -352,6 +360,39 @@ def test_microseconds_are_not_taken_for_nanoseconds(tmp_path: Path, path: str, n
         (issue,) = _refused(tmp_path, changed(document("7i95"), {f"{path}.{name}": value})).issues
         assert (issue.path, issue.found) == (f"{path}.{name}", str(value))
         assert "100" in issue.expected
+
+
+@pytest.mark.parametrize("path", ["axes.x.drive.steps_per_mm", "spindle.step_dir.steps_per_rev"])
+@pytest.mark.parametrize("value", [1 / 320, 0.99])
+def test_the_way_of_a_step_is_not_taken_for_a_number_of_steps(
+    tmp_path: Path, path: str, value: float
+) -> None:
+    """# SAFETY: Wer mm je Schritt statt Schritte je mm einträgt, dessen Motor steht, und die
+    Anzeige läuft (B-206)."""
+    (issue,) = _refused(tmp_path, changed(document("7i95"), {path: value})).issues
+    assert (issue.path, issue.expected) == (path, "mindestens 1")
+    assert load(tmp_path, "7i95", **{path.replace(".", "__"): 1}).has_card
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        *("8.8.8.8", "0.0.0.0", "127.0.0.1", "255.255.255.255", "224.0.0.1"),
+        *("9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "192.169.1.1"),
+    ],
+)
+def test_a_card_hangs_on_the_own_cable(tmp_path: Path, address: str) -> None:
+    """# SAFETY: Dorthin gehen tausend Pakete je Sekunde, sobald die Steuerung startet (B-206)."""
+    (issue,) = _refused(tmp_path, changed(document(), {"controller.ip": address})).issues
+    assert (issue.path, issue.found) == ("controller.ip", f"„{address}“")
+    assert "192.168." in issue.expected
+
+
+@pytest.mark.parametrize(
+    "address", ["192.168.1.121", "10.10.10.10", "172.16.0.1", "172.31.255.1", "169.254.7.7"]
+)
+def test_every_address_of_an_own_network_will_do(tmp_path: Path, address: str) -> None:
+    assert load(tmp_path, controller__ip=address).controller_ip == address
 
 
 def test_the_estop_feedback_has_to_be_normally_closed(tmp_path: Path) -> None:

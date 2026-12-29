@@ -21,7 +21,7 @@
       "properties": {
         "type": { "enum": ["sim", "mesa"], "description": "sim = LinuxCNC-Simulator ohne Hardware; mesa = Mesa-Karte am Netzwerkkabel." },
         "board": { "$ref": "common.schema.json#/$defs/mesa_board", "description": "Kartentyp. Nur bei mesa, dort Pflicht." },
-        "ip": { "type": "string", "format": "ipv4", "description": "Feste Adresse der Karte. Nur bei mesa, dort Pflicht." }
+        "ip": { "type": "string", "format": "ipv4", "description": "Feste Adresse der Karte im eigenen Netz. Sie beginnt mit 10., 172.16. bis 172.31., 192.168. oder 169.254. Nur bei mesa, dort Pflicht." }
       },
       "required": ["type"],
       "additionalProperties": false,
@@ -107,7 +107,7 @@
       "properties": {
         "type": { "const": "step_dir", "description": "Bisher die einzige Art." },
         "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
-        "steps_per_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320." },
+        "steps_per_mm": { "type": "number", "minimum": 1, "description": "Schritte je mm, nicht mm je Schritt. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320." },
         "reverse": { "type": "boolean", "description": "true kehrt die Fahrtrichtung um." },
         "pulse_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb." },
         "pause_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
@@ -167,10 +167,10 @@
     "axis": {
       "type": "object",
       "properties": {
-        "travel_min_mm": { "type": "number", "description": "Untere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
-        "travel_max_mm": { "type": "number", "description": "Obere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
-        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang." },
-        "max_accel_mm_s2": { "type": "number", "minimum": 20, "description": "Beschleunigung beim Anfahren und Bremsen in mm/s², mindestens 20. Darunter bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet." },
+        "travel_min_mm": { "type": "number", "minimum": -20000, "description": "Untere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
+        "travel_max_mm": { "type": "number", "maximum": 20000, "description": "Obere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm." },
+        "max_velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "maximum": 200000, "description": "Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang." },
+        "max_accel_mm_s2": { "type": "number", "minimum": 20, "maximum": 50000, "description": "Beschleunigung beim Anfahren und Bremsen in mm/s², 20 bis 50000. Unter 20 bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet." },
         "homing": { "$ref": "#/$defs/homing" },
         "drive": { "$ref": "#/$defs/step_dir_drive", "description": "Bei mesa Pflicht." },
         "switches": { "$ref": "#/$defs/switches", "description": "Bei mesa Pflicht." }
@@ -194,7 +194,7 @@
       "description": "Drehzahl als Takt, für Spindeln mit Servoantrieb.",
       "properties": {
         "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
-        "steps_per_rev": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je Umdrehung der Spindel." },
+        "steps_per_rev": { "type": "number", "minimum": 1, "description": "Schritte je Umdrehung der Spindel, nicht Umdrehungen je Schritt." },
         "pulse_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb." },
         "pause_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
         "dir_setup_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },

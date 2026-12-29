@@ -30,7 +30,7 @@ Pflicht: ja. Was die Achsen und die Spindel ansteuert.
 |---|---|---|---|
 | `type` | `"sim"`, `"mesa"` | ja | sim = LinuxCNC-Simulator ohne Hardware; mesa = Mesa-Karte am Netzwerkkabel. |
 | `board` | `"7i76e"`, `"7i95"`, `"7i96s"` | nein | Kartentyp. Nur bei mesa, dort Pflicht. |
-| `ip` | Text | nein | Feste Adresse der Karte. Nur bei mesa, dort Pflicht. |
+| `ip` | Text | nein | Feste Adresse der Karte im eigenen Netz. Sie beginnt mit 10., 172.16. bis 172.31., 192.168. oder 169.254. Nur bei mesa, dort Pflicht. |
 
 ## `[safety]`
 
@@ -50,10 +50,10 @@ Pflicht: ja.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `travel_min_mm` | Zahl | ja | Untere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm. |
+| `travel_min_mm` | Zahl ab -20000 | ja | Untere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm. |
 | `travel_max_mm` | Zahl | ja | Obere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm. |
-| `max_velocity_mm_min` | Zahl über 0 | ja | Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang. |
-| `max_accel_mm_s2` | Zahl ab 20 | ja | Beschleunigung beim Anfahren und Bremsen in mm/s², mindestens 20. Darunter bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet. |
+| `max_velocity_mm_min` | Zahl über 0, höchstens 200000 | ja | Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang. |
+| `max_accel_mm_s2` | Zahl von 20 bis 50000 | ja | Beschleunigung beim Anfahren und Bremsen in mm/s², 20 bis 50000. Unter 20 bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet. |
 
 #### `[axes.x.homing]`
 
@@ -76,7 +76,7 @@ Pflicht: nein. Bei mesa Pflicht.
 |---|---|---|---|
 | `type` | `"step_dir"` | ja | Bisher die einzige Art. |
 | `channel` | ganze Zahl von 0 bis 5 | ja | Nummer des Schrittkanals auf der Karte, ab 0. |
-| `steps_per_mm` | Zahl über 0 | ja | Schritte je mm. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320. |
+| `steps_per_mm` | Zahl ab 1 | ja | Schritte je mm, nicht mm je Schritt. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320. |
 | `reverse` | `true`, `false` | ja | true kehrt die Fahrtrichtung um. |
 | `pulse_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb. |
 | `pause_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
@@ -139,7 +139,7 @@ Pflicht: nein. Pflicht bei output = step_dir, sonst nicht erlaubt.
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `channel` | ganze Zahl von 0 bis 5 | ja | Nummer des Schrittkanals auf der Karte, ab 0. |
-| `steps_per_rev` | Zahl über 0 | ja | Schritte je Umdrehung der Spindel. |
+| `steps_per_rev` | Zahl ab 1 | ja | Schritte je Umdrehung der Spindel, nicht Umdrehungen je Schritt. |
 | `pulse_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb. |
 | `pause_ns` | ganze Zahl von 100 bis 160000 | ja | So lange bleibt er danach mindestens aus. |
 | `dir_setup_ns` | ganze Zahl von 100 bis 160000 | ja | So lange steht das Richtungssignal vor einem Schritt schon fest. |

@@ -12,11 +12,10 @@ import tomllib
 from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
-from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Final, Literal, Protocol, TypeGuard
+from typing import Final, Literal, Protocol
 
-from config.cards import CARDS
+from config.cards import CARDS, is_card_address
 from config.issues import ProfileIssue
 from config.profile import (
     MachineProfile,
@@ -505,8 +504,9 @@ class ProfileManager:
             return ControllerDetection("sim", "Der Simulator braucht keine Karte.")
         if kind != "mesa":
             raise ProfileStoreError("Der Steuerungstyp ist ungültig.", reason="invalid_params")
-        if board not in CARDS or not _is_ipv4(address):
-            return ControllerDetection("mesa", "Dafür braucht das Profil Kartentyp und Adresse.")
+        if board not in CARDS or not is_card_address(address):
+            text = "Dafür braucht das Profil einen Kartentyp und eine Adresse im eigenen Netz."
+            return ControllerDetection("mesa", text)
         if self._activator.uses_a_card:
             # SAFETY: A second program that talks to the card takes answers away from the driver.
             # LinuxCNC would count them as lost and switch the machine off.
@@ -527,13 +527,6 @@ class ProfileManager:
             )
         text = f"Unter {address} meldet sich eine {found}, im Profil steht {card.label}."
         return ControllerDetection("mesa", text, board, found, False)
-
-
-def _is_ipv4(address: object) -> TypeGuard[str]:
-    try:
-        return isinstance(address, str) and bool(IPv4Address(address))
-    except ValueError:
-        return False
 
 
 def _profile_name_from_path(path: Path) -> str:

@@ -51,7 +51,7 @@ den Zustand dieser Leitung (`sserial.port-0.port_state`).
 
 | | Beispiel | Folge |
 |---|---|---|
-| Fehler | Not-Aus-Rückmeldung als Schließer, Eingang 40 an einer Karte mit 32 | das Profil lässt sich nicht aktivieren |
+| Fehler | Not-Aus-Rückmeldung als Schließer, Eingang 40 an einer Karte mit 32, eine Karte im Internet, 0,003 Schritte je mm | das Profil lässt sich nicht aktivieren |
 | Warnung | Endschalter als Schließer, kein Endschalter, mehrere an einem Eingang, Referenz von Hand | jede einzeln bestätigen, danach steht sie dauerhaft in der Diagnose |
 | ohne Hinweis | alles Übrige | – |
 

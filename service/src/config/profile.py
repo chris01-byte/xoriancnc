@@ -17,8 +17,10 @@ from config.issues import ProfileIssue, schema_issues
 
 PROFILE_VERSION: Final = 2
 DEFAULT_BACKOFF_MM: Final = 1.0
-_LEAST_ACCELERATION: Final = 20.0
-"""So viel verlangt der Vertrag seit der zweiten Fassung."""
+_LIMITS_SINCE_VERSION_2: Final = {
+    "max_accel_mm_s2": (20.0, 50_000.0),
+    "max_velocity_mm_min": (0.0, 200_000.0),
+}
 
 Contact = Literal["normally_closed", "normally_open"]
 
@@ -369,9 +371,10 @@ def _upgraded_axis(axis: object) -> object:
     changed = _without(axis, "drive", "limits")
     if isinstance(changed.get("homing"), dict):
         changed["homing"] = {"method": "switch", **changed["homing"]}
-    acceleration = changed.get("max_accel_mm_s2")
-    if isinstance(acceleration, int | float) and 0 < acceleration < _LEAST_ACCELERATION:
-        changed["max_accel_mm_s2"] = _LEAST_ACCELERATION
+    for name, (least, most) in _LIMITS_SINCE_VERSION_2.items():
+        value = changed.get(name)
+        if isinstance(value, int | float) and value > 0:
+            changed[name] = min(max(value, least), most)
     return changed
 
 

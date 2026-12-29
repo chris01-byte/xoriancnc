@@ -1486,6 +1486,8 @@ Hinweise aus LP-9 für die nächsten Pakete:
   `release_timing`, der Prüfstand löst die Kette mit `Rig.trip_the_chain` aus.
 - LP-10: Welche Warnungen zum Profil jemand bestätigt hat, wird beim Aktivieren geprüft, aber nicht gespeichert. Kommt nach
   einem Update eine neue dazu, steht sie unter „Diagnose“, gefragt wird niemand. Das gehört zu den Profilständen.
+- LP-11: Das Profil nimmt noch jeden Vorschub fürs Antasten an, auch 100000 mm/min. Was ein Taster verträgt, folgt aus
+  dem Bremsweg nach der Berührung und daraus, wie weit er nachgibt. Das zweite fehlt im Profil.
 - LP-13: Der Assistent kennt nur Name, Karte und Adresse. Klemmen, Kontakte und Zeiten trägt man bisher in den Text ein,
   und die Vorlage dafür liegt nur im Repository. Jeder Fehler nennt schon Stelle, Erwartung und Fund.
 - LP-13: „Parken und ausschalten“ fehlt noch. Es hängt an E7.
@@ -2006,8 +2008,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-203 | S2 | `pulse_ns = 5` statt 5000 ging durch die Prüfung. Der Antrieb erkennt solche Pulse nicht, der Motor steht, und die Anzeige läuft | K | LP-9 | `test_profile.py` | behoben (mindestens 100) |
 | B-204 | S2 | Hängt an einer 7i76E die Freigabe der Spindel nicht an `spinena`, bleibt die Spannung für die Drehzahl 0 | N ([Entwickler der Karten](https://forum.linuxcnc.org/27-driver-boards/50856-spindle-drive-7i76e)) | LP-9 | `test_mesa_hal.py`, `test_profile.py` | behoben (die Klemme schaltet immer mit) |
 | B-205 | S2 | Der Regler für die Drehzahl ging bis 0 %. Die Spindel bliebe mitten im Schnitt stehen, und der Vorschub liefe weiter. Eine Drehzahl, die es an der Spindel nicht gibt, ersetzte LinuxCNC still | C | LP-9 | `test_program_check.py`, `frame.test.tsx` | behoben (der Regler endet bei 50 %, der Startdialog fragt) |
+| B-206 | S2 | Wer mm je Schritt statt Schritte je mm eintrug, dessen Profil galt. Der Motor stünde, und die Anzeige liefe. Ebenso galten eine Karte unter `8.8.8.8`, der Service fragte dort sogar nach ihr, und ein Verfahrweg von 1 km | K | LP-9 | `test_profile.py`, `test_profile_management.py` | behoben (mindestens ein Schritt je mm, nur Adressen im eigenen Netz, Grenzen für Weg, Geschwindigkeit und Beschleunigung) |
 
-B-66 bis B-205 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-66 bis B-206 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
