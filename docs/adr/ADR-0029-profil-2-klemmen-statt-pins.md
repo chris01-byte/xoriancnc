@@ -30,8 +30,9 @@ Den HAL-Namen dazu kennt nur `core/mesa_cards.py`, eine Tabelle mit einer Zeile 
 und Schrittkanäle es gibt, steht in `config/cards.py`, denn das braucht schon die Prüfung.
 
 **Drei Karten zum Anfang:** 7i76E (auch 7i76EU), 7i95 (auch 7i95T) und 7i96S. Für sie sind alle Namen im
-Handbuch oder im Einrichtungsprogramm von LinuxCNC 2.9.4 belegt. Eine weitere Karte ist eine weitere Zeile und
-ein Lauf der Tests mit der nachgebildeten Karte. An einer echten Karte ist nichts davon geprüft.
+Handbuch oder im Einrichtungsprogramm von LinuxCNC 2.9.4 belegt, und der echte Treiber lädt die erzeugte Datei
+unverändert. Nachgebildet ist dabei nur die Karte am anderen Ende des Netzwerkkabels (`tests/hal/card_server.c`).
+Eine weitere Karte ist eine weitere Zeile und ein Lauf dieser Tests. An einer echten Karte ist nichts davon geprüft.
 
 **Ohne eine Angabe erfindet der Generator nichts.** Pulszeiten, Richtungsvorlauf und Hochlaufzeit der Spindel
 sind Pflicht, denn sie stehen im Datenblatt. Was der Antrieb damit nicht schafft, lehnt die Prüfung ab und
@@ -66,9 +67,33 @@ referenziert.
 fuhr dann noch (B-94). Jetzt ist es die Zeit, in der die langsamste Achse aus voller Fahrt steht, höchstens
 eine Sekunde.
 
+**Der Vorschub wartet auf die Spindel.** LinuxCNC fragt dafür nur einen einzigen Pin, und ohne Draht heißt der
+„erreicht“. Deshalb steht er hier auf dreierlei:
+
+1. **Gerechnet wird immer,** wie schnell die Spindel schon sein kann, mit Vorzeichen, denn beim Umkehren braucht sie
+   doppelt so lange. Was sie nach dem Ausschalten tut, weiß niemand. Also laufen zwei Rechnungen: In der einen läuft
+   sie aus, in der anderen beginnt sie wieder bei null, wie ein Umrichter oder ein Schrittausgang. Die langsamere zählt.
+2. **Meldet der Umrichter seine Drehzahl, zählt das zusätzlich.** Allein genügt es nicht: Nach einem neuen Wert meldet
+   er noch einen Augenblick lang den alten als erreicht, und mehr will LinuxCNC nicht wissen.
+3. **Soll sie laufen und hat keine Freigabe, steht der Vorschub,** etwa bei `S0`.
+
+**An einem Relais gibt es nur eine Drehzahl.** Bei `output = "on_off"` ist das `rpm_max`, gleich welches `S` im Programm
+steht. Der Hochlauf dauert also immer gleich lang.
+
+**An der 7i76E schaltet `spinena` immer mit.** Ohne diese Klemme gibt die Karte keine Spannung für die Drehzahl aus,
+auch wenn das Profil die Spindel an einer anderen einschaltet.
+
 **Was die Spindel laut Profil nicht kann, startet nicht:** `M4` ohne Ausgang für die Drehrichtung, und alles, was
 eine Achse im Takt der Spindel führt (`G33`, `G33.1`, `G76`, `G95`), denn einen Drehgeber an der Spindel gibt es in
-diesem Profil nicht. LinuxCNC nähme beides an und wartete dann ohne Ende auf eine Spindel, die steht.
+diesem Profil nicht. Ebenso, wer sie mit der Drehzahl 0 einschaltet. LinuxCNC nähme all das an und wartete dann ohne
+Ende auf eine Spindel, die steht.
+
+**Der Regler für die Drehzahl endet bei 50 %.** Bei 0 bliebe die Spindel mitten im Schnitt stehen, und der Vorschub liefe
+weiter: LinuxCNC fragt nur vor dem ersten Schnitt nach ihr.
+
+**Wie weit eine Achse hinter ihrem Referenzschalter noch fährt, rechnet die Prüfung vor.** Aus schneller Suche sind es
+leicht einige Millimeter, und dahinter kommt vielleicht der Anschlag. Über 1 mm ist es eine Warnung mit dem Weg und der
+Geschwindigkeit, bei der es weniger wäre. Wie viel Platz dort ist, weiß nur der Bediener.
 
 **Freifahren vom Endschalter.** Solange einer ausgelöst ist, lässt sich die Maschine nicht einschalten. Ein eigenes
 Kommando fährt die Achse langsam 5 mm von ihm weg. Lösen mehrere zugleich aus, hängen sie vielleicht an einem Eingang.

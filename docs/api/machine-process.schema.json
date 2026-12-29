@@ -403,13 +403,17 @@
           "properties": {
             "direction": { "$ref": "common.schema.json#/$defs/spindle_direction" },
             "rpm_set": { "type": "number", "minimum": 0 },
+            "rpm_word": {
+              "type": "number",
+              "description": "Die zuletzt genannte Drehzahl (S). Mit ihr läuft die Spindel an, wenn bei M3 oder M4 keine steht, auch in einem anderen Programm. 0 nach jedem Start der Steuerung."
+            },
             "switched_at": {
               "type": ["number", "null"],
               "minimum": 0,
               "description": "Wann LinuxCNC sie zuletzt ein- oder ausgeschaltet hat, nach derselben Uhr wie measured_at. Mit S0 oder 0 % gilt sie als ausgeschaltet. null, solange sich daran seit dem Start der Steuerung nichts geändert hat."
             }
           },
-          "required": ["direction", "rpm_set", "switched_at"],
+          "required": ["direction", "rpm_set", "rpm_word", "switched_at"],
           "additionalProperties": false
         },
         "program": {

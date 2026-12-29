@@ -22,9 +22,14 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
 
 | Lebenszeichen fehlt seit | Baustein | Wirkung |
 |---|---|---|
-| 0,15 s | `oneshot` | `motion.feed-inhibit` und `motion.jog-stop`: Programme und Jogs bremsen geregelt |
+| 0,15 s | `oneshot` | `motion.feed-inhibit`, `motion.feed-hold` und `motion.jog-stop`: Programme und Jogs bremsen geregelt |
 | 0,30 s, seit ADR-0029 je nach Maschine bis 1,15 s | `watchdog` und Tor `logic` | `motion.enable` aus: Achsen und Spindelausgang werden abgeschaltet |
 
+- **Zwei Eingänge für Programme, denn einer allein lässt sich abschalten.** LinuxCNC 2.9.4 beachtet
+  `feed-inhibit` und `jog-stop` nur, solange der Regler für die Drehzahl wirkt (`motion/control.c`). Nach
+  `M49` oder `M51 P0` fiele die erste Stufe also aus, und eine schwere Achse verlöre ihre Freigabe in voller
+  Fahrt. `feed-hold` hängt an einem anderen Schalter, `M53`. `M53 P0` ist deshalb gesperrt, und vor jedem Jog
+  schaltet der Maschinenprozess den Regler wieder ein (B-198).
 - **Ein Tor hinter dem Watchdog.** Solange der Baustein `watchdog` nicht scharf ist,
   überwacht er nichts und behält seinen Ausgang. Das Handbuch sagt etwas anderes.
   Frei gibt die Kette deshalb nur, wenn sie zugleich scharf ist *und* der Watchdog
@@ -45,7 +50,7 @@ LinuxCNC-Bausteinen und läuft im Takt der Achsregelung.
   sicher, dass er überhaupt rechnet.
 - **Selbsttest bei jedem Start.** Vor der Bereitschaft setzt der Maschinenprozess
   das Lebenszeichen absichtlich aus und prüft an `motion.feed-inhibit`,
-  `motion.jog-stop` und `motion.enable`, dass beide Stufen greifen. Tun sie es nicht,
+  `motion.feed-hold`, `motion.jog-stop` und `motion.enable`, dass beide Stufen greifen. Tun sie es nicht,
   etwa weil eigene HAL-Zeilen die Kette überbrücken, wird die Steuerung nicht bereit.
 
 Der Status zeigt die Kette im Feld `release`. Es ist reine Anzeige.

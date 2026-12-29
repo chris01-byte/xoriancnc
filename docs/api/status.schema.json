@@ -370,7 +370,7 @@
           "type": "array",
           "items": { "type": "string" },
           "maxItems": 20,
-          "description": "Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst."
+          "description": "Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst, ohne die Aufzählung aller Pins der Karte. Liegt die Zeile, an der die Konfiguration scheiterte, weiter zurück, steht sie davor."
         }
       },
       "required": ["cause", "during", "output"],

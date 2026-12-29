@@ -323,7 +323,7 @@
       "type": "object",
       "properties": {
         "target": { "enum": ["feed", "rapid", "spindle"], "description": "feed = Vorschub; rapid = Eilgang; spindle = Spindeldrehzahl." },
-        "value": { "type": "number", "minimum": 0, "maximum": 200, "description": "In Prozent. Beim Eilgang höchstens 100." }
+        "value": { "type": "number", "minimum": 0, "maximum": 200, "description": "In Prozent. Beim Eilgang höchstens 100, bei der Spindel mindestens 50: Bei 0 bliebe sie mitten im Schnitt stehen, und der Vorschub liefe weiter." }
       },
       "required": ["target", "value"],
       "additionalProperties": false,
@@ -331,6 +331,10 @@
         {
           "if": { "properties": { "target": { "const": "rapid" } }, "required": ["target"] },
           "then": { "properties": { "value": { "maximum": 100 } } }
+        },
+        {
+          "if": { "properties": { "target": { "const": "spindle" } }, "required": ["target"] },
+          "then": { "properties": { "value": { "minimum": 50 } } }
         }
       ]
     },

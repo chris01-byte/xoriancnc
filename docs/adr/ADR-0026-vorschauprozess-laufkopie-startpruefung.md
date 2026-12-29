@@ -111,7 +111,8 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `travel_exceeded`: Die Bahn verlässt den Verfahrweg einer Achse | Start gesperrt |
 | `tool_missing`: Ein Werkzeug steht nicht in der Tabelle, auch das schon eingesetzte | Start gesperrt |
 | `unsafe_code`: Das Programm schreibt Dateien oder führt Befehle aus | Start gesperrt |
-| `unsupported_code`: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines (`G5` bis `G5.3`), Drehzyklen (`G70` bis `G72`), die unfertigen Bohrzyklen `G87` und `G88`, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur | Start gesperrt |
+| `unsupported_code`: `M53 P0` (ADR-0024), `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines (`G5` bis `G5.3`), Drehzyklen (`G70` bis `G72`), die unfertigen Bohrzyklen `G87` und `G88`, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur | Start gesperrt |
+| `spindle_unable`: Laut Profil kann die Spindel nicht links herum laufen oder keine Achse in ihrem Takt führen, oder sie soll mit der Drehzahl 0 laufen (ADR-0029) | Start gesperrt |
 | `tool_length_zero`: LinuxCNC rechnet mit der Länge 0, weil sie in der Tabelle fehlt oder laut Steuerung kein Werkzeug steckt, und es kommt auf sie an | bestätigen |
 | `tool_length_mismatch`: Ein Werkzeug arbeitet mit der Länge eines anderen, oder das `H` ist falsch | bestätigen |
 | `tool_length_unused`: Das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung keines steckt | bestätigen |
@@ -131,6 +132,7 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `tapping`: Gewinde mit `G33.1`, die Achse fährt tiefer als programmiert | bestätigen |
 | `tapping_cycle`: Gewinde mit `G74` oder `G84`, Spindel und Achse sind nicht gekoppelt | bestätigen |
 | `spindle_speed_unset`: Die Spindel läuft an, ohne dass das Programm vorher ein `S` nennt | bestätigen |
+| `spindle_speed_limited`: Das Programm verlangt eine Drehzahl, die es an dieser Spindel nicht gibt (ADR-0029) | bestätigen |
 | `unset_parameter`: Das Programm liest einen Wert, den es nicht selbst gesetzt hat | bestätigen |
 | `preview_failed`: Keine Vorschau, nichts davon ist geprüft | bestätigen |
 

@@ -109,10 +109,10 @@
         "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
         "steps_per_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je mm. Bei 1600 Schritten je Umdrehung und 5 mm Steigung sind es 320." },
         "reverse": { "type": "boolean", "description": "true kehrt die Fahrtrichtung um." },
-        "pulse_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500." },
-        "pause_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
-        "dir_setup_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
-        "dir_hold_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." },
+        "pulse_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb." },
+        "pause_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
+        "dir_setup_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
+        "dir_hold_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." },
         "enable": { "$ref": "#/$defs/drive_enable" },
         "fault": { "$ref": "#/$defs/input_signal", "description": "Störungsmeldung des Antriebs. Kommt sie, halten alle Achsen an." }
       },
@@ -195,10 +195,10 @@
       "properties": {
         "channel": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Nummer des Schrittkanals auf der Karte, ab 0." },
         "steps_per_rev": { "type": "number", "exclusiveMinimum": 0, "description": "Schritte je Umdrehung der Spindel." },
-        "pulse_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500." },
-        "pause_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
-        "dir_setup_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
-        "dir_hold_ns": { "type": "integer", "minimum": 1, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." }
+        "pulse_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt ein Schrittimpuls mindestens an, in Nanosekunden. Aus dem Datenblatt des Antriebs, 2,5 µs sind 2500. Unter 100 ns erkennt ihn kein Antrieb." },
+        "pause_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt er danach mindestens aus." },
+        "dir_setup_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange steht das Richtungssignal vor einem Schritt schon fest." },
+        "dir_hold_ns": { "type": "integer", "minimum": 100, "maximum": 160000, "description": "So lange bleibt es nach einem Schritt noch stehen. Nennt das Datenblatt nichts, den Wert davor nehmen." }
       },
       "required": ["channel", "steps_per_rev", "pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns"],
       "additionalProperties": false
@@ -208,12 +208,12 @@
       "description": "Drehzahlbereich und Ansteuerung der Spindel. Im Simulator zählt nur der Drehzahlbereich.",
       "properties": {
         "rpm_min": { "type": "number", "minimum": 0, "description": "Kleinste Drehzahl in U/min." },
-        "rpm_max": { "type": "number", "exclusiveMinimum": 0, "description": "Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert." },
+        "rpm_max": { "type": "number", "exclusiveMinimum": 0, "description": "Größte Drehzahl in U/min. Bei analog entspricht sie dem vollen Sollwert, bei on_off ist es die einzige: Mit ihr läuft die Spindel, gleich welches S im Programm steht." },
         "output": { "enum": ["analog", "step_dir", "on_off"], "description": "Bei mesa Pflicht. analog = Spannung am Analogausgang der Karte, etwa 0 bis 10 V für einen Umrichter; step_dir = Takt an einem Schrittkanal; on_off = nur ein und aus, die Drehzahl stellt man an der Spindel ein." },
         "enable": { "$ref": "#/$defs/output_signal", "description": "Bei mesa Pflicht. Schaltet die Spindel ein und folgt der Freigabekette." },
         "reverse": { "$ref": "#/$defs/output_signal", "description": "Schaltet zusätzlich ein, wenn sie links herum laufen soll. Fehlt er, lehnt die Steuerung M4 ab." },
-        "spinup_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 120, "description": "Bei mesa Pflicht. So lange braucht die Spindel höchstens vom Stillstand bis zur größten Drehzahl. Ohne at_speed wartet der Vorschub nach dieser Rechnung." },
-        "at_speed": { "$ref": "#/$defs/input_signal", "description": "Meldung des Umrichters, dass die Drehzahl erreicht ist. Bis dahin wartet der Vorschub." },
+        "spinup_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 120, "description": "Bei mesa Pflicht. So lange braucht die Spindel höchstens vom Stillstand bis zur größten Drehzahl. So lange wartet auch der Vorschub, bei kleineren Drehzahlen entsprechend kürzer, beim Umkehren doppelt so lang." },
+        "at_speed": { "$ref": "#/$defs/input_signal", "description": "Meldung des Umrichters, dass die Drehzahl erreicht ist. Der Vorschub wartet dann auch auf sie." },
         "fault": { "$ref": "#/$defs/input_signal", "description": "Störungsmeldung des Umrichters. Kommt sie, halten alle Achsen an." },
         "step_dir": { "$ref": "#/$defs/spindle_step_dir", "description": "Pflicht bei output = step_dir, sonst nicht erlaubt." },
         "modbus": { "$ref": "#/$defs/modbus_config" }
