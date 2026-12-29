@@ -407,8 +407,19 @@ export const holdFaults: readonly FaultyFile[] = [
       ['Regler: folgt nach dem Loslassen weiter', '          onPointerUp={letGo}\n', ''],
       [
         'Regler: läuft über sein Ende hinaus',
-        'Math.min(maximum, Math.max(0, Math.round(current.from + moved)))',
+        'Math.min(maximum, Math.max(minimum, Math.round(current.from + moved)))',
         'Math.round(current.from + moved)',
+      ],
+      [
+        'Regler: läuft unter sein Ende',
+        'Math.max(minimum, Math.round(current.from + moved))',
+        'Math.max(0, Math.round(current.from + moved))',
+      ],
+      ['Regler: folgt mit einer unteren Grenze zu schnell', '* (maximum - minimum);', '* maximum;'],
+      [
+        'Regler: der Griff steht mit einer unteren Grenze falsch',
+        "'--part': Math.max(0, (shown ?? minimum) - minimum) / (maximum - minimum),",
+        "'--part': (shown ?? 0) / maximum,",
       ],
       [
         'Regler: eine Taste springt ans Ende',

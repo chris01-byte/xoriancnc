@@ -131,8 +131,8 @@ FIRST_TESTS = {
     OFFSETS: ("test_operations.py",),
     TOOL_CHANGE: ("test_operations.py",),
     SIMULATOR: ("test_simulator_runtime.py", "test_custom_hal.py"),
-    CONFIGURATION: ("test_simulator_configuration.py",),
-    RELEASE_CHAIN: ("test_simulator_configuration.py",),
+    CONFIGURATION: ("test_simulator_configuration.py", "test_mesa_logic.py"),
+    RELEASE_CHAIN: ("test_simulator_configuration.py", "test_mesa_logic.py"),
     STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
     STATUS_STREAM: (
         "test_access.py",
@@ -151,7 +151,7 @@ FIRST_TESTS = {
     APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
     PROFILE_CHECK: ("test_profile.py",),
-    MESA_HAL: ("test_mesa_hal.py",),
+    MESA_HAL: ("test_mesa_logic.py", "test_mesa_hal.py"),
     MESA_CARDS: ("test_mesa_hal.py",),
     RELEASE_PROOF: ("test_machine_process.py",),
     STATUS_READER: ("test_status_stream.py",),
@@ -903,8 +903,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Schaltet ein Programm die Spindel ohne S ein, fragt niemand",
         PROGRAM_CHECK,
-        "        if preview.spindle_speed_line is not None:\n",
-        "        if False:\n",
+        "    if preview.spindle_speed_line is not None:\n",
+        "    if False:\n",
     ),
     Mutation(
         "Dass vor M3 kein S steht, bemerkt die Vorschau nicht",
@@ -3400,8 +3400,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jogs bremst die Freigabekette nicht",
         RELEASE_CHAIN,
-        '("motion.feed-inhibit", "motion.jog-stop")',
-        '("motion.feed-inhibit",)',
+        '"motion.feed-hold", "motion.jog-stop")',
+        '"motion.feed-hold")',
     ),
     Mutation(
         "Ende während des Starts verklemmt den Service",
@@ -7416,13 +7416,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Verschiebung von vorher lässt sich bestätigen",
         PROGRAM_CHECK,
-        '        "shift_changed",\n        "origin_changed",\n        '
-        '"probing",\n        "tapping",\n        "tapping_cycle",\n        '
-        '"spindle_speed_unset",\n        "unset_parameter",\n        "preview_failed",\n    }\n',
-        '        "shift_active",\n        "shift_changed",\n        '
-        '"origin_changed",\n        "probing",\n        "tapping",\n        '
-        '"tapping_cycle",\n        "spindle_speed_unset",\n        '
-        '"unset_parameter",\n        "preview_failed",\n    }\n',
+        '        "shift_changed",\n        "origin_changed",\n        "probing",\n'
+        '        "tapping",\n        "tapping_cycle",\n        "spindle_speed_unset",\n'
+        '        "spindle_speed_limited",\n        "unset_parameter",\n'
+        '        "preview_failed",\n    }\n',
+        '        "shift_active",\n        "shift_changed",\n        "origin_changed",\n'
+        '        "probing",\n        "tapping",\n        "tapping_cycle",\n'
+        '        "spindle_speed_unset",\n        "spindle_speed_limited",\n'
+        '        "unset_parameter",\n        "preview_failed",\n    }\n',
     ),
     Mutation(
         "„Null“ nimmt die Verschiebung der Achse nicht zurück",
@@ -7768,7 +7769,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Beim Umsetzen eines alten Profils wird aus dem Öffner des Tasters ein Schließer",
         PROFILE,
-        '"normally_closed" if signal.get("invert") else "normally_open"',
+        '"normally_closed" if probe["input"].get("invert") else "normally_open"',
         '"normally_open"',
     ),
     Mutation(
@@ -7936,26 +7937,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Freigabe der Spindel hängt nicht an der Freigabekette",
         MESA_HAL,
-        "net xorian-spindle-enable => ",
-        "net xorian-spindle-command => ",
+        "f\"net xorian-spindle-enable => {' '.join(dict.fromkeys(enables))}\"",
+        "f\"net xorian-spindle-command => {' '.join(dict.fromkeys(enables))}\"",
     ),
     Mutation(
         "Der Vorschub wartet nicht auf die gerechnete Drehzahl",
         MESA_HAL,
-        '"net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed"',
-        '"net xorian-in-at-speed xorian-speed.out"',
+        '"net xorian-speed-reached xorian-speed.and => spindle.0.at-speed"',
+        '"net xorian-speed-reached xorian-speed.and"',
     ),
     Mutation(
         "Bei M4 gilt eine stehende Spindel als hochgelaufen",
         MESA_HAL,
-        "        if not self._profile.spindle.can_reverse:\n",
-        "        if False:\n",
+        '"net xorian-spindle-enable => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
+        '"net xorian-spindle-on => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
     ),
     Mutation(
         "M4 schaltet eine Spindel ein, die nur rechts herum kann",
         MESA_HAL,
-        '"spindle.0.on" if self._profile.spindle.can_reverse else "spindle.0.forward"',
-        '"spindle.0.on"',
+        'self._spindle_command = "spindle.0.forward"',
+        'self._spindle_command = "spindle.0.on"',
     ),
     Mutation(
         "Die Pulszeiten des Antriebs erreichen die Karte nicht",
@@ -8207,12 +8208,10 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein gerechnetes Signal sieht aus wie ein gemeldetes",
         MESA_HAL,
-        '            "net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed",\n        ]\n',
-        (
-            '            "net xorian-in-at-speed xorian-speed.out => spindle.0.at-speed",\n'
-            "        ]\n"
-            '        self.watched["at-speed"] = "xorian-in-at-speed"\n'
-        ),
+        '            "net xorian-speed-reached xorian-speed.and => spindle.0.at-speed",\n'
+        "        ]\n",
+        '            "net xorian-speed-reached xorian-speed.and => spindle.0.at-speed",\n'
+        '        ]\n        self.watched["at-speed"] = "xorian-speed-reached"\n',
     ),
     Mutation(
         "Ein fehlender Taster sieht aus wie ein freier",
@@ -8241,20 +8240,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Spindel, die nicht links herum kann, bekommt M4",
         PROGRAM_CHECK,
-        "    if not situation.can_reverse:\n",
+        "    if not situation.spindle.can_reverse:\n",
         "    if False:\n",
     ),
     Mutation(
         "Eine Achse fährt im Takt einer Spindel, die niemand zählt",
         PROGRAM_CHECK,
-        "    if not situation.counts_turns and preview.synchronized_line is not None:\n",
+        "    if not situation.spindle.counts_turns and preview.synchronized_line is not None:\n",
         "    if False:\n",
     ),
     Mutation(
         "Die Startprüfung weiß nicht, was die Spindel kann",
         PROGRAM_RUNNER,
-        "can_reverse=self._profile.spindle.can_reverse",
-        "can_reverse=True",
+        "                    spindle=self._profile.spindle,\n",
+        "",
     ),
     Mutation(
         "Eine getippte Zeile mit M4 erreicht eine Spindel, die nur rechts herum kann",
@@ -8271,7 +8270,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "M4 in einem gerufenen Unterprogramm fällt in MDI nicht auf",
         TYPED_LINE,
-        'loaded if ProgramText(typed).calls_another(1) else b""',
+        'loaded if text.calls_another(1) else b""',
         'b""',
     ),
     Mutation(
@@ -8331,6 +8330,278 @@ FAULTS: tuple[Mutation, ...] = (
         STATUS_STREAM,
         'return cast(list[str], document["confirmed"])',
         "return []",
+    ),
+    Mutation(
+        "Nach einem kurzen Halt rechnet der Hochlauf dort weiter, wo die Spindel war",
+        MESA_HAL,
+        '"net xorian-spindle-is-off xorian-spindle-off.nand => xorian-restarting.load "',
+        '"net xorian-spindle-is-off xorian-spindle-off.nand => "',
+    ),
+    Mutation(
+        "Dass eine Spindel beim Umkehren noch ausläuft, zählt nicht",
+        MESA_HAL,
+        'inputs = ["xorian-coasting-there.out", ',
+        "inputs = [",
+    ),
+    Mutation(
+        "Eine Meldung des Umrichters genügt, auch eine alte",
+        MESA_HAL,
+        '"xorian-no-wait.nand"]\n',
+        '"xorian-no-wait.nand"][: 0 if report else 3]\n',
+    ),
+    Mutation(
+        "Bei S0 beginnt der Vorschub ohne Spindel",
+        MESA_HAL,
+        '"xorian-restarting-there.out", "xorian-no-wait.nand"]',
+        '"xorian-restarting-there.out"]',
+    ),
+    Mutation(
+        "Der Hochlauf zählt schon, bevor die Spindel Strom hat",
+        MESA_HAL,
+        '"net xorian-spindle-enable => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
+        '"net xorian-spindle-command => xorian-spindle-driven.sel xorian-spindle-off.in-00"',
+    ),
+    Mutation(
+        "Der Schrittkanal der Spindel läuft schneller hoch, als das Profil sagt",
+        MESA_HAL,
+        "acceleration=highest / spindle.spinup_s,",
+        "acceleration=highest / spindle.spinup_s * STEP_RATE_RESERVE,",
+    ),
+    Mutation(
+        "Die Klemme für die Drehzahl schaltet niemand ein",
+        MESA_HAL,
+        '            enables.append(f"{card.prefix}.{analog.enable}")\n',
+        "",
+    ),
+    Mutation(
+        "Hinter einem Relais zählt für den Hochlauf das S des Programms",
+        CONFIGURATION,
+        'return spindle.rpm_max if spindle.output == "on_off" else spindle.rpm_min',
+        "return spindle.rpm_min",
+    ),
+    Mutation(
+        "Nach M49 bremst die Freigabekette kein Programm mehr",
+        RELEASE_CHAIN,
+        '("motion.feed-inhibit", "motion.feed-hold", ',
+        '("motion.feed-inhibit", ',
+    ),
+    Mutation(
+        "Nach M51 P0 bremst die Freigabekette keinen Jog mehr",
+        DRIVER,
+        '        if not self.stat.spindle[0]["override_enabled"]:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Vor dem Jog schaltet sich der Regler der Spindel ab statt ein",
+        DRIVER,
+        'self.adjust("set_spindle_override", 1, 0)',
+        'self.adjust("set_spindle_override", 0, 0)',
+    ),
+    Mutation(
+        "M53 mit einem berechneten P fällt nicht auf",
+        PROGRAM_TEXT,
+        'block.has("p", 0.0, None)',
+        'block.has("p", 0.0)',
+    ),
+    Mutation(
+        "M53 P1 gilt als M53 P0",
+        PROGRAM_TEXT,
+        'block.has("m", 53.0) and block.has("p", 0.0, None)',
+        'block.has("m", 53.0)',
+    ),
+    Mutation(
+        "M53 P0 in einem Kommentar sperrt ein Programm",
+        PROGRAM_TEXT,
+        '        if block is not None and block.has("m", 53.0) and',
+        '        if block is None or block.has("m", 53.0) and',
+    ),
+    Mutation(
+        "M53 P0 lässt sich in MDI eingeben",
+        TYPED_LINE,
+        "        if line_that_releases_the_brake(program) is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "M3 ohne Drehzahl lässt sich in MDI eingeben",
+        TYPED_LINE,
+        "        if speed == 0.0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "M3 in MDI kennt die Drehzahl nicht, die gerade gilt",
+        TYPED_LINE,
+        'if block.has("s") else rpm_word',
+        'if block.has("s") else 0.0',
+    ),
+    Mutation(
+        "Die MDI-Zeile erfährt nicht, welche Drehzahl gerade gilt",
+        COMMANDS,
+        "                self._control.basis().rpm_word,\n",
+        "                1.0,\n",
+    ),
+    Mutation(
+        "M53 P0 in einem Programm sperrt den Start nicht",
+        PROGRAM_CHECK,
+        "    if situation.brake_line is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein Programm mit M3 S0 startet",
+        PROGRAM_CHECK,
+        "    if preview.standing_spindle_line is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ohne jede Drehzahl wird nur gefragt",
+        PROGRAM_CHECK,
+        "        if situation.rpm_word == 0.0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine zu kleine Drehzahl fällt nicht auf",
+        PROGRAM_CHECK,
+        "slowest.rpm < spindle.rpm_min",
+        "False",
+    ),
+    Mutation(
+        "Eine zu große Drehzahl fällt nicht auf",
+        PROGRAM_CHECK,
+        "fastest.rpm > spindle.rpm_max",
+        "False",
+    ),
+    Mutation(
+        "An einem Relais fragt niemand nach der Drehzahl",
+        PROGRAM_CHECK,
+        '    if spindle.output == "on_off":\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine unmögliche Drehzahl sperrt den Start",
+        PROGRAM_CHECK,
+        '        "spindle_speed_unset",\n        "spindle_speed_limited",\n'
+        '        "unset_parameter",\n        "preview_failed",\n    }\n',
+        '        "spindle_speed_unset",\n        "unset_parameter",\n'
+        '        "preview_failed",\n    }\n',
+    ),
+    Mutation(
+        "Die Startprüfung erfährt nicht, welche Drehzahl gerade gilt",
+        PROGRAM_RUNNER,
+        "                    rpm_word=basis.rpm_word,\n",
+        "",
+    ),
+    Mutation(
+        "Die Startprüfung sucht nicht nach M53 P0",
+        PROGRAM_RUNNER,
+        "                    brake_line=line_that_releases_the_brake(copy.content),\n",
+        "",
+    ),
+    Mutation(
+        "Die Vorschau merkt sich keine Drehzahl",
+        RECORDER,
+        "            self._notice_speed(state)\n",
+        "",
+    ),
+    Mutation(
+        "S0 zählt als kleinste Drehzahl",
+        RECORDER,
+        "        if now.rpm == 0.0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Auch eine Drehzahl bei stehender Spindel zählt",
+        RECORDER,
+        "if not self._names_speed or state.spindle not in _TURNING:",
+        "if not self._names_speed:",
+    ),
+    Mutation(
+        "Eine Drehzahl von früher gilt als eine des Programms",
+        RECORDER,
+        "if not self._names_speed or state.spindle not in _TURNING:",
+        "if state.spindle not in _TURNING:",
+    ),
+    Mutation(
+        "Die kleinste Drehzahl ist die erste",
+        RECORDER,
+        "self._slowest_speed is None or now.rpm < self._slowest_speed.rpm",
+        "self._slowest_speed is None",
+    ),
+    Mutation(
+        "Statt der Drehzahl meldet der Maschinenprozess den Vorschub",
+        READINGS,
+        "float(stat.settings[2])",
+        "float(stat.settings[1])",
+    ),
+    Mutation(
+        "Vor dem Weg hinter dem Referenzschalter warnt niemand",
+        PROFILE_CHECK,
+        "    if way <= HARMLESS_OVERRUN_MM:\n",
+        "    if True:\n",
+    ),
+    Mutation(
+        "Der Weg hinter dem Referenzschalter ist zu kurz gerechnet",
+        PROFILE_CHECK,
+        "speed**2 / (2.0 * braking)",
+        "speed**2 / (4.0 * braking)",
+    ),
+    Mutation(
+        "Der Rat für eine langsamere Suche genügt nicht",
+        PROFILE_CHECK,
+        "{math.floor(slower * 6.0) * 10} mm/min",
+        "{math.ceil(slower * 6.0) * 10} mm/min",
+    ),
+    Mutation(
+        "Ohne Störungsmeldung der Spindel warnt niemand, wenn sie ihre Drehzahl meldet",
+        PROFILE_CHECK,
+        "    elif spindle.fault is None:\n",
+        "    elif False:\n",
+    ),
+    Mutation(
+        "An der Klemme für die Drehzahl darf auch die Kühlung hängen",
+        PROFILE_CHECK,
+        '    if spindle.output == "analog" and voltage is not None:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein altes Simulatorprofil mit träger Achse lädt nicht mehr",
+        PROFILE,
+        "0 < acceleration < _LEAST_ACCELERATION",
+        "False",
+    ),
+    Mutation(
+        "Ein altes Simulatorprofil mit hoher Tasternummer lädt nicht mehr",
+        PROFILE,
+        '{**probe, "input": {"input": 0, "contact": contact}}',
+        '{**probe, "input": {"input": probe["input"].get("gpio"), "contact": contact}}',
+    ),
+    Mutation(
+        "Die Pinliste der Karte verdrängt den Grund des Fehlstarts",
+        CONTROL,
+        "            if says_nothing(text):\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Die Zeile, an der der Start scheiterte, fehlt",
+        CONTROL,
+        "        if failed_at is None or failed_at in lines:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Warum die Karte nicht startet, sagt niemand",
+        CONTROL,
+        '        if cause and during == "start" and (',
+        "        if False and (",
+    ),
+    Mutation(
+        "Fehlende 24 V sehen aus wie eine falsche Firmware",
+        LINUXCNC_MESSAGES,
+        "    if part in _BEHIND_THE_SERIAL_LINE:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine andere Karte als im Profil fällt nicht auf",
+        LINUXCNC_MESSAGES,
+        "    if found(_UNKNOWN_CARD) and (name := found(_DISCOVERED)):\n",
+        "    if False and (name := found(_DISCOVERED)):\n",
     ),
 )
 

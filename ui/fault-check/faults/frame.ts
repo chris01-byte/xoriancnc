@@ -534,6 +534,7 @@ export const frameFaults: readonly FaultyFile[] = [
         '',
       ],
       ['Eilgang lässt sich auf 200 % stellen', "target === 'rapid' ? 100 : 200", '200'],
+      ['Die Spindel lässt sich auf 0 % stellen', "target === 'spindle' ? 50 : 0", '0'],
       [
         'Eine alte Drehzahl sieht frisch aus',
         '{stale ? <mark>{de.technology.stale}</mark> : null}',
