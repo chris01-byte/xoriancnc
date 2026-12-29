@@ -441,6 +441,38 @@ def test_an_interrupted_first_start_is_no_obstacle(repository_root: Path, home: 
     assert store.remembered_name() == "sim"
 
 
+def test_a_first_profile_waits_until_somebody_has_read_its_warnings(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """# SAFETY: „--profile“ galt beim ersten Start sofort, auch ohne einen einzigen Endschalter,
+    und niemand bekam es gesagt (B-220)."""
+    risky = mesa_profiles.load(home, axes__y__switches__max=None)
+    first, (warning,) = risky.source_path, risky.warnings
+    store = ProfileStore(home / "profiles")
+
+    profile = app._active_profile(store, first)
+    assert "noch eine Warnung zu bestätigen" in str(profile.obstacle)
+    assert warning.message in str(profile.obstacle)
+    assert "Es ist noch kein Profil aktiviert" in str(app._active_profile(store, first).obstacle)
+    (draft,) = store.list()
+    assert (draft.name, draft.draft, draft.active) == (first.stem, True, False)
+    assert store.remembered_name() is None
+
+    # Fällt der Strom zwischen Text und Vermerk weg, beginnt es noch einmal von vorn.
+    (home / "profiles" / ".profiles.json").unlink()
+    assert "noch eine Warnung" in str(app._active_profile(store, first).obstacle)
+
+    # Schon beim Installieren steht es da.
+    (home / "profiles" / ".profiles.json").unlink()
+    assert main(["--check", "--profile", str(first)]) == 0
+    said = capsys.readouterr().out
+    assert "erst, wenn" in said and warning.message in said
+    store.mark_active(first.stem)
+    assert app._active_profile(store, first).obstacle is None
+    assert main(["--check", "--profile", str(first)]) == 0
+    assert warning.message not in capsys.readouterr().out
+
+
 def test_the_finished_service_lets_others_watch(
     repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

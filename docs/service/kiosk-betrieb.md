@@ -78,6 +78,10 @@ angeben:
 sudo env XORIAN_PROFILE=/opt/xoriancnc/profiles/meine-maschine.toml deploy/install.sh
 ```
 
+Hat es Warnungen, etwa weil ein Endschalter fehlt, nennt der Installer sie, und die Steuerung
+startet damit noch nicht. Erst unter „Konfiguration" jede lesen, bestätigen und das Profil
+aktivieren.
+
 ## Dienststatus und Logs
 
 ```bash

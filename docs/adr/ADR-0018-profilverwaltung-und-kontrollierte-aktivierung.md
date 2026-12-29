@@ -21,9 +21,16 @@ registriert; Entwurfsstatus und aktiver Name werden atomar als Service-Metadaten
 gespeichert. `GET` und `PUT` übertragen unverändertes TOML als `text/plain`.
 Eine PUT-Anfrage darf syntaktisch oder fachlich unvollständige Entwürfe
 speichern. Ein Profil, das gilt oder schon einmal galt, ändert sie nie (seit
-2026-12-29, B-218): Wer nach einem Versuch zurück will, findet es unverändert vor.
+2026-12-29, B-218): Wer nach einem Versuch zurück will, findet es unverändert vor. Sind die
+Metadaten nicht zu lesen, weiß niemand mehr, welches Profil schon galt. Dann sind alle
+schreibgeschützt (B-222).
 `POST /validate` liefert dagegen immer eine strukturierte Liste aus
 Profilpfad, Erwartung, Fund und Meldung.
+
+Beim allerersten Start gilt das genannte Profil sofort, aber nur ohne Warnungen (seit
+2026-12-29, B-220). Hat es welche, wird es ein Entwurf, und die Steuerung bleibt aus, bis
+jemand sie unter „Konfiguration" gelesen und bestätigt hat. Sonst liefe eine Maschine ohne
+Endschalter los, und niemand hätte es gesagt bekommen.
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete

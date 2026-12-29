@@ -281,6 +281,9 @@ def _check(first_profile: Path) -> None:
     with tempfile.TemporaryDirectory() as directory:
         SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
     print(f"Das Profil „{profile.runtime_name}“ passt zu dieser Fassung.")
+    if active is None and profile.warnings:
+        print("Die Steuerung startet erst, wenn unter „Konfiguration“ jede Warnung bestätigt ist.")
+        _print_warnings(profile)
 
 
 def _generate_only(profile_path: Path, runtime_directory: Path | None = None) -> None:
@@ -295,6 +298,10 @@ def _generate_only(profile_path: Path, runtime_directory: Path | None = None) ->
     ).generate()
     print(f"INI: {generated.ini_path}")
     print(f"HAL: {generated.hal_path}")
+    _print_warnings(profile)
+
+
+def _print_warnings(profile: MachineProfile) -> None:
     for warning in profile.warnings:
         print(f"Warnung: {warning.message}")
 

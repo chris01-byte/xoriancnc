@@ -74,6 +74,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | „… hat sich beim Start beendet", ohne weiteren Grund | Meist ein Fehler in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
 | „Die Freigabekette …" | Eigene HAL-Zeilen verändern die Schutzschaltung. Zeilen prüfen |
 | „Welches Profil gilt, steht nicht mehr in …“ | Unter **„Konfiguration“** beim richtigen Profil **„Wieder verwenden“** oder **„Entwurf fortsetzen“** drücken, prüfen und aktivieren |
+| „… ist erst ein Entwurf“ oder „Es ist noch kein Profil aktiviert“ | Beim ersten Start genannt, hatte das Profil Warnungen. Unter **„Konfiguration“** **„Entwurf fortsetzen“** drücken, prüfen, jede Warnung lesen und bestätigen, dann aktivieren |
 | „Das aktive Profil … lässt sich nicht laden.“ | Die Datei fehlt oder ist nicht lesbar. Ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen |
 | „Die Werkzeugtabelle … lässt sich nicht lesen.“ | Die genannte Datei aus einer Sicherung zurückholen. Gibt es keine, die Datei umbenennen: Dann beginnt eine leere Tabelle, und **alle Längen sind neu zu messen** |
 | „Die gesicherten Nullpunkte … sind unvollständig.“ | Genauso. Ohne die Datei stehen alle Nullpunkte auf 0, und **alle sind neu zu setzen** |

@@ -391,7 +391,12 @@ im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 
 Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
 bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
-(`409`).
+(`409`). Ebenso lehnt `POST /activate` ab, solange er gerade ein Profil speichert, dann mit
+`profile_error` statt `profile_activation`.
+
+Beim allerersten Start gilt das Profil aus `--profile` ohne diesen Weg, aber nur, wenn es keine
+Warnungen hat. Sonst legt der Service es als Entwurf ab, und die Steuerung bleibt aus, bis es jemand
+aktiviert (ADR-0018).
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer

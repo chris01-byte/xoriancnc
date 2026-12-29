@@ -9,7 +9,7 @@ import stat
 import tempfile
 import threading
 import tomllib
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +30,14 @@ from core.errors import plain_reason
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "busy", "internal_error"]
+ProfileReason = Literal[
+    "invalid_params",
+    "not_found",
+    "profile_invalid",
+    "confirmation_required",
+    "busy",
+    "internal_error",
+]
 
 
 class ProfileStoreError(RuntimeError):
@@ -175,14 +182,20 @@ class ProfileStore:
         Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
 
         SAFETY: Only on the very first start. If somebody has already worked with other profiles,
-        the given one may have the wrong limits, and nobody would hear about it.
+        the given one may have the wrong limits, and nobody would hear about it. And only without
+        warnings. Otherwise it is a draft until somebody has read them.
         """
-        active = self.remembered_name()
-        if active is not None:
+        state, known = self._read_state(), self._names()
+        active = state["active"]
+        if isinstance(active, str):
             return active
+        if not set(known).isdisjoint(state["drafts"]):
+            raise ProfileStoreError(
+                "Es ist noch kein Profil aktiviert.", reason="confirmation_required"
+            )
         source = initial_profile_path.expanduser().resolve()
         name = _profile_name_from_path(source)
-        load_profile(source)
+        warnings = load_profile(source).warnings
         try:
             text = source.read_text(encoding="utf-8")
         except OSError as error:
@@ -190,16 +203,19 @@ class ProfileStore:
                 "Das Startprofil konnte nicht in die Profilablage übernommen werden.",
                 reason="internal_error",
             ) from error
-        known = self._names()
         if known and (known != [name] or self.read(name) != text):
             raise ProfileStoreError(
                 f"Welches Profil gilt, steht nicht mehr in {self._state_path}.",
                 reason="internal_error",
             )
         self._write_text(name, text)
-        drafts = set(self._read_state()["drafts"])
-        drafts.discard(name)
-        self._write_state(active=name, drafts=drafts)
+        if warnings:
+            self._write_state(active=None, drafts={name})
+            raise ProfileStoreError(
+                f"Das Profil „{name}“ ist erst ein Entwurf. {_unread(warnings)}",
+                reason="confirmation_required",
+            )
+        self._write_state(active=name, drafts=set())
         return name
 
     def list(self) -> list[ProfileDescriptor]:
@@ -339,14 +355,17 @@ class ProfileStore:
             ) from error
 
     def _state(self) -> dict[str, object]:
-        """Lies den Stand. Ist er unlesbar, gilt kein Profil, und alle sind Entwürfe.
+        """Lies den Stand. Ist er unlesbar, gilt kein Profil, und keines ist ein Entwurf.
 
         So lässt sich unter „Konfiguration“ trotzdem eines aktivieren, und das schreibt ihn neu.
+
+        SAFETY: Nobody knows any more which ones were in force. As drafts, the right one could be
+        overwritten, even after the next activation.
         """
         try:
             return self._read_state()
         except ProfileStoreError:
-            return {"active": None, "drafts": self._names()}
+            return {"active": None, "drafts": []}
 
     def _read_state(self) -> dict[str, object]:
         self._ensure_root()
@@ -480,13 +499,11 @@ class ProfileManager:
         # earlier draft has not seen the ones of this file.
         unseen = [warning for warning in profile.warnings if warning.id not in confirmed]
         if unseen:
-            count = "eine Warnung" if len(unseen) == 1 else f"{len(unseen)} Warnungen"
             return ProfileActivationResult(
                 name=name,
                 status="rejected",
                 reason="confirmation_required",
-                message=f"Zu diesem Profil gibt es noch {count} zu bestätigen. Die erste: "
-                f"{unseen[0].message}",
+                message=_unread(unseen),
             )
         return self._activator.activate_profile(name, profile, lambda: self._mark_active(name))
 
@@ -536,6 +553,12 @@ class ProfileManager:
             )
         text = f"Unter {address} meldet sich eine {found}, im Profil steht {card.label}."
         return ControllerDetection("mesa", text, board, found, False)
+
+
+def _unread(warnings: Sequence[ProfileWarning]) -> str:
+    """Sage, wie viele Warnungen noch zu bestätigen sind, und nenne die erste."""
+    count = "eine Warnung" if len(warnings) == 1 else f"{len(warnings)} Warnungen"
+    return f"Zu diesem Profil gibt es noch {count} zu bestätigen. Die erste: {warnings[0].message}"
 
 
 def _profile_name_from_path(path: Path) -> str:

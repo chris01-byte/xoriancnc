@@ -223,7 +223,11 @@ def test_a_new_draft_is_one_even_after_a_power_failure(
 def test_who_activates_a_profile_repairs_a_broken_state(
     repository_root: Path, tmp_path: Path, damage: str
 ) -> None:
-    """Sonst käme niemand ohne Handarbeit an der Datei wieder heraus."""
+    """Sonst käme niemand ohne Handarbeit an der Datei wieder heraus.
+
+    # SAFETY: Welche schon galten, weiß dann niemand mehr. Als Entwürfe ließen sie sich
+    überschreiben, auch das richtige und auch noch nach dem nächsten Aktivieren (B-222).
+    """
     simulator = repository_root / "profiles" / "sim.toml"
     store = ProfileStore(tmp_path)
     store.initialize(simulator)
@@ -233,11 +237,15 @@ def test_who_activates_a_profile_repairs_a_broken_state(
     with pytest.raises(ProfileStoreError, match="nicht zu lesen"):
         store.remembered_name()
     listed = {profile.name: (profile.draft, profile.active) for profile in store.list()}
-    assert listed == {"fraese": (True, False), "sim": (True, False)}
+    assert listed == {"fraese": (False, False), "sim": (False, False)}
 
     store.mark_active("fraese")
     assert store.remembered_name() == "fraese"
-    assert store.descriptor("sim").draft
+    store.put("neu", "a = 1\n")
+    assert [profile.name for profile in store.list() if profile.draft] == ["neu"]
+    for name in ("fraese", "sim"):
+        with pytest.raises(ProfileStoreError, match="schreibgeschützt"):
+            store.put(name, "a = 1\n")
 
 
 def test_a_profile_with_own_hal_lines_is_never_activated(
