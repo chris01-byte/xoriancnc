@@ -1921,9 +1921,39 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Einen beschädigten Vermerk über das aktive Profil kann niemand reparieren",
         PROFILE_MANAGER,
+        '        except ProfileStoreError:\n            return {"active": None, "drafts": []}\n',
+        "        except ZeroDivisionError:\n            raise\n",
+    ),
+    Mutation(
+        "Nach einem beschädigten Vermerk lässt sich das richtige Profil überschreiben",
+        PROFILE_MANAGER,
+        '        except ProfileStoreError:\n            return {"active": None, "drafts": []}\n',
         "        except ProfileStoreError:\n"
         '            return {"active": None, "drafts": self._names()}\n',
-        "        except ZeroDivisionError:\n            raise\n",
+    ),
+    Mutation(
+        "Beim ersten Start gilt ein Profil, dessen Warnungen niemand gelesen hat",
+        PROFILE_MANAGER,
+        "        if warnings:\n            self._write_state(",
+        "        if False:\n            self._write_state(",
+    ),
+    Mutation(
+        "Beim zweiten Start fehlt angeblich der Vermerk über das Profil",
+        PROFILE_MANAGER,
+        '        if not set(known).isdisjoint(state["drafts"]):\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Beim Installieren steht nicht da, dass die Steuerung noch nicht startet",
+        APP,
+        "    if active is None and profile.warnings:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Jedes Update zählt die längst bestätigten Warnungen wieder auf",
+        APP,
+        "    if active is None and profile.warnings:\n",
+        "    if profile.warnings:\n",
     ),
     Mutation(
         "Ein Profil in anderer Zeichenkodierung beendet den Service",
@@ -2013,8 +2043,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein ungültiges erstes Profil gilt für immer",
         PROFILE_MANAGER,
-        ("        load_profile(source)\n        try:\n            text"),
-        "        try:\n            text",
+        "        warnings = load_profile(source).warnings\n",
+        "        warnings = ()\n",
     ),
     Mutation(
         "Wer Kennwörter rät, macht das Protokoll voll",

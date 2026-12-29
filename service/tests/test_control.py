@@ -605,21 +605,20 @@ def test_never_starts_beside_an_open_halrun(
     halrun.write_text("#!/bin/sh\nwhile :; do sleep 0.05; done\n", encoding="utf-8")
     halrun.chmod(0o755)
     monkeypatch.setattr("core.machine.control.hal_is_open", hal_is_open)
-    # So räumt der Service selbst auf.
-    tidying = subprocess.Popen([str(halrun), "-U"])
-    assert not _until(hal_is_open, 0.3)
-    process = subprocess.Popen([str(halrun)])
-    try:
-        assert _until(hal_is_open)
-        control = stage.control()
-        control.start()
-        with pytest.raises(SimulatorStartupError, match="noch „halrun“ offen"):
-            control.wait_until_connected()
-        assert stage.calls == []
-    finally:
-        for one in (tidying, process):
-            one.kill()
-            one.wait()
+    with subprocess.Popen([str(halrun), "-U"]) as tidying:  # So räumt der Service selbst auf.
+        is_counted = _until(hal_is_open, 0.3)
+        tidying.kill()
+    assert not is_counted
+    with subprocess.Popen([str(halrun)]) as process:
+        try:
+            assert _until(hal_is_open)
+            control = stage.control()
+            control.start()
+            with pytest.raises(SimulatorStartupError, match="noch „halrun“ offen"):
+                control.wait_until_connected()
+            assert stage.calls == []
+        finally:
+            process.kill()
     assert not hal_is_open()
 
 
