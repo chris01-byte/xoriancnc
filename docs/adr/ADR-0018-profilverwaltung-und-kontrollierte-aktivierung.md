@@ -67,7 +67,8 @@ fährt, als jemand glaubt, ist gefährlich.
 `nohup`, aus einem Skript oder durch einen KI-Agenten gestartet, hielt sich der Service für den Dienst, und die echte
 Maschine fuhr, obwohl der Simulator genannt war. systemd führt jeden Prozess in der Kontrollgruppe seiner Unit
 (`/proc/self/cgroup`), auch hinter einer Shell aus `systemctl edit`. Die Prozessnummer, die es dem Dienst nennt, genügte
-nicht: Eine eigene bekommt auch, was jemand mit `systemd-run` startet. Ob das stimmt, prüft die CI an einem echten systemd.
+nicht: Eine eigene bekommt auch, was jemand mit `systemd-run` startet. Unter dem Konto eines Benutzers (`user.slice`)
+zählt auch eine Unit mit demselben Namen als von Hand. Ob der Service sich richtig erkennt, prüft die CI an einem echten systemd.
 
 `install.sh` lässt dem Dienst die Datei, die er schon nennt (B-279). Vorher stand nach einer zweiten Installation ohne
 `XORIAN_PROFILE` wieder der Simulator darin. Wer danach seine eigene Datei berichtigte, bekam keine Frage mehr.

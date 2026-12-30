@@ -2701,14 +2701,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Terminal gestartet, hält sich der Service für den Dienst",
         APP,
-        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        '_OWN_UNIT not in units or "user.slice" in units',
         "sys.stdout.isatty()",
     ),
     Mutation(
         "Ein Dienst mit ähnlichem Namen zählt als der eingerichtete",
         APP,
-        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        "_OWN_UNIT not in units",
         "_OWN_UNIT not in groups",
+    ),
+    Mutation(
+        "Wer seiner eigenen Unit denselben Namen gibt, gilt als der Dienst",
+        APP,
+        ' or "user.slice" in units',
+        "",
     ),
     Mutation(
         "Lässt sich nicht lesen, wer ihn gestartet hat, hält er sich für den Dienst",
@@ -2737,13 +2743,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was ein anderer Dienst startet, hält sich für den Dienst",
         APP,
-        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        '_OWN_UNIT not in units or "user.slice" in units',
         '".service" not in groups',
     ),
     Mutation(
         "Bei jedem Einschalten fragt der Dienst nach dem Simulator",
         APP,
-        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        '_OWN_UNIT not in units or "user.slice" in units',
         "True",
     ),
     Mutation(

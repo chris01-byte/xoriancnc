@@ -272,7 +272,9 @@ def _is_by_hand() -> bool:
         groups = _CONTROL_GROUPS.read_text(encoding="utf-8")
     except OSError:
         return True
-    return _OWN_UNIT not in re.split(r"[/\n]", groups)
+    units = re.split(r"[/\n]", groups)
+    # Below the slice of an account anybody can give a unit of their own that name.
+    return _OWN_UNIT not in units or "user.slice" in units
 
 
 def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:

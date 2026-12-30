@@ -1351,6 +1351,8 @@ _USER = "0::/user.slice/user-1000.slice/user@1000.service"
         # So sieht es mit „systemd-run --user“ aus, und mit einem Symbol unter KDE.
         (f"{_USER}/app.slice/run-r12.service\n", True),
         ("0::/system.slice/my-xoriand.service\n", True),
+        # Den Namen kann jeder auch einer eigenen Unit geben.
+        (f"{_USER}/app.slice/xoriand.service\n", True),
         ("0::/\n", True),
         (None, True),
     ],
