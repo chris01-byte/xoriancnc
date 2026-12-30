@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.machine.readings import limits_of
 from core.mesa_cards import CARD_PINS
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
@@ -99,12 +100,25 @@ class _CardRig(Rig):
             texts = [event.get("message") for event in self.runtime.drain_events()]
             raise AssertionError(f"{error}, sondern {self.activity}: {texts}") from error
 
+    def notice_limit(self, axis: str) -> None:
+        """Warte, bis LinuxCNC den Endschalter dieser Achse meldet. Am Pin steht er schon früher."""
+        import linuxcnc
+
+        stat = linuxcnc.stat()
+
+        def is_told() -> bool:
+            stat.poll()
+            return any(limits_of(stat, "xyz".index(axis)))
+
+        self.wait(is_told, f"Endschalter von {axis} im Status", 2.0)
+
     def leave_limit(self, axis: str, direction: str) -> None:
         """Fahre vom Endschalter weg wie jemand, der den Knopf hält.
 
         Auf einem vollen Rechner dauert das Einschalten manchmal zu lange. Dann hält er ihn noch
         einmal, wie es die Meldung verlangt.
         """
+        self.notice_limit(axis)
         for _ in range(3):
             answer = self.request("axis.leave_limit", axis=axis, direction=direction)
             if "hat zu lange gedauert" not in str(answer.message):
