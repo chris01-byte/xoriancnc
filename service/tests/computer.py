@@ -228,8 +228,10 @@ fi
 
 _OLD_SERVICE: Final = """[Service]
 User=xorian
+WorkingDirectory=@PLACE@
 Environment=HOME=@HOME@
-ExecStart=@PROGRAM@/.venv/bin/python -m xoriand
+ExecStart=@PROGRAM@/.venv/bin/python -m xoriand --profile @PLACE@/profiles/sim.toml \
+--lan-access-config x
 """
 _OLD_KIOSK: Final = """[Unit]
 Wants=xoriand.service
@@ -421,12 +423,16 @@ class Computer:
         python.parent.mkdir()
         shutil.copy(self.folder / "python", python)
 
-    def has_installation_from_before(self) -> None:
-        """Richte den Rechner so ein, wie es install.sh vor LP-8 tat, und schalte ihn ein."""
+    def has_installation_from_before(self, place: Path | None = None) -> None:
+        """Richte den Rechner so ein, wie es install.sh vor LP-8 tat, und schalte ihn ein.
+
+        ``place`` ist der Ordner, in dem das Programm damals lag, wenn es ein anderer war.
+        """
         self.has_version("old")
         units = self.folder / "etc/systemd/system"
         service = _OLD_SERVICE.replace("@HOME@", str(self.old_home))
         service = service.replace("@PROGRAM@", str(self.program))
+        service = service.replace("@PLACE@", str(place or self.program))
         (units / "xoriand.service").write_text(service, encoding="utf-8")
         (units / "xorian-kiosk.service").write_text(_OLD_KIOSK, encoding="utf-8")
         for unit in ("xoriand.service", "xorian-kiosk.service"):
@@ -507,12 +513,15 @@ class Computer:
 
     # ---- Was geschieht -----------------------------------------------------------------------
 
-    def run(self, script: str, *arguments: str) -> subprocess.CompletedProcess[str]:
-        """Führe ein Skript aus ``deploy`` aus, so wie root es täte."""
+    def run(
+        self, script: str, *arguments: str, **given: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Führe ein Skript aus ``deploy`` aus, so wie root es täte. ``given`` steht im Umfeld."""
         # Seit dem letzten ist so viel Zeit vergangen, dass alles auf der Platte steht.
         self._call("settle")
         (self.folder / "steps").write_text("", encoding="utf-8")
         environment = {"PATH": self._path, "HOME": str(self.folder), "LANG": "C.UTF-8"}
+        environment |= {name: str(value) for name, value in given.items()}
         return subprocess.run(
             # Läuft der Test im Hintergrund, erbt er sonst taube Ohren für ``Strg+C``.
             ["env", "--default-signal", "bash", str(self.program / "deploy" / script), *arguments],

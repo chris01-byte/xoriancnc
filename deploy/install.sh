@@ -5,11 +5,28 @@ umask 022  # Der Dienst muss lesen können, was hier entsteht.
 
 script_directory="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repository_root="$(CDPATH='' cd -- "$script_directory/.." && pwd)"
-service_user="${XORIAN_USER:-xorian}"
-profile_path="${XORIAN_PROFILE:-$repository_root/profiles/sim.toml}"
 data_directory=/var/lib/xoriancnc
 units=/etc/systemd/system
 dry_run=false
+
+# Nennt eine Angabe aus dem Dienst, der schon eingerichtet ist.
+named_by_the_service() {
+  sed -n "s|^$1\([^ ]*\).*|\1|p" "$units/xoriand.service" 2>/dev/null || true
+}
+
+service_user="${XORIAN_USER:-$(named_by_the_service User=)}"
+service_user="${service_user:-xorian}"
+# SAFETY: Wer nach einem Update noch einmal installiert, nennt sein Profil nicht mehr. Stünde danach
+# der Simulator im Dienst, bliebe es still beim alten Profil, wenn jemand später seine Datei
+# berichtigt (B-279).
+profile_path="${XORIAN_PROFILE:-}"
+if [[ -z "$profile_path" ]]; then
+  profile_path="$(named_by_the_service 'ExecStart=.* --profile ')"
+  profile_path="${profile_path:-$repository_root/profiles/sim.toml}"
+  # Lag das Programm damals in einem anderen Ordner, zählt dieselbe Datei im neuen.
+  moved_to="$repository_root${profile_path#"$(named_by_the_service WorkingDirectory=)"}"
+  [[ ! -f "$moved_to" ]] || profile_path="$moved_to"
+fi
 
 usage() {
   printf 'Verwendung: %s [--dry-run]\n' "${0##*/}"
@@ -135,6 +152,7 @@ fi
 
 printf 'XorianCNC-Installation aus %s%s\n' "$repository_root" \
   "$([[ "$dry_run" == true ]] && printf ' (Trockenlauf)')"
+printf 'Profildatei: %s\n' "$profile_path"
 require_command git
 require_command linuxcnc
 require_command node
@@ -217,7 +235,7 @@ run "$script_directory/build.sh"
 # noch im alten Ordner, ist eine Kopie von einem früheren Versuch veraltet, so neu sie auch aussieht.
 stored_in="$data_directory"
 if [[ -e "$units/xoriand.service" ]]; then
-  stored_in="$(sed -n 's/^Environment=HOME=//p' "$units/xoriand.service")"
+  stored_in="$(named_by_the_service Environment=HOME=)"
 elif [[ ! -e "$data_directory/.xoriancnc" ]]; then
   stored_in="/home/$service_user"
 fi

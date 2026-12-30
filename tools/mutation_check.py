@@ -1464,8 +1464,50 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Nullpunkte springen auf eine Kopie von einem früheren Versuch zurück",
         INSTALL_SCRIPT,
-        '  stored_in="$(sed -n',
-        '  [[ -e "$data_directory/.xoriancnc" ]] || stored_in="$(sed -n',
+        '  stored_in="$(named_by',
+        '  [[ -e "$data_directory/.xoriancnc" ]] || stored_in="$(named_by',
+    ),
+    Mutation(
+        "Noch einmal installiert, nennt der Dienst wieder den Simulator",
+        INSTALL_SCRIPT,
+        "  profile_path=\"$(named_by_the_service 'ExecStart=.* --profile ')\"\n",
+        '  profile_path=""\n',
+    ),
+    Mutation(
+        "Noch einmal installiert, läuft der Dienst unter einem fremden Konto",
+        INSTALL_SCRIPT,
+        "${XORIAN_USER:-$(named_by_the_service User=)}",
+        "${XORIAN_USER:-}",
+    ),
+    Mutation(
+        "Welche Profildatei jemand beim Installieren nennt, zählt nicht",
+        INSTALL_SCRIPT,
+        'profile_path="${XORIAN_PROFILE:-}"',
+        'profile_path=""',
+    ),
+    Mutation(
+        "Hinter der Profildatei übernimmt der Installer, was sonst noch dastand",
+        INSTALL_SCRIPT,
+        "\\([^ ]*\\).*|",
+        "\\(.*\\)|",
+    ),
+    Mutation(
+        "Zieht das Programm um, nennt der Dienst noch den alten Ordner",
+        INSTALL_SCRIPT,
+        '  [[ ! -f "$moved_to" ]] || profile_path="$moved_to"\n',
+        "",
+    ),
+    Mutation(
+        "Zieht das Programm ohne die eigene Datei um, sagt es niemand",
+        INSTALL_SCRIPT,
+        '[[ ! -f "$moved_to" ]] || profile_path="$moved_to"',
+        'profile_path="$moved_to"',
+    ),
+    Mutation(
+        "Der Installer verschweigt, welche Profildatei er nimmt",
+        INSTALL_SCRIPT,
+        "printf 'Profildatei: %s\\n' \"$profile_path\"\n",
+        "",
     ),
     Mutation(
         "Die Daten ziehen um, bevor der alte Dienst steht",

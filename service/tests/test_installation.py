@@ -133,6 +133,64 @@ def test_everybody_can_read_what_a_strict_umask_hid(computer: Computer) -> None:
     assert stat.S_IMODE((computer.program / ".git/token").stat().st_mode) & 0o077 == 0
 
 
+def _named(computer: Computer) -> tuple[str, Path]:
+    """Unter welchem Konto der eingerichtete Dienst läuft, und welche Profildatei er nennt."""
+    unit = (computer.folder / "etc/systemd/system/xoriand.service").read_text("utf-8")
+    user = re.search(r"^User=(\S+)$", unit, re.MULTILINE)
+    profile = re.search(r"^ExecStart=.* --profile (\S+)$", unit, re.MULTILINE)
+    assert user is not None and profile is not None
+    return user[1], Path(profile[1])
+
+
+def test_another_installation_keeps_what_the_service_names(computer: Computer) -> None:
+    """# SAFETY: „Jetzt noch install.sh ausführen“, hieß es nach dem Update. Danach nannte der
+    Dienst wieder den Simulator. Wer später die Schritte in seiner Datei berichtigte, fuhr still mit
+    den alten weiter (B-279)."""
+    mine, other = (computer.program / f"profiles/{name}.toml" for name in ("mine", "other"))
+    mine.write_text("mine\n", encoding="utf-8")
+    result = computer.run("install.sh", XORIAN_PROFILE=mine, XORIAN_USER="miller")
+    assert result.returncode == 0, result.stderr
+    for script in ("install.sh", "install.sh", "update.sh", "install.sh"):
+        assert _named(computer) == ("miller", mine)
+        result = computer.run(script)
+        assert result.returncode == 0, result.stderr
+    assert f"Profildatei: {mine}\n" in result.stdout
+    # Die neue Fassung prüft er mit derselben.
+    (check,) = [step for step in computer.steps if step.startswith("check ")]
+    assert check.endswith(f" --profile {mine}")
+
+    # Liegt sie nicht mehr da, sagt es der Service, und nennt jemand eine andere, zählt die.
+    mine.unlink()
+    assert computer.run("install.sh").returncode == 0
+    assert _named(computer) == ("miller", mine)
+    other.write_text("other\n", encoding="utf-8")
+    assert computer.run("install.sh", XORIAN_PROFILE=other).returncode == 0
+    assert _named(computer) == ("miller", other)
+
+
+@pytest.mark.parametrize("name", ["sim", "mine"])
+def test_a_program_in_a_new_folder_names_the_file_there(computer: Computer, name: str) -> None:
+    """Der Dienst von damals nennt noch den alten Ordner, und den sieht der neue nicht. Fehlt die
+    Datei im neuen, sagt es der Installer und nimmt nicht still eine andere."""
+    place = computer.old_home / "xoriancnc"
+    shutil.copytree(computer.program / "profiles", place / "profiles")
+    computer.has_installation_from_before(place)
+    unit = computer.folder / "etc/systemd/system/xoriand.service"
+    before = unit.read_text("utf-8").replace("/profiles/sim.toml", f"/profiles/{name}.toml")
+    unit.write_text(before, encoding="utf-8")
+
+    result = computer.run("install.sh")
+
+    if name == "sim":
+        assert result.returncode == 0, result.stderr
+        assert _named(computer) == ("xorian", computer.program / "profiles/sim.toml")
+    else:
+        assert result.returncode != 0
+        told = f"{place}/profiles/mine.toml liegt im Ordner eines Benutzers. Bitte nach /opt/"
+        assert told in result.stderr
+        assert unit.read_text("utf-8") == before
+
+
 def test_an_old_installation_moves_with_its_data(computer: Computer) -> None:
     _from_before(computer)
 
@@ -140,6 +198,7 @@ def test_an_old_installation_moves_with_its_data(computer: Computer) -> None:
 
     assert result.returncode == 0, result.stderr
     assert computer.service == Service("new", "new", computer.data)
+    assert _named(computer) == ("xorian", computer.program / "profiles/sim.toml")
     assert computer.zero_point == "1"
     assert (computer.old_home / ".xoriancnc/zero").exists()
     # Der Probelauf galt den Daten von damals und nicht dem leeren neuen Ordner.
