@@ -48,7 +48,7 @@ _CALL = re.compile(r"^\s*\d+ +N\S* +([A-Z_]+)\((.*)\)\s*$")
 _COMMENT = re.compile(r'"L(\d+)(?: S(\d+))?(?: D(\d))?')
 _TURNS = re.compile(r"M([34])(?!\d)")
 _STOPS = re.compile(r"M(?:5|6|72)(?!\d)")
-_WAITS = re.compile(r"M66")
+_WAIT = "M66 P0 L3 Q0.1"
 _COMPENSATES = re.compile(r"G4[12]")
 
 
@@ -62,7 +62,7 @@ class _Writer:
         """Jede Zeile und die Drehzahl, die sie nennt."""
         self._names = 0
         self._speeds = [900]
-        self._compensates = False
+        self._compensates = self._comes_from_compensation = False
         self._keeps_modes = dice.random() < 0.4
         self._subs: list[str] = []
         for number in range(dice.randint(0, 2)):
@@ -80,6 +80,13 @@ class _Writer:
         self._write("M2")
 
     def _write(self, code: str, speed: int | None = None) -> None:
+        if _WAIT in code and (self._compensates or self._comes_from_compensation):
+            # Mit Radiuskorrektur wartet LinuxCNC nicht. Gleich danach fragt es die Maschine, wo sie
+            # steht, und ``rs274`` nicht: Dort zöge ein Weg gerade nach oben noch zur Seite.
+            code = code.replace(_WAIT, "").strip() or "M8"
+        self._comes_from_compensation = code == "G40" or (
+            self._comes_from_compensation and " X" not in code
+        )
         self.lines.append((code, speed))
 
     def _body(self, count: int, *, depth: int, is_sub: bool = False) -> None:
@@ -91,7 +98,11 @@ class _Writer:
             elif chance < 0.64:
                 self._switch()
             elif chance < 0.70:
-                self._write(dice.choice(["M0", "M8", "G4 P0.1", "M66 P0 L3 Q0.1"]))
+                if dice.random() < 0.3:
+                    self._name_speed(dice.choice([_WAIT, f"{_WAIT} M5", f"{_WAIT} M3"]))
+                    continue
+                waits = [_WAIT, _WAIT, f"{_WAIT} M5", f"{_WAIT} M4"]
+                self._write(dice.choice(["M0", "M0", "M8", "G4 P0.1", *waits]))
             elif chance < 0.76 and not self._compensates:
                 self._write(dice.choice(["G41.1 D1", "G42.1 D1"]))
                 self._compensates = True
@@ -142,11 +153,11 @@ class _Writer:
     def _change_tool(self) -> None:
         tool, chance = self._dice.choice(_TOOLS), self._dice.random()
         if chance < 0.2:
-            self._name_speed(f"T{tool} M6{self._dice.choice(['', ' M3', ' M4'])}")
+            self._name_speed(f"T{tool} M6{self._dice.choice(['', ' M3', ' M4', f' {_WAIT}'])}")
             return
         if chance < 0.4:
             self._name_speed("")
-        self._write(f"T{tool} M6")
+        self._write(f"T{tool} M6{f' {_WAIT}' if chance > 0.9 else ''}")
 
     def _loop(self, depth: int, *, is_sub: bool) -> None:
         self._names += 1
@@ -225,7 +236,7 @@ def _follow(
 ) -> _Truth:
     """Spiele die Befehle nach. ``is_on`` heißt, dass die Spindel beim Start schon läuft."""
     truth, line, place = _Truth(), 0, _START
-    has_switched = is_unused = has_turned = compensates = False
+    has_switched = is_unused = has_turned = compensates = waits = False
     speed, latest, tool, selected = 0.0, 0.0, 0, 0
     changes, direction = 0, "3"
     switched_on = (0, 0.0, 0)
@@ -283,10 +294,15 @@ def _follow(
                 )
                 if truth.off and (compensates or not truth.off[-1].cuts):
                     truth.off[-1].passed.add(line)
-                if _WAITS.search(lines[line - 1][0]) is not None:
-                    time_passes()  # Das meldet ``rs274`` nicht.
+                # Das meldet ``rs274`` nicht. LinuxCNC wartet nach dem S und vor allem anderen.
+                waits = _WAIT in code and comment[2] is not None
+                if _WAIT in code and not waits:
+                    time_passes()
         elif name == "SET_SPINDLE_SPEED":
             speed = float(arguments.split(",")[1])
+            if waits:
+                time_passes()
+                waits = False
         elif name.startswith("START_SPINDLE"):
             has_turned = has_turned and is_on
             is_on = has_switched = True

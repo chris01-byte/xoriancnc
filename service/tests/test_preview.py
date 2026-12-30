@@ -1321,6 +1321,34 @@ def test_a_cutter_never_turns_the_way_of_another_one_unnoticed(
         (["S900 M3", "G1", "T5 M6 M0", "S500 M3", "G1"], {}, [], []),
         (["S900 M3", "G1", "T5 M6", "S500 M3 M0", "G1"], {}, [], []),
         (["S900 M4", "M70", "T5 M6 S900", "M72 M0", "M5", "G1"], {4: (4, 900.0)}, [4], []),
+        # M66 wartet vor jedem M3, M5 und M6 seines Satzes. T1 dreht dabei noch, und S900 gehört ihm
+        # (B-271). Nur das S gilt schon.
+        (["S900 M3", "M66 M5", "T5 M6", "M3", "G1"], {}, [], [4]),
+        (["S900 M3", "M66 T5 M6", "M3", "G1"], {}, [], [3]),
+        (["S900 M3", "G1", "M5", "S500", "M66 T5 M6", "M3", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "M66 S500 M3", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "M3", "M66 S500", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "M3", "M66 S#1", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "M3", "M66", "S500", "G1"], {}, [], [4]),
+        (["S900 M4", "M66 S#1 T5 M6", "M3", "G1"], {}, [], []),
+        (["S900 M4", "M66 S#1 T5 M6", "T7 M6", "M3", "G1"], {}, [], [4]),
+        # Beim Warten dreht noch T5, und zwar in der Richtung, die M72 von T1 zurückholt.
+        (
+            ["S900 M3", "M70", "T5 M6", "M72", "M66 S#1 T7 M6", "S500 M4", "G1"],
+            {4: (3, 900.0)},
+            [5],
+            [],
+        ),
+        # Erst M72 bringt hier die alte Drehzahl, und in der Pause dreht T5 damit.
+        (
+            ["S900 M3", "M70", "T5 M6", "S500 M3", "M72 S#1 M0", "M5", "G1"],
+            {5: (3, 900.0)},
+            [],
+            [5],
+        ),
+        (["S900 M3", "M66 S#1", "T5 M6", "M3", "G1"], {}, [], [4]),
+        (["S900 M3", "G1", "T5 M6", "M3", "M66 S500 M0", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "S500", "M66 M3 M0", "S600", "G1"], {}, [], []),
     ],
 )
 def test_in_a_pause_counts_what_is_in_force_there(
@@ -1329,13 +1357,30 @@ def test_in_a_pause_counts_what_is_in_force_there(
     turned: list[int],
     carried: list[int],
 ) -> None:
-    """Welcher Stand das war, sieht die Wache erst nach dem Satz. Da gilt vielleicht ein anderer,
-    und die Frage zeigte auf die Pause statt auf den Schnitt (B-269)."""
+    """# SAFETY: Welcher Stand das war, sieht die Wache erst nach dem Satz. Da gilt vielleicht ein
+    anderer, und die Frage zeigte auf die Pause statt auf den Schnitt (B-269) oder fehlte ganz."""
     watch = _played(lines, restored)
     assert (watch.carried_directions, [speed.line for speed in watch.carried_speeds]) == (
         turned,
         carried,
     )
+
+
+@pytest.mark.parametrize("waits", ["M66 S#1", "S#1 M0"])
+def test_the_question_names_the_cut_and_not_the_wait_before_it(waits: str) -> None:
+    """Beim Warten dreht T5 mit S500. Danach endet das Unterprogramm, und M73 holt S900 zurück."""
+    lines = ["S900 M3", "G1", "T5 M6", "S600 M3", waits, "M2", "G1"]
+    watch = _played(lines, {5: (3, 900.0)}, order=[1, 2, 3, 4, 5, 7])
+    assert watch.carried_speeds == [SpindleSpeed(900.0, 7)]
+
+
+def test_a_spindle_switched_on_by_hand_turns_during_the_wait_as_well() -> None:
+    """Läuft sie beim Start schon, dreht T0 beim Warten mit S500. T5 kommt dazwischen nur vorbei."""
+    watch = _played(["M66 S#1 T5 M6", "T7 M6", "M3", "G1"], {})
+    assert watch.carried_speeds == []
+    assert watch.carried_from_start == SpindleSpeed(500.0, 3)
+    # Wechselt das Programm nur einmal, ist es eben das S für T5.
+    assert _played(["M66 S#1 T5 M6", "M3", "G1"], {}).carried_from_start is None
 
 
 def test_only_the_first_places_of_the_old_direction_are_named() -> None:
@@ -1394,6 +1439,16 @@ def test_a_move_released_in_the_middle_of_a_block_hides_no_stop() -> None:
     assert (watch.off_lines, watch.off_since) == ([3], 3)
 
 
+@pytest.mark.parametrize("restores", [True, False])
+def test_the_dialog_learns_that_the_spindle_may_go_on_as_by_hand(
+    tmp_path: Path, restores: bool
+) -> None:
+    """Sonst hieß es „die Spindel steht“, und sie lief so weiter, wie sie jemand eingeschaltet
+    hatte."""
+    text = f"{'M70' if restores else 'G4 P0'}\nM5\nF99 G1 X9\n{'M72' if restores else 'M0'}\nM2\n"
+    assert _interpret(tmp_path, text)[1].restores_spindle is restores
+
+
 def test_the_question_never_shows_a_line_with_the_right_speed() -> None:
     """# SAFETY: Wechselprogramm mit M73 und „S#1 M3“: Die Frage zeigte auf diese Zeile, und bei
     zwei Werkzeugen stand nur sie da. Der zweite Schnitt blieb verschwiegen (B-269)."""
@@ -1446,6 +1501,8 @@ def test_a_speed_from_before_the_change_counts_until_the_tool_has_its_own(
     [
         ("S900\nG1 X9\nT5 M6\nM3\nG1 X8", 4),
         ("S900\nG4 P1\nT5 M6\nG0 X8\nM3 G1 X7", 5),
+        # Das M5 kommt erst nach dem Warten (B-271).
+        ("S900 M66 P0 L3 Q2 M5\nT5 M6\nM3\nG1 X8", 3),
         # Nichts bewegt sich damit, oder T5 bekommt ein eigenes.
         ("S900\nT5 M6\nM3\nG1 X9", None),
         ("S900\nG1 X9\nT5 M6\nS500 M3\nG1 X8", None),

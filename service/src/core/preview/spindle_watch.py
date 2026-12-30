@@ -38,6 +38,18 @@ class _Held(NamedTuple):
     """So oft hat es sie schon selbst geschaltet. Bei 0 gilt, was von Hand eingestellt ist."""
 
 
+class _Pause(NamedTuple):
+    """Ein Satz wartet, und niemand meldet, wie lange. ``code``, ``rpm`` und ``switches`` gelten
+    dabei. ``None`` heißt: Was es ist, rechnet LinuxCNC erst aus."""
+
+    line: int
+    code: int | None
+    rpm: float | None
+    switches: int
+    is_judged: bool = False
+    """Was dabei falsch war, ist schon gemeldet."""
+
+
 class SpindleWatch:
     """Verfolgt die Spindel durch ein Programm.
 
@@ -109,9 +121,7 @@ class SpindleWatch:
         self._speeds_here: set[float] = set()
         self._directions_here: set[int] = set()
         """Beides so, wie es in der Zeile steht, die LinuxCNC gerade liest."""
-        self._pause: tuple[int, int | None, float | None] | None = None
-        """Diese Zeile wartet, und niemand meldet, wie lange. Dahinter ``code`` und ``rpm`` dabei.
-        ``None`` heißt: Was sie dafür nennt, rechnet LinuxCNC erst aus."""
+        self._pause: _Pause | None = None
         self._switches = self._changes = 0
         self._was_turning = False
         self._may_stop_line = 0
@@ -161,6 +171,8 @@ class SpindleWatch:
         self._directions |= self._directions_here
         if self._directions_here:
             self._on_line = self._speed_line = line
+        if block.has("m", 66.0):  # Noch bevor dieser Satz die Spindel schaltet.
+            self._wait_for_an_input(line, block, code, rpm)
         stops = block.has("m", 5.0, 6.0)
         # Nach „T5 M6 M3“ dreht sie wieder.
         may_stop = (stops and not self._directions_here) or block.has("m", 72.0)
@@ -168,8 +180,26 @@ class SpindleWatch:
         if stops and self._switches == 0:
             self._off_line = line  # Vielleicht lief sie schon von Hand.
         self._switches += stops or bool(self._directions_here)
-        if block.has("m", 0.0, 1.0, 60.0, 66.0):
-            self._pause = (line, *_during(block, code, rpm))
+        if block.has("m", 0.0, 1.0, 60.0):
+            self._pause = _Pause(line, *_during(block, code, rpm), self._switches)
+
+    def _wait_for_an_input(self, line: int, block: Block, code: int, rpm: float) -> None:
+        """Beurteile das Warten mit ``M66``.
+
+        SAFETY: LinuxCNC waits before it carries out M3, M5 or M6 of the same line, only the S comes
+        first. In „M66 M5“ the old cutter turned for three seconds, and its speed passed for one
+        that nothing had turned with (B-271).
+        """
+        speed = block.number("s") if block.has("s") else rpm
+        if speed is None:
+            # Welche es ist, steht erst danach fest, und dann steckt vielleicht schon das nächste
+            # Werkzeug. Für dieses hier ist sie gemeint, nur die Richtung vielleicht nicht.
+            self._judge_turning(line, self._with(code, 0.0)._replace(is_named=False))
+            self._pause = _Pause(line, code, None, self._switches, is_judged=True)
+            return
+        during = self._with(code, abs(speed))
+        self._note_time(during)
+        self._judge_turning(line, during)
 
     def change_tool(self, *, is_another: bool) -> None:
         """LinuxCNC schaltet die Spindel aus und verlangt ein Werkzeug, vielleicht dasselbe."""
@@ -223,6 +253,7 @@ class SpindleWatch:
         """``beginning`` ist die Zeile, vor der es gilt."""
         rpm = abs(rpm)
         self._notice_stop(code)
+        is_known = True
         if self._computed_in is not None:
             # SAFETY: Later on M73 may already have brought the old one back, and it would pass for
             # the one that was calculated for the new tool.
@@ -232,16 +263,19 @@ class SpindleWatch:
                 self._name(rpm)
             else:
                 # Welche es war, weiß niemand. Die jetzige steht vielleicht gar nicht dort.
-                self._latest = None
+                self._latest, is_known = None, False
         if self._pause is not None:
             # SAFETY: Behind the pause a subprogram may end, and M73 brings an old state back. The
             # question would name the pause and not the cut (B-269).
-            (pause, own_code, own_rpm), self._pause = self._pause, None
+            pause, self._pause = self._pause, None
             during = self._with(
-                code if own_code is None else own_code, rpm if own_rpm is None else own_rpm
-            )
+                code if pause.code is None else pause.code, rpm if pause.rpm is None else pause.rpm
+            )._replace(switches=pause.switches)
+            if pause.code is not None and pause.rpm is None and not is_known:
+                during = during._replace(is_named=False)  # Dann zählt nur die Drehrichtung.
             self._note_time(during)
-            self._judge_turning(pause, during)
+            if not pause.is_judged:
+                self._judge_turning(pause.line, during)
         return self._with(code, rpm)
 
     def _with(self, code: int, rpm: float) -> _Held:
