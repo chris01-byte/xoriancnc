@@ -42,8 +42,9 @@ Menschen beim Bedienen helfen.
 Kommando, denn das Profil kann unter derselben Verbindung wechseln. Steht dort etwas anderes, hängt eine echte
 Karte daran, und du schickst nichts. Der Befehl `--profile profiles/sim.toml` beweist es nicht: Gilt auf diesem
 Rechner das Profil einer Karte, bleibt die Steuerung aus und fragt. Aktiviere dann keines, auch nicht den Simulator.
-Was auf diesem Rechner gilt, entscheidet ein Mensch. Für einen eigenen Versuch nimm einen eigenen Ordner. Dort gilt
-noch nichts, und der Schlüssel liegt dann unter `~/xoriancnc-versuch/.xoriancnc/access/key.json`:
+Was auf diesem Rechner gilt, entscheidet ein Mensch. Für einen eigenen Versuch nimm einen eigenen Ordner, denn dort
+gilt noch nichts, und nie das Konto, unter dem der Kiosk läuft. Der Schlüssel liegt dann unter
+`~/xoriancnc-versuch/.xoriancnc/access/key.json`:
 
 ```bash
 mkdir -p ~/xoriancnc-versuch && HOME=~/xoriancnc-versuch .venv/bin/python -m xoriand --profile profiles/sim.toml
