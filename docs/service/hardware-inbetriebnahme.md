@@ -199,6 +199,26 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
 11. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
     scharf sein. Ist sie runder, folgt die Achse ihrem Sollweg nicht.
 
+## Nullpunkte, Werkzeuge und Profilwechsel
+
+Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
+
+1. Mit einem Taststift oder Fräser an eine Kante fahren, den Halbmesser als Zahl eintragen und nullen. Danach muss
+   `G0 X0` in MDI, weit genug über dem Teil, die Mitte der Spindel genau über die Kante stellen.
+2. Zwei Teile in G54 und G55 aufspannen. Ein Programm in G54 laufen lassen, dann für das zweite Teil nullen und im Dialog
+   G55 wählen. Unter „Nullpunkte" darf sich an G54 nichts geändert haben.
+3. X an einer falschen Stelle nullen und es unter „Nullpunkte" zurücknehmen. `G0 X0` muss wieder zur alten Stelle fahren.
+4. Für den Rechner den Strom ziehen, kurz nachdem ein Nullpunkt gesetzt ist. Nach dem Einschalten und der Referenzfahrt
+   muss der Startdialog nach ihm fragen, und `G0 X0 Y0` muss dorthin fahren, wo er war. Wie genau, zeigt die Messuhr:
+   Es ist die Wiederholgenauigkeit der Referenzschalter.
+5. Bezugshöhe mit der leeren Spindel merken, zwei Werkzeuge über „Länge aus Z-Position" vermessen, und Z mit dem ersten am
+   Teil nullen. Mit dem zweiten in MDI `G0 Z5` eingeben und den Abstand mit einem 5-mm-Endmaß prüfen, die Hand am Not-Aus.
+   Dasselbe nach einem Neustart: Dafür zuerst „Was steckt?" beantworten.
+6. Im Profil die Geschwindigkeit einer Achse ändern, prüfen und aktivieren. Nullpunkte und Werkzeuge müssen dieselben sein,
+   und der Startdialog darf nicht nach ihnen fragen. Danach die Schritte je mm einer Achse ändern: Jetzt muss er fragen.
+7. Ein Programm im höheren von zwei Teilen dicht darüber enden lassen und das für das flachere starten. Der Startdialog
+   muss fragen, ob das Werkzeug frei hinüberkommt.
+
 ## Taster und Messtaster
 
 1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung

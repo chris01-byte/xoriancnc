@@ -1542,6 +1542,8 @@ Hinweise aus LP-10 für die nächsten Pakete:
   nicht mitnehmen. Ein Knopf „umbenennen“ wäre der richtige Ort dafür.
 - LP-15: Zum Sichern genügen `machines/`, `profiles/` und `programs/`. Beim Zurückholen fragt der Startdialog einmal nach
   jedem Nullpunkt, wenn die Achsen im Profil inzwischen anders sind.
+- LP-15: Bekommt der Kiosk eine Bildschirmtastatur, braucht sie für Zahlen ein Minus. An einer Kante ist die Zahl beim
+  Nullen meist negativ.
 - LP-16: Welches Nullpunktsystem frei ist und welches Programm zuletzt wo gefräst hat, steht im Statusfeld `origins`.
   Ein Auftrag soll es nennen, statt immer G54 zu nehmen.
 - LP-17: Ein zweiter Motor an einer Achse gehört zu dem, wovon Maschinenkoordinaten abhängen

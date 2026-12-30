@@ -80,6 +80,19 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
       Tabelle stehen Längen, und dieses Programm rechnet ohne. Im Simulator bestätigen. An der Maschine kann
       es so um die ganze Länge zu tief fahren. War Z seit dem „Stopp" nicht ganz oben, fragt er auch danach.
 
+**Nullpunkte und Werkzeuge**
+
+- [ ] Unter **Einrichten** „G55" wählen, X ein Stück verfahren und „X auf 0 setzen". Der Dialog fragt jetzt, in welchem
+      Koordinatensystem. Nichts ist vorgewählt. G55 wählen und als Zahl −3 eintragen: Danach zeigt X −3.
+- [ ] „Nullpunkte" drücken: G54 und G55 stehen da, und die letzte Änderung oben. Sie zurücknehmen. X zeigt wieder, was
+      es vorher war, und G54 hat sich nicht geändert.
+- [ ] „Strecke messen" drücken: Alle Achsen zeigen 0. Y mit „1 mm" fünfmal verfahren: Es zeigt 5. „Werkstück G55" zeigt
+      weiter die Stelle am Teil.
+- [ ] Unter **Werkzeuge** T2 in der Tabelle antippen, dann „Was steckt?" drücken, T2 wählen und „So ist es". Links stehen
+      T2 und seine Länge, 30 mm.
+- [ ] Die Steuerung ist noch an: In einem Terminal den Service mit `Strg+C` beenden und neu starten, dann einschalten und
+      referenzieren. Links steht „zuletzt T2?", und die Nullpunkte und Werkzeuge sind noch da.
+
 **Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
 und nichts fährt von selbst weiter.
 
@@ -109,7 +122,7 @@ und nichts fährt von selbst weiter.
 
 | Beobachtung | Kommt mit |
 |---|---|
-| Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt | LP-10 |
+| Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt. Der Bildschirm nennt das letzte und fragt | bleibt so, nachsehen kann nur ein Mensch |
 | Antasten und Längenvermessung sind gesperrt | LP-11 |
 | Der Probelauf ist gesperrt | LP-12 |
 
