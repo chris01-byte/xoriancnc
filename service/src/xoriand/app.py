@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import resource
 import signal
 import sys
@@ -61,6 +62,11 @@ _Result = TypeVar("_Result")
 # So heißt der Platzhalter, solange niemand weiß, welches Profil gilt.
 _UNKNOWN_PROFILE = "unbekannt"
 
+# So heißt der eingerichtete Dienst (deploy/systemd), und hier steht, zu welchem dieser Prozess
+# gehört.
+_OWN_UNIT = "xoriand.service"
+_CONTROL_GROUPS = Path("/proc/self/cgroup")
+
 # Der Server schließt überzählige Verbindungen erst nach einem Takt. Bis dahin braucht jede eine
 # Dateinummer, und die üblichen 1024 reichten nicht.
 _OPEN_FILES = 4096
@@ -87,7 +93,7 @@ async def run_service(
     """Starte API und UI, danach im Hintergrund die Steuerung.
 
     ``profile_path`` ist die genannte Profildatei. ``is_by_hand`` heißt, dass jemand den Service
-    selbst gestartet hat und nicht systemd.
+    selbst gestartet hat und nicht als eingerichteten Dienst.
     """
     operation_log = OperationLog(default_log_directory())
     operation_log.start()
@@ -256,13 +262,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _is_by_hand() -> bool:
-    """Melde, ob jemand den Service selbst gestartet hat, im Terminal oder mit einem Skript.
+    """Melde, ob jemand den Service selbst gestartet hat und nicht als eingerichteten Dienst.
 
-    SAFETY: Not only at a terminal. Whoever named the simulator with „nohup“ or in a script moved
-    the real machine without a word (B-278). systemd tells the process that it starts its own
-    number, and whatever that one starts in turn inherits a wrong one.
+    SAFETY: Not only at a terminal. Whoever named the simulator with „nohup“, in a script or with
+    „systemd-run“ moved the real machine without a word (B-278). systemd keeps every process of a
+    service in the control group of its unit, also behind a shell.
     """
-    return os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())
+    try:
+        groups = _CONTROL_GROUPS.read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return _OWN_UNIT not in re.split(r"[/\n]", groups)
 
 
 def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
@@ -280,7 +290,8 @@ def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
         if question is None:
             return profile
         if store.asks_only_by_hand:
-            question += f" Ohne „--profile“ startet sie gleich mit „{name}“."
+            moved = ", also mit der echten Maschine" if profile.controller_board else ""
+            question += f" Ohne „--profile“ startet sie gleich mit „{name}“{moved}."
         failure: Exception = ProfileStoreError(question, reason="confirmation_required")
         obstacle, question = question, None
     except ProfileStoreError as error:

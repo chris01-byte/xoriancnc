@@ -26,6 +26,7 @@ from packaging.utils import canonicalize_name
 from api import access_key
 from api.status_stream import LOCAL_URL
 from core.state_machine import Activity
+from xoriand import app
 from xoriand.lifesign import HANGS_AFTER_SECONDS
 
 _RESTING = {"idle", "off", "estop"}
@@ -533,6 +534,12 @@ def test_nobody_waits_forever_for_a_service_that_hangs(
         )
     assert result.returncode != 0
     assert "antwortet nicht" in result.stderr
+
+
+def test_the_service_knows_the_name_of_its_unit(repository_root: Path) -> None:
+    """Hieße sie anders, fragte die Maschine bei jedem Einschalten, welches Profil gilt. An einem
+    echten systemd prüft das ``tools/check_service_unit.sh``."""
+    assert (repository_root / "deploy/systemd" / app._OWN_UNIT).is_file()
 
 
 @pytest.mark.parametrize("unit", ["xoriand.service", "xorian-kiosk.service"])

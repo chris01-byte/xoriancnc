@@ -2689,19 +2689,49 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Terminal gestartet, hält sich der Service für den Dienst",
         APP,
-        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
+        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
         "sys.stdout.isatty()",
+    ),
+    Mutation(
+        "Ein Dienst mit ähnlichem Namen zählt als der eingerichtete",
+        APP,
+        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        "_OWN_UNIT not in groups",
+    ),
+    Mutation(
+        "Lässt sich nicht lesen, wer ihn gestartet hat, hält er sich für den Dienst",
+        APP,
+        "    except OSError:\n        return True\n",
+        "    except OSError:\n        return False\n",
+    ),
+    Mutation(
+        "Der Dienst heißt anders, als der Service glaubt",
+        APP,
+        '_OWN_UNIT = "xoriand.service"',
+        '_OWN_UNIT = "xorian.service"',
+    ),
+    Mutation(
+        "Dass es ohne --profile die echte Maschine ist, steht nicht da",
+        APP,
+        '", also mit der echten Maschine" if profile.controller_board else ""',
+        '""',
+    ),
+    Mutation(
+        "Auch der Simulator heißt in der Frage echte Maschine",
+        APP,
+        '", also mit der echten Maschine" if profile.controller_board else ""',
+        '", also mit der echten Maschine"',
     ),
     Mutation(
         "Was ein anderer Dienst startet, hält sich für den Dienst",
         APP,
-        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
-        '"SYSTEMD_EXEC_PID" not in os.environ',
+        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
+        '".service" not in groups',
     ),
     Mutation(
         "Bei jedem Einschalten fragt der Dienst nach dem Simulator",
         APP,
-        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
+        '_OWN_UNIT not in re.split(r"[/\\n]", groups)',
         "True",
     ),
     Mutation(

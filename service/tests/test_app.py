@@ -855,8 +855,9 @@ def test_whoever_names_a_file_by_hand_means_it_every_time(
     for file in (simulator, simulator, other, other, home / "nowhere.toml", home / "nowhere.toml"):
         question = str(_asks(home, file, **by_hand))
         assert "Bisher galt „mine“." in question, file
-        # Wer täglich so startet, liest auch, wie es ohne die Frage geht.
-        assert question.endswith("Ohne „--profile“ startet sie gleich mit „mine“."), file
+        # Wer täglich so startet, liest auch, wie es ohne die Frage geht, und womit.
+        way = "Ohne „--profile“ startet sie gleich mit „mine“, also mit der echten Maschine."
+        assert question.endswith(way), file
         store = ProfileStore(home / "profiles", **by_hand)
         app._active_profile(store, file)
         store.mark_active("mine")
@@ -893,6 +894,9 @@ def test_whoever_names_a_file_by_hand_means_it_every_time(
     assert text != simulator.read_text(encoding="utf-8")
     store.mark_active("sim")
     assert _asks(home, simulator, **by_hand) is None
+    # Nennt die Datei dagegen eine Karte, bewegt sich ohne sie nichts.
+    question = str(_asks(home, other, **by_hand))
+    assert question.endswith("Ohne „--profile“ startet sie gleich mit „sim“.")
 
 
 def test_without_a_file_there_is_nothing_to_ask_about(
@@ -1331,15 +1335,31 @@ def test_who_starts_the_service_reads_which_profile_applies(
     assert "Es gilt das Profil „mill“." in said and "Achtung" not in said
 
 
+_USER = "0::/user.slice/user-1000.slice/user@1000.service"
+
+
 @pytest.mark.parametrize(
-    ("numbered", "is_by_hand"),
-    [("nobody", True), ("somebody else", True), ("this process", False)],
+    ("groups", "is_by_hand"),
+    [
+        # Auch wenn eine Shell davor steht oder das Rechnersystem die alte Art benutzt.
+        ("0::/system.slice/xoriand.service\n", False),
+        (
+            "2:pids:/system.slice/xoriand.service\n1:name=systemd:/system.slice/xoriand.service\n0::/\n",
+            False,
+        ),
+        (f"{_USER}/app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope\n", True),
+        # So sieht es mit „systemd-run --user“ aus, und mit einem Symbol unter KDE.
+        (f"{_USER}/app.slice/run-r12.service\n", True),
+        ("0::/system.slice/my-xoriand.service\n", True),
+        ("0::/\n", True),
+        (None, True),
+    ],
 )
 def test_the_service_knows_whether_somebody_has_started_it_by_hand(
-    monkeypatch: pytest.MonkeyPatch, numbered: str, is_by_hand: bool
+    home: Path, monkeypatch: pytest.MonkeyPatch, groups: str | None, is_by_hand: bool
 ) -> None:
-    """# SAFETY: Mit „nohup“ oder aus einem Skript nannte er den Simulator ohne Terminal, und der
-    Service hielt sich für den Dienst. Die echte Maschine fuhr, ohne ein Wort (B-278)."""
+    """# SAFETY: Mit „nohup“, aus einem Skript oder mit „systemd-run“ nannte er den Simulator, und
+    der Service hielt sich für den Dienst. Die echte Maschine fuhr, ohne ein Wort (B-278)."""
     started = list[tuple[object, object]]()
 
     async def start(profile_path: object, *_: object, is_by_hand: bool) -> None:
@@ -1347,12 +1367,9 @@ def test_the_service_knows_whether_somebody_has_started_it_by_hand(
 
     monkeypatch.setattr(app, "run_service", start)
     monkeypatch.setattr(app, "_allow_open_files", lambda _count: None)
-    # systemd nennt dem Dienst seine eigene Nummer. Was in einem Dienst gestartet wird, etwa in
-    # einem Terminal, erbt eine fremde.
-    monkeypatch.delenv("SYSTEMD_EXEC_PID", raising=False)
-    if numbered != "nobody":
-        number = os.getpid() if numbered == "this process" else os.getppid()
-        monkeypatch.setenv("SYSTEMD_EXEC_PID", str(number))
+    monkeypatch.setattr(app, "_CONTROL_GROUPS", home / "cgroup")
+    if groups is not None:
+        (home / "cgroup").write_text(groups, encoding="utf-8")
     for is_a_terminal in (True, False):
         for name in ("stdin", "stdout", "stderr"):
             monkeypatch.setattr(f"sys.{name}.isatty", lambda answer=is_a_terminal: answer)

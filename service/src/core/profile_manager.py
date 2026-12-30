@@ -249,7 +249,7 @@ class ProfileStore:
     ) -> None:
         """``program_file`` ist das Profil, das zum Programm gehört. Es ändert sich mit manchem
         Update und nicht, weil jemand etwas will. ``is_by_hand`` heißt, dass jemand den Service
-        selbst gestartet hat und nicht systemd."""
+        selbst gestartet hat und nicht als eingerichteten Dienst."""
         self._root = (root or DEFAULT_PROFILE_DIRECTORY).expanduser().resolve()
         self._program_file = None if program_file is None else program_file.expanduser().resolve()
         self._state_path = self._root / ".profiles.json"

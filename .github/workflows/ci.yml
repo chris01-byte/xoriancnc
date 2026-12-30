@@ -38,6 +38,9 @@ jobs:
       - run: python -m ruff check . ../tools
       - run: python -m ruff format --check . ../tools
       - run: python -m pytest -m "not linuxcnc"
+      # Nur hier läuft ein echtes systemd.
+      - name: Der Service weiß, wann er der eingerichtete Dienst ist
+        run: ../tools/check_service_unit.sh "$(command -v python)"
 
   # Jeder eingebaute Fehler kostet einen eigenen Testlauf, einer in den Skripten bis zu 5 Minuten.
   # Auf einem Rechner dauern alle zusammen über eine Stunde.
@@ -81,7 +84,7 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
-      - run: shellcheck ../deploy/*.sh ../service/tests/hal/*.sh
+      - run: shellcheck ../deploy/*.sh ../service/tests/hal/*.sh ../tools/*.sh
 
   ui-faults:
     name: Oberfläche, eingebaute Fehler, Teil ${{ matrix.part }}
