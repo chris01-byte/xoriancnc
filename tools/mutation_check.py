@@ -2531,21 +2531,21 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Wer täglich von Hand startet, erfährt nicht, wie es ohne die Frage geht",
-        PROFILE_MANAGER,
-        'is_avoidable = self._is_by_hand and state["activating"] is None',
-        "is_avoidable = False",
+        APP,
+        "        if store.asks_only_by_hand:\n",
+        "        if False:\n",
     ),
     Mutation(
         "Nach einem halben Aktivieren verspricht die Frage einen Start, den es nicht gibt",
         PROFILE_MANAGER,
-        'is_avoidable = self._is_by_hand and state["activating"] is None',
-        "is_avoidable = self._is_by_hand",
+        'return self._is_by_hand and self._read_state()["activating"] is None',
+        "return self._is_by_hand",
     ),
     Mutation(
         "Am Bildschirm der Maschine rät die Frage zu einem Start ohne --profile",
         PROFILE_MANAGER,
-        'is_avoidable = self._is_by_hand and state["activating"] is None',
-        'is_avoidable = state["activating"] is None',
+        'return self._is_by_hand and self._read_state()["activating"] is None',
+        'return self._read_state()["activating"] is None',
     ),
     Mutation(
         "Ohne --profile fragt der Start nach einer Datei, die niemand genannt hat",

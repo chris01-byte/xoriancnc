@@ -426,7 +426,6 @@ class ProfileStore:
             if not reasons:
                 return None
             is_about_the_file = self._says_something_else(file, state)
-            is_avoidable = self._is_by_hand and state["activating"] is None
             return " ".join(
                 [
                     *reasons,
@@ -434,12 +433,14 @@ class ProfileStore:
                     f"Bisher galt „{state['active']}“.",
                     *([self._offer(file)] if is_about_the_file else []),
                     "Unter „Konfiguration“ das richtige prüfen und aktivieren.",
-                    *(
-                        [f"Ohne „--profile“ startet sie gleich mit „{state['active']}“."]
-                        * is_avoidable
-                    ),
                 ]
             )
+
+    @property
+    def asks_only_by_hand(self) -> bool:
+        """Melde, ob es ohne ``--profile`` nichts zu entscheiden gäbe. Der Dienst nennt immer eine
+        Datei, und niemand an der Maschine kann das ändern."""
+        return self._is_by_hand and self._read_state()["activating"] is None
 
     def _keep_for_the_next_look(
         self, file: _FirstFile, state: Mapping[str, object], *, is_settled: bool

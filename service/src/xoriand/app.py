@@ -279,6 +279,8 @@ def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
         profile = load_profile(store.path_for(name))
         if question is None:
             return profile
+        if store.asks_only_by_hand:
+            question += f" Ohne „--profile“ startet sie gleich mit „{name}“."
         failure: Exception = ProfileStoreError(question, reason="confirmation_required")
         obstacle, question = question, None
     except ProfileStoreError as error:

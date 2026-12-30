@@ -872,6 +872,12 @@ def test_whoever_names_a_file_by_hand_means_it_every_time(
     question = str(_asks(home, simulator, **by_hand))
     assert "nicht zu Ende gekommen" in question and "Ohne „--profile“" not in question
     store.mark_active("mine")
+    # Ebenso, wenn das Profil, das gilt, selbst nicht mehr zu laden ist.
+    kept = store.path_for("mine")
+    kept.rename(home / "lost.toml")
+    question = str(_asks(home, simulator, **by_hand))
+    assert "genannt als bisher" in question and "Ohne „--profile“" not in question
+    (home / "lost.toml").rename(kept)
 
     # Nennt sie der Dienst, hat es jemand so eingerichtet und einmal entschieden.
     question = str(_asks(home, simulator, program_file=simulator))
