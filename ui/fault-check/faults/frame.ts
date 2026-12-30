@@ -7,6 +7,11 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
+        'Profil: die offene Ansicht erfährt nicht, warum die Steuerung steht',
+        'failure={visible?.link?.linuxcnc_failure?.cause ?? null}',
+        'failure={null}',
+      ],
+      [
         'Profil: was nicht ging, kommt nicht in die Meldungszeile',
         'onFailure={(message) => store.recordFailure(message)}',
         'onFailure={() => undefined}',

@@ -309,40 +309,53 @@ export function ConfigurationView({
     isUntouched.current = opened === 0 && toml === '';
   }, [opened, toml]);
 
-  // SAFETY: Without a new list the old one is gone as well. Another profile may be in force by now,
-  // and the direction test would move an axis of that machine.
+  /** Wie oft die Seite schon gefragt hat, welche Profile es gibt. */
+  const questions = useRef(0);
+  /**
+   * Liest die Liste und den Text, der gilt, und sagt, warum etwas davon fehlt. Dann kommt `null`.
+   *
+   * SAFETY: Without a new list the old one is gone as well. Another profile may be in force by now,
+   * and the direction test would move an axis of that machine. For the same reason only the answer to
+   * the last question counts, however late the others arrive (B-281).
+   */
   const readList = useCallback(async () => {
+    const question = (questions.current += 1);
+    const isLatest = () => question === questions.current;
     let descriptors: ProfileDescriptor[] | null = null;
     try {
       descriptors = await api.list();
-    } finally {
-      setProfiles(descriptors);
+      if (isLatest()) setProfiles(descriptors);
+      const active = descriptors.find((profile) => profile.active);
+      const activeText = active === undefined ? '' : await api.read(active.name);
+      if (isLatest()) {
+        setActiveToml(activeText);
+        setListError(null);
+      }
+      return { active, activeText, descriptors };
+    } catch (cause) {
+      if (isLatest()) {
+        setProfiles(descriptors);
+        setActiveToml(null);
+        setListError(failed(messageFrom(cause)));
+      }
+      return null;
     }
-    const active = descriptors.find((profile) => profile.active);
-    const unknown = (cause: unknown) => {
-      setActiveToml(null);
-      throw cause;
-    };
-    const activeText = active === undefined ? '' : await api.read(active.name).catch(unknown);
-    setActiveToml(activeText);
-    return { active, activeText, descriptors };
   }, [api]);
 
   const loadProfiles = useCallback(async () => {
     const asked = edits.current;
     setIsLoading(true);
     try {
-      const { active, activeText, descriptors } = await readList();
-      const first = descriptors.find((profile) => profile.draft) ?? active;
-      if (first !== undefined && isUntouched.current) {
-        const text = first.active ? activeText : await api.read(first.name);
+      const found = await readList();
+      const first = found?.descriptors.find((profile) => profile.draft) ?? found?.active;
+      if (found !== null && first !== undefined && isUntouched.current) {
+        const text = first.active ? found.activeText : await api.read(first.name);
         // SAFETY: Somebody may have opened another one meanwhile and checked it already.
         if (edits.current === asked && !hasLeft.current) {
-          const name = first.active ? nextDraftName(first.name, descriptors) : first.name;
+          const name = first.active ? nextDraftName(first.name, found.descriptors) : first.name;
           show({ from: first, name, step: 0 }, text);
         }
       }
-      setListError(null);
     } catch (cause) {
       setListError(failed(messageFrom(cause)));
     } finally {
@@ -354,15 +367,6 @@ export function ConfigurationView({
     const timer = window.setTimeout(() => void loadProfiles(), 0);
     return () => window.clearTimeout(timer);
   }, [loadProfiles]);
-
-  const refreshList = useCallback(async () => {
-    try {
-      await readList();
-      setListError(null);
-    } catch (cause) {
-      setListError(failed(messageFrom(cause)));
-    }
-  }, [readList]);
 
   // Beim Öffnen der Ansicht ist die Liste schon frisch. Danach gilt vielleicht ein anderes Profil:
   // Ein anderes Gerät hat es aktiviert, oder die Steuerung läuft jetzt mit einer berichtigten Datei.
@@ -386,9 +390,9 @@ export function ConfigurationView({
     if (!hasSwitched && !hasNewReason && (!isRunning || last.isRunning)) {
       return undefined;
     }
-    const timer = window.setTimeout(() => void refreshList(), 0);
+    const timer = window.setTimeout(() => void readList(), 0);
     return () => window.clearTimeout(timer);
-  }, [activated, failure, isReady, isRunning, refreshList]);
+  }, [activated, failure, isReady, isRunning, readList]);
 
   /** Speichert den Entwurf und nennt den Namen, unter dem er jetzt liegt. */
   const save = async () => {
@@ -397,8 +401,9 @@ export function ConfigurationView({
       edit(() => ({ name }));
     }
     // Die Liste auf dieser Seite ist vielleicht Stunden alt.
+    const question = questions.current;
     const descriptors = await api.list();
-    setProfiles(descriptors);
+    if (question === questions.current) setProfiles(descriptors);
     const known = descriptors.find((profile) => profile.name === name);
     const own = [stored, ...sent];
     if (known?.draft === true && !own.some((one) => one.name === name)) {

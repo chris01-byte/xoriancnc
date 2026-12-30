@@ -970,8 +970,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine neue Liste löscht den Grund, warum nichts aktiviert ist',
-        '      await readList();\n      setListError(null);\n',
-        '      await readList();\n      setListError(null);\n      setError(null);\n',
+        '        setActiveToml(activeText);\n        setListError(null);\n',
+        '        setActiveToml(activeText);\n        setListError(null);\n        setError(null);\n',
       ],
       [
         'Profil: der Auftrag nennt den Text nicht, den jemand geprüft hat',
@@ -995,13 +995,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ohne neue Liste gilt die alte weiter',
-        '      setProfiles(descriptors);\n    }\n',
-        '      if (descriptors !== null) setProfiles(descriptors);\n    }\n',
+        '        setProfiles(descriptors);\n        setActiveToml(null);\n',
+        '',
       ],
       [
         'Profil: lässt sich das aktive nicht lesen, fehlt die ganze Liste',
-        '    } finally {\n      setProfiles(descriptors);\n    }\n',
-        '    } finally {\n      if (descriptors === null) setProfiles(null);\n    }\n    await api.read(descriptors.find(({ active }) => active)?.name ?? "");\n    setProfiles(descriptors);\n',
+        '        setProfiles(descriptors);\n        setActiveToml(null);\n',
+        '        setProfiles(null);\n        setActiveToml(null);\n',
       ],
       [
         'Profil: wer nach „aktivieren“ noch tippt und geht, erfährt nicht, dass nichts aktiviert ist',
@@ -1075,8 +1075,33 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: überschreibt, was ein anderes Gerät inzwischen angelegt hat',
-        '    const descriptors = await api.list();\n    setProfiles(descriptors);\n    const known = descriptors.find(',
-        '    const known = profiles?.find(',
+        '    const known = descriptors.find((profile) => profile.name === name);',
+        '    const known = profiles?.find((profile) => profile.name === name);',
+      ],
+      [
+        'Profil: eine Liste, die zu spät kommt, ersetzt die neue',
+        '      if (isLatest()) setProfiles(descriptors);\n',
+        '      setProfiles(descriptors);\n',
+      ],
+      [
+        'Profil: ein Text, der zu spät kommt, zählt als der geltende',
+        '      if (isLatest()) {\n        setActiveToml(activeText);\n',
+        '      {\n        setActiveToml(activeText);\n',
+      ],
+      [
+        'Profil: ein Fehler, der zu spät kommt, löscht die neue Liste',
+        '      if (isLatest()) {\n        setProfiles(descriptors);\n',
+        '      {\n        setProfiles(descriptors);\n',
+      ],
+      [
+        'Profil: nach dem Speichern steht wieder die Liste von davor da',
+        '    if (question === questions.current) setProfiles(descriptors);\n',
+        '    setProfiles(descriptors);\n',
+      ],
+      [
+        'Profil: der Richtungstest geht auch, wenn niemand weiß, welcher Text gilt',
+        'const testStepsAllowed = isActive && toml === activeToml;',
+        'const testStepsAllowed = isActive && [null, toml].includes(activeToml);',
       ],
       [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',
@@ -1140,7 +1165,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein Entwurf heißt wie ein anderes Profil',
-        '? nextDraftName(first.name, descriptors)',
+        '? nextDraftName(first.name, found.descriptors)',
         '? `draft-${first.name}`',
       ],
       ['Assistent: verlangt keine Karte', 'mesaBoard !== null && isIpv4(mesaIp)', 'isIpv4(mesaIp)'],

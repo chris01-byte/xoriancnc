@@ -551,6 +551,26 @@ describe('Tastenreihen', () => {
     expect(name()).toHaveValue('meine-fraese');
   });
 
+  it('SAFETY: zeigen in der offenen Liste das Profil, das eine Störung nennt', async () => {
+    // Dort stand nur das alte, und wer es für seine berichtigte Datei hielt, aktivierte es (B-275).
+    const profiles = [{ name: 'sim', draft: false, active: true }];
+    const answer = async (url: string) =>
+      new Response(url.endsWith('/profiles') ? JSON.stringify({ v: 1, profiles }) : '');
+    vi.stubGlobal('fetch', vi.fn(answer));
+    service.open();
+    fireEvent.keyDown(document.body, { key: 'F6' });
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
+    await pass(1000);
+    expect(screen.getByText('sim')).toBeInTheDocument();
+    profiles.push({ name: 'sim-2', draft: true, active: false });
+    const cause = 'Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.';
+    const linuxcnc_failure = { cause, during: 'start' as const, output: [] };
+    const link = { ...baseStatus.link, linuxcnc: 'failed' as const, linuxcnc_failure };
+    service.receive(statusDelta(1, { activity: 'failed', link }));
+    await pass(1000);
+    expect(screen.getByText('sim-2')).toBeInTheDocument();
+  });
+
   describe('SAFETY: sagen oben, wenn ein Profil nicht aktiv geworden ist', () => {
     // Bis B-246 erfuhr es hinter einer anderen Ansicht niemand, und es galt still das alte weiter.
     const inTheLine = () => document.querySelector('.message-line__text');

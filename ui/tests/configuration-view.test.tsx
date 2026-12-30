@@ -1470,24 +1470,122 @@ ip = "10.0.0.5"
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('SAFETY: glaubt keiner alten Liste, wenn die neue nicht zu haben ist', async () => {
-    // Ein anderes Gerät hat gewechselt. Der Richtungstest ginge an dessen Achsen.
+  it.each(['list', 'read'] as const)(
+    'SAFETY: zeigt nur, was auf die letzte Frage kam (%s)',
+    async (slow) => {
+      // Die Antwort von davor kam als letzte. Dann fehlte der Entwurf, den die Störung nennt, oder
+      // der Richtungstest ging nach den alten Werten (B-281).
+      const api = fakeApi();
+      const view = (name: string) => (
+        <Page
+          activation={{ name, state: 'ready', message: null }}
+          api={api}
+          sendCommand={acceptedCommand}
+          status={baseStatus}
+        />
+      );
+      const { rerender } = render(view('eins'));
+      await listed('sim');
+      fireEvent.click(button(de.configuration.functionTests));
+      await screen.findByText(de.configuration.directionTest);
+      const before = await api.list();
+      const late: (() => void)[] = [];
+      if (slow === 'list') {
+        api.list.mockImplementationOnce(
+          () => new Promise((resolve) => late.push(() => resolve(before))),
+        );
+      } else {
+        api.read.mockImplementationOnce(
+          () => new Promise((resolve) => late.push(() => resolve(profileToml))),
+        );
+      }
+      rerender(view('zwei'));
+      await waitFor(() => expect(late).toHaveLength(1));
+
+      api.list.mockResolvedValue([...before, { name: 'sim-2', active: false, draft: true }]);
+      api.read.mockResolvedValue(`${profileToml}# 640\n`);
+      rerender(view('drei'));
+      await listed('sim-2');
+      const isUpToDate = () => {
+        expect(screen.getByText('sim-2')).toBeInTheDocument();
+        expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument();
+      };
+      await waitFor(isUpToDate);
+      await act(async () => late[0]?.());
+      isUpToDate();
+    },
+  );
+
+  it('nennt keinen Fehler mehr, wenn die Liste inzwischen da ist', async () => {
     const api = fakeApi();
-    const view = (activation: ProfileActivationStatus | null) => (
-      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+    const view = (name: string) => (
+      <Page
+        activation={{ name, state: 'ready', message: null }}
+        api={api}
+        sendCommand={acceptedCommand}
+        status={baseStatus}
+      />
+    );
+    const { rerender } = render(view('eins'));
+    await listed('sim');
+    let fail: () => void = () => undefined;
+    api.list.mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = () => reject(new Error('Zeit abgelaufen.')))),
+    );
+    const asked = api.list.mock.calls.length;
+    rerender(view('zwei'));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(asked + 1));
+    rerender(view('drei'));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(asked + 2));
+    await act(async () => fail());
+    expect(await listed('sim')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: zeigt auch nach dem Speichern keine Liste von davor', async () => {
+    // Während er speicherte, blieb die Steuerung aus und nannte einen neuen Entwurf.
+    const api = fakeApi();
+    const view = (failure: string | null) => (
+      <Page api={api} failure={failure} sendCommand={acceptedCommand} status={null} />
     );
     const { rerender } = render(view(null));
     await listed('sim');
-    fireEvent.click(button(de.configuration.functionTests));
-    await screen.findByText(de.configuration.directionTest);
-
-    api.list.mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
-    rerender(view({ name: 'fremd', state: 'ready', message: null }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
-    expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument();
-    fireEvent.click(button(de.configuration.reload));
-    expect(await screen.findByText(de.configuration.directionTest)).toBeInTheDocument();
+    const before = await api.list();
+    let late: () => void = () => undefined;
+    const asked = api.list.mock.calls.length;
+    api.list.mockImplementationOnce(() => new Promise((resolve) => (late = () => resolve(before))));
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(asked + 1));
+    api.list.mockResolvedValue([...before, { name: 'sim-2', active: false, draft: true }]);
+    rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
+    await listed('sim-2');
+    await act(async () => late());
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    await listed('draft-sim');
+    expect(screen.getByText('sim-2')).toBeInTheDocument();
   });
+
+  it.each(['list', 'read'] as const)(
+    'SAFETY: glaubt nichts Altem, wenn das Neue nicht zu haben ist (%s)',
+    async (missing) => {
+      // Ein anderes Gerät hat gewechselt. Der Richtungstest ginge an dessen Achsen.
+      const api = fakeApi();
+      const view = (activation: ProfileActivationStatus | null) => (
+        <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+      );
+      const { rerender } = render(view(null));
+      await listed('sim');
+      fireEvent.click(button(de.configuration.functionTests));
+      await screen.findByText(de.configuration.directionTest);
+
+      api[missing].mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
+      rerender(view({ name: 'fremd', state: 'ready', message: null }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
+      expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument();
+      fireEvent.click(button(de.configuration.reload));
+      expect(await screen.findByText(de.configuration.directionTest)).toBeInTheDocument();
+    },
+  );
 
   it('sagt nicht mehr, dass die Liste fehlt, sobald sie von allein wieder da ist', async () => {
     const api = fakeApi();
