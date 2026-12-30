@@ -535,6 +535,9 @@ class _Activator:
         self.uses_a_card = False
         self.activated: str | None = None
 
+    def refusal(self) -> None:
+        """Die Maschine ist aus."""
+
     def activate_profile(
         self,
         name: str,

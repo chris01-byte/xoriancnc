@@ -435,14 +435,9 @@ class RuntimeSupervisor:
         on_failed: Callable[[], object],
     ) -> ProfileActivationResult:
         """Beginne den Wechsel auf ein geprüftes Profil, aber nur bei ausgeschalteter Maschine."""
-        is_old = time.monotonic() - self.measured_at > OUTDATED_AFTER_SECONDS
-        blocker = _activation_blocker(
-            {} if is_old else self.snapshot(), in_transition=self._in_transition
-        )
-        if blocker is not None:
-            # SAFETY: A running power stage must never be reconfigured or restarted.
-            reason, message = blocker
-            return ProfileActivationResult(name, "rejected", reason, message)
+        refusal = self.refusal()
+        if refusal is not None:
+            return ProfileActivationResult(name, "rejected", *refusal)
         try:
             candidate = self._new_session(profile)
             candidate.runtime.generate()
@@ -460,6 +455,16 @@ class RuntimeSupervisor:
         self._set_activation(name, "starting")
         self._begin(self._switch(name, candidate, on_ready, on_failed))
         return ProfileActivationResult(name, "accepted")
+
+    def refusal(self) -> tuple[str, str] | None:
+        """Sage mit Grund und Meldung, warum gerade kein Wechsel geht.
+
+        SAFETY: A running power stage must never be reconfigured or restarted.
+        """
+        is_old = time.monotonic() - self.measured_at > OUTDATED_AFTER_SECONDS
+        return _activation_blocker(
+            {} if is_old else self.snapshot(), in_transition=self._in_transition
+        )
 
     @property
     def activating(self) -> str | None:

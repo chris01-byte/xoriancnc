@@ -398,7 +398,8 @@ Wie es ausging, meldet der Service außerdem als Ereignis `message`, mit `error`
 nicht ging. Wer die Ansicht schon verlassen hat, erführe es sonst nicht (B-246).
 
 Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
-bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
+bleiben bestehen. Nur bis er den Auftrag angenommen hat, wartet er auf die Platte und mit ihm jede andere Anfrage. Dass die
+Maschine aus ist, prüft er davor. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
 (`409`). Ebenso lehnt `POST /activate` ab, solange er gerade ein Profil speichert, dann mit
 `profile_error` statt `profile_activation`.
 

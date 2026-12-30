@@ -142,6 +142,9 @@ class ProfileActivator(Protocol):
     def uses_a_card(self) -> bool:
         """Melde, ob die Steuerung gerade mit einer Karte spricht."""
 
+    def refusal(self) -> tuple[str, str] | None:
+        """Sage mit Grund und Meldung, warum gerade kein Wechsel geht. Wartet auf nichts."""
+
     def activate_profile(
         self,
         name: str,
@@ -703,6 +706,11 @@ class ProfileManager:
         ``content`` ist der Wortlaut, den der Bediener geprüft hat. Als aktiv gilt es erst, wenn die
         Steuerung damit wirklich läuft.
         """
+        # SAFETY: First of all. What follows reads and writes, and with a disk that hangs nobody got
+        # a „Stopp“ through for 8 s (B-273). While the machine is off, nothing moves meanwhile.
+        refusal = self._activator.refusal()
+        if refusal is not None:
+            return ProfileActivationResult(name, "rejected", *refusal)
         # SAFETY: Never while a draft is being written, for the same reason as above. Without
         # waiting: Whoever holds the lock may be waiting for the disk.
         if not self._writing.acquire(blocking=False):

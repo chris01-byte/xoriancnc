@@ -64,6 +64,10 @@ lief danach das alte, und niemand sagte es. Deshalb steht unter `activating`, wo
 bis zu seinem Ausgang. Steht es beim nächsten Start noch da, muss jemand entscheiden. Lässt es sich gar nicht erst
 vermerken, etwa weil die Platte voll ist, lehnt er den Auftrag ab.
 
+**Ob überhaupt gewechselt werden darf, prüft der Service vor allem anderen** (B-273). Lesen und Vermerken warten auf die
+Platte, und so lange kommt auch kein „Stopp“ durch. Klemmte sie, brauchte es bis zu 8 s, bei eingeschalteter Maschine.
+Jetzt lehnt er dann sofort ab. Ist die Maschine aus, bewegt sich währenddessen nichts.
+
 „Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
 nennt: Das hat niemand bestätigt.
 

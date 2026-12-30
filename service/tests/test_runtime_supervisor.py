@@ -713,7 +713,14 @@ def test_a_switched_on_machine_never_loses_its_control(
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         await plant.command("machine.enable")
 
-        assert plant.activate("neu").reason == "wrong_mode"
+        text = plant.store.read("neu")
+        with monkeypatch.context() as patch:
+            # Klemmt die Platte, kam ein „Stopp“ sonst erst nach bis zu 8 s an (B-273).
+            for step in ("_names", "_path_for", "_read_state", "_atomic_write"):
+                patch.setattr(
+                    ProfileStore, step, lambda *_, **__: pytest.fail("Die Platte klemmt.")
+                )
+            assert plant.manager.activate("neu", text).reason == "wrong_mode"
         await plant.command("machine.disable")
         with monkeypatch.context() as patch:
             # Hängt die Überwachung, sagt „aus" nichts mehr. Inzwischen fährt sie vielleicht.

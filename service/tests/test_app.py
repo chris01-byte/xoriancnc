@@ -555,6 +555,9 @@ class _Accepts:
     answer: ProfileActivationResult | None = ProfileActivationResult("", "accepted")
     on_failed: Callable[[], object]
 
+    def refusal(self) -> None:
+        """Die Maschine ist aus."""
+
     def activate_profile(self, *order: Any) -> ProfileActivationResult:
         assert self.answer is not None
         self.on_failed = order[-1]
