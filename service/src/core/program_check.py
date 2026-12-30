@@ -491,12 +491,24 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
         )
     if preview.spindle_off_lines:
         first, *others = preview.spindle_off_lines
+        since = preview.spindle_off_since
+        # In einer Schleife steht das M5 oft erst weiter unten. Ohne seine Zeile sähe das wie ein
+        # Fehlalarm aus.
+        stopped = (
+            "Am Ende eines Unterprogramms hat M73 sie ausgeschaltet."
+            if since is None
+            else f"Ausgeschaltet hat es sie zuletzt in Zeile {since}, mit M5, M6 oder M72."
+        )
+        if situation.spindle_is_on and preview.restores_spindle:
+            stopped += (
+                " Oder sie dreht so weiter, wie sie jetzt von Hand eingeschaltet ist: Auch das "
+                "holen M72 und M73 zurück."
+            )
         yield Finding(
             "spindle_off",
-            "Ab hier fährt das Programm im Vorschub, und die Spindel steht: Seit dem letzten M5 "
-            "oder Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Im Teil bräche ein Fräser "
-            "ab. Bestätigen nur, wenn es bis zum nächsten M3 oder M4 durch die Luft geht oder das "
-            f"Werkzeug keine Spindel braucht.{_also_from(others)}",
+            f"Ab hier fährt das Programm im Vorschub, und die Spindel steht. {stopped} Im Teil "
+            "bräche ein Fräser ab. Bestätigen nur, wenn es bis zum nächsten M3 oder M4 durch die "
+            f"Luft geht oder das Werkzeug keine Spindel braucht.{_also_from(others)}",
             first,
         )
     yield from _unnamed_speeds(preview, situation)
@@ -531,9 +543,9 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
 
 
 def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
-    """Finde ``M3`` und ``M4`` ohne eigene Drehzahl.
+    """Finde ``M3`` und ``M4`` ohne eigene Drehzahl, und was für ein anderes Werkzeug galt.
 
-    SAFETY: The big cutter would turn as fast as the small one before it.
+    SAFETY: The big cutter would turn as fast as the small one before it, or backwards.
     """
     begins = "Das Programm schaltet die Spindel ein, ohne eine Drehzahl (S) zu nennen"
     if situation.rpm_word == 0.0 and preview.spindle_speed_feed_line is not None:
@@ -542,6 +554,16 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
             "spindle_unable",
             f"{begins}, und zurzeit gilt keine. Sie bliebe stehen. Bitte im Programm ergänzen.",
             preview.spindle_speed_feed_line,
+        )
+    if preview.carried_direction_lines and preview.reverse_line is not None:
+        # Ohne ein M4 dreht sie ohnehin immer rechts herum.
+        line, *lines = preview.carried_direction_lines
+        yield Finding(
+            "spindle_speed_unset",
+            "Ab hier dreht die Spindel in der Richtung (M3 oder M4), die das Programm vor dem "
+            "letzten Werkzeugwechsel verlangt hat: M72 oder M73 holt sie zurück. Falsch herum "
+            f"bräche ein Fräser ab.{_also_from(lines)}",
+            line,
         )
     if situation.spindle.output == "on_off":
         return  # Dort ändert das S nichts. Es gilt, was an der Spindel eingestellt ist.
@@ -552,9 +574,9 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
         first, *others = carried
         yield Finding(
             "spindle_speed_unset",
-            f"Ab hier dreht die Spindel so schnell wie mit dem Werkzeug davor, {_rpm(first.rpm)}. "
-            "Für das neue nennt das Programm keine Drehzahl (S), oder M72 oder M73 holt die alte "
-            f"zurück.{_also_from([other.line for other in others])}",
+            f"Ab hier dreht die Spindel mit {_rpm(first.rpm)}. Diese Drehzahl (S) hat das Programm "
+            "vor dem letzten Werkzeugwechsel genannt: Für das neue Werkzeug fehlt eine, oder M72 "
+            f"oder M73 holt die alte zurück.{_also_from([other.line for other in others])}",
             first.line,
         )
     if situation.rpm_word != 0.0 and preview.spindle_speed_line is not None:

@@ -7,7 +7,7 @@ import json
 import math
 import random
 from array import array
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import fields, replace
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -1235,10 +1235,8 @@ def test_every_place_is_named_and_not_only_the_first(
     assert tuple(speed.line for speed in summary.carried_speeds) == carried
 
 
-@pytest.mark.parametrize(("speed", "line"), [("S500", 4), ("S#1", 9)])
-def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
-    speed: str, line: int
-) -> None:
+@pytest.mark.parametrize("speed", ["S500", "S#1"])
+def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(speed: str) -> None:
     """# SAFETY: Mit M73 gilt an seinem Ende wieder das S von davor. T5 hatte dort sein eigenes
     bekommen und schnitt danach mit der Drehzahl von T7, ohne Frage (B-242)."""
     text = f"S900 M3\nG1 X9\no1 call\nG1 X8\nM2\no1 sub\nM73\nT5 M6\n{speed} M3\no1 endsub"
@@ -1252,12 +1250,166 @@ def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
     begin_line(recorder, 9, spindle=5, speed=900.0)
     begin_line(recorder, 4, spindle=3, speed=900.0)
     recorder.straight_feed(*inches(8.0, 0.0, -1.0), *(0.0,) * 6)
-    assert recorder.finish().carried_speeds == (SpindleSpeed(900.0, line),)
+    assert recorder.finish().carried_speeds == (SpindleSpeed(900.0, 4),)
+
+
+def _played(
+    lines: list[str],
+    restored: Mapping[int, tuple[int, float]],
+    *,
+    order: Iterable[int] = (),
+) -> SpindleWatch:
+    """Eine Spindelwache nach einem Programm mit M72 oder M73. ``restored`` nennt, was nach einer
+    Zeile wieder gilt, und ``order`` die Zeilen, wie LinuxCNC sie liest."""
+    program = ProgramText("\n".join(lines).encode())
+    watch, code, rpm = SpindleWatch(brings_speeds_back=True), 5, 0.0
+    for line in order or range(1, len(lines) + 1):
+        words = lines[line - 1].split()
+        block = program.block(line)
+        if block is not None:
+            watch.read(line, block, code, rpm, is_ahead=False)
+        for word in words:
+            rpm = {"S#1": 500.0, "S#2": 900.0}.get(word, rpm)
+            rpm = float(word[1:]) if word[0] == "S" and word[1:].isdigit() else rpm
+            code = {"M3": 3, "M4": 4, "M5": 5, "M6": 5}.get(word, code)
+        if "M6" in words:
+            watch.change_tool(is_another=True)
+        if "G1" in words:
+            watch.feed(may_cut=True)
+            watch.end_line(line, code, rpm, following=line + 1)
+        code, rpm = restored.get(line, (code, rpm))
+    return watch
 
 
 @pytest.mark.parametrize(
-    "change",
-    [["S900 M3", "T5 M6"], ["S900 T5 M6"], ["S400 M3", "G1 X1", "S#2 T5 M6"]],
+    ("lines", "restored", "turned"),
+    [
+        # „M72“ holt mit der Drehzahl auch die Richtung zurück. Beide Werkzeuge laufen mit 900.
+        (["S900 M4", "G1", "M70", "T5 M6", "S900 M3", "M72", "G1", "G1"], {6: (4, 900.0)}, [7]),
+        (["S900 M4", "G1", "M70", "T5 M6 M3 S900", "M72", "G1"], {5: (4, 900.0)}, [6]),
+        # Auch ganz ohne ein M3 für das neue, in einer Pause und an jeder Stelle.
+        (["S900 M4", "M70", "T5 M6 S900", "M72", "M0", "G1"], {4: (4, 900.0)}, [5]),
+        (
+            ["M4 S900", "M70", "T5 M6 S900", "M72", "G1", "T7 M6 S900", "M72", "G1"],
+            {4: (4, 900.0), 7: (4, 900.0)},
+            [5, 8],
+        ),
+        (["M4", "G1", "M70", "T5 M6", "M3", "M72", "G1"], {6: (4, 0.0)}, [7]),
+        # Für dieses Werkzeug genannt, wo auch immer.
+        (["S900 M3", "M70", "T5 M6 M4 S900", "M3", "M72", "G1"], {5: (4, 900.0)}, []),
+        (["T5 M6", "S900 M4", "M70", "M3", "G1", "M72", "G1"], {6: (4, 900.0)}, []),
+        (["S900 M4", "G1", "M70", "T5 M6", "M72", "G0"], {5: (4, 900.0)}, []),
+        # Mit S0 steht sie.
+        (["S0 M4", "M70", "T5 M6", "M3 S900", "M72", "G1"], {5: (4, 0.0)}, []),
+    ],
+)
+def test_a_cutter_never_turns_the_way_of_another_one_unnoticed(
+    lines: list[str], restored: dict[int, tuple[int, float]], turned: list[int]
+) -> None:
+    """# SAFETY: Drehzahl und S stimmten, aber T5 schnitt links herum, ohne Frage (B-269)."""
+    assert _played(lines, restored).carried_directions == turned
+
+
+@pytest.mark.parametrize(
+    ("lines", "restored", "turned", "carried"),
+    [
+        # Nach der Pause endet das Unterprogramm. Erst danach dreht sie falsch.
+        (["S900 M4", "G1", "T5 M6 S900", "M0", "G1"], {4: (4, 900.0)}, [5], []),
+        (["S900 M3", "G1", "T5 M6", "S500 M3", "M66", "G1"], {5: (3, 900.0)}, [], [6]),
+        # Was in seinem eigenen Satz steht, gilt in der Pause schon.
+        (["S900 M3", "G1", "T5 M6", "M3", "M5 M0", "S500 M3", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6 M0", "S500 M3", "G1"], {}, [], []),
+        (["S900 M3", "G1", "T5 M6", "S500 M3 M0", "G1"], {}, [], []),
+        (["S900 M4", "M70", "T5 M6 S900", "M72 M0", "M5", "G1"], {4: (4, 900.0)}, [4], []),
+    ],
+)
+def test_in_a_pause_counts_what_is_in_force_there(
+    lines: list[str],
+    restored: dict[int, tuple[int, float]],
+    turned: list[int],
+    carried: list[int],
+) -> None:
+    """Welcher Stand das war, sieht die Wache erst nach dem Satz. Da gilt vielleicht ein anderer,
+    und die Frage zeigte auf die Pause statt auf den Schnitt (B-269)."""
+    watch = _played(lines, restored)
+    assert (watch.carried_directions, [speed.line for speed in watch.carried_speeds]) == (
+        turned,
+        carried,
+    )
+
+
+def test_only_the_first_places_of_the_old_direction_are_named() -> None:
+    lines = ["S900 M4", "M70", *["T5 M6 S900", "M72", "G1"] * 9]
+    watch = _played(lines, dict.fromkeys(range(4, 30, 3), (4, 900.0)))
+    assert watch.carried_directions == [5, 8, 11, 14, 17, 20, 23]
+    # In einer Schleife ist es jedes Mal dieselbe.
+    watch = _played(lines[:5], {4: (4, 900.0)}, order=[1, 2, *[3, 4, 5] * 9])
+    assert watch.carried_directions == [5]
+
+
+@pytest.mark.parametrize(
+    ("lines", "order", "restored", "places", "since"),
+    [
+        # Das M5 des Unterprogramms ist die Parkfahrt. „M72“ schaltet danach noch einmal aus.
+        (["M70", "S900 M3", "M5", "G1", "M72", "G1", "G1"], [], {4: (3, 900.0), 5: (5, 0.0)},
+         [4, 6], 3),
+        (["M70", "S900 M3", "G1", "M72", "G1"], [], {4: (5, 0.0)}, [5], 4),
+        # Hier war es das Ende eines Unterprogramms mit M73. Danach sucht niemand ein M5.
+        (["M73", "S900 M3", "G1", "G1"], [], {3: (5, 0.0)}, [4], None),
+        (["M5", "M73", "S900 M3", "G1", "G1"], [], {4: (5, 0.0)}, [5], None),
+        (["M73", "T5 M6 M3 S900", "G1", "G1"], [], {3: (5, 0.0)}, [4], None),
+        # In einer Schleife steht es weiter unten.
+        (["S900 M3", "G1", "M5"], [1, 2, 3, 2, 3], {}, [2], 3),
+        # Lief sie von Hand, war es das erste, das sie ausschaltet.
+        (["G0", "T5 M6", "G1"], [], {}, [3], 2),
+        (["M5", "G0", "M5", "G1"], [], {}, [4], 1),
+        # Und genannt ist immer das vor der ersten Stelle.
+        (["S900 M3", "M5", "G1", "M3", "M5", "G1"], [], {}, [3, 6], 2),
+    ],
+)  # fmt: skip
+def test_a_spindle_that_stops_without_a_word_is_noticed(
+    lines: list[str],
+    order: list[int],
+    restored: dict[int, tuple[int, float]],
+    places: list[int],
+    since: int | None,
+) -> None:
+    """# SAFETY: Genannt war nur die erste Stelle, eine Parkfahrt. Der Schnitt nach M72 fuhr 20 mm
+    mit stehender Spindel, und wer die Parkfahrt bestätigt hatte, wusste nichts davon (B-269)."""
+    watch = _played(lines, restored, order=order)
+    assert (watch.off_lines, watch.off_since) == (places, since)
+
+
+def test_a_move_released_in_the_middle_of_a_block_hides_no_stop() -> None:
+    """„M5 G1 X8“ mit Radiuskorrektur: Der Satz ist gelesen, da kommt erst die Fahrt davor an, und
+    noch gilt M3. Danach nannte die Frage keine Zeile, in der die Spindel ausging."""
+    program = ProgramText(b"S900 M3\nG1 X9\nM5 G1 X8")
+    watch = SpindleWatch()
+    for line, code in ((1, 5), (3, 3)):
+        watch.read(line, program.block(line) or Block(()), code, 900.0, is_ahead=True)
+    watch.feed(may_cut=True)
+    watch.end_line(2, 3, 900.0, following=3)
+    watch.feed(may_cut=True)
+    watch.end_line(3, 5, 900.0, following=4)
+    assert (watch.off_lines, watch.off_since) == ([3], 3)
+
+
+def test_the_question_never_shows_a_line_with_the_right_speed() -> None:
+    """# SAFETY: Wechselprogramm mit M73 und „S#1 M3“: Die Frage zeigte auf diese Zeile, und bei
+    zwei Werkzeugen stand nur sie da. Der zweite Schnitt blieb verschwiegen (B-269)."""
+    lines = ["S900 M3", "G1", "T5 M6", "S#1 M3", "G1", "G1"]
+    watch = _played(lines, {4: (3, 900.0)}, order=[1, 2, 3, 4, 5, 3, 4, 6])
+    assert watch.carried_speeds == [SpindleSpeed(900.0, 5), SpindleSpeed(900.0, 6)]
+
+
+@pytest.mark.parametrize(
+    ("change", "is_own"),
+    [
+        (["S900 M3", "T5 M6"], False),
+        # Was in der Zeile des Wechsels steht, gehört dem neuen Werkzeug, wie in MDI.
+        (["S900 T5 M6"], True),
+        (["S400 M3", "G1 X1", "S#2 T5 M6"], True),
+    ],
     ids=["davor", "in der Zeile", "berechnet"],
 )
 @pytest.mark.parametrize(
@@ -1276,32 +1428,17 @@ def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
     ],
 )
 def test_a_speed_from_before_the_change_counts_until_the_tool_has_its_own(
-    change: list[str], own: list[str], carried: list[float]
+    change: list[str], is_own: bool, own: list[str], carried: list[float]
 ) -> None:
     """# SAFETY: „S900 M3“, dann ein Unterprogramm mit M73, das T5 einwechselt und S500 nennt. An
     dessen Ende gilt wieder S900. Weil sich damit noch nichts gedreht hatte, galt es als gemeint,
     und T5 schnitt so schnell wie das Werkzeug davor (B-260)."""
-    lines = [*change, *own, "G1 X1"]
-    program = ProgramText("\n".join(lines).encode())
-    watch, code, rpm = SpindleWatch(brings_speeds_back=True), 5, 0.0
-    for line, text in enumerate(lines[:-1], start=1):
-        if text.startswith("G1"):
-            watch.feed(may_cut=True)
-            watch.end_line(line, code, rpm, following=line + 1)
-            continue
-        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
-        for word in text.split():
-            rpm = {"S#1": 500.0, "S#2": 900.0}.get(word, rpm)
-            rpm = float(word[1:]) if word[0] == "S" and word[1:].isdigit() else rpm
-            code = {"M3": 3, "M6": 5}.get(word, code)
-            code, rpm = (3, 900.0) if word == "M72" else (code, rpm)
-        if "M6" in text:
-            watch.change_tool(is_another=True)
-    # Hier endet das Unterprogramm. Nur wenn T5 ein eigenes hatte, ist das jetzt ein anderes.
-    watch.read(len(lines), Block(()), code, rpm, is_ahead=False)
-    watch.feed(may_cut=True)
-    watch.end_line(len(lines), 3, 900.0)
-    assert [speed.rpm for speed in watch.carried_speeds] == carried
+    # Mit der letzten Zeile endet das Unterprogramm. Nur wenn T5 ein eigenes hatte, gilt danach ein
+    # anderes.
+    lines = [*change, *own, "G0 X2", "G1 X1"]
+    back = {line: (3, 900.0) for line, text in enumerate(lines, start=1) if "M72" in text}
+    watch = _played(lines, {**back, len(lines) - 1: (3, 900.0)})
+    assert [speed.rpm for speed in watch.carried_speeds] == ([] if is_own else carried)
 
 
 @pytest.mark.parametrize(
@@ -1389,7 +1526,7 @@ def test_a_block_that_brings_the_old_speed_back_itself_tells_nothing() -> None:
             watch.change_tool(is_another=True)
     watch.read(5, Block(()), 3, 900.0, is_ahead=False)
     watch.end_line(5, 3, 900.0)
-    assert watch.carried_speeds == [SpindleSpeed(900.0, 4)]
+    assert watch.carried_speeds == [SpindleSpeed(900.0, 5)]
 
 
 @pytest.mark.parametrize("between", ["", "\n", "\n(Schlichten)"])
@@ -1745,12 +1882,15 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         rounding_line=26,
         spindle_off_from_start_line=55,
         spindle_off_lines=(56, 57),
+        spindle_off_since=65,
+        restores_spindle=True,
         spindle_speed_line=44,
         spindle_speed_feed_line=58,
         standing_spindle_line=50,
         standing_from_start_line=57,
         carried_speeds=(SpindleSpeed(60.0, 61), SpindleSpeed(60.0, 62)),
         carried_from_start=SpindleSpeed(60.0, 63),
+        carried_direction_lines=(66, 67),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
         orient_line=59,

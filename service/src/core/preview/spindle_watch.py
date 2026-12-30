@@ -26,10 +26,14 @@ class _Held(NamedTuple):
     """Das aber nur, wenn die Spindel beim Start noch stand."""
     is_latest: bool
     """Es ist die zuletzt genannte."""
+    is_direction_meant: bool
+    """Auch die Drehrichtung hat es für dieses Werkzeug genannt."""
     speed_line: int
     """Hier hat es sie genannt oder die Spindel damit eingeschaltet."""
     on_line: int
     """Hier hat es sie mit diesem Werkzeug zuletzt eingeschaltet, 0 heißt gar nicht."""
+    off_line: int
+    """Hier hat es sie zuletzt ausgeschaltet. 0 heißt: Das war kein Wort, sondern ``M73``."""
     switches: int
     """So oft hat es sie schon selbst geschaltet. Bei 0 gilt, was von Hand eingestellt ist."""
 
@@ -50,10 +54,11 @@ class SpindleWatch:
     through the part without a question (B-224, B-235).
 
     SAFETY: A speed is meant for a tool only if the program names it while this tool is in the
-    spindle. One from before the change counts as long as the tool has none of its own, and only if
-    nothing has turned with it yet. What the tool once had does not count, and neither does the word
-    M73, which brings an old speed back in silence. Whoever tried to find out more precisely what a
-    program means let a cutter run as fast as another one (B-242, B-247, B-260).
+    spindle, or in the line that changes it. One from before that line counts as long as the tool
+    has none of its own, and only if nothing has turned with it yet. What the tool once had does not
+    count, and neither does the word M73, which brings an old speed back in silence. Whoever tried
+    to find out more precisely what a program means let a cutter run as fast as another one (B-242,
+    B-247, B-260). The same goes for M3 and M4: M72 let a cutter turn backwards (B-269).
     """
 
     def __init__(self, *, brings_speeds_back: bool = False) -> None:
@@ -62,6 +67,8 @@ class SpindleWatch:
         """Hier schneidet es vielleicht, bevor es die Spindel zum ersten Mal selbst schaltet."""
         self.off_lines: list[int] = []
         """Hier schneidet es vielleicht, und ausgeschaltet hat es sie selbst. Je Mal eine Zeile."""
+        self.off_since: int | None = None
+        """Dort hat es sie vor der ersten davon ausgeschaltet, ``None``, wenn das ``M73`` war."""
         self.standing_from_start_line: int | None = None
         """Hier fährt es im Vorschub mit ``S0``, bevor es die Spindel selbst schaltet."""
         self.standing_line: int | None = None
@@ -75,10 +82,13 @@ class SpindleWatch:
         Drehzahl nicht genannt. Je Wechsel eine Zeile."""
         self.carried_from_start: SpindleSpeed | None = None
         """Ebenso, aber nur, wenn jemand die Spindel schon vor dem Start eingeschaltet hat."""
+        self.carried_directions: list[int] = []
+        """Hier dreht sie links oder rechts herum wie mit dem Werkzeug davor, und für dieses hat das
+        Programm die Richtung nicht genannt. Je Wechsel eine Zeile."""
         self.slowest: SpindleSpeed | None = None
         self.fastest: SpindleSpeed | None = None
 
-        self._brings_speeds_back = brings_speeds_back
+        self.brings_speeds_back = brings_speeds_back
         self._named: set[float] = set()
         """Jede Drehzahl, die das Programm schon genannt hat,"""
         self._meant: set[float] = set()
@@ -94,17 +104,26 @@ class SpindleWatch:
         self._computed_in: int | None = None
         """Diese Zeile berechnet eine. Welche es ist, zeigt erst der Stand nach ihr. 0 heißt: Gleich
         danach gilt vielleicht schon wieder eine andere."""
-        self._computed_after = 0
-        """Das war nach so vielen Wechseln. Sind es dann mehr, kam das Werkzeug in dieser Zeile."""
-        self._pause_line = 0
-        """Dieser Satz wartet, und niemand meldet, wie lange. 0 heißt keiner."""
+        self._directions: set[int] = set()
+        """``M3`` und ``M4``, soweit genannt, seit dieses Werkzeug in der Spindel steckt."""
+        self._speeds_here: set[float] = set()
+        self._directions_here: set[int] = set()
+        """Beides so, wie es in der Zeile steht, die LinuxCNC gerade liest."""
+        self._pause: tuple[int, int | None, float | None] | None = None
+        """Diese Zeile wartet, und niemand meldet, wie lange. Dahinter ``code`` und ``rpm`` dabei.
+        ``None`` heißt: Was sie dafür nennt, rechnet LinuxCNC erst aus."""
         self._switches = self._changes = 0
-        self._on_line = self._speed_line = 0
+        self._was_turning = False
+        self._may_stop_line = 0
+        """Die zuletzt gelesene Zeile, wenn in ihr etwas steht, das die Spindel anhält."""
+        self._on_line = self._off_line = self._speed_line = 0
         self._feeds = self._may_cut = False
         self._stood: set[int] = set()
         """So oft war sie schon geschaltet, als sie bei einem Schnitt stand."""
         self._carried: set[tuple[int, float]] = set()
         """Nach so vielen Wechseln lief sie mit einer alten Drehzahl, und mit welcher."""
+        self._turned: set[int] = set()
+        """Nach so vielen Wechseln lief sie in einer alten Richtung."""
         self._reading: int | None = None
         """Diese Zeile liest LinuxCNC gerade, und es hält vielleicht Fahrten zurück."""
         self._read_ahead: dict[int, set[_Held]] = {}
@@ -129,18 +148,28 @@ class SpindleWatch:
         if self._reading is not None:
             self._read_ahead.setdefault(self._reading, set()).add(held)
         self._reading = line if is_ahead else None
+        self._speeds_here = set()
         if block.has("s"):
             self._speed_line = line
             speed = block.number("s")
             if speed is None:
                 self._computed_in = 0 if block.has("m", 72.0, 98.0, 99.0) else line
-                self._computed_after = self._changes
             else:
+                self._speeds_here = {abs(speed)}
                 self._name(abs(speed))
-        if block.has("m", 3.0, 4.0):
+        self._directions_here = {code for code in _TURNING if block.has("m", float(code))}
+        self._directions |= self._directions_here
+        if self._directions_here:
             self._on_line = self._speed_line = line
-        self._switches += block.has("m", 3.0, 4.0, 5.0, 6.0)
-        self._pause_line = line if block.has("m", 0.0, 1.0, 60.0, 66.0) else 0
+        stops = block.has("m", 5.0, 6.0)
+        # Nach „T5 M6 M3“ dreht sie wieder.
+        may_stop = (stops and not self._directions_here) or block.has("m", 72.0)
+        self._may_stop_line = line if may_stop else 0
+        if stops and self._switches == 0:
+            self._off_line = line  # Vielleicht lief sie schon von Hand.
+        self._switches += stops or bool(self._directions_here)
+        if block.has("m", 0.0, 1.0, 60.0, 66.0):
+            self._pause = (line, *_during(block, code, rpm))
 
     def change_tool(self, *, is_another: bool) -> None:
         """LinuxCNC schaltet die Spindel aus und verlangt ein Werkzeug, vielleicht dasselbe."""
@@ -148,9 +177,9 @@ class SpindleWatch:
         if not is_another:
             return
         self._changes += 1
-        self._meant.clear()
-        # So schreiben es viele: zuerst das S für das nächste Werkzeug, dann der Wechsel. Wird in
-        # seiner Zeile eines berechnet, löst es dieses ab, sobald es feststeht.
+        # Was in seiner Zeile steht, gilt dem neuen, auch ein S, das erst danach feststeht.
+        self._meant, self._directions = {*self._speeds_here}, {*self._directions_here}
+        # So schreiben es viele: zuerst das S für das nächste Werkzeug, dann der Wechsel.
         self._from_before = self._latest if self._is_unused else None
         self._is_doubtful = not self._is_unused_at_start
 
@@ -193,40 +222,62 @@ class SpindleWatch:
     def _held(self, code: int, rpm: float, beginning: int) -> _Held:
         """``beginning`` ist die Zeile, vor der es gilt."""
         rpm = abs(rpm)
+        self._notice_stop(code)
         if self._computed_in is not None:
             # SAFETY: Later on M73 may already have brought the old one back, and it would pass for
             # the one that was calculated for the new tool.
             is_right_after = beginning == self._computed_in + 1
             self._from_before = self._computed_in = None
-            if is_right_after or not self._brings_speeds_back or rpm not in self._named:
-                self._name(rpm, is_for_the_next=self._changes > self._computed_after)
+            if is_right_after or not self.brings_speeds_back or rpm not in self._named:
+                self._name(rpm)
+            else:
+                # Welche es war, weiß niemand. Die jetzige steht vielleicht gar nicht dort.
+                self._latest = None
+        if self._pause is not None:
+            # SAFETY: Behind the pause a subprogram may end, and M73 brings an old state back. The
+            # question would name the pause and not the cut (B-269).
+            (pause, own_code, own_rpm), self._pause = self._pause, None
+            during = self._with(
+                code if own_code is None else own_code, rpm if own_rpm is None else own_rpm
+            )
+            self._note_time(during)
+            self._judge_turning(pause, during)
+        return self._with(code, rpm)
+
+    def _with(self, code: int, rpm: float) -> _Held:
+        """Nenne zu diesem Stand, was das Programm davon für das jetzige Werkzeug verlangt hat."""
         is_from_before = rpm == self._from_before and rpm not in self._meant
-        held = _Held(
+        return _Held(
             code=code,
             rpm=rpm,
             is_named=rpm in self._named,
             is_meant=rpm in self._meant or is_from_before,
             is_doubtful=is_from_before and self._is_doubtful,
             is_latest=rpm == self._latest,
+            is_direction_meant=code in self._directions,
             speed_line=self._speed_line,
             on_line=self._on_line,
+            off_line=self._off_line,
             switches=self._switches,
         )
-        if self._pause_line:
-            line, self._pause_line = self._pause_line, 0
-            self._note_time(held)
-            self._judge_speed(line, held)
-        return held
 
-    def _name(self, rpm: float, *, is_for_the_next: bool = False) -> None:
-        """``is_for_the_next`` heißt, dass seither schon ein anderes Werkzeug gekommen ist."""
+    def _notice_stop(self, code: int) -> None:
+        """Bemerke, dass sie steht. ``code`` gilt jetzt.
+
+        SAFETY: M72 and the end of a subprogram with M73 switch it off as well, and no word tells.
+        So nobody heard of the cut after it, only of an earlier one through the air (B-269).
+        """
+        is_turning = code in _TURNING
+        if self._was_turning and not is_turning:
+            self._switches += 1
+            self._off_line = self._may_stop_line
+        self._was_turning = is_turning
+
+    def _name(self, rpm: float) -> None:
         self._named.add(rpm)
+        self._meant.add(rpm)
         self._latest, self._from_before = rpm, None
         self._is_unused = self._is_unused_at_start = True
-        if is_for_the_next:
-            self._from_before, self._is_doubtful = rpm, False
-        else:
-            self._meant.add(rpm)
 
     def _note_time(self, held: _Held) -> None:
         """Es vergeht Zeit. Was sich dabei schon dreht, war nicht für das nächste Werkzeug."""
@@ -246,26 +297,34 @@ class SpindleWatch:
                 self.off_from_start_line = self.off_from_start_line or line
             elif self._may_cut and held.switches not in self._stood:
                 self._stood.add(held.switches)
+                if not self.off_lines:
+                    self.off_since = held.off_line or None
                 if len(self.off_lines) < MOST_PLACES and line not in self.off_lines:
                     self.off_lines.append(line)
             if self._feeds and held.switches == 0 and held.rpm == 0 and held.is_named:
                 self.standing_from_start_line = self.standing_from_start_line or line
             return
+        self._judge_turning(line, held)
         if not held.is_named:
             begins = held.on_line or line
             self.unnamed_speed_line = self.unnamed_speed_line or begins
             if self._feeds:
                 self.unnamed_feed_line = self.unnamed_feed_line or begins
         elif held.rpm != 0:
-            self._judge_speed(line, held)
             self._note_speed(held.rpm, held.speed_line if held.is_latest else line)
         elif self._feeds:
             # Bei jedem Vorschub wartet LinuxCNC auf sie, auch nach oben.
             self.standing_line = self.standing_line or line
 
-    def _judge_speed(self, line: int, held: _Held) -> None:
-        """Merke dir, wenn sie mit der Drehzahl eines anderen Werkzeugs läuft."""
-        if held.code not in _TURNING or not held.is_named or held.rpm == 0:
+    def _judge_turning(self, line: int, held: _Held) -> None:
+        """Merke dir, wenn sie sich dreht, wie es nur für ein anderes Werkzeug gemeint war."""
+        if held.code not in _TURNING or (held.is_named and held.rpm == 0):
+            return
+        if not held.is_direction_meant and self._changes not in self._turned:
+            self._turned.add(self._changes)
+            if len(self.carried_directions) < MOST_PLACES and line not in self.carried_directions:
+                self.carried_directions.append(line)
+        if not held.is_named:
             return
         speed = SpindleSpeed(held.rpm, (held.on_line if held.is_latest else 0) or line)
         if not held.is_meant:
@@ -286,3 +345,16 @@ class SpindleWatch:
             self.slowest = SpindleSpeed(rpm, line)
         if self.fastest is None or rpm > self.fastest.rpm:
             self.fastest = SpindleSpeed(rpm, line)
+
+
+def _during(block: Block, code: int, rpm: float) -> tuple[int | None, float | None]:
+    """Nenne, was gilt, während dieser Satz wartet. ``code`` und ``rpm`` gelten vor ihm."""
+    if block.has("m", 72.0):
+        return None, None
+    named = [word for word in (3, 4, 5) if block.has("m", float(word))]
+    if named or block.has("m", 6.0):
+        code = named[0] if named else 5
+    if not block.has("s"):
+        return code, abs(rpm)
+    speed = block.number("s")
+    return code, None if speed is None else abs(speed)

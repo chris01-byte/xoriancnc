@@ -363,8 +363,12 @@ class Summary:
     """Hier fährt es im Vorschub, bevor es die Spindel zum ersten Mal selbst schaltet. Geradewegs
     nach oben und ganz oben zählt nicht."""
     spindle_off_lines: tuple[int, ...] = ()
-    """Ebenso, und ausgeschaltet hat es sie selbst, mit ``M5`` oder ``M6``. Je Mal eine Zeile, aber
-    nur die ersten."""
+    """Ebenso, und ausgeschaltet hat es sie selbst, etwa mit ``M5`` oder ``M6``. Je Mal eine Zeile,
+    aber nur die ersten."""
+    spindle_off_since: int | None = None
+    """Dort hat es sie vor der ersten davon ausgeschaltet. ``None``: ``M73`` hat es getan."""
+    restores_spindle: bool = False
+    """Es benutzt ``M72`` oder ``M73``. Die holen auch zurück, was von Hand eingeschaltet war."""
     spindle_speed_line: int | None = None
     """Hier schaltet es sie ein, und sie dreht mit einer Drehzahl, die es nicht genannt hat."""
     spindle_speed_feed_line: int | None = None
@@ -378,6 +382,9 @@ class Summary:
     genannt. Je Wechsel eine Zeile, aber nur die ersten."""
     carried_from_start: SpindleSpeed | None = None
     """Ebenso, aber nur, wenn die Spindel beim Start schon läuft."""
+    carried_direction_lines: tuple[int, ...] = ()
+    """Hier dreht sie herum wie mit dem Werkzeug davor. Für dieses hat es weder ``M3`` noch ``M4``
+    genannt oder das andere davon. Je Wechsel eine Zeile, aber nur die ersten."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
@@ -450,6 +457,8 @@ class Summary:
             tapping_cycle_line=document["tapping_cycle_line"],  # type: ignore[arg-type]
             spindle_off_from_start_line=document["spindle_off_from_start_line"],  # type: ignore[arg-type]
             spindle_off_lines=tuple(document["spindle_off_lines"]),  # type: ignore[arg-type]
+            spindle_off_since=document["spindle_off_since"],  # type: ignore[arg-type]
+            restores_spindle=document["restores_spindle"],  # type: ignore[arg-type]
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
             spindle_speed_feed_line=document["spindle_speed_feed_line"],  # type: ignore[arg-type]
             standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
@@ -459,6 +468,7 @@ class Summary:
                 for speed in document["carried_speeds"]  # type: ignore[attr-defined]
             ),
             carried_from_start=_spindle_speed(document["carried_from_start"]),
+            carried_direction_lines=tuple(document["carried_direction_lines"]),  # type: ignore[arg-type]
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
             orient_line=document["orient_line"],  # type: ignore[arg-type]

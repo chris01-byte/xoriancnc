@@ -3,8 +3,8 @@
 ``rs274`` ist der Interpreter von LinuxCNC als eigenes Programm. Er nennt jeden Befehl an die
 Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
 Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Mehrmals ließ die Startprüfung
-gerade dort einen Fräser ohne Frage durch, der stand oder so schnell lief wie der vorige (B-235,
-B-241, B-242, B-247, B-260).
+gerade dort einen Fräser ohne Frage durch, der stand oder lief wie der vorige (B-235, B-241, B-242,
+B-247, B-260, B-269).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from core.preview.job import (
     StartState,
     Summary,
 )
+from core.preview.spindle_watch import MOST_PLACES
 from core.simulator import linuxcnc_available
 from core.tool_data import ToolData
 
@@ -43,7 +45,11 @@ _PROGRAMS = 800
 _TOOLS = (1, 5, 7)
 _START = (5.0, 5.0, -5.0)
 _CALL = re.compile(r"^\s*\d+ +N\S* +([A-Z_]+)\((.*)\)\s*$")
-_COMMENT = re.compile(r'"L(\d+) ?(S(\d+))?')
+_COMMENT = re.compile(r'"L(\d+)(?: S(\d+))?(?: D(\d))?')
+_TURNS = re.compile(r"M([34])(?!\d)")
+_STOPS = re.compile(r"M(?:5|6|72)(?!\d)")
+_WAITS = re.compile(r"M66")
+_COMPENSATES = re.compile(r"G4[12]")
 
 
 class _Writer:
@@ -136,7 +142,7 @@ class _Writer:
     def _change_tool(self) -> None:
         tool, chance = self._dice.choice(_TOOLS), self._dice.random()
         if chance < 0.2:
-            self._name_speed(f"T{tool} M6")
+            self._name_speed(f"T{tool} M6{self._dice.choice(['', ' M3', ' M4'])}")
             return
         if chance < 0.4:
             self._name_speed("")
@@ -158,13 +164,28 @@ class _Writer:
 
 
 @dataclass
+class _Stop:
+    """Einmal steht sie, seit einem Satz, der sie ausschaltet."""
+
+    since: set[int | None]
+    """Dort ging sie aus. ``None``: am Ende eines Unterprogramms mit ``M73``."""
+    passed: set[int]
+    """Diese Zeilen kommen bis zum ersten Schnitt. „Ab hier“ darf jede davon heißen. Mit Radius-
+    korrektur auch jede danach: Welche von mehreren Fahrten zuerst kam, weiß dann niemand."""
+    cuts: bool = False
+
+
+@dataclass
 class _Truth:
     """Was die Maschine täte. Zu jeder Frage die Zeilen, in denen es so ist."""
 
-    off: set[int] = field(default_factory=set)
+    off: list[_Stop] = field(default_factory=list)
     off_from_start: set[int] = field(default_factory=set)
     standing: set[int] = field(default_factory=set)
-    carried: set[int] = field(default_factory=set)
+    carried: dict[tuple[int, float], set[int]] = field(default_factory=lambda: defaultdict(set))
+    """Je Werkzeugwechsel und Drehzahl. Auch wo sie damit eingeschaltet wird, darf dort stehen."""
+    turned: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
+    """Je Werkzeugwechsel, wo sie in der Richtung des vorigen dreht."""
 
 
 def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[str, ...]] | None:
@@ -176,7 +197,7 @@ def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[s
     marked = [
         code
         if code.startswith("o")
-        else f"{code} (L{number} {'' if speed is None else f'S{speed}'})"
+        else f"{code} (L{number}{'' if speed is None else f' S{speed}'}{_direction_in(code)})"
         for number, (code, speed) in enumerate(lines, start=1)
     ]
     program.write_text("G0 X5 Y5 Z-5\n" + "\n".join(marked) + "\n", encoding="utf-8")
@@ -194,51 +215,97 @@ def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[s
     return [call.groups() for call in map(_CALL.match, output.splitlines()) if call is not None]
 
 
-def _follow(calls: list[tuple[str, ...]], *, is_on: bool) -> _Truth:
+def _direction_in(code: str) -> str:
+    found = _TURNS.search(code)
+    return "" if found is None else f" D{found[1]}"
+
+
+def _follow(
+    calls: list[tuple[str, ...]], lines: list[tuple[str, int | None]], *, is_on: bool
+) -> _Truth:
     """Spiele die Befehle nach. ``is_on`` heißt, dass die Spindel beim Start schon läuft."""
     truth, line, place = _Truth(), 0, _START
-    has_switched = is_unused = False
+    has_switched = is_unused = has_turned = compensates = False
     speed, latest, tool, selected = 0.0, 0.0, 0, 0
+    changes, direction = 0, "3"
+    switched_on = (0, 0.0, 0)
+    """Nach so vielen Wechseln, mit welcher Drehzahl und in welcher Zeile."""
     named, own = set[float](), set[float]()
     """Alle genannten, und die für das Werkzeug in der Spindel."""
+    own_directions = set[str]()
+    named_here: tuple[set[float], set[str]] = set(), set()
+    """Beides aus der Zeile, die gerade dran ist."""
     waiting: float | None = None
     """Vor dem Wechsel genannt und unbenutzt. Zählt, bis dieses Werkzeug eine eigene hat."""
 
-    def time_passes() -> bool:
-        """Melde, ob sie sich dabei mit der Drehzahl eines anderen Werkzeugs dreht."""
-        nonlocal is_unused
+    def time_passes() -> None:
+        """Merke dir, wenn sie sich dabei dreht, wie es für ein anderes Werkzeug gemeint war."""
+        nonlocal is_unused, has_turned
         if not is_on:
-            return False
+            return
+        has_turned = True
         is_unused = is_unused and speed != latest
         if speed == waiting:
             own.add(speed)
-        return speed != 0.0 and speed in named and speed not in own
+        if speed == 0.0 and speed in named:
+            return
+        if has_switched and direction not in own_directions:
+            truth.turned[changes].add(line)
+        if speed in named and speed not in own:
+            truth.carried[changes, speed].add(line)
+            if switched_on[:2] == (changes, speed):
+                truth.carried[changes, speed].add(switched_on[2])
+
+    def stops() -> None:
+        nonlocal is_on, has_switched
+        # „T5 M6 M3“ schaltet zuletzt ein. Geht sie danach aus, war es das Ende mit M73.
+        is_word = _STOPS.search(lines[line - 1][0]) is not None and switched_on[2] != line
+        since: set[int | None] = {line if is_word else None}
+        if truth.off and not (is_on and has_turned):
+            # Sie stand schon, oder sie war nur an, ohne dass Zeit verging.
+            since = truth.off[-1].since | (since if is_on else set())
+        truth.off.append(_Stop(since, {line} if is_word else set()))
+        is_on, has_switched = False, True
 
     for name, arguments in calls:
         if name == "COMMENT":
             comment = _COMMENT.match(arguments)
             if comment is not None:
                 line = int(comment[1])
-                if comment[3] is not None:
-                    latest, is_unused, waiting = float(comment[3]), True, None
+                named_here = {float(comment[2])} if comment[2] else set(), {*(comment[3] or "")}
+                if comment[2] is not None:
+                    latest, is_unused, waiting = float(comment[2]), True, None
                     named.add(latest)
-                    own.add(latest)
+                own |= named_here[0]
+                own_directions |= named_here[1]
+                compensates = _COMPENSATES.search(code := lines[line - 1][0]) is not None or (
+                    compensates and "G40" not in code
+                )
+                if truth.off and (compensates or not truth.off[-1].cuts):
+                    truth.off[-1].passed.add(line)
+                if _WAITS.search(lines[line - 1][0]) is not None:
+                    time_passes()  # Das meldet ``rs274`` nicht.
         elif name == "SET_SPINDLE_SPEED":
             speed = float(arguments.split(",")[1])
         elif name.startswith("START_SPINDLE"):
+            has_turned = has_turned and is_on
             is_on = has_switched = True
+            direction = "4" if "COUNTER" in name else "3"
+            if direction in named_here[1]:
+                switched_on = (changes, speed, line)
         elif name == "STOP_SPINDLE_TURNING":
-            is_on, has_switched = False, True
+            stops()
         elif name == "SELECT_TOOL":
             selected = int(arguments)
         elif name == "CHANGE_TOOL":
             if selected != tool:
                 waiting = latest if is_unused else None
-                own.clear()
-            tool, is_on, has_switched = selected, False, True
-        elif name in {"DWELL", "PROGRAM_STOP", "WAIT"}:
-            if time_passes():
-                truth.carried.add(line)
+                own, own_directions = {*named_here[0]}, {*named_here[1]}
+                changes += 1
+            tool = selected
+            stops()
+        elif name in {"DWELL", "PROGRAM_STOP"}:
+            time_passes()
         elif name in {"STRAIGHT_FEED", "ARC_FEED", "STRAIGHT_TRAVERSE"}:
             numbers = [float(number) for number in arguments.split(",")]
             is_arc, begin = name == "ARC_FEED", place
@@ -248,13 +315,14 @@ def _follow(calls: list[tuple[str, ...]], *, is_on: bool) -> _Truth:
             if line == 0 or not (sideways or abs(rises) > 1e-3):
                 continue  # Die Fahrt zum Start, oder es bewegt sich nichts.
             feeds = name != "STRAIGHT_TRAVERSE"
-            if not is_on:
-                if feeds and (sideways or rises < 0):
-                    (truth.off if has_switched else truth.off_from_start).add(line)
-                continue
-            if time_passes():
-                truth.carried.add(line)
-            elif speed == 0.0 and speed in named and feeds:
+            time_passes()
+            if not is_on and feeds and (sideways or rises < 0):
+                if has_switched:
+                    truth.off[-1].cuts = True
+                    truth.off[-1].passed.add(line)
+                else:
+                    truth.off_from_start.add(line)
+            elif is_on and speed == 0.0 and speed in named and feeds:
                 truth.standing.add(line)
     return truth
 
@@ -279,6 +347,43 @@ def _summary(text: str) -> Summary | None:
             return None
 
 
+def _compared(one: Summary, truth: _Truth, by_hand: _Truth) -> tuple[list[str], list[str]]:
+    """Nenne, was die Startprüfung verschweigt, und was sie ohne Grund fragt. In ``by_hand`` lief
+    die Spindel beim Start schon."""
+    stops, stops_by_hand = ([stop for stop in each.off if stop.cuts] for each in (truth, by_hand))
+    silent, needless = list[str](), list[str]()
+    for name, found, places in (
+        ("steht", one.spindle_off_lines, stops),
+        ("steht beim Start", one.spindle_off_from_start_line, truth.off_from_start),
+        ("S0", one.standing_spindle_line, truth.standing),
+        ("alte Drehzahl", one.carried_speeds, truth.carried),
+        ("alte Richtung", one.carried_direction_lines, truth.turned),
+        # Hat sie jemand vor dem Start eingeschaltet, kommt manches dazu.
+        ("Hand: steht", one.spindle_off_lines, stops_by_hand),
+        ("Hand: S0", one.standing_spindle_line or one.standing_from_start_line, by_hand.standing),
+        ("Hand: Drehzahl", one.carried_speeds or one.carried_from_start, by_hand.carried),
+    ):
+        if places and not found:
+            silent.append(f"{name}: {places}")
+        elif found and not places:
+            needless.append(f"{name}: {found}")
+    # Der Betreiber sieht jede Stelle, nicht nur die erste (B-248, B-269).
+    for name, shown, all_places in (
+        ("steht", one.spindle_off_lines, [stop.passed for stop in stops]),
+        ("alte Drehzahl", [each.line for each in one.carried_speeds], truth.carried.values()),
+        ("alte Richtung", one.carried_direction_lines, truth.turned.values()),
+    ):
+        if len(shown) < MOST_PLACES:
+            hidden = [sorted(lines) for lines in all_places if lines.isdisjoint(shown)]
+            silent += [f"{name}, weitere Stelle: {lines} neben {shown}" for lines in hidden]
+    # Und wo sie vor der ersten ausging.
+    first = one.spindle_off_lines[:1]
+    since = set().union(*(stop.since for stop in stops if not stop.passed.isdisjoint(first)))
+    if since and one.spindle_off_since not in since:
+        silent.append(f"ausgeschaltet: {since}, genannt ist {one.spindle_off_since}")
+    return silent, needless
+
+
 def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> None:
     """# SAFETY: Hier kommt es auf jede einzelne an. Eine Frage zu viel darf dagegen vorkommen: In
     einer Schleife zählt für eine Zeile alles, was in irgendeinem Durchgang galt."""
@@ -293,6 +398,7 @@ def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> N
         answers = pool.imap(_summary, texts)
         # Wer abstürzt, antwortet nie. Ohne Frist stand hier alles still, bis die CI aufgab.
         summaries = [answers.next(timeout=60) for _ in texts]
+
     compared, needless = 0, set[str]()
     for lines, text, one in zip(programs, texts, summaries, strict=True):
         calls = _calls(lines, tmp_path)
@@ -300,19 +406,10 @@ def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> N
             continue  # Etwa ein Weg in eine Ecke, in die der Fräser nicht passt.
         assert one is not None, text
         compared += 1
-        truth, by_hand = _follow(calls, is_on=False), _follow(calls, is_on=True)
-        for found, true_lines in (
-            (one.spindle_off_lines, truth.off),
-            (one.spindle_off_from_start_line, truth.off_from_start),
-            (one.standing_spindle_line, truth.standing),
-            (one.carried_speeds, truth.carried),
-            # Hat sie jemand vor dem Start eingeschaltet, kommt manches dazu.
-            (one.spindle_off_lines, by_hand.off),
-            (one.standing_spindle_line or one.standing_from_start_line, by_hand.standing),
-            (one.carried_speeds or one.carried_from_start, by_hand.carried),
-        ):
-            assert found or not true_lines, f"{sorted(true_lines)}\n{text}"
-            if found and not true_lines:
-                needless.add(text)
+        truth, by_hand = (_follow(calls, lines, is_on=is_on) for is_on in (False, True))
+        silent, extra = _compared(one, truth, by_hand)
+        assert silent == [], "\n".join([*silent, text])
+        if extra:
+            needless.add(text)
     assert compared > 0.9 * _PROGRAMS
     assert len(needless) < 0.01 * _PROGRAMS, "\n\n".join(needless)

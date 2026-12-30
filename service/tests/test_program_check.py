@@ -525,7 +525,7 @@ def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> No
         # Oder wie der kleine vor dem Werkzeugwechsel (B-237).
         (
             Summary(INSIDE, carried_speeds=(SpindleSpeed(18000.0, 3),)),
-            "Werkzeug davor, 18000 U/min.",
+            "dreht die Spindel mit 18000 U/min. Diese Drehzahl (S) hat das Programm vor dem",
         ),
     ):
         (finding,) = _find(profile, preview, rpm_word=12000.0)
@@ -550,7 +550,7 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
         ("spindle_off", 8, "confirm"),
     ]
     assert "bevor es die Spindel einschaltet" in findings[0].message
-    assert "M5 oder Werkzeugwechsel" in findings[1].message
+    assert "M73 sie ausgeschaltet" in findings[1].message
     # Genannt ist nur, wo es beginnt. Der Schnitt kam vielleicht erst eine Zeile später (B-248).
     assert "bis zum ersten M3 oder M4 durch die Luft" in findings[0].message
     assert "bis zum nächsten M3 oder M4 durch die Luft" in findings[1].message
@@ -558,6 +558,38 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
     # Läuft sie beim Start schon, gilt das nur, bis das Programm sie selbst ausschaltet.
     (finding,) = _find(profile, preview, spindle_is_on=True)
     assert finding.line == 8
+
+
+def test_whoever_reads_that_the_spindle_stands_knows_why(profile: MachineProfile) -> None:
+    """# SAFETY: In einer Schleife steht das M5 weiter unten als der Schnitt, und M3 gleich darüber.
+    Ohne die Zeile sah die Frage wie ein Fehlalarm aus, und jemand bestätigte sie (B-269)."""
+    preview = Summary(INSIDE, spindle_off_lines=(10,), spindle_off_since=13, restores_spindle=True)
+    (finding,) = _find(profile, preview)
+    assert finding.line == 10
+    assert "zuletzt in Zeile 13, mit M5, M6 oder M72." in finding.message
+    # M72 und M73 holen auch zurück, was jemand vor dem Start von Hand eingeschaltet hat.
+    by_hand = "Oder sie dreht so weiter, wie sie jetzt von Hand eingeschaltet ist"
+    assert by_hand not in finding.message
+    (finding,) = _find(profile, preview, spindle_is_on=True)
+    assert by_hand in finding.message
+    (finding,) = _find(profile, replace(preview, restores_spindle=False), spindle_is_on=True)
+    assert by_hand not in finding.message
+
+
+def test_a_cutter_that_turns_the_old_way_round_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Verkehrt herum bricht er ab, auch hinter einem Relais (B-269)."""
+    preview = Summary(INSIDE, carried_direction_lines=(8, 20), reverse_line=3)
+    for spindle in (SPINDLE, replace(SPINDLE, output="on_off")):
+        (finding,) = _find(profile, preview, spindle=spindle)
+        assert (finding.code, finding.line, finding.severity) == (
+            "spindle_speed_unset",
+            8,
+            "confirm",
+        )
+        assert "Richtung (M3 oder M4)" in finding.message
+        assert finding.message.endswith("Ebenso ab Zeile 20.")
+    # Ohne ein M4 gibt es nur eine.
+    assert not _find(profile, replace(preview, reverse_line=None))
 
 
 @pytest.mark.parametrize(
@@ -579,6 +611,7 @@ def test_whoever_confirms_one_place_knows_the_others(
     for preview in (
         Summary(INSIDE, spindle_off_lines=lines),
         Summary(INSIDE, carried_speeds=speeds),
+        Summary(INSIDE, carried_direction_lines=lines, reverse_line=3),
     ):
         (finding,) = _find(profile, preview)
         assert finding.line == 8
