@@ -45,6 +45,11 @@ class ToolChange:
         """Gilt das dann noch, erfährt es der Bediener."""
 
     @property
+    def count(self) -> int:
+        """Nenne, wie viele Werkzeuge LinuxCNC bisher verlangt hat."""
+        return self._request
+
+    @property
     def waiting(self) -> bool:
         """Melde, ob LinuxCNC auf ein Werkzeug wartet."""
         return self._tool is not None

@@ -132,6 +132,19 @@ def test_after_switching_off_the_display_still_shows_what_was_selected(
     workplace.rig.make_ready()
 
 
+def test_after_a_run_the_next_typed_feed_sets_off_at_once(workplace: Workplace) -> None:
+    """Jeder Lauf endet mit „M5 S0“, und danach wartete LinuxCNC auf eine Spindel, die aus ist. Die
+    Achse fuhr erst los, wenn niemand mehr damit rechnete (B-240)."""
+    workplace.run_to_the_end("S9000 M3\nG1 X30 F3000\nM2\n")
+    runtime = workplace.rig.runtime
+    begin, latest = runtime.position()["x"], time.monotonic() + 1.0
+    workplace.accept("mdi.execute", line="G53 G1 X50 F3000")
+    while abs(runtime.position()["x"] - begin) < 0.01:
+        assert time.monotonic() < latest, "Der Vorschub wartet."
+        time.sleep(0.01)
+    workplace.rig.until("idle")
+
+
 def test_a_typed_line_after_a_stop_goes_where_the_display_says(workplace: Workplace) -> None:
     """Die Achse fuhr um die ganze Werkzeuglänge tiefer, als die Anzeige versprach."""
     workplace.rig.move("G43.1 Z40")

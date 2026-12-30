@@ -15,7 +15,7 @@ from config.profile_check import LONGEST_BRAKING_SECONDS
 from core.custom_hal import CUSTOM_HAL_FILE
 from core.machine import release_chain
 from core.machine.release_chain import NAND, Timing
-from core.mesa_hal import MesaHal, number_text
+from core.mesa_hal import FEED_GATES, MesaHal, feed_wiring_lines, number_text
 from core.tool_table import ToolTableSnapshot
 
 # LinuxCNC wechselt vor dem Start in den Ordner der INI. Der Name darf kein Leerzeichen enthalten,
@@ -269,11 +269,16 @@ def _simulator_hal(profile: MachineProfile, timing: Timing) -> list[str]:
         *lines,
         "",
         *release_chain.load_lines(),
-        release_chain.logic_line({**release_chain.gates(), **_TOOL_GATES}),
+        release_chain.logic_line({**release_chain.gates(), **_TOOL_GATES, **FEED_GATES}),
         _TOOL_MEMORY,
         *release_chain.function_lines(),
         # basic_sim.tcl already connects motion.motion-enabled to this signal.
         *release_chain.wiring_lines("sample:enable", timing),
+        "",
+        "# basic_sim.tcl lets the feed wait for a spindle that is switched off as well.",
+        "unlinkp spindle.0.at-speed",
+        *feed_wiring_lines("spindle-at-speed"),
+        *(f"addf {name} servo-thread" for name in FEED_GATES),
         "",
         "# basic_sim.tcl confirms every tool change by itself. The operator has to do that.",
         "unlinkp iocontrol.0.tool-change",

@@ -2874,6 +2874,33 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
     assert bench.events("sequence_failed") == []
 
 
+@pytest.mark.parametrize(
+    ("line", "speed"),
+    [
+        ("T5 M6", 0.0),
+        # Wer dabei eine neue nennt, meint sie auch.
+        ("T5 M6 S9000", 9000.0),
+        # Das Werkzeug ist dasselbe, nur seine Nummer war falsch.
+        ("M61 Q5", 18000.0),
+        ("G0 X1", 18000.0),
+    ],
+)
+def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float) -> None:
+    """# SAFETY: „M3 S18000“, „T5 M6“, „M3“: Der große Fräser lief so schnell wie der kleine davor,
+    und anders als im Programm fragte niemand (B-244)."""
+    bench = Bench().ready().homed()
+    # Die erste Zeile stellt den Grundzustand her.
+    bench.request("mdi.execute", line="G0 X2")
+    bench.run_until("idle")
+    bench.machine.speed_word = 18000.0
+    bench.request("mdi.execute", line=line)
+    if "M6 " in f"{line} ":
+        bench.run_until("tool_change")
+        bench.request("tool_change.confirm", request=1, tool=5)
+    bench.run_until("idle")
+    assert bench.machine.speed_word == speed
+
+
 def test_the_status_names_the_moment_the_spindle_was_last_switched() -> None:
     """Was der Umrichter davor gemessen hat, sagt nichts mehr."""
     bench = Bench().ready()

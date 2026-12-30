@@ -936,12 +936,21 @@ class Operations:
             raise OperationError(f"Der Schritt der Achse {axis.upper()} wurde nicht ausgeführt.")
 
     def _mdi(self, line: str) -> Steps:
+        changes, speed = self._tool_change.count, readings.speed_word(self._driver.stat)
         yield from self._issue(line)
         self._accept_early()
         yield from self._driver.until_settled()
         if _NAMES_THE_TOOL.match(_code_of(line)):
             # Auch wenn es dasselbe ist wie vorher: Jetzt hat jemand nachgesehen.
             self._tool_change.settle()
+        if (
+            self._tool_change.count != changes
+            and readings.speed_word(self._driver.stat) == speed != self._resting_speed
+        ):
+            # SAFETY: Otherwise the next „M3“ turns the big cutter as fast as the small one before
+            # it. In a program somebody is asked about that, here nobody (B-244).
+            yield from self._enter(f"S{self._resting_speed:.15g}")
+            yield from self._driver.until_settled()
 
     def _select_wcs(self, wcs: str) -> Steps:
         yield from self._issue(wcs.upper())

@@ -16,6 +16,7 @@ from core.configuration import (
 )
 from core.simulator import SimulatorRuntime
 from tests import mesa_profiles
+from tests.hal.netlist import Netlist
 
 CONTROLLERS = ("sim", *mesa_profiles.BOARDS)
 
@@ -225,6 +226,21 @@ def test_no_axis_keeps_its_reference_without_power(
     ini.read(_generate(repository_root, tmp_path, controller).ini_path, encoding="utf-8")
 
     assert [ini.get(f"JOINT_{index}", "VOLATILE_HOME") for index in range(3)] == ["1"] * 3
+
+
+def test_in_the_simulator_a_spindle_at_rest_holds_back_nothing(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Geübt wird hier wie an der Maschine. Nach jedem Lauf fuhr die erste getippte Zeile
+    mit G1 erst los, wenn niemand mehr damit rechnete (B-240)."""
+    hal = Netlist(_generate(repository_root, tmp_path, "sim").hal_path)
+    waits = []
+    for is_on, has_its_speed in ((0, 0), (1, 0), (1, 1), (0, 0)):
+        # Das zweite Signal gehört zu basic_sim.tcl.
+        hal["spindle.0.on"], hal["spindle-at-speed"] = is_on, has_its_speed
+        hal.run()
+        waits.append(not hal["spindle.0.at-speed"])
+    assert waits == [False, True, False, False]
 
 
 @pytest.mark.parametrize("controller", CONTROLLERS)
