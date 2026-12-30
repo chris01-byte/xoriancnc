@@ -272,8 +272,14 @@ def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> N
     assert shutil.which("rs274"), "Der Interpreter gehört zum Paket von LinuxCNC."
     programs = [_Writer(seed).lines for seed in range(_PROGRAMS)]
     texts = ["\n".join(code for code, _ in lines) + "\n" for lines in programs]
-    with multiprocessing.get_context("fork").Pool(maxtasksperchild=1) as pool:
-        summaries = pool.map(_summary, texts, chunksize=1)
+    # Abgespalten von diesem Prozess, schrieben alle in dieselbe Werkzeugdatei und stürzten ab:
+    # LinuxCNC merkt sich ihren Ort, sobald es ein Test davor hier benutzt hat.
+    clean = multiprocessing.get_context("forkserver")
+    clean.set_forkserver_preload([__name__])
+    with clean.Pool(maxtasksperchild=1) as pool:
+        answers = pool.imap(_summary, texts)
+        # Wer abstürzt, antwortet nie. Ohne Frist stand hier alles still, bis die CI aufgab.
+        summaries = [answers.next(timeout=60) for _ in texts]
     compared, needless = 0, []
     for lines, text, summary in zip(programs, texts, summaries, strict=True):
         truth = _truth(lines, tmp_path)
