@@ -135,7 +135,8 @@ Karte lehnt er ab und nennt den Grund: Gelaufen ist noch keines, und was fehlt, 
 ## Was es noch nicht gibt
 
 - **Zwei Motoren an einer Achse,** wie bei vielen Portalfräsen, und eine vierte Achse. Beides ändert mehr als
-  das Profil, denn bisher ist jedes Gelenk genau eine Achse.
+  das Profil, denn bisher ist jedes Gelenk genau eine Achse. Die zwei Motoren kommen mit LP-17.
+- **Glasmaßstäbe,** die messen, wo eine Achse wirklich steht. Sie kommen mit LP-18.
 - **Servos mit Drehgeber an der Karte.** Der bisherige Weg passte zu keiner dieser Karten. Er entfällt, bis es
   eine Karte in der Tabelle gibt, die ihn hat. Servos mit Takt und Richtung gehen.
 - **„Parken und ausschalten“.** Es hängt daran, ob Z gegen Absinken gesichert ist (E7), und ein langes Werkzeug

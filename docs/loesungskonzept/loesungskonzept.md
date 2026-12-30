@@ -88,6 +88,9 @@ Freigabestufe aus dem Prüfkonzept neu bewertet:
 Vorab und unabhängig davon: LP-0 sperrt Probelauf, Antasten und Längenmessung
 sofort.
 
+Drei Zusatzpakete gehören zu keiner Etappe und halten keine auf: LP-16 lässt KI-Agenten vorbereiten, LP-17 fährt
+Portalfräsen mit zwei Motoren an einer Achse, LP-18 liest Glasmaßstäbe an den Achsen.
+
 ---
 
 ## 2. Entscheidungen des Betreibers
@@ -1084,6 +1087,8 @@ schaltet aus und beendet LinuxCNC.
 | 0036 | Gestaltung nach dem Vorbild von CNC-Steuerungen | ergänzt 0035 | LP-7 |
 | 0037 | Programme starten nur ohne Verschiebung | ändert 0026 | LP-8 |
 | 0038 | KI-Agenten bereiten vor: Rolle, Auftrag, MCP-Server | ergänzt 0028 | LP-16 |
+| 0039 | Zwei Motoren an einer Achse | ändert 0025 und 0029 | LP-17 |
+| 0040 | Glasmaßstäbe: überwachen, dann regeln | ändert 0024 und 0029 | LP-18 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1113,7 +1118,11 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
  LP-9 ─▶ LP-13 Einrichten, Assistent ───┘
  LP-7 ─▶ LP-14 Editor ─────────┐
  LP-8 ─▶ LP-15 Installation ───┴─▶ F4
- LP-10 ─▶ LP-16 KI-Agenten bereiten vor (hält keine Stufe auf)
+
+ Zusatzpakete, sie halten keine Stufe auf:
+ LP-10 ─▶ LP-16 KI-Agenten bereiten vor
+ LP-13 ─▶ LP-17 Zwei Motoren an einer Achse
+ LP-13 ─▶ LP-18 Glasmaßstäbe an den Achsen
 ```
 
 | Paket | Umfang | Behebt |
@@ -1135,6 +1144,8 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
 | LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
 | LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
+| LP-17 Zwei Motoren an einer Achse | mittel | Wunsch vom 30.12.2026 |
+| LP-18 Glasmaßstäbe an den Achsen | mittel | Wunsch vom 30.12.2026 |
 
 **Regeln für jedes Paket**
 
@@ -1505,8 +1516,8 @@ Hinweise aus LP-9 für die nächsten Pakete:
 - LP-13: Schaltet ein Referenzschalter, ohne dass etwas fährt, merkt das weiter nur die offene Rückfrage auf einem
   einzelnen Gerät (Hinweis aus LP-7). Die Probe jedes Schalters im Assistenten ist der richtige Ort dafür.
 - LP-15: Die Karte braucht einen eigenen Netzwerkanschluss mit fester Adresse. Einrichten muss ihn noch jemand von Hand.
-- **Portalfräsen mit zwei Motoren an einer Achse** sind häufig und gehen noch nicht. Bisher ist im Code jedes Gelenk genau
-  eine Achse. Das ist ein eigenes Paket, bevor Fremde ihre Maschine damit bauen.
+- LP-17: Portalfräsen mit zwei Motoren an einer Achse sind häufig und gehen noch nicht. Bisher ist im Code jedes Gelenk
+  genau eine Achse.
 - **Ein Drehgeber an der Spindel** fehlt im Profil. Bis dahin sperrt die Startprüfung an einer Karte `G33`, `G33.1`, `G76`
   und `G95`.
 
@@ -1746,6 +1757,46 @@ und Rückkehr zur alten Version in einer frischen virtuellen Maschine gelingen.
 neuer Ordner `agent/`. *Fertig, wenn* ein Agent, der nur das [Wiki](../wiki/README.md) kennt, am Simulator aus einer
 Zeichnung einen Auftrag vorbereitet, den ein Mensch ohne Nacharbeit startet, und wenn jedes Kommando, das etwas
 bewegt, für ihn abgelehnt wird.
+
+**LP-17 Zwei Motoren an einer Achse** (Zusatzpaket, unabhängig von allen nach LP-13)
+
+Viele Portalfräsen bewegen das Portal links und rechts mit je einem Motor. LinuxCNC nennt jeden davon ein Gelenk, und
+beide zusammen sind eine Achse. Läuft einer allein, verzieht sich das Portal. Darum geht es bei jedem Schritt.
+
+1. ADR-0039. Profil: ein zweiter Antrieb je Achse mit eigenen Klemmen, eigener Drehrichtung und eigenem
+   Referenzschalter. Die Prüfung verlangt gleiche Schritte je Millimeter.
+2. Generator: zwei Gelenke für eine Achse, für den Simulator und für jede Karte mit genug Antrieben. Fällt ein Antrieb
+   aus oder meldet er eine Störung, nimmt die Freigabekette **beiden** im selben Takt die Freigabe.
+3. Referenzfahrt: beide Seiten fahren zusammen an, jede hält an ihrem eigenen Schalter, und das Portal steht danach
+   gerade. Wie weit die beiden Schalter auseinanderliegen, misst der Assistent. Zuletzt fahren sie nur gemeinsam. Mit
+   nur einem Schalter fahren beide immer zusammen, und das Portal wird nicht gerade gestellt.
+4. Joggen, Grenzen, Wegfahren vom Endschalter und Anzeige gelten weiter für die Achse. Diagnose und Meldungen nennen
+   die Seite.
+5. Wiki: Wann das eine Maschine braucht, und wie man die Drehrichtungen prüft, bevor das Portal fest verschraubt ist.
+
+*Dateien:* `config/profile.py`, `core/configuration.py`, `core/mesa_cards.py`, `core/machine/operations.py`,
+`docs/api/profile.schema.json`. *Fertig, wenn* am echten LinuxCNC mit nachgebildeter Karte kein Ablauf, kein „Stopp“,
+kein Endschalter und keine Störung je nur eine Seite bewegt, ausgenommen das Geradestellen in der Referenzfahrt.
+
+**LP-18 Glasmaßstäbe an den Achsen** (Zusatzpaket, unabhängig von allen nach LP-13)
+
+Ein Glasmaßstab misst, wo die Achse wirklich steht. Bisher weiß die Steuerung nur, wohin sie den Motor geschickt hat.
+Zwei Stufen, und die erste ist auch ohne die zweite nützlich:
+
+1. ADR-0040. Vorher zu klären: Welche Karte hat Eingänge für Maßstäbe und für welche Signale. In der Kartentabelle
+   steht bisher keine damit. Dazu, wo die Referenzmarken liegen.
+2. **Stufe A, überwachen.** Die Achsen fahren wie bisher. Weicht der Maßstab weiter ab, als im Profil steht, halten alle
+   an, und die Meldung nennt Achse und Abweichung. Verlorene Schritte fallen damit sofort auf. Ein abgezogenes Kabel oder
+   ein stehender Maßstab ist ebenfalls eine Störung und nie „keine Abweichung“.
+3. **Stufe B, regeln.** Die Karte fährt, bis der Maßstab die Stelle meldet, das gleicht Umkehrspiel und Wärme aus. Ein
+   Maßstab, der falsch herum zählt, ließe die Achse davonlaufen. Deshalb gibt der Assistent Stufe B erst frei, wenn die
+   Achse in Stufe A einmal langsam über den ganzen Weg gefahren ist und Richtung und Maß stimmten.
+4. Referenzfahrt auf die Marke des Maßstabs, genauer als jeder Schalter.
+5. Anzeige: Ist-Position vom Maßstab, in der Diagnose dazu die Abweichung je Achse.
+
+*Dateien:* wie LP-17, dazu das Kartenmodell in `service/tests/hal/`. *Fertig, wenn* am echten LinuxCNC mit nachgebildeter
+Karte verlorene Schritte, ein stehender, ein springender und ein falsch herum zählender Maßstab die Achse jedes Mal
+anhalten, bevor sie weiter abweicht, als das Profil erlaubt.
 
 ---
 
