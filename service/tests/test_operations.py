@@ -2986,6 +2986,19 @@ def test_whoever_mistypes_learns_that_the_spindle_went_off(begins: bool) -> None
     assert "Spindel" not in mistype()
 
 
+def test_whatever_fails_says_that_the_spindle_went_off() -> None:
+    """# SAFETY: Angehalten wird nach jedem Vorgang, der scheitert, nicht nur nach einer Zeile in
+    MDI. Hier ist es ein Schritt."""
+    bench = _with_a_turning_spindle()
+    bench.request("jog.increment", **{**STEP, "distance_mm": 30.0})
+    bench.run_for(0.2)
+    bench.machine.report("Linear move on line 0 would exceed X's positive limit")
+    bench.run_until("idle")
+    (told,) = bench.events("sequence_failed")
+    assert told.startswith("Die Spindel ist dabei ausgegangen. ")
+    assert bench.machine.spindle_speed == 0.0
+
+
 def test_a_line_that_never_reaches_linuxcnc_leaves_the_spindle_alone() -> None:
     bench = _with_a_turning_spindle()
     response = bench.request("mdi.execute", line="M99")

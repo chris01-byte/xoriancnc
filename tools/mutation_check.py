@@ -10319,6 +10319,13 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
+        "Nur nach einer Zeile in MDI steht da, dass die Spindel aus ist",
+        OPERATIONS,
+        "        if was_turning and self._driver.powered:\n",
+        "        is_a_line = self._operation is not None and self._operation.name == "
+        '"mdi.execute"\n        if was_turning and is_a_line and self._driver.powered:\n',
+    ),
+    Mutation(
         "Auch wenn die Spindel schon stand, soll sie eben ausgegangen sein",
         OPERATIONS,
         "self._run is None and readings.spindle_shall_turn(self._driver.stat)",
