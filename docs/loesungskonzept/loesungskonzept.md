@@ -1476,7 +1476,9 @@ Hinweise aus LP-8 für die nächsten Pakete:
 - LP-10: Ein Knopf, der eine Achse auf eine Zahl statt auf 0 setzt, ersparte an jeder Kante eine Zeile in MDI
   (`G10 L20 P0 X-3`) und damit eine Frage im Startdialog.
 - LP-10: Die Startprüfung weiß nicht, mit welcher Länge Z gesetzt wurde, und fragt deshalb (B-119). Merkt sich der
-  Service zu jedem Nullpunkt Werkzeug und Korrektur, kann er es selbst entscheiden.
+  Service zu jedem Nullpunkt Werkzeug und Korrektur, kann er es selbst entscheiden. *Entschieden in LP-10: Er fragt
+  weiter. Wer den Fräser wechselt und unter derselben Nummer weiterarbeitet, brächte die Frage sonst zum Schweigen, und
+  genau dann ist sie nötig ([ADR-0030](../adr/ADR-0030-daten-gehoeren-zur-maschine.md), Verworfen).*
 - LP-14: Zwei Fenster mit demselben Entwurf eines Profils: Seit LP-9 liest die Seite ihn vor dem Speichern und lehnt ab,
   wenn er inzwischen anders lautet (B-228). Zwischen Lesen und Speichern bleiben einige Millisekunden. Ganz dicht ist es
   erst, wenn der Service vergleicht: `GET` nennt eine Kennung des Textes, und `PUT` schickt sie mit.
@@ -1703,7 +1705,7 @@ auslösen und 1 MiB G-Code in unter 1 s erscheint.
 
 **LP-10 Nullpunkte, Werkzeuge, Profilstände**
 
-1. ADR-0030, `machine_id`, neue Ordner, Übernahme vorhandener Daten.
+1. ADR-0030, Kennung der Maschine (umgesetzt mit ihrem Namen), neue Ordner, Übernahme vorhandener Daten.
 2. Sichern nach jeder Änderung, Verlauf, Rücknahme, Bestätigung nach Absturz.
 3. Werkzeugtabelle zurücklesen und vergleichen.
 4. Profilstände, Vergleich der Datei beim Start.
@@ -2318,8 +2320,8 @@ steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-22
   her. Der Service wollte sie vor dem Einschalten verwerfen und scheiterte jedes Mal daran.
 - **B-118:** „Aktuelle Z-Position als Länge übernehmen" nimmt die Höhe im gewählten Koordinatensystem. Wer
   zwischendurch einen Nullpunkt setzt und dann ein weiteres Werkzeug übernimmt, bekommt eine Länge, die nicht zu
-  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Bis LP-10 hilft
-  ein eigenes Koordinatensystem, das nur für Längen da ist.
+  den übrigen passt. Aufgefallen ist es beim Schreiben des Wikis, durchgespielt am LinuxCNC-Simulator. Seit LP-10 rechnet
+  der Service in Maschinenkoordinaten, gegen eine gemerkte Bezugshöhe.
 - **B-119:** Wer Z nach der Anleitung im Wiki setzt, hat die Länge eingeschaltet. Steht am Anfang des Programms ein
   `G49`, wie in vielen, senkt das die Spitze um die ganze Länge. Mit einem einzigen Werkzeug sagte die Startprüfung
   dazu nichts, denn der Nullpunkt könnte ja ohne Länge gesetzt sein. Jetzt fragt sie.

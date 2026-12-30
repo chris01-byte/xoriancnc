@@ -67,9 +67,9 @@ In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit U
 
 | Ansicht | Taste | Inhalt |
 |---|---|---|
-| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Referenzfahrt, Antasten (gesperrt bis LP-11) |
+| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten (gesperrt bis LP-11) |
 | Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Pause, Fortsetzen, Einzelsatz |
-| Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, Länge messen (gesperrt bis LP-11) |
+| Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Länge messen (gesperrt bis LP-11) |
 | Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
 | Diagnose | F5 | Schalter und Eingänge, Freigabekette, Verbindungen, Umrichter, Protokoll |
 | Konfiguration | F6 | Maschinenprofile mit Assistent und Expertenmodus, hinter einer Rückfrage |
@@ -85,8 +85,15 @@ Start.
   Einschalten gilt wieder die kleinste Geschwindigkeit, 10 % der Grenze aus dem Profil.
 - **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026). „Fortsetzen" ist eine Sekunde
   zu halten.
-- **Werkzeuglänge:** Die jetzige Höhe lässt sich nur übernehmen, solange keine Längenkorrektur gilt. Mit G43 ist
-  die alte Länge schon abgezogen, und der Wert wäre falsch.
+- **Nullen:** Der Dialog nimmt eine Zahl, vorgegeben ist 0. Sind mehrere Koordinatensysteme in Benutzung, fragt er jedes
+  Mal, welches gemeint ist, und schlägt keines vor. „Nullpunkte“ zeigt alle samt den letzten Änderungen und nimmt eine
+  davon zurück.
+- **Strecke messen** schaltet die Istwerte auf eine dritte Anzeige um, die hier bei 0 beginnt. An keinem Nullpunkt ändert
+  das etwas.
+- **Werkzeuglänge:** „Länge aus Z-Position“ rechnet der Service, gegen eine gemerkte Bezugshöhe und in
+  Maschinenkoordinaten. Welches Koordinatensystem und welche Längenkorrektur gerade gelten, spielt keine Rolle.
+- **Was steckt?** nennt LinuxCNC das Werkzeug in der Spindel samt Länge. Weicht die Tabelle von dem ab, womit LinuxCNC
+  rechnet, steht es über ihr.
 - **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf und die MDI-Zeile samt
   ihrem Verlauf überstehen den Wechsel der Ansicht, aber nicht das Neuladen der Seite. Über 20 000 Zeilen oder 1 MiB lässt sich ein Programm nur
   ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".

@@ -43,13 +43,15 @@ war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test 
 | LP-7 | Bildschirm und Bedienung | fertig |
 | LP-8 | IT-Sicherheit | fertig |
 | LP-9 | Mesa-Karten, neues Maschinenprofil | fertig |
-| LP-10 | Nullpunkte, Werkzeuge, Profilstände | offen |
+| LP-10 | Nullpunkte, Werkzeuge, Profilstände | fertig |
 | LP-11 | Antasten und Werkzeuglänge | offen |
 | LP-12 | Probelauf | offen |
 | LP-13 | Einrichtbetrieb und Assistent | offen |
 | LP-14 | Editor und Expertenmodus | offen |
 | LP-15 | Installation, Kiosk, Update | offen |
 | LP-16 | KI-Agenten bereiten Aufträge vor | geplant |
+| LP-17 | Zwei Motoren an einer Achse (Portalfräsen) | geplant |
+| LP-18 | Glasmaßstäbe an den Achsen | geplant |
 
 Einzelheiten, Reihenfolge und Entscheidungen:
 [Umsetzungsplan](../loesungskonzept/loesungskonzept.md#7-umsetzungsplan).

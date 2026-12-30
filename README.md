@@ -19,10 +19,11 @@ betriebsreif. Der Umbau folgt den Paketen des Lösungskonzepts. Fertig sind
 LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachung
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
 Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
-(Werkzeugwechsel), LP-7 (Bildschirm und Bedienung), LP-8 (IT-Sicherheit) und LP-9
-(Mesa-Karten und neues Maschinenprofil). Alles davon läuft mit LinuxCNC 2.9.4 im
+(Werkzeugwechsel), LP-7 (Bildschirm und Bedienung), LP-8 (IT-Sicherheit), LP-9
+(Mesa-Karten und neues Maschinenprofil) und LP-10 (Nullpunkte und Werkzeuge je
+Maschine, mit Verlauf). Alles davon läuft mit LinuxCNC 2.9.4 im
 Simulator oder mit einer nachgebildeten Karte, nichts davon ist an einer Maschine
-geprüft. Als Nächstes kommt LP-10 (Nullpunkte und Werkzeuge).
+geprüft. Als Nächstes kommt LP-11 (Antasten).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -41,7 +42,7 @@ Stelle, so wie an CNC-Steuerungen üblich
 ([Bildschirm](docs/ui/bildschirmstruktur.md)). Dazwischen liegen sechs
 Ansichten: **Einrichten** (Referenzfahrt, Jog, Nullpunkte und Antasten),
 **Ausführen** (serverseitige 3D-Vorschau, laufender Satz, Startprüfung),
-**Werkzeuge** (Tabelle), **Programm** (Bearbeiten, Prüfen und MDI),
+**Werkzeuge** (Tabelle, Längen, was in der Spindel steckt), **Programm** (Bearbeiten, Prüfen und MDI),
 **Diagnose** (Schalter, Freigabekette, Verbindungen und Protokoll) und
 **Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
 Freigabeentscheidungen bleiben im Machine-Service. Gesperrt sind derzeit
