@@ -144,7 +144,8 @@ Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es si
 
 **Einzelne Zeile (MDI):** In der Ansicht **„Programm“** führt das Feld **„MDI-Zeile“** eine Zeile G-Code aus,
 etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint. **Die Zeile fährt sofort,** ohne
-Rückfrage und ohne Prüfung, `G0` mit vollem Eilgang.
+Rückfrage und ohne Prüfung, `G0` mit vollem Eilgang. **Ein Tippfehler schaltet die Spindel aus:** LinuxCNC hält danach
+alles an. Die Meldung sagt es, vor dem nächsten Schnitt `M3 S…` neu eingeben.
 
 ## Ein Programm fahren
 

@@ -74,14 +74,20 @@ nach:
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“ oder Not-Aus. Nach einem Werkzeugwechsel in MDI gilt
-nur eine, die in derselben Zeile steht. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug
+**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“, Not-Aus oder einem Tippfehler in MDI: Lehnt LinuxCNC
+eine Zeile ab, hält es alles an, auch die Spindel. Nach einem Werkzeugwechsel in MDI gilt nur eine, die in derselben Zeile
+steht. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug
 ein neues, etwa `T2 M6` und dann `M3 S12000`. Eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines,
 solange niemand `S0` eingibt.
 
-**Zwei Dinge gibt es nur in Programmen,** denn dort fragt vorher der Startdialog: `M70`, `M72` und `M73`, die eine
-gemerkte Spindel sofort wieder einschalten, und ein Unterprogramm mit Werkzeugwechsel. Wer eines hat, etwa
-`o<wechsel> call [2] [6000]`, schreibt den Aufruf unter das Unterprogramm in dieselbe Datei und startet sie.
+**Zwei Dinge gibt es nur in Programmen,** denn dort fragt vorher der Startdialog:
+
+- `M70`, `M72` und `M73`, die eine gemerkte Spindel sofort wieder einschalten.
+- Unterprogramme aus einer Datei, in der irgendwo ein Werkzeugwechsel (`M6`) steht, etwa `o<wechsel> call [2] [6000]`.
+  Zwei Wege führen daran vorbei. Entweder Wechsel, `G43` und `M3 S6000` einzeln eingeben. Oder den Aufruf und darunter
+  `M2` ans Ende der Datei schreiben und sie starten. Danach ist die Spindel aus, wie nach jedem Programm, also `M3 S6000`
+  eingeben. Unterprogramme ohne Wechsel, etwa zum Antasten, am besten in eine eigene Datei ohne `M6` legen: Von dort gehen
+  sie auch in MDI. Bei einem Relais ohne Drehrichtung gibt es diese Grenze nicht.
 
 **Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und alles, was ein Programm an
 [Nullpunkten und Werkzeugen verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das
