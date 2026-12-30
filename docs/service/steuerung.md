@@ -385,8 +385,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   läuft sie danach wieder an, mit der Drehzahl des vorigen, wenn dort kein `S` steht (B-250).
 - **`M72` schaltet eine gemerkte Spindel sofort wieder ein,** auch wenn seit `M70` ein anderes Werkzeug hineinkam (B-261).
   In MDI lehnt der Service `M70`, `M72` und `M73` deshalb ab, ebenso den Aufruf eines Unterprogramms, solange im
-  geladenen Programm ein `M6` steht (B-268). Nur hinter einem Relais ohne Drehrichtung geht er. In Programmen verfolgt
-  die Startprüfung beides.
+  geladenen Programm ein `M6` steht (B-268) oder eine Drehzahl, die das Profil nicht hat oder die erst LinuxCNC ausrechnet
+  (B-282). Nur hinter einem Relais ohne Drehrichtung geht er immer. In Programmen verfolgt die Startprüfung das alles.
 - **Nach einer falschen Zeile hält LinuxCNC alles an,** auch eine von Hand eingeschaltete Spindel. Die Antwort sagt das
   zuerst (B-270).
 - **`M66` wartet vor allem anderen in seinem Satz,** nur das `S` gilt schon. In `M66 M5` und `M66 T2 M6` dreht das alte

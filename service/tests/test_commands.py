@@ -769,6 +769,7 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         ("M3 S12.000", 0.0, "S12.000 sind für LinuxCNC 12 U/min, nicht 12000."),
         ("T2 M6 M4 S18.5", 0.0, "S18.500 sind für LinuxCNC 18.5 U/min, nicht 18500."),
         ("s 2 4", 9000.0, "S24.000 sind für LinuxCNC 24 U/min, nicht 24000."),
+        ("M3 S30.000", 0.0, "S30.000 sind für LinuxCNC 30 U/min, nicht 30000."),
         # Was herauskommt, weiß nur LinuxCNC.
         ("M3 S[6000*2]", 0.0, "Bitte die Drehzahl als Zahl eingeben"),
         ("S#1", 9000.0, "Bitte die Drehzahl als Zahl eingeben"),

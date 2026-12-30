@@ -655,9 +655,10 @@ def test_a_speed_that_turned_by_hand_already_is_asked_about(profile: MachineProf
 
 def test_a_point_in_the_speed_is_noticed_without_a_smallest_one(profile: MachineProfile) -> None:
     """# SAFETY: So steht es in der Vorlage. Zwölf Umdrehungen in der Minute lagen damit im Profil,
-    und niemand fragte (B-283)."""
+    und niemand fragte (B-283). Mit „S30.000“ ist auch eine gemeint, die diese Spindel gar nicht
+    hat (B-287)."""
     spindle = replace(SPINDLE, rpm_min=0.0)
-    for slowest, is_asked in ((12.0, True), (24.0, True), (25.0, False), (300.0, False)):
+    for slowest, is_asked in ((12.0, True), (30.0, True), (60.0, True), (61.0, False)):
         speeds = (SpindleSpeed(slowest, 4), SpindleSpeed(18000.0, 2))
         preview = Summary(INSIDE, slowest_speed=speeds[0], fastest_speed=speeds[1])
         findings = _find(profile, preview, spindle=spindle)

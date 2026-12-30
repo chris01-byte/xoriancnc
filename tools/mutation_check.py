@@ -9500,14 +9500,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "S0 zählt als kleinste Drehzahl",
         SPINDLE_WATCH,
-        "        elif held.rpm != 0:\n",
-        "        elif True:\n",
+        "        if rpm == 0.0:\n            return\n",
+        "",
     ),
     Mutation(
-        "Auch eine Drehzahl bei stehender Spindel zählt",
+        "Eine Drehzahl zählt erst, wenn das Programm die Spindel selbst eingeschaltet hat",
+        SPINDLE_WATCH,
+        "        if rpm == 0.0:\n            return\n",
+        "        if rpm == 0.0 or not self._was_turning:\n            return\n",
+    ),
+    Mutation(
+        "Was nicht dreht, fährt mit S0",
         SPINDLE_WATCH,
         "self.standing_from_start_line or line\n            return\n",
         "self.standing_from_start_line or line\n",
+    ),
+    Mutation(
+        "Holt M72 die Drehzahl vom Start zurück, sieht sie wie ein S0 des Programms aus",
+        SPINDLE_WATCH,
+        "stands and not self._keeps_the_start",
+        "stands",
+    ),
+    Mutation(
+        "Auch wenn sich das Programm nur Eigenes merkt, zählt ein S0 als ungenannt",
+        SPINDLE_WATCH,
+        'block.has("m", 70.0, 73.0) and not held.is_named',
+        'block.has("m", 70.0, 73.0)',
+    ),
+    Mutation(
+        "Was sich M73 vom Start merkt, bleibt unbemerkt",
+        SPINDLE_WATCH,
+        'block.has("m", 70.0, 73.0) and not held.is_named',
+        'block.has("m", 70.0) and not held.is_named',
     ),
     Mutation(
         "Die kleinste Drehzahl ist die erste",
@@ -9572,14 +9596,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit S0 nach oben fahren sperrt nicht",
         SPINDLE_WATCH,
-        "        elif self._feeds:\n",
-        "        elif self._may_cut:\n",
+        "elif held.rpm == 0.0 and self._feeds:",
+        "elif held.rpm == 0.0 and self._may_cut:",
     ),
     Mutation(
         "Im Eilgang mit S0 sperrt schon",
         SPINDLE_WATCH,
-        "        elif self._feeds:\n",
-        "        else:\n",
+        "elif held.rpm == 0.0 and self._feeds:",
+        "elif held.rpm == 0.0:",
     ),
     Mutation(
         "Auch ganz oben fragt es nach der Spindel",
@@ -9863,8 +9887,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Stand irgendwo S0, fällt beim Warten eine alte Drehrichtung nicht auf",
         SPINDLE_WATCH,
-        "(held.is_known and held.is_named and held.rpm == 0)",
-        "(held.is_named and held.rpm == 0)",
+        "stands = held.is_known and held.is_named and held.rpm == 0.0",
+        "stands = held.is_named and held.rpm == 0.0",
     ),
     Mutation(
         "„M66 S#1 T7 M6“: Dreht dabei T5 noch in der Richtung von T1, fragt niemand",
@@ -9923,13 +9947,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne eigene Drehzahl fällt eine alte Drehrichtung nicht auf",
         SPINDLE_WATCH,
-        "if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):",
-        "if held.code not in _TURNING or held.rpm == 0:",
+        "stands = held.is_known and held.is_named and held.rpm == 0.0",
+        "stands = held.rpm == 0.0",
     ),
     Mutation(
         "Mit S0 heißt es, die Spindel drehe verkehrt herum",
         SPINDLE_WATCH,
-        "if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):",
+        "if held.code not in _TURNING or (stands and not self._keeps_the_start):",
         "if held.code not in _TURNING:",
     ),
     Mutation(
@@ -10309,14 +10333,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit S12.000 dreht die Spindel zwölfmal in der Minute, und niemand fragt",
         PROGRAM_CHECK,
-        "return 0.0 < abs(rpm) <= spindle.rpm_max / 1000.0",
+        "return 0.0 < abs(rpm) <= spindle.rpm_max / 400.0",
         "return False",
     ),
     Mutation(
         "Jede langsame Drehzahl gilt als eine mit vergessenen Tausendern",
         PROGRAM_CHECK,
-        "return 0.0 < abs(rpm) <= spindle.rpm_max / 1000.0",
+        "return 0.0 < abs(rpm) <= spindle.rpm_max / 400.0",
         "return 0.0 < abs(rpm) <= spindle.rpm_max / 10.0",
+    ),
+    Mutation(
+        "S30.000 gilt an einer Spindel bis 24000 als gewollt",
+        PROGRAM_CHECK,
+        "return 0.0 < abs(rpm) <= spindle.rpm_max / 400.0",
+        "return 0.0 < abs(rpm) <= spindle.rpm_max / 1000.0",
     ),
     Mutation(
         "Zu S12.000 fragt der Startdialog zweimal",

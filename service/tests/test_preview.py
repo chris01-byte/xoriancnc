@@ -933,6 +933,9 @@ def test_zeroing_twice_says_nothing_about_another_system(zeroes: bytes, asks_in_
         ("S1000 M3\nM5\nM3\nG1 X9", None, None),
         ("M5\nM8\nG0 X9", None, None),
         ("M3", None, None),
+        # Ohne Spindel braucht es keine. Sonst wäre jedes Schleppmesser gesperrt.
+        ("G1 X9", None, None),
+        ("M3\nM5\nG1 X9", None, None),
     ],
 )
 def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
@@ -948,13 +951,17 @@ def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
     ("text", "slowest", "fastest", "standing"),
     [
         ("S900 M3\nG0 X9\nS1200\nG0 X8\nS600\nG1 X7\nS900", (600, 5), (1200, 3), None),
-        ("S900\nM4\nG4 P1\nM5", (900, 2), (900, 2), None),
-        # Was gilt, solange sie steht oder nichts geschieht, zählt nicht.
-        ("S1 M5\nG0 X1\nS5 M3\nS900\nG0 X9\nM5 S2\nG0 X8\nT5 M6\nS3", (900, 4), (900, 4), None),
+        ("S900\nM4\nG4 P1\nM5", (900, 1), (900, 1), None),
+        # Jede zählt, auch wenn sich damit nichts zu drehen scheint. Vielleicht hat jemand die
+        # Spindel von Hand eingeschaltet, oder sie dreht nur in einer Pause damit (B-287).
+        ("S500\nG1 X9", (500, 1), (500, 1), None),
+        ("M3 S500\nM0\nS9000\nG1 X9", (500, 1), (9000, 3), None),
+        ("S7 M5\nG0 X1\nS5 M3\nS900\nG0 X9\nM5 S6", (5, 3), (900, 4), None),
         ("S0 M3\nG1 X9", None, None, 2),
         ("S0 M3\nG0 X9\nG1 Z9", None, None, 3),
         ("S900 M3\nG1 X9\nS0\nG1 X8\nG1 X7", (900, 1), (900, 1), 4),
         ("S0\nM5\nS900 M3\nG1 X9", (900, 3), (900, 3), None),
+        ("S0 M5\nG1 X9", None, None, None),
         # Mit S0 anhalten, warten, weiter: Dabei schneidet nichts (B-213).
         ("S900 M3\nG1 X9\nS0\nM0\nS900\nG1 X8\nS0", (900, 1), (900, 1), None),
         # Eine von früher gilt für dieses Programm nicht als seine.
@@ -962,7 +969,7 @@ def test_a_program_that_names_no_speed_takes_the_one_of_the_last(
         ("G0 X9", None, None, None),
     ],
 )
-def test_the_speeds_a_program_wants_are_noticed(
+def test_every_speed_a_program_names_is_noticed(
     tmp_path: Path,
     text: str,
     slowest: tuple[float, int] | None,
@@ -974,6 +981,36 @@ def test_the_speeds_a_program_wants_are_noticed(
     assert summary.slowest_speed == (None if slowest is None else SpindleSpeed(*slowest))
     assert summary.fastest_speed == (None if fastest is None else SpindleSpeed(*fastest))
     assert summary.standing_spindle_line == standing
+
+
+def test_a_calculated_speed_is_noticed_as_well(tmp_path: Path) -> None:
+    """Welche es ist, sagt erst der Stand nach ihrer Zeile."""
+    summary = _interpret(tmp_path, "#1=500\nF99 S#1\nG1 X9\nS900\nM2\n")[1]
+    assert (summary.slowest_speed, summary.fastest_speed) == (
+        SpindleSpeed(500.0, 2),
+        SpindleSpeed(900.0, 4),
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("M70\nS0\nM72\nM3\nG0 X9", 4),
+        ("o<a> sub\nM73\nS0\no<a> endsub\no<a> call\nM3\nG0 X9", 6),
+        ("M70\nS0\nM72\nM3 G4 P1\nS900\nG1 X9", 4),
+        # Hier merkt sich das Programm nur, was es selbst verlangt hat.
+        ("S900 M3\nM70\nG0 X9\nS0\nM0\nM72\nG1 X8", None),
+        ("S0\nM70\nM3\nG0 X9\nM72", None),
+        ("M70\nM72\nS900 M3\nG1 X9", None),
+    ],
+)
+def test_a_speed_from_before_the_start_comes_back_after_s0(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: In der Vorschau gilt beim Start keine Drehzahl, auf der Maschine die letzte aus
+    MDI. Nennt das Programm irgendwo ``S0`` und holt danach mit ``M72`` oder ``M73`` den Stand vom
+    Start zurück, sah das wie sein eigenes ``S0`` aus, und niemand fragte (B-287)."""
+    assert _interpret(tmp_path, f"F99 {text}\nM2\n")[1].spindle_speed_line == line
 
 
 @pytest.mark.parametrize("in_a_loop", [False, True])

@@ -386,7 +386,7 @@ class Summary:
     """Hier dreht sie herum wie mit dem Werkzeug davor. Für dieses hat es weder ``M3`` noch ``M4``
     genannt oder das andere davon. Je Wechsel eine Zeile, aber nur die ersten."""
     slowest_speed: SpindleSpeed | None = None
-    """Die kleinste Drehzahl, die es selbst verlangt,"""
+    """Die kleinste Drehzahl, die es selbst nennt, auch wenn sich nichts damit dreht,"""
     fastest_speed: SpindleSpeed | None = None
     """und die größte."""
     orient_line: int | None = None

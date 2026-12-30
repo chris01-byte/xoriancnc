@@ -100,6 +100,7 @@ class SpindleWatch:
         """Hier dreht sie links oder rechts herum wie mit dem Werkzeug davor, und für dieses hat das
         Programm die Richtung nicht genannt. Je Wechsel eine Zeile."""
         self.slowest: SpindleSpeed | None = None
+        """Die kleinste Drehzahl, die das Programm nennt, auch wenn sich nichts damit dreht."""
         self.fastest: SpindleSpeed | None = None
 
         self.brings_speeds_back = brings_speeds_back
@@ -115,6 +116,8 @@ class SpindleWatch:
         self._from_before: float | None = None
         """Vor dem Wechsel genannt. Es gilt, bis das Programm eine für das neue Werkzeug nennt."""
         self._is_doubtful = False
+        self._keeps_the_start = False
+        """``M70`` oder ``M73`` hat sich eine Drehzahl gemerkt, die nicht vom Programm kommt."""
         self._computed_in: int | None = None
         """Diese Zeile berechnet eine. Welche es ist, zeigt erst der Stand nach ihr. 0 heißt: Gleich
         danach gilt vielleicht schon wieder eine andere."""
@@ -161,6 +164,7 @@ class SpindleWatch:
         if self._reading is not None:
             self._read_ahead.setdefault(self._reading, set()).add(held)
         self._reading = line if is_ahead else None
+        self._keeps_the_start |= block.has("m", 70.0, 73.0) and not held.is_named
         self._speeds_here = set()
         if block.has("s"):
             self._speed_line = line
@@ -316,6 +320,16 @@ class SpindleWatch:
         self._meant.add(rpm)
         self._latest, self._from_before = rpm, None
         self._is_unused = self._is_unused_at_start = True
+        if rpm == 0.0:
+            return
+        # SAFETY: Whether anything turns with it does not matter. With a spindle that somebody had
+        # switched on by hand, or only in a pause, nobody asked about a speed it does not have
+        # (B-287).
+        speed = SpindleSpeed(rpm, self._speed_line)
+        if self.slowest is None or rpm < self.slowest.rpm:
+            self.slowest = speed
+        if self.fastest is None or rpm > self.fastest.rpm:
+            self.fastest = speed
 
     def _note_time(self, held: _Held) -> None:
         """Es vergeht Zeit. Was sich dabei schon dreht, war nicht für das nächste Werkzeug."""
@@ -346,16 +360,17 @@ class SpindleWatch:
         if not held.is_named:
             if self._feeds:
                 self.unnamed_feed_line = self.unnamed_feed_line or held.on_line or line
-        elif held.rpm != 0:
-            self._note_speed(held.rpm, held.speed_line if held.is_latest else line)
-        elif self._feeds:
+        elif held.rpm == 0.0 and self._feeds:
             # Bei jedem Vorschub wartet LinuxCNC auf sie, auch nach oben.
             self.standing_line = self.standing_line or line
 
     def _judge_turning(self, line: int, held: _Held) -> None:
         """Merke dir, wenn sie sich dreht, wie es nur für ein anderes Werkzeug gemeint war, oder so
         schnell, wie es das Programm gar nicht gesagt hat."""
-        if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):
+        # SAFETY: In the preview no speed is in force at the start, on the machine the last one from
+        # MDI. Once M72 or M73 has brought that back, it looks like an S0 of the program (B-287).
+        stands = held.is_known and held.is_named and held.rpm == 0.0
+        if held.code not in _TURNING or (stands and not self._keeps_the_start):
             return
         if not held.is_direction_meant and self._changes not in self._turned:
             self._turned.add(self._changes)
@@ -363,7 +378,7 @@ class SpindleWatch:
                 self.carried_directions.append(line)
         if not held.is_known:
             return
-        if not held.is_named:
+        if not held.is_named or stands:
             # SAFETY: In a pause as well. „M3“, then „M0“ and only then the S: A big cutter turned
             # as fast as the last one in MDI, and somebody may have stood beside it (B-284).
             self.unnamed_speed_line = self.unnamed_speed_line or held.on_line or line
@@ -381,12 +396,6 @@ class SpindleWatch:
         known = {each.line for each in self.carried_speeds}
         if len(known) < MOST_PLACES and speed.line not in known:
             self.carried_speeds.append(speed)
-
-    def _note_speed(self, rpm: float, line: int) -> None:
-        if self.slowest is None or rpm < self.slowest.rpm:
-            self.slowest = SpindleSpeed(rpm, line)
-        if self.fastest is None or rpm > self.fastest.rpm:
-            self.fastest = SpindleSpeed(rpm, line)
 
 
 def _during(block: Block, code: int, rpm: float) -> tuple[int | None, float | None]:

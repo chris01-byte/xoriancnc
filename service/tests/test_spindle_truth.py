@@ -4,7 +4,8 @@
 Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
 Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Mehrmals ließ die Startprüfung
 gerade dort einen Fräser ohne Frage durch, der stand oder lief wie der vorige (B-235, B-241, B-242,
-B-247, B-260, B-269). Zwei Lücken in einer Pause fand er nicht, denn er sah dort nicht nach (B-284).
+B-247, B-260, B-269). Was er nicht ansah, fand er nicht: zwei Lücken in einer Pause (B-284), eine
+Drehzahl für eine Spindel, die jemand von Hand eingeschaltet hat, und die aus MDI (B-287).
 """
 
 from __future__ import annotations
@@ -44,6 +45,8 @@ pytestmark = [
 _PROGRAMS = 800
 _TOOLS = (1, 5, 7)
 _START = (5.0, 5.0, -5.0)
+_FROM_MDI = 777.0
+"""Diese Drehzahl gilt beim Start noch. Die Vorschau weiß nichts von ihr."""
 _CALL = re.compile(r"^\s*\d+ +N\S* +([A-Z_]+)\((.*)\)\s*$")
 _COMMENT = re.compile(r'"L(\d+)(?: S(\d+))?(?: D(\d))?')
 _TURNS = re.compile(r"M([34])(?!\d)")
@@ -216,6 +219,8 @@ class _Truth:
     """Je Werkzeugwechsel, wo sie in der Richtung des vorigen dreht."""
     unnamed: set[int] = field(default_factory=set)
     """Hier dreht sie, bevor das Programm überhaupt eine Drehzahl nennt."""
+    speeds: set[float] = field(default_factory=set)
+    """Womit sie sich dreht, soweit es das Programm genannt hat."""
 
 
 def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[str, ...]] | None:
@@ -230,7 +235,8 @@ def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[s
         else f"{code} (L{number}{'' if speed is None else f' S{speed}'}{_direction_in(code)})"
         for number, (code, speed) in enumerate(lines, start=1)
     ]
-    program.write_text("G0 X5 Y5 Z-5\n" + "\n".join(marked) + "\n", encoding="utf-8")
+    begin = f"S{_FROM_MDI:.0f}\nG0 X5 Y5 Z-5\n"
+    program.write_text(begin + "\n".join(marked) + "\n", encoding="utf-8")
     table = directory / "tool.tbl"
     table.write_text("".join(f"T{tool} P{n} Z0 D6 ;\n" for n, tool in enumerate(_TOOLS, start=1)))
     output = subprocess.run(
@@ -277,6 +283,8 @@ def _follow(
         is_unused = is_unused and speed != latest
         if speed == waiting:
             own.add(speed)
+        if speed in named:
+            truth.speeds.add(speed)
         if speed == 0.0 and speed in named:
             return
         if has_switched and direction not in own_directions:
@@ -404,6 +412,14 @@ def _compared(one: Summary, truth: _Truth, by_hand: _Truth) -> tuple[list[str], 
             silent.append(f"{name}: {places}")
         elif found and not places:
             needless.append(f"{name}: {found}")
+    # Fragen darf es auch nach einer, mit der sich nie etwas dreht.
+    turns = by_hand.speeds - {0.0}
+    if turns and not (
+        one.slowest_speed is not None
+        and one.fastest_speed is not None
+        and one.slowest_speed.rpm <= min(turns) <= max(turns) <= one.fastest_speed.rpm
+    ):
+        silent.append(f"dreht mit {turns}, bekannt {one.slowest_speed} bis {one.fastest_speed}")
     # Der Betreiber sieht jede Stelle, nicht nur die erste (B-248, B-269).
     for name, shown, all_places in (
         ("steht", one.spindle_off_lines, [stop.passed for stop in stops]),

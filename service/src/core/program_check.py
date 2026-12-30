@@ -548,10 +548,10 @@ def looks_like_thousands(rpm: float, spindle: SpindleProfile) -> bool:
     """Melde, ob in einer Drehzahl wohl ein Punkt die Tausender trennen sollte.
 
     SAFETY: „S12.000“ is 12 rpm for LinuxCNC. With no smallest speed in the profile nobody asked,
-    and the cutter breaks at the first feed (B-283). No spindle turns a thousand times slower than
-    it can and still cuts.
+    and the cutter breaks at the first feed (B-283). „S30.000“ even means one that this spindle does
+    not have (B-287). None turns four hundred times slower than it can and still cuts.
     """
-    return 0.0 < abs(rpm) <= spindle.rpm_max / 1000.0
+    return 0.0 < abs(rpm) <= spindle.rpm_max / 400.0
 
 
 def in_thousands(rpm: float) -> str:
