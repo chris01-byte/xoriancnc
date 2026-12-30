@@ -1084,6 +1084,7 @@ ip = "10.0.0.5"
   it('SAFETY: sagt, wenn in der Datei etwas anderes steht, als die Maschine benutzt', async () => {
     // Die Seite zeigte die neuen Werte samt Funktionstests, und die Maschine fuhr mit den alten.
     const api = fakeApi([{ name: 'sim', active: true, draft: false, changed_by_hand: true }]);
+    api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByText('von Hand geändert')).toBeInTheDocument();
     // Prüfen und aktivieren lässt es sich, die Funktionstests gelten einer anderen Fassung.
@@ -1098,10 +1099,43 @@ ip = "10.0.0.5"
     await waitFor(() => expect(api.activate).toHaveBeenCalledOnce());
   });
 
+  it('SAFETY: vergleicht mit dem, womit die Maschine arbeitet, nicht mit der Datei', async () => {
+    // „Keine Abweichung zum aktiven Profil“ stand da, während sie mit anderen Werten fuhr (B-301).
+    const api = fakeApi([{ name: 'sim', active: true, draft: false, changed_by_hand: true }]);
+    api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
+    const rendered = render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    fireEvent.click(await screen.findByRole('button', { name: de.configuration.reuse }));
+    fireEvent.click(button(de.configuration.expert));
+    const section = () => screen.getByRole('region', { name: de.configuration.diff });
+    await waitFor(() => expect(section()).toHaveTextContent('Von davor'));
+    expect(section()).toHaveTextContent('Simulator');
+    expect(api.readActivated).toHaveBeenCalledWith('sim');
+    rendered.unmount();
+
+    // Vor diesem Stand hob das niemand auf. Behauptet wird dann nichts.
+    api.readActivated.mockResolvedValue(null);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    fireEvent.click(await screen.findByRole('button', { name: de.configuration.reuse }));
+    fireEvent.click(button(de.configuration.expert));
+    await waitFor(() => expect(section()).toHaveTextContent(de.configuration.unknownDiff));
+    expect(screen.queryByRole('button', { name: de.configuration.reload })).not.toBeInTheDocument();
+  });
+
+  it('fragt nur dann danach, wenn die Datei anders lautet', async () => {
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await screen.findByRole('button', { name: de.configuration.functionTests });
+    expect(api.readActivated).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       { name: 'Meine Fräse', new: false, tools: 12, systems: ['g54', 'g59.1'] },
       'an der Maschine „Meine Fräse“ schon eingerichtet ist: 12 Werkzeuge, Nullpunkte in G54, G59.1.',
+    ],
+    [
+      { name: 'Meine Fräse', new: false, tools: 1, systems: [] },
+      'ist: 1 Werkzeug, kein Nullpunkt.',
     ],
     [
       { name: 'Meine Fräse', new: false, tools: null, systems: [] },
@@ -1912,6 +1946,7 @@ function fakeApi(
     read: vi
       .fn<ProfileApi['read']>()
       .mockImplementation(async (name) => toml.get(name) ?? profileToml),
+    readActivated: vi.fn<ProfileApi['readActivated']>().mockResolvedValue(profileToml),
     save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content) => {
       toml.set(name, content);
       const descriptor = { name, active: false, draft: true, changed_by_hand: false };

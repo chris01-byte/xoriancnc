@@ -1,6 +1,13 @@
 import { useCallback, useState } from 'react';
 
-import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
+import {
+  axes,
+  isPosition,
+  wcsValues,
+  type Axis,
+  type Position,
+  type StatusData,
+} from '../api/protocol';
 import { Choice } from '../components/choice';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
@@ -31,8 +38,10 @@ interface SetupViewProps {
   availability: SetupActionAvailability;
   choice: JogChoice;
   messages?: readonly Message[];
-  /** Ab jetzt misst jemand eine Strecke. Die Istwerte zeigen sie dann. */
-  onMeasure?: () => void;
+  /** Ab dieser Stelle in Maschinenkoordinaten zählt jetzt eine Strecke. Die Istwerte zeigen sie. */
+  onMeasure?: (from: Position) => void;
+  /** Ein Nullpunkt ist gesetzt. Zu sehen sein soll danach, wo die Achsen am Werkstück stehen. */
+  onZero?: () => void;
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -43,6 +52,7 @@ export function SetupView({
   choice: { setSpeed, setStep, speed, step },
   messages = [],
   onMeasure,
+  onZero,
   sendCommand,
   status,
 }: SetupViewProps) {
@@ -88,8 +98,8 @@ export function SetupView({
   const activeWcs = status?.active_wcs;
   const measure = async () => {
     try {
-      const response = await sendCommand('position.measure_from_here', {});
-      if (response.status === 'accepted') onMeasure?.();
+      const { data } = await sendCommand('position.measure_from_here', {});
+      if (isPosition(data)) onMeasure?.(data); // Abgelehnt nennt der Service keine Stelle.
     } catch {
       // Eine unterbrochene Verbindung zeigt schon das Zustandsfeld.
     }
@@ -235,12 +245,14 @@ export function SetupView({
       ) : null}
       {axisToZero === null ? null : (
         <ZeroDialog
+          at={status?.position?.machine[axisToZero]}
           axis={axisToZero}
           canZero={availability.wcs}
           onCancel={() => setAxisToZero(null)}
           onConfirm={(zero) => {
             send('wcs.zero_axis', { ...zero });
             setAxisToZero(null);
+            onZero?.();
           }}
           origins={status?.origins}
         />

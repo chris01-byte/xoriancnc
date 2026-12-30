@@ -228,7 +228,8 @@ export function App() {
                 availability={setupAvailability}
                 choice={jogChoice}
                 messages={state.messages}
-                onMeasure={() => setPositionMode('measured')}
+                onMeasure={(from) => setPositionMode({ from })}
+                onZero={() => setPositionMode('work')}
                 sendCommand={sendCommand}
                 status={machine}
               />

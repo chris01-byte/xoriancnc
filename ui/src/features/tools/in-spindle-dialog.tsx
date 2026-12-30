@@ -31,7 +31,9 @@ export function InSpindleDialog({
   const [chosen, setChosen] = useState<number>();
   const [problem, setProblem] = useState<string | null>(null);
   const [isUnderway, setUnderway] = useState(false);
-  const options = candidates(tool, selected);
+  // SAFETY: They stay as they were when the dialog opened. Another window said „nothing“, T2 vanished
+  // from the screen, and „So ist es“ still named the T2 that had been chosen before.
+  const [options] = useState(() => candidates(tool, selected));
   const tell = async () => {
     setUnderway(true);
     setProblem(null);
@@ -62,7 +64,7 @@ export function InSpindleDialog({
         showsLabel
         value={chosen}
       />
-      <p className="hint">{de.tools.otherTool}</p>
+      <p className="hint">{canTell || isUnderway ? de.tools.otherTool : de.tools.notNow}</p>
       {problem === null ? null : (
         <p className="note" data-tone="danger" role="alert">
           {problem}

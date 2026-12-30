@@ -190,6 +190,8 @@ export interface StatusFields {
     shifted: boolean;
     /** Weg je Achse, seit jemand „Ab hier messen“ gedrückt hat, `null`, solange niemand misst. */
     measured: Position | null;
+    /** Ab hier zählt `measured`, in Maschinenkoordinaten. */
+    measured_from: Position | null;
   };
   active_wcs: Wcs;
   origins: Origins;
@@ -723,7 +725,8 @@ function isPositionGroup(value: unknown): value is StatusFields['position'] {
     isPosition(value.work) &&
     isPosition(value.dtg) &&
     typeof value.shifted === 'boolean' &&
-    (value.measured === null || isPosition(value.measured))
+    (value.measured === null || isPosition(value.measured)) &&
+    (value.measured_from === null || isPosition(value.measured_from))
   );
 }
 
@@ -754,7 +757,8 @@ export function isTextOrNull(value: unknown): value is string | null {
   return value === null || typeof value === 'string';
 }
 
-function isPosition(value: unknown): value is Position {
+/** Prüft eine Stelle, etwa die Antwort auf `position.measure_from_here`. */
+export function isPosition(value: unknown): value is Position {
   return isRecord(value) && isNumber(value.x) && isNumber(value.y) && isNumber(value.z);
 }
 

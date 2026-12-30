@@ -19,3 +19,6 @@ beforeEach(() => {
   window.dispatchEvent(new Event('blur'));
   delete document.body.dataset.guarded;
 });
+
+// jsdom rollt nichts.
+Element.prototype.scrollIntoView = () => undefined;

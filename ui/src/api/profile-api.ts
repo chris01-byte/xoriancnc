@@ -72,6 +72,8 @@ export interface ControllerDetection {
 export interface ProfileApi {
   list(): Promise<ProfileDescriptor[]>;
   read(name: string): Promise<string>;
+  /** Der Text, mit dem das aktive Profil aktiviert ist, `null`, wenn ihn niemand mehr weiß. */
+  readActivated(name: string): Promise<string | null>;
   save(name: string, content: string): Promise<ProfileDescriptor>;
   /** Löscht einen Entwurf, auch einen, der sich nicht mehr öffnen lässt. */
   remove(name: string): Promise<void>;
@@ -128,6 +130,13 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         return document.profiles;
       }),
     read: (name) => answered(async (signal) => (await ask(pathOf(name), { signal })).text()),
+    readActivated: (name) =>
+      answered(async (signal) => {
+        const response = await send(`${pathOf(name)}/activated`, { signal });
+        if (response.status === 404) return null;
+        if (!response.ok) throw await responseError(response);
+        return response.text();
+      }),
     save: (name, content) =>
       answered(async (signal) => {
         const init = {

@@ -13,8 +13,13 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Nach „Strecke messen“ stehen weiter die Werte am Werkstück da',
-        "onMeasure={() => setPositionMode('measured')}",
+        'onMeasure={(from) => setPositionMode({ from })}',
         "onMeasure={() => setPositionMode('work')}",
+      ],
+      [
+        'Nach dem Nullen zählt die Anzeige noch von einer anderen Stelle',
+        "onZero={() => setPositionMode('work')}",
+        'onZero={() => undefined}',
       ],
       [
         'Profil: die offene Ansicht erfährt nicht, warum die Steuerung steht',
@@ -558,13 +563,18 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ohne Strecke stehen keine Istwerte da',
-        "chosen === 'measured' && measured === null ? 'work' : chosen",
-        'chosen',
+        "isSamePlace(chosen.from, from) ? 'measured' : 'work'",
+        "'measured'",
+      ],
+      [
+        'Misst ein anderes Fenster, springt die Strecke hier auf seine Stelle',
+        "isSamePlace(chosen.from, from) ? 'measured'",
+        "from !== null ? 'measured'",
       ],
       [
         'Eine Strecke steht zur Wahl, obwohl niemand misst',
-        'measured === null ? plainModes :',
-        'measured === null && status === null ? plainModes :',
+        'from === null ? plainModes :',
+        'from === null && status === null ? plainModes :',
       ],
       [
         'Dass sich nur der Simulator bewegt, steht nirgends',

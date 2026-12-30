@@ -64,9 +64,9 @@ describe('Nullpunkte', () => {
     render(dialog(service({ changes: [accident, typed], problem: null })));
     const rows = screen.getAllByRole('row').map(({ textContent }) => textContent);
     expect(rows).toEqual([
-      'SystemXYZzuletzt gefräst',
+      'SystemXYZletztes Programm',
       'G54gilt42,520-30platte.ngc',
-      'G55123noch nichts, um 1,5° gedreht',
+      'G55123keines, um 1,5° gedreht',
     ]);
     const entries = await screen.findAllByRole('listitem');
     expect(entries[0]).toHaveTextContent('G54 X von 10 auf 42,5');

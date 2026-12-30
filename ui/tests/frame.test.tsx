@@ -288,7 +288,11 @@ describe('Istwerte', () => {
   it('SAFETY: zeigen eine Strecke nie wie eine Stelle am Werkstück', () => {
     // Wer sie dafür hält, fährt um den Abstand daneben.
     const measured = { x: 50.5, y: 0, z: -1 };
-    const status = { ...baseStatus, position: { ...baseStatus.position, measured } };
+    const measuring = (x: number) => ({
+      ...baseStatus,
+      position: { ...baseStatus.position, measured, measured_from: { x, y: 20, z: -4 } },
+    });
+    const status = measuring(-40.5);
     const { rerender } = render(<Positions status={baseStatus} />);
     expect(screen.queryByRole('button', { name: 'Strecke' })).not.toBeInTheDocument();
     rerender(<Positions status={status} />);
@@ -298,14 +302,19 @@ describe('Istwerte', () => {
     expect(value()).toHaveTextContent('50.500');
     expect(screen.getByText('Strecke in mm')).toBeInTheDocument();
 
-    // Ohne Referenz ist die gemerkte Stelle nirgends. Dann steht dort wieder das Werkstück.
-    rerender(<Positions status={baseStatus} />);
-    expect(value()).toHaveTextContent('1.000');
-    expect(screen.queryByText('Strecke in mm')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Werkstück G54' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    // Ohne Referenz ist die gemerkte Stelle nirgends. Dann steht dort wieder das Werkstück, und dabei
+    // bleibt es, auch wenn danach das andere Gerät von woanders aus misst.
+    for (const later of [baseStatus, measuring(10)]) {
+      rerender(<Positions status={later} />);
+      expect(value()).toHaveTextContent('1.000');
+      expect(screen.queryByText('Strecke in mm')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Werkstück G54' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Strecke' }));
+    expect(value()).toHaveTextContent('50.500');
   });
 
   it('SAFETY: zeigen nichts, wo nichts zu lesen ist, auch keine Referenz', () => {
@@ -628,11 +637,19 @@ describe('Tastenreihen', () => {
     expect(shown()).toEqual(['Werkstück G54']);
     fireEvent.click(screen.getByRole('button', { name: 'Strecke messen' }));
     const { id } = service.commands().at(-1)!;
-    service.receive(acceptedResponse(id));
+    const measured_from = { x: 10, y: 20, z: -5 };
+    service.receive({ ...acceptedResponse(id), data: measured_from });
     await pass(1);
     const measured = { x: 0, y: 0, z: 0 };
-    service.receive(statusDelta(1, { position: { ...baseStatus.position, measured } }));
+    const position = { ...baseStatus.position, measured, measured_from };
+    service.receive(statusDelta(1, { position }));
     expect(shown()).toEqual(['Strecke']);
+
+    // Wer jetzt nullt, will sehen, wo die Achse am Werkstück steht. Sonst stünde dort weiter 7.500.
+    fireEvent.click(screen.getByRole('button', { name: 'X auf 0 setzen' }));
+    await pass(1000);
+    fireEvent.click(screen.getByRole('button', { name: de.setup.zeroConfirm }));
+    expect(shown()).toEqual(['Werkstück G54']);
   });
 
   describe('SAFETY: sagen oben, wenn ein Profil nicht aktiv geworden ist', () => {

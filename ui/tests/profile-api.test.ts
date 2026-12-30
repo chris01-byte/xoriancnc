@@ -27,6 +27,22 @@ describe('ProfileApi', () => {
     await expect(api.remove('sim')).rejects.toThrow(message);
   });
 
+  it('liest den aktivierten Text, und „den weiß niemand“ ist kein Fehler', async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('a = 1\n'));
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+    await expect(api.readActivated('sim')).resolves.toBe('a = 1\n');
+    expect(fetchFn).toHaveBeenCalledWith(
+      'http://service.test/api/v1/profiles/sim/activated',
+      expect.anything(),
+    );
+    const answer = (reason: string, status: number) =>
+      jsonResponse({ v: 1, status: 'rejected', reason, message: 'Warum.' }, status);
+    fetchFn.mockResolvedValueOnce(answer('not_found', 404));
+    await expect(api.readActivated('sim')).resolves.toBeNull();
+    fetchFn.mockResolvedValueOnce(answer('internal_error', 500));
+    await expect(api.readActivated('sim')).rejects.toThrow('Warum.');
+  });
+
   it('speichert TOML als text/plain und URL-kodiert den Entwurfsnamen', async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({

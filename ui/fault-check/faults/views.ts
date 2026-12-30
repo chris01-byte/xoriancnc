@@ -23,8 +23,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Die Istwerte zeigen eine Strecke, die niemand misst',
-        "if (response.status === 'accepted') onMeasure?.();",
-        'onMeasure?.();',
+        'if (isPosition(data)) onMeasure?.(data);',
+        'onMeasure?.(isPosition(data) ? data : { x: 0, y: 0, z: 0 });',
+      ],
+      [
+        'Im Dialog zum Nullen merkt niemand, dass die Achse woanders steht',
+        'at={status?.position?.machine[axisToZero]}',
+        'at={undefined}',
       ],
       [
         'Referenzfahrt beginnt ohne Rückfrage',
@@ -390,13 +395,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Gespeichert wird gegen die neueste Tabelle statt gegen die gesehene',
-        'await replace(next, seen)',
-        'await replace(next, table ?? seen)',
+        'await replace(next, dialog.table)',
+        'await replace(next, table ?? dialog.table)',
       ],
       [
         'Ein Werkzeug kommt zu den Einträgen von jetzt statt zu denen, die er sah',
-        'const others = seen?.tools.filter(',
-        'const others = tools.filter(',
+        '[...othersThan(dialog.entry, dialog), entry]',
+        '[...othersThan(dialog.entry, { ...dialog, table }), entry]',
       ],
       [
         'Mit welcher Länge LinuxCNC rechnet, steht nicht in der Tabelle',
@@ -416,13 +421,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ['Niemand sagt, warum ein Werkzeug nicht gespeichert ist', '    setProblem(why);\n', ''],
       [
         'Ein spätes Speichern schließt den Dialog zu einem anderen Werkzeug',
-        '    if (own !== dialogs.current) return false;\n',
+        '    if (dialog.id !== dialogs.current) return false;\n',
         '',
       ],
       [
         'Das abgelehnte Speichern schließt den Dialog',
-        '    if (why === null) show(null);\n',
-        '    show(null);\n',
+        '    if (why === null) close(dialog);\n',
+        '    close(dialog);\n',
       ],
       [
         'Eine Länge lässt sich ohne Bezugshöhe übernehmen',
@@ -431,7 +436,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine Länge lässt sich ohne Referenz oder in der Fahrt übernehmen',
-        "return isAllowed(status, 'tool.length_from_position') ? null : de.tools.touchOffNotNow;",
+        "return isAllowed(status, 'tool.length_from_position') ? null : de.tools.notNow;",
         'return null;',
       ],
       [
@@ -446,13 +451,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Löscht ein Werkzeug ohne Rückfrage',
-        "onPress={() => show('delete')}",
-        'onPress={() => selected !== null && void remove(selected)}',
+        "onPress={() => change('delete')}",
+        "onPress={() => void remove({ entry: selected, id: 0, kind: 'delete', table })}",
       ],
       [
         'Beim Ändern bleibt der alte Eintrag stehen',
-        "open !== 'edit' || tool !== selected?.tool",
-        'tool !== undefined',
+        'tools.filter(({ tool }) => tool !== entry?.tool) ?? []',
+        'tools.filter(({ tool }) => tool !== undefined) ?? []',
       ],
       [
         'Länge messen öffnet, obwohl es gesperrt ist',
@@ -461,8 +466,28 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',
-        "taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}",
-        'taken={tools}',
+        'taken={othersThan(open.entry, open)}',
+        'taken={open.table?.tools ?? []}',
+      ],
+      [
+        'Wer ein Werkzeug anlegt, schickt die alte Länge des vermessenen mit',
+        "const change = (kind: Kind) => show(deviating.length === 0 ? kind : 'deviations');",
+        'const change = (kind: Kind) => show(kind);',
+      ],
+      [
+        'Eine späte Antwort schließt den Dialog, der jetzt offen ist',
+        'setOpen((now) => (now?.id === id ? null : now));',
+        'setOpen(null);',
+      ],
+      [
+        'Fällt die Steuerung aus, kommt „Was steckt?“ danach von selbst wieder',
+        '    setOpen(null);\n  }\n',
+        '  }\n',
+      ],
+      [
+        'Löscht ein anderes Fenster das Werkzeug, verschwindet der offene Editor',
+        "open?.kind === 'create' || open?.kind === 'edit' ? (",
+        "open?.kind === 'create' || (open?.kind === 'edit' && tools.some(({ tool }) => tool === open.entry?.tool)) ? (",
       ],
       ['Ein neuer Dialog zeigt, was vorher nicht ging', '    setProblem(null);\n', ''],
     ],
@@ -478,8 +503,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Die Länge vom Service landet im falschen Feld',
-        'update({ length_mm: String(data.length_mm) });',
-        'update({ diameter_mm: String(data.length_mm) });',
+        '{ ...current, length_mm: String(data.length_mm) }',
+        '{ ...current, diameter_mm: String(data.length_mm) }',
+      ],
+      [
+        'Eine späte Antwort überschreibt die Länge, die jemand inzwischen tippt',
+        'current.length_mm === before ?',
+        "current.length_mm !== '' || before === '' ?",
       ],
       [
         'Warum es keine Länge gibt, sagt niemand',
@@ -529,6 +559,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'Vorgewählt ist, was die Steuerung ohnehin glaubt',
         'useState<number>();',
         'useState<number | undefined>(tool.number);',
+      ],
+      [
+        'Verschwindet das angetippte Werkzeug von der Wahl, meldet „So ist es“ es trotzdem',
+        'const [options] = useState(() => candidates(tool, selected));',
+        'const options = candidates(tool, selected);',
+      ],
+      [
+        'Ausgeschaltet ist „So ist es“ grau, und niemand sagt, warum',
+        'canTell || isUnderway ? de.tools.otherTool : de.tools.notNow',
+        'de.tools.otherTool',
       ],
       [
         'Gesagt wird das ausgewählte Werkzeug statt des angetippten',
@@ -584,6 +624,22 @@ export const viewFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'components/number-field.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Wer neben die 0 tippt und „-3“ schreibt, nullt auf -30',
+        'if (!wasActive.current) event.currentTarget.select();',
+        '',
+      ],
+      [
+        'Ein zweites Tippen in die Zahl markiert wieder alles',
+        '          wasActive.current = true;\n',
+        '',
+      ],
+    ],
+  },
+  {
     file: 'features/setup/zero-dialog.tsx',
     tests: ['setup-view'],
     faults: [
@@ -594,13 +650,38 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Bei mehreren Nullpunktsystemen fragt niemand',
-        'const wcs = systems.length === 1 ? systems[0]?.wcs : chosen;',
-        'const wcs = systems[0]?.wcs ?? chosen;',
+        'const only = systems.length === 1 ? systems[0] : chosen;',
+        'const only = systems[0] ?? chosen;',
       ],
       [
         'Welches Programm zuletzt darin gefräst hat, steht nicht da',
-        '{system.program === null ? null : <small>{system.program}</small>}',
-        '',
+        "typeof name === 'string' ? <small>{name}</small> : null",
+        "typeof name === 'string' ? null : null",
+      ],
+      [
+        'Stellt ein anderes Fenster etwas um, springt die Wahl beim Nullen mit',
+        'const systems = wcsValues.filter((wcs) => offered.includes(wcs));',
+        'const systems = inUse.map(({ wcs }) => wcs);',
+      ],
+      [
+        'Sind die Nullpunkte nicht zu lesen, wird trotzdem genullt',
+        'const wcs = origins === undefined ? undefined : only;',
+        'const wcs = only;',
+      ],
+      [
+        'Fährt ein anderes Fenster die Achse weg, sagt der Dialog nichts',
+        'setHere({ at, hasMoved: true });',
+        'setHere({ at, hasMoved: false });',
+      ],
+      [
+        'Nach einer Fahrt trifft ein Druck, der noch der alten Stelle galt',
+        'content={`${wcs} ${text} ${here.at}`}',
+        'content={`${wcs} ${text}`}',
+      ],
+      [
+        'Zittert der Istwert, lässt sich nichts nullen',
+        'const movedMm = 0.02;',
+        'const movedMm = 0;',
       ],
       [
         'Der Nullpunkt entsteht bei 0, gleich was jemand eingibt',
@@ -868,6 +949,11 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['profile-api'],
     faults: [
       [
+        'Profil: „womit es aktiviert ist, weiß niemand“ gilt als Fehler',
+        '        if (response.status === 404) return null;\n',
+        '',
+      ],
+      [
         'Profil: „gerade beschäftigt“ heißt beim Aktivieren „ungültige Antwort“',
         'if (!isActivation(document)) throw errorFrom(document, response.status);',
         'if (!isActivation(document)) throw invalidResponse(response.status);',
@@ -1061,7 +1147,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: Funktionstests gibt es auch zu einem Text, der nicht läuft',
-        'isActive && toml === activeToml && !registered.changed_by_hand;',
+        'isActive && toml === activatedToml && !registered.changed_by_hand;',
         'isActive && !registered.changed_by_hand;',
       ],
       [
@@ -1137,27 +1223,27 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: hat ein anderes Fenster unter diesem Namen andere Werte aktiviert, sieht man es nicht',
-        'sameText: isHere && activeToml !== null ? toml === activeToml : undefined,',
+        'sameText: isHere && activatedToml !== null ? toml === activatedToml : undefined,',
         'sameText: isHere ? true : undefined,',
       ],
       [
         'Profil: zu einem ganz anderen heißt es, es stehe so im Editor',
-        'sameText: isHere && activeToml !== null ? toml === activeToml : undefined,',
-        'sameText: toml === activeToml,',
+        'sameText: isHere && activatedToml !== null ? toml === activatedToml : undefined,',
+        'sameText: toml === activatedToml,',
       ],
       [
         'Profil: kam einmal keine Antwort, gilt es für immer mit anderen Werten als hier',
-        'isHere && activeToml !== null ? toml === activeToml : undefined,',
-        'isHere ? toml === activeToml : undefined,',
+        'isHere && activatedToml !== null ? toml === activatedToml : undefined,',
+        'isHere ? toml === activatedToml : undefined,',
       ],
       [
         'Profil: lässt sich das geltende nicht mehr lesen, vergleicht die Ansicht mit dem alten Text',
-        '      setActiveToml(null);\n',
+        '        setInUse(null);\n',
         '',
       ],
       [
         'Profil: ließ sich nur der Text des geltenden nicht lesen, gibt es keinen neuen Versuch',
-        '(profiles === null || activeToml === null) && !isLoading',
+        '(profiles === null || inUse === null) && !isLoading',
         'profiles === null && !isLoading',
       ],
       [
@@ -1222,8 +1308,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine neue Liste löscht den Grund, warum nichts aktiviert ist',
-        '        setActiveToml(activeText);\n        setListError(null);\n',
-        '        setActiveToml(activeText);\n        setListError(null);\n        setError(null);\n',
+        '        setInUse({ text: activated });\n        setListError(null);\n',
+        '        setInUse({ text: activated });\n        setListError(null);\n        setError(null);\n',
       ],
       [
         'Profil: der Auftrag nennt den Text nicht, den jemand geprüft hat',
@@ -1247,13 +1333,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ohne neue Liste gilt die alte weiter',
-        '        setProfiles(descriptors);\n        setActiveToml(null);\n',
+        '        setProfiles(descriptors);\n        setInUse(null);\n',
         '',
       ],
       [
         'Profil: lässt sich das aktive nicht lesen, fehlt die ganze Liste',
-        '        setProfiles(descriptors);\n        setActiveToml(null);\n',
-        '        setProfiles(null);\n        setActiveToml(null);\n',
+        '        setProfiles(descriptors);\n        setInUse(null);\n',
+        '        setProfiles(null);\n        setInUse(null);\n',
       ],
       [
         'Profil: wer nach „aktivieren“ noch tippt und geht, erfährt nicht, dass nichts aktiviert ist',
@@ -1337,8 +1423,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein Text, der zu spät kommt, zählt als der geltende',
-        '      if (isLatest()) {\n        setActiveToml(activeText);\n',
-        '      {\n        setActiveToml(activeText);\n',
+        '      if (isLatest()) {\n        setInUse({ text: activated });\n',
+        '      {\n        setInUse({ text: activated });\n',
       ],
       [
         'Profil: ein Fehler, der zu spät kommt, löscht die neue Liste',
@@ -1357,9 +1443,20 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der Richtungstest geht auch, wenn niemand weiß, welcher Text gilt',
-        'isActive && toml === activeToml && !registered.changed_by_hand;',
-        'isActive && [null, toml].includes(activeToml) && !registered.changed_by_hand;',
+        'isActive && toml === activatedToml && !registered.changed_by_hand;',
+        'isActive && [null, toml].includes(activatedToml) && !registered.changed_by_hand;',
       ],
+      [
+        'Profil: ein von Hand geändertes gleicht angeblich dem, womit die Maschine arbeitet',
+        'active?.changed_by_hand ? await api.readActivated(active.name) : file',
+        'file',
+      ],
+      [
+        'Profil: weiß niemand, womit es aktiviert ist, heißt es „keine Abweichung“',
+        'props.diff === null ? de.configuration.unknownDiff : de.configuration.noDiff',
+        'de.configuration.noDiff',
+      ],
+      ['Profil: „1 Werkzeuge“', 'tools === 1\n', 'tools === -1\n'],
       [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',
         'if (known?.draft === true && !own.some((one) => one.name === name)) {',

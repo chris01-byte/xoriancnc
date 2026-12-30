@@ -170,8 +170,12 @@ export function ConfigurationView({
   } = draft ?? nothingOpen;
   /** `null`, solange niemand weiß, welche es gibt. */
   const [profiles, setProfiles] = useState<ProfileDescriptor[] | null>(null);
-  /** `null`, solange niemand weiß, was darin steht. */
-  const [activeToml, setActiveToml] = useState<string | null>(null);
+  /**
+   * Der Text, mit dem das aktive Profil aktiviert ist. `null` darin: Den weiß niemand mehr. Ganz
+   * `null`: Was gilt, ist noch nicht gelesen.
+   */
+  const [inUse, setInUse] = useState<{ text: string | null } | null>(null);
+  const activatedToml = inUse?.text ?? null;
   const [notice, setNotice] = useState<string | null>(null);
   /** Warum etwas nicht ging, das der Bediener verlangt hat. Es bleibt stehen, bis er weitermacht. */
   const [error, setError] = useState<{
@@ -214,8 +218,11 @@ export function ConfigurationView({
   const isActive = registered?.name === profileName;
   // SAFETY: The machine runs with the text that was activated, not with what somebody has typed since,
   // here or in the file itself.
-  const testStepsAllowed = isActive && toml === activeToml && !registered.changed_by_hand;
-  const diff = useMemo(() => profileDiff(activeToml ?? '', toml), [activeToml, toml]);
+  const testStepsAllowed = isActive && toml === activatedToml && !registered.changed_by_hand;
+  const diff = useMemo(
+    () => (activatedToml === null ? null : profileDiff(activatedToml, toml)),
+    [activatedToml, toml],
+  );
   const fields = useMemo(() => readFields(toml), [toml]);
 
   const edit = useCallback(
@@ -331,16 +338,19 @@ export function ConfigurationView({
       descriptors = await api.list();
       if (isLatest()) setProfiles(descriptors);
       const active = descriptors.find((profile) => profile.active);
-      const activeText = active === undefined ? '' : await api.read(active.name);
+      const file = active === undefined ? '' : await api.read(active.name);
+      // SAFETY: Somebody has changed the file, and here it is decided whether it counts. Compared with
+      // itself, there was „no difference“ to what the machine works with (B-301).
+      const activated = active?.changed_by_hand ? await api.readActivated(active.name) : file;
       if (isLatest()) {
-        setActiveToml(activeText);
+        setInUse({ text: activated });
         setListError(null);
       }
-      return { active, activeText, descriptors };
+      return { active, activeText: file, descriptors };
     } catch (cause) {
       if (isLatest()) {
         setProfiles(descriptors);
-        setActiveToml(null);
+        setInUse(null);
         setListError(failed(messageFrom(cause)));
       }
       return null;
@@ -532,7 +542,7 @@ export function ConfigurationView({
   const inForce = describeInForce(isRunning ? running : registered?.name, {
     isChanged: isRegistered && registered?.changed_by_hand === true,
     isRunning,
-    sameText: isHere && activeToml !== null ? toml === activeToml : undefined,
+    sameText: isHere && activatedToml !== null ? toml === activatedToml : undefined,
   });
   const shownError =
     (isMadeUpFor(error?.open, activation) ? undefined : error?.message) ?? listError;
@@ -600,7 +610,7 @@ export function ConfigurationView({
       ) : null}
 
       <Pane title={de.configuration.profiles}>
-        {(profiles === null || activeToml === null) && !isLoading ? (
+        {(profiles === null || inUse === null) && !isLoading ? (
           <TouchButton onClick={() => void loadProfiles()}>{de.configuration.reload}</TouchButton>
         ) : null}
         {profiles?.length === 0 ? <p className="hint">{de.configuration.noProfiles}</p> : null}
@@ -1040,7 +1050,8 @@ function ActivateButton(
 
 interface ExpertEditorProps {
   checks: Checks;
-  diff: string[];
+  /** `null`, wenn niemand weiß, womit das aktive Profil aktiviert ist. */
+  diff: string[] | null;
   inForce: string;
   isAsking: boolean;
   isBusy: boolean;
@@ -1090,8 +1101,8 @@ function ExpertEditor(props: ExpertEditorProps) {
       />
       <section aria-labelledby="configuration-diff-title">
         <h3 id="configuration-diff-title">{de.configuration.diff}</h3>
-        {props.diff.length === 0 ? (
-          <p>{de.configuration.noDiff}</p>
+        {props.diff === null || props.diff.length === 0 ? (
+          <p>{props.diff === null ? de.configuration.unknownDiff : de.configuration.noDiff}</p>
         ) : (
           <pre>{props.diff.join('\n')}</pre>
         )}
@@ -1106,7 +1117,9 @@ function machineText({ name, new: isNew, systems, tools }: MachineFacts): string
   const parts = [
     tools === null
       ? de.configuration.machineToolsUnknown
-      : interpolate(de.configuration.machineTools, { count: tools }),
+      : tools === 1
+        ? de.configuration.machineTool
+        : interpolate(de.configuration.machineTools, { count: tools }),
     systems.length === 0
       ? de.configuration.machineNoZeros
       : interpolate(de.configuration.machineZeros, {

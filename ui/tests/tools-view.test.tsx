@@ -362,6 +362,28 @@ describe('Womit LinuxCNC rechnet', () => {
   });
 });
 
+describe('Solange LinuxCNC anders rechnet', () => {
+  it('SAFETY: ist zuerst zu entscheiden, welche Maße gelten', async () => {
+    // Beim Anlegen von T5 ging die alte Länge von T2 mit, und die gemessene war weg.
+    const service = toolService();
+    const deviations = [{ tool: 2, length_mm: 62, diameter_mm: 6, x_mm: 0, y_mm: 0 }];
+    service.table = { ...service.table, deviations };
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T1');
+    for (const key of [de.tools.create, de.tools.edit, de.tools.delete]) {
+      press(key);
+      expect(screen.getByRole('dialog', { name: de.tools.deviationsTitle })).toBeInTheDocument();
+      press(de.common.cancel);
+    }
+    press(de.tools.create);
+    press(de.tools.takeOver);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    press(de.tools.create);
+    expect(screen.getByRole('dialog', { name: de.tools.createTitle })).toBeInTheDocument();
+  });
+});
+
 describe('Zwei Geräte', () => {
   it('SAFETY: speichern gegen die Tabelle, die der Bediener vor sich hatte', async () => {
     // Am anderen Gerät hat jemand T1 berichtigt. Wer hier T2 ändert, darf das nicht zurücksetzen.
@@ -392,6 +414,55 @@ describe('Zwei Geräte', () => {
     expect(params()).toMatchObject({ based_on: 'c9' });
     expect(service.table.tools[0]).toMatchObject({ tool: 1, length_mm: 60 });
   });
+
+  it.each([
+    [de.tools.edit, de.tools.save, [mill, { ...drill, length_mm: 41 }]],
+    [de.tools.delete, de.tools.deleteConfirm, [mill]],
+  ])(
+    'SAFETY: lassen den Dialog „%s“ offen, auch wenn es das Werkzeug nicht mehr gibt',
+    async (key, done, tools) => {
+      // Er verschwand mitsamt der getippten Länge und kam von selbst wieder, sobald es neu angelegt war.
+      const service = toolService();
+      const rendered = render(<View sendCommand={service.sendCommand} />);
+      await loaded();
+      press('T2');
+      press(key);
+      if (key === de.tools.edit) type('Länge (mm)', '41');
+      service.table = { ...service.table, checksum: 'c9', tools: [mill] };
+      const status = { ...baseStatus, tool_table_checksum: 'd'.repeat(64) };
+      rendered.rerender(<View sendCommand={service.sendCommand} status={status} />);
+      await waitFor(() => expect(screen.queryByText('Bohrer', { selector: 'td' })).toBeNull());
+      press(done);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      // Der Service lehnt es ab, weil sich die Tabelle geändert hat. Stillschweigend geht nichts verloren.
+      const update = service.sendCommand.mock.calls.find(([name]) => name === 'tool.table.update')!;
+      expect(update[1]).toEqual({ based_on: 'c1', tools });
+    },
+  );
+
+  it.each([
+    ['Was steckt?', 'So ist es'],
+    ['Bezugshöhe', 'Höhe merken'],
+  ])(
+    'SAFETY: eine späte Antwort auf „%s“ schließt nicht den nächsten Dialog',
+    async (key, confirm) => {
+      const service = toolService();
+      render(<View sendCommand={service.sendCommand} />);
+      await loaded();
+      press(key);
+      const dialog = within(screen.getByRole('dialog'));
+      const nothing = dialog.queryByRole('button', { name: 'nichts' });
+      if (nothing !== null) fireEvent.click(nothing);
+      let answer: (response: CommandResponse) => void = () => undefined;
+      service.sendCommand.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      press(confirm);
+      press(de.common.cancel);
+      press(de.tools.create);
+      type('Nummer', '7');
+      await act(async () => answer(acceptedResponse('x')));
+      expect(screen.getByLabelText('Nummer')).toHaveValue('7');
+    },
+  );
 });
 
 describe('Was in der Spindel steckt', () => {
@@ -458,9 +529,29 @@ describe('Was in der Spindel steckt', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'nichts' }));
     rerender(<View sendCommand={sendCommand} status={{ ...baseStatus, activity: 'program' }} />);
     expect(button(de.tools.tell)).toBeDisabled();
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.tools.notNow);
     rerender(<View sendCommand={sendCommand} status={withoutField('tool')} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(button(de.tools.whatIsInKey)).toBeDisabled();
+    // Kommt die Steuerung wieder, kommt nicht auch noch der Dialog von vorhin.
+    rerender(<View sendCommand={sendCommand} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: bleibt zur Wahl, auch wenn das andere Gerät etwas anderes sagt', async () => {
+    // Dort hieß es inzwischen „nichts“. T2 verschwand hier vom Bildschirm und wurde trotzdem gesagt.
+    const { sendCommand } = toolService();
+    const restarted = tool({ number: 0, confirmed: false, last_number: 2 });
+    const { rerender } = render(<View sendCommand={sendCommand} status={restarted} />);
+    await loaded();
+    press(de.tools.whatIsInKey);
+    const key = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'T2' });
+    fireEvent.click(key());
+    rerender(<View sendCommand={sendCommand} status={tool({ number: 0, last_number: 0 })} />);
+    expect(choices()).toEqual(['T2', 'nichts']);
+    expect(key()).toHaveAttribute('aria-pressed', 'true');
+    press(de.tools.tell);
+    expect(sendCommand).toHaveBeenLastCalledWith('tool.set_in_spindle', { tool: 2 });
   });
 });
 
@@ -502,14 +593,39 @@ describe('Werkzeuglänge', () => {
     await screen.findByText(new RegExp(de.localErrors.connectionLost));
   });
 
+  it('SAFETY: rollt die Antwort in Sicht und überschreibt keine Länge, die jemand inzwischen tippt', async () => {
+    // Auf 1024 × 600 stand die Absage unter den Knöpfen, und daneben unverändert die alte Länge.
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { sendCommand } = toolService();
+    render(<View sendCommand={sendCommand} />);
+    await loaded();
+    press('T1');
+    press(de.tools.edit);
+    expect(seen).not.toHaveBeenCalled();
+    let respond: (response: CommandResponse) => void = () => undefined;
+    sendCommand.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+    press(de.tools.touchOff);
+    type('Länge (mm)', '61,5');
+    await act(async () => respond(answer(33.3)));
+    expect(screen.getByLabelText('Länge (mm)')).toHaveValue('61,5');
+    expect(seen.mock.contexts.at(-1)).toHaveTextContent('33,3 mm');
+    for (const why of ['Das ergäbe -3 mm.', 'Das ergäbe -4 mm.']) {
+      sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'not_available', why));
+      press(de.tools.touchOff);
+      await screen.findByText(new RegExp(why));
+      expect(seen.mock.contexts.at(-1)).toHaveTextContent(why);
+    }
+    seen.mockRestore();
+  });
+
   it.each([
     ['es keine Bezugshöhe gibt', { length_reference: null }, de.tools.noHeight],
     [
       'eine Achse nicht referenziert ist',
       { homed: { x: true, y: true, z: false } },
-      de.tools.touchOffNotNow,
+      de.tools.notNow,
     ],
-    ['etwas fährt', { activity: 'moving' as const }, de.tools.touchOffNotNow],
+    ['etwas fährt', { activity: 'moving' as const }, de.tools.notNow],
   ])('SAFETY: kommt nicht aus der Position, wenn %s', async (_case, change, reason) => {
     const { sendCommand } = toolService();
     const { rerender } = render(<View sendCommand={sendCommand} />);

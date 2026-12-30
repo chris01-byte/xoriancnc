@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Axis, StatusData, StatusFields } from '../src/api/protocol';
+import type { Axis, Position, StatusData, StatusFields } from '../src/api/protocol';
 import { homingSteps } from '../src/features/setup/homing-steps';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { useJogChoice } from '../src/features/setup/use-jog-choice';
@@ -41,10 +41,12 @@ const sendCommand = vi.fn<CommandSender>();
 function View({
   availability,
   onMeasure,
+  onZero,
   status,
 }: {
   availability: SetupActionAvailability;
-  onMeasure?: () => void;
+  onMeasure?: (from: Position) => void;
+  onZero?: () => void;
   status: StatusData | null;
 }) {
   const choice = useJogChoice(status);
@@ -53,6 +55,7 @@ function View({
       availability={availability}
       choice={choice}
       onMeasure={onMeasure}
+      onZero={onZero}
       sendCommand={sendCommand}
       status={status}
     />
@@ -829,6 +832,56 @@ describe('Einrichten', () => {
     });
   });
 
+  it('SAFETY: behält die Wahl, auch wenn ein anderes Gerät inzwischen etwas umstellt', () => {
+    // G55 war noch leer und angetippt. Das andere Gerät ging zurück auf G54, und der Dialog mit ihm:
+    // „Nullpunkt setzen“ verstellte dann das andere Teil.
+    const zero = { x: 1, y: 2, z: 3 };
+    const g54 = { wcs: 'g54' as const, zero, program: 'platte.ngc' };
+    const g55 = { wcs: 'g55' as const, zero: { x: 0, y: 0, z: 0 }, program: null };
+    const using = (...systems: (typeof g54 | typeof g55)[]) =>
+      view(available, { ...baseStatus, origins: { ...baseStatus.origins, systems } });
+    const rendered = render(using(g54, g55));
+    choose('X auf 0 setzen');
+    const keys = () =>
+      within(screen.getByRole('group', { name: de.setup.zeroWhich })).getAllByRole('button');
+    fireEvent.click(keys()[1]!);
+    rendered.rerender(using(g54));
+    expect(keys().map(({ textContent }) => textContent)).toEqual(['G54platte.ngc', 'G55']);
+    choose(de.setup.zeroConfirm);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', {
+      axis: 'x',
+      wcs: 'g55',
+      position_mm: 0,
+    });
+
+    // Und stand nur eines da, tritt kein anderes an seine Stelle, ohne dass jemand gefragt wird.
+    rendered.rerender(using(g55));
+    choose('X auf 0 setzen');
+    expect(screen.getByRole('dialog')).toHaveTextContent('hier in G55 den Wert 0.');
+    rendered.rerender(using(g54));
+    expect(keys().map(({ textContent }) => textContent)).toEqual(['G54platte.ngc', 'G55']);
+    expect(button(de.setup.zeroConfirm)).toBeDisabled();
+  });
+
+  it('SAFETY: wer in das Zahlenfeld tippt, überschreibt die 0', () => {
+    // Links von ihr angetippt, wurde aus „-3“ ein „-30“, und das ließ sich bestätigen.
+    render(view());
+    choose('X auf 0 setzen');
+    const field = screen.getByLabelText<HTMLInputElement>('X ist hier (mm)');
+    const marked = () => field.value.slice(field.selectionStart!, field.selectionEnd!);
+    field.setSelectionRange(0, 0);
+    fireEvent.click(field);
+    expect(marked()).toBe('0');
+    // Danach lässt sich die Zahl auch ändern.
+    fireEvent.change(field, { target: { value: '-3' } });
+    field.setSelectionRange(2, 2);
+    fireEvent.click(field);
+    expect(marked()).toBe('');
+    fireEvent.blur(field);
+    fireEvent.click(field);
+    expect(marked()).toBe('-3');
+  });
+
   it.each([
     ['-3', -3],
     [' 12,5 ', 12.5],
@@ -856,6 +909,28 @@ describe('Einrichten', () => {
       expect(button(de.setup.zeroConfirm)).toBeDisabled();
     },
   );
+
+  it('SAFETY: sagt, wenn „hier“ inzwischen woanders ist, und wartet damit kurz', () => {
+    // Ein anderes Fenster fährt X weg. Der Nullpunkt läge dort, und nichts im Dialog sagte es.
+    pressGuard.quietMs = 700;
+    vi.useFakeTimers();
+    const at = (x: number) => {
+      const position = { ...baseStatus.position, machine: { x, y: 20, z: -5 } };
+      return view(available, { ...baseStatus, position });
+    };
+    const rendered = render(at(10));
+    choose('X auf 0 setzen');
+    act(() => vi.advanceTimersByTime(800));
+    // So viel zittert die Anzeige eines stehenden Motors.
+    rendered.rerender(at(10.01));
+    expect(screen.queryByText(/inzwischen verfahren/)).not.toBeInTheDocument();
+    expect(button(de.setup.zeroConfirm)).toBeEnabled();
+    rendered.rerender(at(42));
+    expect(screen.getByText(/Achse X ist inzwischen verfahren/)).toBeInTheDocument();
+    expect(button(de.setup.zeroConfirm)).toBeDisabled();
+    act(() => vi.advanceTimersByTime(800));
+    expect(button(de.setup.zeroConfirm)).toBeEnabled();
+  });
 
   it('SAFETY: setzt keinen, sobald niemand mehr weiß, welcher es wäre', () => {
     const rendered = render(view());
@@ -894,10 +969,16 @@ describe('Einrichten', () => {
     choose('Strecke messen');
     await act(async () => undefined);
     expect(onMeasure).not.toHaveBeenCalled();
+    // Ohne die Stelle weiß niemand, welche Strecke gemeint ist.
     choose('Strecke messen');
     await act(async () => undefined);
-    expect(onMeasure).toHaveBeenCalledOnce();
-    expect(actions()).toEqual(['position.measure_from_here', 'position.measure_from_here']);
+    expect(onMeasure).not.toHaveBeenCalled();
+    const from = { x: 10, y: 20, z: -5 };
+    sendCommand.mockResolvedValueOnce({ ...(await acceptedCommand()), data: from });
+    choose('Strecke messen');
+    await act(async () => undefined);
+    expect(onMeasure).toHaveBeenCalledExactlyOnceWith(from);
+    expect(actions()).toEqual(Array(3).fill('position.measure_from_here'));
   });
 
   it('schaltet ein und beim Drücken schon aus', () => {

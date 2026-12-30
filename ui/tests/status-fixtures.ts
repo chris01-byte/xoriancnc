@@ -27,6 +27,7 @@ export const baseStatus: StatusFields = {
     dtg: { x: 0, y: 0, z: 0 },
     shifted: false,
     measured: null,
+    measured_from: null,
   },
   active_wcs: 'g54',
   origins: {

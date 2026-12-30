@@ -50,7 +50,7 @@ export function LengthReferenceDialog({
       text={isKnown ? interpolate(touches, { tool: number }) : de.tools.tellFirst}
       title={de.tools.heightTitle}
     >
-      <p>{de.tools.heightText}</p>
+      <p>{canSet || isUnderway ? de.tools.heightText : de.tools.notNow}</p>
       <p className="hint">
         {reference === null
           ? de.tools.noHeight

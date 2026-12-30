@@ -264,6 +264,7 @@ export const de = {
     zeroWhich: 'In welchem Koordinatensystem?',
     zeroChoose: 'Es sind mehrere in Benutzung. Bitte das richtige wählen.',
     zeroUnknown: 'Die Nullpunkte sind gerade nicht zu lesen.',
+    zeroMoved: 'Achse {axis} ist inzwischen verfahren. „Hier“ meint, wo sie jetzt steht.',
     zeroNoNumber: 'Bitte eine Zahl eingeben, etwa -3 oder 0.',
     measure: 'Strecke messen',
     zeroConfirm: 'Nullpunkt setzen',
@@ -273,8 +274,8 @@ export const de = {
     title: 'Nullpunkte',
     system: 'System',
     active: 'gilt',
-    program: 'zuletzt gefräst',
-    noProgram: 'noch nichts',
+    program: 'letztes Programm',
+    noProgram: 'keines',
     history: 'Letzte Änderungen',
     nothing: 'Noch keine.',
     moved: '{axis} von {before} auf {after}',
@@ -455,6 +456,7 @@ export const de = {
     machineKeeps: 'Danach gilt, was an der Maschine „{name}“ schon eingerichtet ist: {parts}.',
     machineIsNew:
       'An der Maschine „{name}“ ist noch nichts eingerichtet: keine Werkzeuge, kein Nullpunkt.',
+    machineTool: '1 Werkzeug',
     machineTools: '{count} Werkzeuge',
     machineToolsUnknown: 'eine Werkzeugtabelle, die nicht zu lesen ist',
     machineZeros: 'Nullpunkte in {systems}',
@@ -505,6 +507,7 @@ export const de = {
     validate: 'Prüfen',
     diff: 'Änderungen gegenüber aktivem Profil',
     noDiff: 'Keine Abweichung zum aktiven Profil.',
+    unknownDiff: 'Womit das aktive Profil aktiviert ist, ist nicht bekannt. Bitte ganz lesen.',
     /** Was vor „Weiter“ noch fehlt. */
     missing: {
       names: 'Bitte Profilname und Maschinenname eingeben.',
@@ -637,7 +640,7 @@ export const de = {
     compare: 'Vergleichen',
     deviationsTitle: 'Welche Maße gelten?',
     deviationsText:
-      'Ein Programm hat Werkzeuge vermessen, oder jemand hat G10 L1 eingegeben. Seither rechnet LinuxCNC anders als die Tabelle.',
+      'Ein Programm hat Werkzeuge vermessen, oder jemand hat G10 L1 eingegeben. Seither rechnet LinuxCNC anders als die Tabelle. Bis das entschieden ist, lässt sich an ihr nichts ändern.',
     inTable: 'Tabelle',
     inForce: 'LinuxCNC',
     notInTable: 'steht nicht darin',
@@ -674,7 +677,7 @@ export const de = {
     touchOffHint: 'Das Werkzeug berührt dazu denselben Punkt wie beim Merken der Bezugshöhe.',
     touchOffDone: '{length} mm, gerechnet gegen die Bezugshöhe von {reference}.',
     touchOffLocked: 'Gerade nicht aus der Z-Position zu nehmen: {reason}',
-    touchOffNotNow: 'Die Maschine muss eingeschaltet, referenziert und in Ruhe sein.',
+    notNow: 'Die Maschine muss eingeschaltet, referenziert und in Ruhe sein.',
     numberTaken: 'T{tool} gibt es schon.',
     pocketTaken: 'In Tasche {pocket} steckt schon T{tool}.',
     measureLength: 'Länge messen',

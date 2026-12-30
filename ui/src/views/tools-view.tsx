@@ -25,55 +25,79 @@ interface ToolsViewProps {
   toolTable: ToolTableState;
 }
 
-type Open = 'create' | 'edit' | 'delete' | 'measure' | 'deviations' | 'spindle' | 'height' | null;
+type Kind = 'create' | 'edit' | 'delete' | 'measure' | 'deviations' | 'spindle' | 'height';
+
+/**
+ * Ein offener Dialog, mit dem, was der Bediener beim Öffnen vor sich hatte.
+ *
+ * SAFETY: Each change replaces the whole table, and is based on what the operator had seen. If it has
+ * changed since, the service refuses it (B-95). Only what they had chosen is changed, even if another
+ * window has deleted it by now.
+ */
+interface Open {
+  /** Das ausgewählte Werkzeug, `null` für ein neues und wenn keines ausgewählt war. */
+  entry: ToolEntry | null;
+  id: number;
+  kind: Kind;
+  table: ToolTable | null;
+}
 
 /** Die Werkzeugtabelle, so wie der Service sie führt. */
 export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsViewProps) {
   const { error, replace, table } = toolTable;
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
-  const [open, setOpen] = useState<Open>(null);
-  /**
-   * Die Tabelle beim Öffnen des Dialogs.
-   *
-   * SAFETY: Each change replaces the whole table, and is based on what the operator had seen. If it
-   * has changed since, the service refuses it (B-95).
-   */
-  const [seen, setSeen] = useState<ToolTable | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   /** Warum die letzte Änderung nicht ging. Ein neuer Dialog weiß davon nichts. */
   const [problem, setProblem] = useState<string | null>(null);
   /** Zählt die Dialoge. Was erst nach einer Weile fertig wird, gilt nur für seinen eigenen. */
   const dialogs = useRef(0);
-  const show = (dialog: Open) => {
-    dialogs.current += 1;
-    setProblem(null);
-    setSeen(table);
-    setOpen(dialog);
-  };
+  // Fällt die Steuerung aus, ist beides hinfällig. Von selbst kommt der Dialog danach nicht wieder.
+  if (status?.tool === undefined && (open?.kind === 'spindle' || open?.kind === 'height')) {
+    setOpen(null);
+  }
   const tools = table?.tools ?? [];
   const selected = tools.find(({ tool }) => tool === selectedNumber) ?? null;
+  const show = (kind: Kind) => {
+    dialogs.current += 1;
+    setProblem(null);
+    const entry = kind === 'create' ? null : selected;
+    setOpen({ entry, id: dialogs.current, kind, table });
+  };
+  /**
+   * SAFETY: Only this one. „So ist es“ had been answered late, and closed the editor that somebody
+   * had opened in the meantime.
+   */
+  const close = ({ id }: Open) => {
+    setOpen((now) => (now?.id === id ? null : now));
+    setProblem((why) => (dialogs.current === id ? null : why));
+  };
   const deviating = table?.deviations ?? [];
+  /**
+   * SAFETY: First of all somebody decides about the measured ones. With another tool the old length
+   * was sent along as well, and the next program went too deep. The service refuses that (B-296).
+   */
+  const change = (kind: Kind) => show(deviating.length === 0 ? kind : 'deviations');
   // SAFETY: Without the present one a change would delete all the others.
   const canChange = table !== null && isAllowed(status, 'tool.table.update');
   const whyNotMeasuring = measuringProblem(status);
 
   /** Speichere die ganze Tabelle. Zurück kommt, ob dieser Dialog damit fertig ist. */
-  const saveAll = async (next: readonly ToolEntry[]): Promise<boolean> => {
-    const own = dialogs.current;
-    const why = seen === null ? de.tools.updateError : await replace(next, seen);
+  const saveAll = async (dialog: Open, next: readonly ToolEntry[]): Promise<boolean> => {
+    const why = dialog.table === null ? de.tools.updateError : await replace(next, dialog.table);
     // SAFETY: On a slow line somebody was typing the length of T2 when T1 was saved, and lost it.
-    if (own !== dialogs.current) return false;
+    if (dialog.id !== dialogs.current) return false;
     setProblem(why);
-    if (why === null) show(null);
+    if (why === null) close(dialog);
     return why === null;
   };
-  const save = async (entry: ToolEntry) => {
-    const others = seen?.tools.filter(({ tool }) => open !== 'edit' || tool !== selected?.tool);
-    if (await saveAll([...(others ?? []), entry])) setSelectedNumber(entry.tool);
+  const save = async (dialog: Open, entry: ToolEntry) => {
+    if (await saveAll(dialog, [...othersThan(dialog.entry, dialog), entry])) {
+      setSelectedNumber(entry.tool);
+    }
   };
-  const remove = async (doomed: ToolEntry) => {
-    const rest = seen?.tools.filter(({ tool }) => tool !== doomed.tool) ?? [];
+  const remove = async (dialog: Open) => {
     setOpen(null);
-    await saveAll(rest);
+    await saveAll(dialog, othersThan(dialog.entry, dialog));
   };
 
   return (
@@ -139,13 +163,17 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       </Pane>
 
       <Softkeys>
-        <Softkey disabled={!canChange} onPress={() => show('create')} slot={2}>
+        <Softkey disabled={!canChange} onPress={() => change('create')} slot={2}>
           {de.tools.create}
         </Softkey>
-        <Softkey disabled={!canChange || selected === null} onPress={() => show('edit')} slot={3}>
+        <Softkey disabled={!canChange || selected === null} onPress={() => change('edit')} slot={3}>
           {de.tools.edit}
         </Softkey>
-        <Softkey disabled={!canChange || selected === null} onPress={() => show('delete')} slot={4}>
+        <Softkey
+          disabled={!canChange || selected === null}
+          onPress={() => change('delete')}
+          slot={4}
+        >
           {de.tools.delete}
         </Softkey>
         <Softkey disabled={status?.tool === undefined} onPress={() => show('spindle')} slot={5}>
@@ -168,64 +196,69 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
         </Softkey>
       </Softkeys>
 
-      {open === 'create' || (open === 'edit' && selected !== null) ? (
+      {open?.kind === 'create' || open?.kind === 'edit' ? (
         <ToolEditor
-          entry={open === 'edit' ? selected : null}
-          onCancel={() => show(null)}
-          onSave={(entry) => void save(entry)}
+          entry={open.entry}
+          key={open.id}
+          onCancel={() => close(open)}
+          onSave={(entry) => void save(open, entry)}
           problem={problem}
           sendCommand={sendCommand}
-          taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}
+          taken={othersThan(open.entry, open)}
           touchOffProblem={touchOffProblem(status)}
         />
       ) : null}
-      {open === 'deviations' && seen !== null ? (
+      {open?.kind === 'deviations' && open.table !== null ? (
         <DeviationsDialog
-          onCancel={() => show(null)}
-          onSave={(next) => void saveAll(next)}
+          onCancel={() => close(open)}
+          onSave={(next) => void saveAll(open, next)}
           problem={problem}
-          table={seen}
+          table={open.table}
         />
       ) : null}
-      {open === 'spindle' && status?.tool !== undefined ? (
+      {open?.kind === 'spindle' && status?.tool !== undefined ? (
         <InSpindleDialog
           canTell={isAllowed(status, 'tool.set_in_spindle')}
-          onClose={() => show(null)}
-          selected={selected?.tool ?? null}
+          key={open.id}
+          onClose={() => close(open)}
+          selected={open.entry?.tool ?? null}
           sendCommand={sendCommand}
           tool={status.tool}
         />
       ) : null}
-      {open === 'height' && status?.tool !== undefined && status.length_reference !== undefined ? (
+      {open?.kind === 'height' &&
+      status?.tool !== undefined &&
+      status.length_reference !== undefined ? (
         <LengthReferenceDialog
           canSet={isAllowed(status, 'tool.length_reference.set')}
-          onClose={() => show(null)}
+          key={open.id}
+          onClose={() => close(open)}
           reference={status.length_reference}
           sendCommand={sendCommand}
           tool={status.tool}
         />
       ) : null}
-      {open === 'delete' && selected !== null ? (
+      {open?.kind === 'delete' && open.entry !== null ? (
         <ConfirmDialog
           confirmLabel={de.tools.deleteConfirm}
-          onCancel={() => show(null)}
-          onConfirm={() => void remove(selected)}
-          text={interpolate(de.tools.deleteText, { tool: selected.tool })}
+          onCancel={() => close(open)}
+          onConfirm={() => void remove(open)}
+          text={interpolate(de.tools.deleteText, { tool: open.entry.tool })}
           title={de.tools.deleteTitle}
         />
       ) : null}
-      {open !== 'measure' ? null : whyNotMeasuring === null ? (
+      {open?.kind !== 'measure' ? null : whyNotMeasuring === null ? (
         <ProbeDialog
           kind="tool_length"
           messages={messages}
-          onClose={() => show(null)}
+          onClose={() => close(open)}
           sendCommand={sendCommand}
           status={status}
           tools={tools}
         />
       ) : (
         <LockedDialog
-          onClose={() => show(null)}
+          onClose={() => close(open)}
           reason={whyNotMeasuring}
           title={de.tools.measureLength}
         />
@@ -257,10 +290,15 @@ function Measure({ inForce, value }: { inForce: number | undefined; value: numbe
   );
 }
 
+/** Alle Werkzeuge, die beim Öffnen dieses Dialogs in der Tabelle standen, bis auf dieses eine. */
+function othersThan(entry: ToolEntry | null, { table }: Open): ToolEntry[] {
+  return table?.tools.filter(({ tool }) => tool !== entry?.tool) ?? [];
+}
+
 /** Warum sich aus der Z-Position gerade keine Länge rechnen lässt, `null`, wenn es geht. */
 function touchOffProblem(status: StatusData | null): string | null {
   if (status?.length_reference === null) return de.tools.noHeight;
-  return isAllowed(status, 'tool.length_from_position') ? null : de.tools.touchOffNotNow;
+  return isAllowed(status, 'tool.length_from_position') ? null : de.tools.notNow;
 }
 
 /** Warum sich die Länge gerade nicht messen lässt, `null`, wenn es geht. */

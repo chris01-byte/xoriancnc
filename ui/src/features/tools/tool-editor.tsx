@@ -9,6 +9,7 @@ import {
 } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { Dialog } from '../../components/dialog';
+import { NumberField } from '../../components/number-field';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMillimetres, parseNumber } from '../../i18n/format';
@@ -52,6 +53,7 @@ export function ToolEditor({
    * the chosen coordinate system, with whatever length was in force (B-41, B-118).
    */
   const measure = async () => {
+    const before = draft.length_mm;
     setMeasured(null);
     try {
       const response = await sendCommand('tool.length_from_position', {});
@@ -61,7 +63,10 @@ export function ToolEditor({
         return setMeasured({ problem: de.localErrors.invalidServiceResponse });
       }
       setMeasured(data);
-      update({ length_mm: String(data.length_mm) });
+      // SAFETY: On a slow line the answer replaced a length that somebody had typed since.
+      setDraft((current) =>
+        current.length_mm === before ? { ...current, length_mm: String(data.length_mm) } : current,
+      );
     } catch {
       setMeasured({ problem: de.localErrors.connectionLost });
     }
@@ -75,15 +80,13 @@ export function ToolEditor({
     if (parsed !== null && why === null) onSave(parsed);
   };
   const field = (key: Exclude<keyof ToolDraft, 'type' | 'comment'>, label: string) => (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        inputMode={key === 'tool' || key === 'pocket' ? 'numeric' : 'decimal'}
-        onChange={(event) => update({ [key]: event.currentTarget.value })}
-        required
-        value={draft[key]}
-      />
-    </label>
+    <NumberField
+      isWhole={key === 'tool' || key === 'pocket'}
+      label={label}
+      onChange={(text) => update({ [key]: text })}
+      required
+      value={draft[key]}
+    />
   );
 
   return (
@@ -129,12 +132,17 @@ export function ToolEditor({
   );
 }
 
-/** Woher die Länge kommt, oder warum es gerade keine gibt. */
+/**
+ * Woher die Länge kommt, oder warum es gerade keine gibt.
+ *
+ * SAFETY: It scrolls into view. On a low screen the refusal appeared below the keys, and the length of
+ * before stood there as if it had just been taken over.
+ */
 function MeasuredNote({ measured, why }: { measured: Measured | null; why: string | null }) {
   if (measured !== null && 'length_mm' in measured) {
     const { length_mm, reference } = measured;
     return (
-      <p className="note" data-tone="action" role="status">
+      <p className="note" data-tone="action" key={length_mm} ref={bringIntoView} role="status">
         {interpolate(de.tools.touchOffDone, {
           length: formatMillimetres(length_mm),
           reference: referenceText(reference),
@@ -146,10 +154,19 @@ function MeasuredNote({ measured, why }: { measured: Measured | null; why: strin
   return problem === null ? (
     <p className="hint">{de.tools.touchOffHint}</p>
   ) : (
-    <p className="note" data-tone="caution">
+    <p
+      className="note"
+      data-tone="caution"
+      key={problem}
+      ref={measured === null ? null : bringIntoView}
+    >
       {interpolate(de.tools.touchOffLocked, { reason: problem })}
     </p>
   );
+}
+
+function bringIntoView(note: HTMLElement | null): void {
+  note?.scrollIntoView({ block: 'nearest' });
 }
 
 function toDraft(entry: ToolEntry | null): ToolDraft {
