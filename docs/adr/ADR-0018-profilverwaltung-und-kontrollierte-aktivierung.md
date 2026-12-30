@@ -63,11 +63,11 @@ fährt, als jemand glaubt, ist gefährlich.
 | `--profile` fehlt | nichts, denn niemand hat eine Datei genannt |
 | Der Dienst nennt `profiles/sim.toml` und nannte zuletzt keine andere | nichts. Sie gehört zum Programm, und manches Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert |
 
-**Von Hand heißt: nicht von systemd** (B-278). Zuerst zählte nur das Terminal. Mit `nohup`, aus einem Skript oder
-durch einen KI-Agenten gestartet, hielt sich der Service für den Dienst, und die echte Maschine fuhr, obwohl der
-Simulator genannt war. systemd nennt dem Dienst seine eigene Prozessnummer (`SYSTEMD_EXEC_PID`). Alles andere hat keine
-oder erbt eine fremde. Wer den Dienst über ein eigenes Skript startet, das den Service nicht mit `exec` aufruft, wird
-deshalb auch jedes Mal gefragt.
+**Von Hand heißt: nicht als der eingerichtete Dienst** `xoriand.service` (B-278). Zuerst zählte nur das Terminal. Mit
+`nohup`, aus einem Skript oder durch einen KI-Agenten gestartet, hielt sich der Service für den Dienst, und die echte
+Maschine fuhr, obwohl der Simulator genannt war. systemd führt jeden Prozess in der Kontrollgruppe seiner Unit
+(`/proc/self/cgroup`), auch hinter einer Shell aus `systemctl edit`. Die Prozessnummer, die es dem Dienst nennt, genügte
+nicht: Eine eigene bekommt auch, was jemand mit `systemd-run` startet. Ob das stimmt, prüft die CI an einem echten systemd.
 
 `install.sh` lässt dem Dienst die Datei, die er schon nennt (B-279). Vorher stand nach einer zweiten Installation ohne
 `XORIAN_PROFILE` wieder der Simulator darin. Wer danach seine eigene Datei berichtigte, bekam keine Frage mehr.

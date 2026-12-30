@@ -80,14 +80,22 @@ steht. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen
 ein neues, etwa `T2 M6` und dann `M3 S12000`. Eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines,
 solange niemand `S0` eingibt.
 
-**Zwei Dinge gibt es nur in Programmen,** denn dort fragt vorher der Startdialog:
+> [!WARNING]
+> **Kein Punkt zwischen die Tausender:** `S12.000` sind für LinuxCNC zwölf Umdrehungen in der Minute, und der Fräser
+> bricht beim ersten Vorschub ab. MDI nimmt so eine Zahl nicht an, bei einem Programm fragt der Startdialog.
+
+**Drei Dinge gibt es nur in Programmen,** denn dort fragt vorher der Startdialog:
 
 - `M70`, `M72` und `M73`, die eine gemerkte Spindel sofort wieder einschalten.
-- Unterprogramme aus einer Datei, in der irgendwo ein Werkzeugwechsel (`M6`) steht, etwa `o<wechsel> call [2] [6000]`.
-  Zwei Wege führen daran vorbei. Entweder Wechsel, `G43` und `M3 S6000` einzeln eingeben. Oder den Aufruf und darunter
-  `M2` ans Ende der Datei schreiben und sie starten. Danach ist die Spindel aus, wie nach jedem Programm, also `M3 S6000`
-  eingeben. Unterprogramme ohne Wechsel, etwa zum Antasten, am besten in eine eigene Datei ohne `M6` legen: Von dort gehen
-  sie auch in MDI. Bei einem Relais ohne Drehrichtung gibt es diese Grenze nicht.
+- Drehzahlen, die das Profil nicht hat oder die erst LinuxCNC ausrechnet, etwa `S[6000*2]`. Es nimmt still die nächste,
+  die es an dieser Spindel gibt: Ein großer Fräser liefe mit 6000 statt mit 500.
+- Unterprogramme aus einer Datei, in der irgendwo ein Werkzeugwechsel (`M6`) oder so eine Drehzahl steht, etwa
+  `o<wechsel> call [2] [6000]`. Zwei Wege führen daran vorbei. Entweder Wechsel, `G43` und `M3 S6000` einzeln eingeben.
+  Oder eine eigene Datei anlegen und starten: das Unterprogramm, darunter den Aufruf, darunter `M2`. **Nie den Aufruf an ein
+  fertiges Programm hängen:** Dann fräst zuerst dieses los, und hinter seinem `M30` kommt der Aufruf gar nicht mehr
+  dran. Danach ist die Spindel aus, wie nach jedem Programm, also `M3 S6000` eingeben. Andere Unterprogramme, etwa zum
+  Antasten, am besten in eine eigene Datei ohne `M6` und ohne `S` legen: Von dort gehen sie auch in MDI. Bei einem
+  Relais ohne Drehrichtung gibt es diese Grenze nicht.
 
 **Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und alles, was ein Programm an
 [Nullpunkten und Werkzeugen verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das
@@ -205,6 +213,7 @@ Am häufigsten kommen diese:
 | Ab hier dreht die Spindel mit einer Drehzahl, die vor dem letzten Werkzeugwechsel genannt ist | Für einen großen Fräser ist sie vielleicht viel zu hoch. Meist nennt das Programm nach dem Wechsel kein neues `S`: Zu jedem `M3` eines dazuschreiben, auch wenn es gleich bleibt. Oder in einem Unterprogramm steht `M73`: Dann gilt nach dem Aufruf wieder das alte, auch wenn darin das richtige steht. `M3 S…` gehört dann hinter den Aufruf, ebenso hinter ein `M72`. Danach neu laden |
 | Ab hier dreht die Spindel in der Richtung, die vor dem letzten Werkzeugwechsel galt | `M72` oder `M73` holt auch `M3` oder `M4` zurück. Das richtige mit seinem `S` hinter das `M72` oder hinter den Aufruf schreiben und neu laden |
 | Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
+| So langsam fräst diese Spindel nicht. Ein Punkt trennt für LinuxCNC keine Tausender | Im Programm steht wohl `S12.000` statt `S12000`. Die Zahl ohne Punkt schreiben und neu laden. Kommt sie aus dem CAM-Programm, dort im Postprozessor die Tausendertrennung abschalten |
 | Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
 | Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |

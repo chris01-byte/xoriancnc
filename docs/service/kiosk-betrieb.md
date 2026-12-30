@@ -92,6 +92,11 @@ Wer den Installer später noch einmal ausführt, muss die Datei nicht wieder nen
 Dienst, der schon eingerichtet ist, und zeigt sie am Anfang als „Profildatei" an. Nennt jemand dabei eine mit
 anderen Werten, bleibt die Steuerung danach aus, bis jemand unter „Konfiguration" entscheidet, was gilt.
 
+Welche Datei der Dienst nennt, zeigt auch `systemctl cat xoriand.service` hinter `--profile`. Steht dort noch
+`profiles/sim.toml`, obwohl es eine eigene gibt, sie mit dem Befehl oben einmal nennen: Bis dahin bemerkt die Steuerung
+keine Änderung darin. So ist es, wenn jemand vor dem 30.12.2026 ein zweites Mal installiert hat, ohne sie zu nennen. Wer
+die Startzeile mit `systemctl edit` selbst geschrieben hat, ändert die Datei dort.
+
 ## Dienststatus und Logs
 
 ```bash

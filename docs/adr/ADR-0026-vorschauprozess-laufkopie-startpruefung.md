@@ -314,6 +314,10 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   An einem Relais bleibt alles, wie es ist: Dort schaltete der Service sie nach `T2 M6 M3` wieder aus, und das
   nächste `G1` fuhr mit stehendem Fräser (B-261). `M70`, `M72` und `M73` gibt es in MDI nicht mehr. Einzeln
   eingegeben haben sie keinen Zweck, und nach einem Wechsel lief die Spindel damit sofort wieder an.
+  Auch eine Drehzahl muss dort eine Zahl sein, die das Profil hat, im Text der Zeile wie im gerufenen Unterprogramm.
+  Sonst nahm LinuxCNC still die nächste, und ein großer Fräser lief mit 6000 statt mit 500 (B-282). `S12.000` sind
+  12 U/min. Nennt das Profil keine kleinste Drehzahl, wie in der Vorlage, fiel das auch im Programm nicht auf. Höchstens
+  ein Tausendstel der größten gilt jetzt immer als Versehen (B-283).
   Auch eine Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
   Länge passte (B-134). Danach fragt die Prüfung.
 - **Stehende Spindel.** Die Prüfung fragt bei jedem Vorschub zur Seite oder nach unten. Frei ist nur,
@@ -327,7 +331,9 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Prüfung schloss es aus der Nummer der Zeile, und im zweiten Durchgang fuhr ein stehender Fräser ohne
   Rückfrage durch das Teil (B-241). Jetzt merkt sie sich zu jeder Zeile alles, was galt, wenn LinuxCNC sie
   las, und beurteilt die Fahrt unter jedem davon. Lieber fragt sie einmal zu viel. `test_spindle_truth.py`
-  vergleicht das an 800 zufälligen Programmen mit `rs274`, dem Interpreter von LinuxCNC.
+  vergleicht das an 800 zufälligen Programmen mit `rs274`, dem Interpreter von LinuxCNC. Es findet nur, wonach es sieht:
+  Dass ein Fräser in einer Pause vor dem ersten `S` mit der letzten Drehzahl aus MDI dreht, fiel erst einem Prüfer auf
+  (B-284).
 - **Drehzahl vom Werkzeug davor.** Ein `S` ist für ein Werkzeug gemeint, wenn das Programm es in der Zeile des
   Wechsels nennt oder danach, solange dieses steckt. Eines von vor dem Wechsel gilt, bis das Werkzeug ein eigenes bekommt, und nur, wenn sich noch
   nichts damit gedreht hat. Sonst fragt die Prüfung, sobald die Spindel so läuft. Weder das Wort `M73` zählt,
