@@ -536,7 +536,11 @@ class _Activator:
         self.activated: str | None = None
 
     def activate_profile(
-        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+        self,
+        name: str,
+        profile: MachineProfile,
+        on_ready: Callable[[], object],
+        on_failed: Callable[[], object],
     ) -> ProfileActivationResult:
         self.activated = name
         self.on_ready = on_ready

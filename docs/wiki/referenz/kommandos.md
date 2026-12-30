@@ -69,7 +69,7 @@ Angenommen heißt: Die Maschine ist aus.
 
 ## `control.restart`
 
-Steuerung mit demselben Profil neu starten. Gab es noch keines, liest der Service die Datei aus `--profile` neu.
+Steuerung mit demselben Profil neu starten. Gab es noch keines oder steht nicht fest, welches gilt, sieht der Service auch in der Datei aus `--profile` neu nach.
 
 Angenommen heißt: Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen.
 

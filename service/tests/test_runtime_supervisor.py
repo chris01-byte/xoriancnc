@@ -78,7 +78,7 @@ def test_a_restart_takes_what_has_been_corrected_meanwhile(
         runtime_directory=tmp_path / "runtime",
         program_store=ProgramStore(tmp_path / "programs"),
         preview_service=PreviewService(),
-        look_again=lambda _before: found[-1],
+        look_again=lambda: found[-1],
     )
 
     async def restart() -> MachineProfile:
@@ -156,6 +156,11 @@ class Plant:
         response = await self.supervisor.execute(command, "client", time.monotonic())
         ApiSchemaValidator().validate_command_response(response)
         return response
+
+    async def settled(self) -> None:
+        """Warte, bis die Aufsicht den nächsten Auftrag annimmt."""
+        while self.supervisor._in_transition:
+            await asyncio.sleep(0.01)
 
     async def until(self, condition: Callable[[dict], bool], seconds: float = 5.0) -> dict:
         """Warte auf einen Status. Jeder unterwegs muss den Vertrag erfüllen."""
@@ -350,7 +355,8 @@ def test_a_profile_that_runs_but_is_not_kept_is_an_error(run) -> None:  # type: 
 
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         mill = load_profile(plant.store.path_for("sim"))
-        assert plant.supervisor.activate_profile("neu", mill, is_full).status == "accepted"
+        result = plant.supervisor.activate_profile("neu", mill, is_full, pytest.fail)
+        assert result.status == "accepted"
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         plant.supervisor.drain_events()
         assert plant.events[-1]["severity"] == "error"
@@ -373,7 +379,7 @@ def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-
 
     async def scenario(plant: Plant) -> None:
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        result = plant.supervisor.activate_profile("karte", mesa, lambda: None)
+        result = plant.supervisor.activate_profile("karte", mesa, pytest.fail, pytest.fail)
         assert (result.status, result.reason) == ("rejected", "internal_error")
         assert "custom.hal muss root gehören." in str(result.message)
         assert plant.status()["link"]["linuxcnc"] == "connected"
@@ -400,15 +406,20 @@ def test_a_hanging_disk_does_not_keep_the_machine_running(run) -> None:  # type:
     run(scenario)
 
 
-def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore[no-untyped-def]
-    """Nach einem Ausfall muss die Steuerung wieder zu haben sein, auch wenn die Platte klemmt."""
+@pytest.mark.parametrize("is_broken", [True, False])
+def test_a_hanging_disk_does_not_hold_up_a_restart(run, is_broken: bool) -> None:  # type: ignore[no-untyped-def]
+    """Nach einem Ausfall muss die Steuerung wieder zu haben sein, auch wenn die Platte klemmt oder
+    die Ablage der Profile beschädigt ist."""
 
     async def scenario(plant: Plant) -> None:
         await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         disk = threading.Event()
         # Auch die Datei, in der vielleicht jemand etwas berichtigt hat, liegt dort.
-        plant.supervisor._look_again = lambda before: replace(before, note=str(disk.wait()))
+        plant.supervisor._is_settled = lambda: disk.wait() and False
+        if is_broken:
+            (plant.store.root / ".profiles.json").write_text("{", encoding="utf-8")
+            plant.supervisor._is_settled = lambda: not plant.store.what_is_undecided(Path("x"))
         waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
         await asyncio.sleep(0.05)
         try:
@@ -419,6 +430,24 @@ def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore
             await asyncio.gather(*waiting)
 
     run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
+def test_a_hanging_disk_does_not_hide_that_an_activation_has_failed(run) -> None:  # type: ignore[no-untyped-def]
+    """Auch dann geht es mit dem vorherigen Profil weiter."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        disk = threading.Event()
+        fake_linuxcnc.play(plant.fake, "fail Pin fehlt.\nexit 3")
+        mill = load_profile(plant.store.path_for("sim"))
+        try:
+            plant.supervisor.activate_profile("neu", mill, pytest.fail, disk.wait)
+            await plant.until(lambda status: status["profile_activation"]["state"] == "failed")
+            await plant.settled()
+        finally:
+            disk.set()
+
+    run(scenario)
 
 
 def test_an_activation_holds_nobody_up(run) -> None:  # type: ignore[no-untyped-def]
@@ -493,7 +522,7 @@ def test_after_an_obstacle_a_restart_activates_the_corrected_profile(run) -> Non
         await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
         session.profile = replace(mill, obstacle="Es ist noch kein Profil aktiviert.")
         plant.supervisor._set_activation("neu", "failed", "Pin fehlt.")
-        plant.supervisor._look_again = lambda _before: replace(mill, runtime_name="berichtigt")
+        plant.supervisor._look_again = lambda: replace(mill, runtime_name="berichtigt")
 
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         assert (await plant.command("control.restart"))["status"] == "accepted"
@@ -509,64 +538,68 @@ def test_after_an_obstacle_a_restart_activates_the_corrected_profile(run) -> Non
     run(scenario, "broken")
 
 
-def test_a_failed_start_says_that_the_file_does_not_count(run) -> None:  # type: ignore[no-untyped-def]
-    """# SAFETY: Er berichtigt sie gerade, denn die Karte antwortet nicht (B-31). Fällt die
-    Steuerung im Betrieb aus, liegt es nicht am Profil."""
+@pytest.mark.parametrize("is_settled", [True, False])
+def test_a_restart_waits_until_it_is_settled_what_is_in_force(run, is_settled: bool) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Er hat die Datei gerade berichtigt, denn die Karte antwortet nicht. „Steuerung neu
+    starten“ nahm wieder die alten Werte (B-31). Steht fest, was gilt, bleibt es dabei, was auch
+    immer die Ablage inzwischen nennt: Das andere hat niemand bestätigt."""
 
     async def scenario(plant: Plant) -> None:
-        note = "Es gilt das Profil „sim“. /home/sim.toml zählt nicht mehr."
-        plant.supervisor._look_again = lambda before: replace(before, note=note)
-
         def failed(status: dict) -> bool:
             return status["link"]["linuxcnc"] == "failed"
 
-        assert note not in (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+        await plant.until(failed)
+        before = plant.supervisor._session.profile
+        question = replace(before, obstacle="Die Profildatei ist geändert.")
+        plant.supervisor._look_again = lambda: question
+        plant.supervisor._is_settled = lambda: is_settled
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         assert (await plant.command("control.restart"))["status"] == "accepted"
-        assert (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"].endswith(note)
-
-        fake_linuxcnc.play(plant.fake, "ready\nwait 0.2\nfail milltask hat sich beendet.\nexit 4")
-        assert (await plant.command("control.restart"))["status"] == "accepted"
-        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        cause = (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
-        assert cause == "milltask hat sich beendet."
+        if is_settled:
+            await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+            assert plant.supervisor._session.profile == before
+        else:
+            cause = (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+            assert cause == "Die Profildatei ist geändert."
 
     run(scenario, "broken")
 
 
-def test_a_start_with_the_old_values_is_told(run) -> None:  # type: ignore[no-untyped-def]
-    """# SAFETY: Er hat die Datei geändert, und es läuft mit den alten Werten (B-31). Als Warnung
-    verschwand das hinter einer älteren Störung (B-258)."""
+def test_the_store_hears_only_of_an_activation_that_failed(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Endet der Service mitten darin, muss der Vermerk stehen bleiben (B-266)."""
 
     async def scenario(plant: Plant) -> None:
-        note = "Die geänderte Profildatei wirkt nicht."
+        def begun() -> object:
+            return plant.store._read_state()["activating"]
 
-        def told() -> list[object]:
-            plant.supervisor.drain_events()
-            return [event["severity"] for event in plant.events if event["message"] == note]
+        def outcome(status: dict) -> bool:
+            return status["profile_activation"]["state"] != "starting"
 
-        def is_connected(status: dict) -> bool:
-            return status["link"]["linuxcnc"] == "connected"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        for name in ("scheitert", "neu", "unterbrochen"):
+            plant.add_profile(name)
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        assert plant.activate("scheitert").status == "accepted"
+        assert begun() == "scheitert"
+        await plant.until(outcome)
+        await plant.settled()
+        assert (begun(), plant.store.active_name()) == (None, "sim")
 
-        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
-        assert told() == []
-        plant.supervisor._look_again = lambda before: replace(before, note=note)
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         assert (await plant.command("control.restart"))["status"] == "accepted"
-        await plant.until(is_connected)
-        assert told() == ["error"]
-
-        # Scheitert danach ein anderes Profil, hat er das schon gelesen.
-        plant.add_profile("neu")
-        before = len(_starts(plant))
-        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        await plant.settled()
         assert plant.activate("neu").status == "accepted"
-        while len(_starts(plant)) == before:
-            await asyncio.sleep(0.02)
-        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
-        await plant.until(is_connected)
-        assert told() == ["error"]
+        await plant.until(outcome)
+        await plant.settled()
+        assert (begun(), plant.store.active_name()) == (None, "neu")
 
-    run(scenario, "broken")
+        fake_linuxcnc.play(plant.fake, "wait 30\nexit 0")
+        assert plant.activate("unterbrochen").status == "accepted"
+        await asyncio.sleep(0.1)
+        await plant.supervisor.close()
+        assert (begun(), plant.store.active_name()) == ("unterbrochen", "neu")
+
+    run(scenario)
 
 
 def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_runs(run) -> None:  # type: ignore[no-untyped-def]

@@ -65,8 +65,8 @@ _UNKNOWN_PROFILE = "unbekannt"
 # Dateinummer, und die üblichen 1024 reichten nicht.
 _OPEN_FILES = 4096
 
-# So lange darf die Frage dauern, ob jemand die Datei vom Start berichtigt hat.
-_LOOKS_AGAIN_FOR_SECONDS = 1.0
+# Länger hält eine klemmende Platte die Steuerung nicht auf.
+_WAITS_FOR_THE_DISK_SECONDS = 1.0
 
 
 async def run_service(
@@ -97,7 +97,7 @@ async def _run_with_log(
     ui_directory: Path | None,
     lan_access_config_path: Path,
 ) -> None:
-    profile_store = ProfileStore()
+    profile_store = ProfileStore(program_file=_default_profile_path())
     profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
@@ -110,7 +110,8 @@ async def _run_with_log(
         runtime_directory=runtime_directory,
         program_store=program_store,
         preview_service=preview_service,
-        look_again=partial(_profile_again, profile_store, profile_path),
+        look_again=partial(_active_profile, profile_store, profile_path),
+        is_settled=lambda: not profile_store.what_is_undecided(profile_path),
     )
     profile_manager = ProfileManager(profile_store, supervisor)
     server = StatusWebSocketServer(
@@ -238,17 +239,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
-    """Lade das aktive Profil. Gilt es nicht mehr oder fehlt es, bleibt nur die Steuerung aus.
+    """Lade das aktive Profil. Gilt es nicht mehr, fehlt es oder steht nicht fest, ob es noch gilt,
+    bleibt nur die Steuerung aus.
 
     SAFETY: Without the service the machine has no screen that says what is wrong, and nobody could
     choose another profile. The placeholder moves nothing, its control never starts.
     """
-    name = _UNKNOWN_PROFILE
+    name, question = _UNKNOWN_PROFILE, None
     try:
         name = store.initialize(first)
-        return _with_note(store, first, load_profile(store.path_for(name)))
+        question = store.open_question()
+        profile = load_profile(store.path_for(name))
+        if question is None:
+            return profile
+        failure: Exception = ProfileStoreError(question, reason="confirmation_required")
+        obstacle, question = question, None
     except ProfileStoreError as error:
-        failure: Exception = error
+        failure = error
         obstacle = f"{error} Unter „Konfiguration“ das richtige Profil aktivieren."
         if name != _UNKNOWN_PROFILE:
             obstacle = f"Das aktive Profil „{name}“ lässt sich nicht laden. {obstacle}"
@@ -274,24 +281,8 @@ def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
         placeholder,
         runtime_name=name,
         source_path=store.root / f"{name}.toml",
-        obstacle=obstacle,
+        obstacle=obstacle if question is None else f"{obstacle}\n{question}",
     )
-
-
-def _profile_again(store: ProfileStore, first: Path, before: MachineProfile) -> MachineProfile:
-    """Nenne das Profil, mit dem die Steuerung neu startet.
-
-    SAFETY: The same one, even if the store names another meanwhile. Nobody has confirmed that one.
-    Only if it never ran, somebody may have corrected the cause, as the screen asked for (B-228).
-    """
-    if before.obstacle is not None:
-        return _active_profile(store, first)
-    return _with_note(store, first, before)
-
-
-def _with_note(store: ProfileStore, first: Path, profile: MachineProfile) -> MachineProfile:
-    """Vermerke, wenn jemand die Datei vom Start geändert hat, obwohl sie nicht mehr zählt."""
-    return replace(profile, note=store.note_on(profile.runtime_name, first))
 
 
 def _tell_whoever_started(*lines: str) -> None:
@@ -305,7 +296,7 @@ def _tell_whoever_started(*lines: str) -> None:
 
 def _check(first_profile: Path) -> None:
     """Sage, ob diese Fassung mit dem gespeicherten Profil starten kann, etwa vor einem Update."""
-    store = ProfileStore()
+    store = ProfileStore(program_file=_default_profile_path())
     active = store.remembered_name()
     if active is None:
         profile_name_of(first_profile)  # Lieber jetzt ablehnen, als später ohne Profil dastehen.
@@ -315,6 +306,8 @@ def _check(first_profile: Path) -> None:
         SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
     print(f"Das Profil „{profile.runtime_name}“ passt zu dieser Fassung.")
     if active is not None:
+        for reason in store.what_is_undecided(first_profile):
+            print(f"{reason} Die Steuerung startet erst, wenn unter „Konfiguration“ eines gilt.")
         return
     instead = store.what_counts_instead_of(first_profile)
     if instead is not None:
@@ -409,10 +402,13 @@ class RuntimeSupervisor:
         runtime_directory: Path | None,
         program_store: ProgramStore,
         preview_service: PreviewService,
-        look_again: Callable[[MachineProfile], MachineProfile] = lambda before: before,
+        look_again: Callable[[], MachineProfile] | None = None,
+        is_settled: Callable[[], bool] = lambda: True,
     ) -> None:
-        """``look_again`` nennt vor einem Neustart, welches Profil jetzt gilt."""
-        self._look_again = look_again
+        """``look_again`` nennt vor einem Neustart, welches Profil jetzt gilt. Gefragt wird es nur,
+        wenn es bisher keines gab oder ``is_settled`` sagt, dass es nicht mehr feststeht."""
+        self._look_again = look_again or (lambda: profile)
+        self._is_settled = is_settled
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
@@ -432,7 +428,11 @@ class RuntimeSupervisor:
         self._begin(self._bring_up(self._session))
 
     def activate_profile(
-        self, name: str, profile: MachineProfile, on_ready: Callable[[], object]
+        self,
+        name: str,
+        profile: MachineProfile,
+        on_ready: Callable[[], object],
+        on_failed: Callable[[], object],
     ) -> ProfileActivationResult:
         """Beginne den Wechsel auf ein geprüftes Profil, aber nur bei ausgeschalteter Maschine."""
         is_old = time.monotonic() - self.measured_at > OUTDATED_AFTER_SECONDS
@@ -458,7 +458,7 @@ class RuntimeSupervisor:
                 "weiter.",
             )
         self._set_activation(name, "starting")
-        self._begin(self._switch(name, candidate, on_ready))
+        self._begin(self._switch(name, candidate, on_ready, on_failed))
         return ProfileActivationResult(name, "accepted")
 
     @property
@@ -514,13 +514,6 @@ class RuntimeSupervisor:
             await _in_own_thread(session.runtime.start)
         except SimulatorRuntimeError:
             return False
-        note = session.profile.note
-        if note is not None:
-            # SAFETY: The machine runs with the old values (B-31). A warning would stand behind
-            # every older fault, for example behind the start that failed just before (B-258). If
-            # the control does not start, the cause says so.
-            record("profile", "error", note)
-            self._left_over.append(new_event("message", "error", note))
         return True
 
     async def _take_down(self, session: _RuntimeSession) -> None:
@@ -535,15 +528,16 @@ class RuntimeSupervisor:
         return await self._bring_up(session)
 
     async def _renew(self, previous: _RuntimeSession) -> None:
-        """Starte dasselbe Profil neu, oder das berichtigte, wenn es bisher keines gab."""
+        """Starte dasselbe Profil neu.
+
+        SAFETY: The same one, even if the store names another meanwhile. Nobody has confirmed that
+        one. Only if it never ran, somebody may have corrected the cause, as the screen asked for
+        (B-228). And if it is not settled any more what is in force, nothing starts.
+        """
         profile = previous.profile
         had_none = profile.obstacle is not None
-        # Eine klemmende Platte hielte den Neustart sonst auf. Ohne Profil geht er ohnehin nicht.
-        with suppress(TimeoutError):
-            profile = await asyncio.wait_for(
-                _in_own_thread(partial(self._look_again, profile)),
-                None if had_none else _LOOKS_AGAIN_FOR_SECONDS,
-            )
+        if had_none or not await self._is_still_settled():
+            profile = await _in_own_thread(self._look_again)
         self._session = self._new_session(profile)
         ready = await self._replace(previous, self._session)
         activation = self._activation
@@ -555,8 +549,19 @@ class RuntimeSupervisor:
                 str(activation["name"]), "rolled_back", cast(str | None, activation["message"])
             )
 
+    async def _is_still_settled(self) -> bool:
+        try:
+            looking = _in_own_thread(self._is_settled)
+            return await asyncio.wait_for(looking, _WAITS_FOR_THE_DISK_SECONDS)
+        except (TimeoutError, ProfileStoreError):
+            return True  # Dann läuft wieder, was zuletzt lief.
+
     async def _switch(
-        self, name: str, candidate: _RuntimeSession, on_ready: Callable[[], object]
+        self,
+        name: str,
+        candidate: _RuntimeSession,
+        on_ready: Callable[[], object],
+        on_failed: Callable[[], object],
     ) -> None:
         """Wechsle auf den Kandidaten und bei Misserfolg zurück zum vorherigen Profil."""
         previous = self._session
@@ -573,12 +578,13 @@ class RuntimeSupervisor:
             self._set_activation(name, "ready")
             return
         if self._closing:
-            return
+            return  # Welches gelten soll, fragt dann der nächste Start.
         failure = candidate.runtime.control_failure
         cause = failure.summary if failure is not None else "Der Start wurde abgebrochen."
-        # Was beim Start dazu zu sagen war, ist gesagt. Jetzt zählt, was gerade gescheitert ist.
-        self._session = self._new_session(replace(previous.profile, note=None))
+        self._session = self._new_session(previous.profile)
         recovered = await self._replace(candidate, self._session)
+        with suppress(TimeoutError):  # Klemmt die Platte, fragt eben der nächste Start.
+            await asyncio.wait_for(_in_own_thread(on_failed), _WAITS_FOR_THE_DISK_SECONDS)
         self._set_activation(name, "rolled_back" if recovered else "failed", cause)
 
     def _set_activation(self, name: str, state: str, message: str | None = None) -> None:

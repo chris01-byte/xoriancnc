@@ -360,7 +360,7 @@
         "cause": {
           "type": "string",
           "minLength": 1,
-          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“ Ging schon der Start nicht, steht vielleicht in einer zweiten Zeile, dass die Datei aus --profile anders lautet als das Profil, das gilt."
+          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“ Steht nicht fest, welches Profil gilt, etwa weil die Datei aus --profile geändert ist, sagt er das und was zu tun ist."
         },
         "during": {
           "enum": ["start", "operation"],

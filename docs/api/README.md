@@ -379,8 +379,8 @@ die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine
 `POST /activate` erwartet `profile_activation_request`: in `content` den Text, den der Bediener geprüft
 hat, und in `confirmed` die `id` aller Warnungen, die er dazu bestätigt hat. Fehlt eine, lehnt der Service
 mit `confirmation_required` ab. Ebenso, wenn das gespeicherte Profil anders lautet als `content` (B-251),
-und solange noch kein Profil gilt und die Datei aus `--profile` inzwischen anders lautet: Im Entwurf
-stehen dann noch die alten Werte, und erst `control.restart` holt die neuen (B-245). Verglichen wird mit
+und solange erst jemand entscheiden muss, welches Profil gilt, und die Datei aus `--profile` inzwischen anders
+lautet: Im Entwurf stehen dann noch die alten Werte, und erst `control.restart` holt die neuen (B-245). Verglichen wird mit
 dem Text, den `GET` liefert, also mit `\n` am Ende jeder Zeile. `PUT` nimmt höchstens 256 KiB an, sonst
 passte der Text nicht mehr in diesen Auftrag. Es geht nur bei ausgeschalteter
 Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
@@ -392,7 +392,7 @@ im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 | `starting` | Die Steuerung startet mit dem neuen Profil |
 | `ready` | Das neue Profil ist aktiv, auch wenn `control.restart` es beim ersten Mal selbst aus der Datei genommen hat |
 | `rolled_back` | Gescheitert, das vorherige Profil läuft wieder |
-| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back`. Gab es noch keines, nimmt es die Datei aus `--profile` neu |
+| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back`. Gab es noch keines oder steht nicht fest, welches gilt, sieht es auch in der Datei aus `--profile` neu nach |
 
 Wie es ausging, meldet der Service außerdem als Ereignis `message`, mit `error`, sobald etwas dabei
 nicht ging. Wer die Ansicht schon verlassen hat, erführe es sonst nicht (B-246).
@@ -405,8 +405,12 @@ bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy`
 Beim allerersten Start gilt das Profil aus `--profile` ohne diesen Weg, aber nur, wenn es keine
 Warnungen hat. Sonst legt der Service es als Entwurf ab, und die Steuerung bleibt aus, bis es jemand
 aktiviert. Bis dieser Entwurf anders lautet oder ein weiterer dazukommt, nimmt jeder Start die Datei
-neu, auch `control.restart`. Danach zählt sie nicht mehr (ADR-0018). Hat sie dann noch jemand geändert,
-sagt es jeder Start als Ereignis `message` mit `error`, bis jemand ein Profil aktiviert.
+neu, auch `control.restart`.
+
+Gilt schon ein Profil, startet die Steuerung damit, solange feststeht, dass es noch gelten soll. Nennt die Datei
+aus `--profile` andere Werte als zuletzt, ist eine andere genannt oder kam das letzte Aktivieren nicht zu Ende,
+bleibt sie aus (`linuxcnc: failed`), bis jemand ein Profil aktiviert, auch das bisherige (ADR-0018).
+`linuxcnc_failure.cause` nennt den Grund und den Entwurf, in dem der Inhalt der Datei liegt.
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer

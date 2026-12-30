@@ -12,7 +12,6 @@ import shutil
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
-from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -390,8 +389,6 @@ class SimulatorRuntime:
             failure = self.control_failure or ControlFailure(
                 "Die Steuerung wurde beendet.", during="operation"
             )
-            if failure.during == "start" and self._profile.note is not None:
-                failure = replace(failure, cause=f"{failure.cause}\n{self._profile.note}")
         return {
             "service": "connected",
             "linuxcnc": "connected" if connected else activity,
