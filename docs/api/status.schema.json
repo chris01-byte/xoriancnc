@@ -259,7 +259,7 @@
         },
         "release": { "$ref": "common.schema.json#/$defs/release" },
         "profile_activation": {
-          "description": "Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.",
+          "description": "Letzte Profilaktivierung seit dem Dienststart, auch wenn control.restart das erste Profil aus der berichtigten Datei genommen hat; null ohne Aktivierung.",
           "anyOf": [{ "$ref": "#/$defs/profile_activation" }, { "type": "null" }]
         },
         "pending": {
@@ -360,7 +360,7 @@
         "cause": {
           "type": "string",
           "minLength": 1,
-          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“"
+          "description": "Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“ Ging schon der Start nicht, steht vielleicht in einer zweiten Zeile, dass die Datei aus --profile anders lautet als das Profil, das gilt."
         },
         "during": {
           "enum": ["start", "operation"],

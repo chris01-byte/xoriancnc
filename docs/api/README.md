@@ -225,7 +225,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_missing` | `block` | Ein Werkzeug steht nicht in der Werkzeugtabelle, auch das schon eingesetzte |
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt, der eine Schutzfunktion abschaltet (`M53 P0`) oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), die in LinuxCNC unfertigen Bohrzyklen `G87` und `G88`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
-| `spindle_unable` | `block` | Das kann die Spindel laut Profil nicht: `M4`, `G74` und `G84` ohne Ausgang für die Drehrichtung, `G33`, `G33.1`, `G76` und `G95` an jeder Karte, denn einen Drehgeber an der Spindel kennt das Profil noch nicht. `M19` und `G96` gibt es an keiner. Oder ein Vorschub käme, während sie mit der Drehzahl 0 laufen soll, weil das Programm `S0` nennt oder gar kein `S` und zurzeit keines gilt |
+| `spindle_unable` | `block` | Das kann die Spindel laut Profil nicht: `M4`, `G74` und `G84` ohne Ausgang für die Drehrichtung, `G33`, `G33.1`, `G76` und `G95` an jeder Karte, denn einen Drehgeber an der Spindel kennt das Profil noch nicht. `M19` und `G96` gibt es an keiner. Oder ein Vorschub käme, während sie mit der Drehzahl 0 laufen soll, weil das Programm `S0` nennt, auch wenn jemand sie vorher von Hand eingeschaltet hat, oder gar kein `S` und zurzeit keines gilt |
 | `tool_length_zero` | `confirm` | Ein Werkzeug hat die Länge 0, und es kommt auf sie an: Das Programm benutzt `G43`, oder es arbeitet nicht nur mit diesem einen. Das zählt auch, wenn beim Start ein anderes steckt oder laut Steuerung keines |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch. Setzt das Programm seinen Nullpunkt selbst, zählt jede andere Länge als die, mit der es das tat. Auch eine Korrektur, die X oder Y verschiebt (`G43.1 X…`), gehört hierher, außer das Werkzeug selbst hat diesen Versatz |
 | `tool_length_unused` | `confirm` | Das Programm fährt ohne Längenkorrektur auf eine Höhe über dem Werkstück, auch im Eilgang, obwohl das Werkzeug laut Tabelle eine Länge hat. Oder laut Steuerung steckt gar keines, und in der Tabelle gibt es Längen. Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Korrektur gesetzt ist |
@@ -243,10 +243,10 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
 | `spindle_off` | `confirm` | Das Programm fährt im Vorschub, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Gefragt wird bei jedem Vorschub zur Seite oder nach unten, nur nicht, wenn Z dabei ganz oben bleibt. Wie hoch das Teil reicht, weiß der Service nicht. Antasten (`G38`) zählt nicht, danach fragt `probing` |
-| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm und nach „Stopp" gilt keine mehr. Oder das Programm nennt nach einem Werkzeugwechsel kein neues `S`: Dann läuft sie so schnell wie mit dem Werkzeug davor. Lässt sie sich nur ein- und ausschalten, fragt niemand, dort ändert das `S` nichts |
+| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. Oder sie läuft nach einem Werkzeugwechsel so schnell wie mit dem Werkzeug davor: Das Programm nennt kein neues `S`, oder `M72` oder `M73` holt das alte zurück. Lässt sie sich nur ein- und ausschalten, fragt niemand, dort ändert das `S` nichts |
 | `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
-| `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft |
+| `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft, auch nicht, ob sich die Spindel dreht |
 | `slanting_move_in_air` | `note` | Dasselbe wie `slanting_move`, aber die ganze Fahrt liegt höher als jeder Schnitt davor |
 | `corners_rounded` | `note` | Das Programm schaltet mit `G64` ohne `P` die Bahntoleranz ab. LinuxCNC rundet dann jede Ecke, so weit es will, und die Vorschau zeigt das nicht |
 | `shift_ignored` | `note` | Es gilt eine Verschiebung, aber das Programm fährt ohne sie: Es nimmt sie selbst zurück oder bestimmt eine eigene |
@@ -377,7 +377,9 @@ gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
 die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine `id`.
 
 `POST /activate` erwartet `profile_activation_request` mit den `id` aller Warnungen, die er bestätigt
-hat. Fehlt eine, lehnt der Service mit `confirmation_required` ab. Es geht nur bei ausgeschalteter
+hat. Fehlt eine, lehnt der Service mit `confirmation_required` ab. Ebenso, solange noch kein Profil
+gilt und die Datei aus `--profile` inzwischen anders lautet: Im Entwurf stehen dann noch die alten
+Werte, und erst `control.restart` holt die neuen (B-245). Es geht nur bei ausgeschalteter
 Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
 (`busy`). Er antwortet sofort mit `202`, und der Wechsel läuft
 im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
@@ -385,9 +387,12 @@ im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
 | `state` | Bedeutung |
 |---|---|
 | `starting` | Die Steuerung startet mit dem neuen Profil |
-| `ready` | Das neue Profil ist aktiv |
+| `ready` | Das neue Profil ist aktiv, auch wenn `control.restart` es beim ersten Mal selbst aus der Datei genommen hat |
 | `rolled_back` | Gescheitert, das vorherige Profil läuft wieder |
-| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back` |
+| `failed` | Gescheitert, keine Steuerung ist aktiv. `control.restart` versucht es mit dem vorherigen Profil erneut, danach gilt `rolled_back`. Gab es noch keines, nimmt es die Datei aus `--profile` neu |
+
+Wie es ausging, meldet der Service außerdem als Ereignis `message`, mit `error`, sobald etwas dabei
+nicht ging. Wer die Ansicht schon verlassen hat, erführe es sonst nicht (B-246).
 
 Der Service antwortet währenddessen auf jede Anfrage, WebSocket-Verbindungen
 bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy` ab
@@ -507,7 +512,7 @@ Maschinenprozess (ADR-0023). `link.linuxcnc` nennt ihren Zustand:
 |---|---|
 | `starting` | wird gestartet, höchstens 20 s je Versuch |
 | `connected` | der Maschinenprozess meldet sich laufend |
-| `failed` | nicht gestartet, beendet oder so lange ohne Antwort, dass die Freigabekette abgeschaltet haben muss (im Simulator 0,7 s). `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief |
+| `failed` | nicht gestartet, beendet oder so lange ohne Antwort, dass die Freigabekette abgeschaltet haben muss (im Simulator 0,7 s). `linuxcnc_failure` nennt die Ursache, die letzten Zeilen von LinuxCNC und mit `during`, ob sie vorher lief. Kam sie nie zustande und lautet die Datei aus `--profile` anders als das Profil, das gilt, steht auch das in der Ursache |
 
 **Solange der Wert nicht `connected` ist, sind alle Maschinenwerte im Status
 Platzhalter.** Die UI zeigt sie nicht an. Ausgenommen ist, was der Umrichter
@@ -519,7 +524,8 @@ abgelehnt, auch Stopp und Ausschalten: mit `control_starting` oder
 
 Der Übergang nach `failed` erzeugt einmal das Ereignis `control_failed`. Von
 allein startet nichts neu. `control.restart` ist nur bei `failed` erlaubt, sonst
-folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Danach ist die Maschine
+folgt `busy` (startet gerade) oder `wrong_mode` (läuft). Es nimmt dasselbe Profil noch einmal, auch
+wenn die Ablage inzwischen ein anderes nennt, denn das hat niemand bestätigt. Danach ist die Maschine
 im Not-Aus, nicht referenziert, und ein geladenes Programm ist vergessen.
 
 Ein Ausfall ist endgültig. Der Service beendet die Steuerung, auch wenn sie sich noch

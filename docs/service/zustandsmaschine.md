@@ -119,7 +119,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat | LinuxCNC rechnet mit ihr |
 | `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
-| `control.restart` | Steuerung mit demselben Profil neu starten | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
+| `control.restart` | Steuerung mit demselben Profil neu starten. Gab es noch keines, liest der Service die Datei aus `--profile` neu | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 
 ## Anhalten geht immer
 

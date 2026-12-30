@@ -170,16 +170,16 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
 | Hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es dort nur durch die Luft geht |
-| Nach dem Werkzeugwechsel schaltet das Programm die Spindel ein, ohne eine neue Drehzahl zu nennen | Sie läuft so schnell wie mit dem Werkzeug davor. Ein `S` ergänzen, neu laden |
+| Hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Für das neue nennt das Programm kein `S`, oder `M72` oder `M73` holt das alte zurück. Ein `S` ergänzen, neu laden |
 | Hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
-| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr |
+| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt dann `rpm_max` |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
 | Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
-| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter. Welche Nullpunkte es benutzt, weiß dann niemand. Deshalb fragt der Dialog bei jedem Start nach allen, die verstellt oder verschoben sind |
+| Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter. Welche Nullpunkte es benutzt, weiß dann niemand. Deshalb fragt der Dialog bei jedem Start nach allen, die verstellt oder verschoben sind |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 
 **Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
@@ -368,8 +368,13 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   `M51 P0` bremst also keiner von beiden. `motion.feed-hold` hängt dagegen an `M53` (B-198).
 - **Nach einer neuen Drehzahl fragt LinuxCNC `spindle.0.at-speed` nur, bis es einmal wahr ist,** und zwar vor dem nächsten
   Weg mit Vorschub. Was der Umrichter vorher oder mitten im Schnitt meldet, zählt nicht (B-200). Es fragt auch nach einem
-  `S` bei ausgeschalteter Spindel. Dann meldet der Echtzeitteil sofort „erreicht“, sonst fiele die nächste getippte Fahrt
-  um den ganzen Hochlauf verspätet (B-240).
+  `S` bei ausgeschalteter Spindel. Dann meldet der Echtzeitteil sofort „erreicht“, auch im Simulator, sonst führe die
+  nächste getippte Zeile um den ganzen Hochlauf verspätet (B-240).
+- **Mit `G41` und `G42` hält LinuxCNC Fahrten zurück und gibt immer alle auf einmal frei,** auch über ein `M5` hinweg. Das
+  Vorschaumodul nennt zu jeder nur die Nummer ihrer Zeile und den Stand von jetzt. In einer Schleife kommt dieselbe
+  Nummer mehrmals, und besteht sie aus einem einzigen Satz, ist auch der Stand noch der von davor (B-241).
+- **`M72` und `M73` holen auch Spindel und Drehzahl zurück,** ohne dass irgendwo ein `S` steht (B-242). Welche Bewegungen
+  wirklich in welcher Reihenfolge kommen, zeigt `rs274 -g -t WERKZEUGTABELLE PROGRAMM`.
 - **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
   außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins

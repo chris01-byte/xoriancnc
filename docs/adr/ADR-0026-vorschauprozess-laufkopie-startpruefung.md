@@ -302,8 +302,9 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   ohne `S` nahm sie (B-133), nach einem Abbruch sogar eine, die LinuxCNC erst vorausgelesen hatte.
   Seit dem 29.12.2026 endet jeder Lauf mit `M5 S0`, danach gilt keine mehr (B-225). Dahinter steht
   `M71`: Was ein Programm sich mit `M70` gemerkt hat, überlebte es sonst, und `M72` in MDI schaltete
-  die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238). Auch eine
-  Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
+  die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238).
+  Ein Werkzeugwechsel in MDI nimmt sie ebenso zurück: Sonst drehte `M3` das neue Werkzeug so schnell wie
+  das alte, und dort fragt niemand (B-244). Auch eine Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
   Länge passte (B-134). Danach fragt die Prüfung.
 - **Stehende Spindel.** Die Prüfung fragt bei jedem Vorschub zur Seite oder nach unten. Frei ist nur,
   was ganz oben an Z bleibt, wo auch die Werkzeuge gewechselt werden. Ein Vorschub ist noch kein
@@ -311,6 +312,15 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   reicht, steht in keinem Programm. Zweimal hat die Prüfung es aus den Höhen im Programm
   geschlossen, und beide Male schnitt ein stehender Fräser ohne Rückfrage (B-224, B-235). Bei den 269
   Beispielen, die LinuxCNC mitbringt, kommt durch die einfache Regel keine einzige Frage dazu.
+- **Spindel in Schleifen.** Mit `G41` und `G42` hält LinuxCNC Fahrten zurück und gibt sie alle auf einmal
+  frei, auch über ein `M5` hinweg. Zu welchem Durchgang einer Schleife eine gehört, sagt es nicht. Die
+  Prüfung schloss es aus der Nummer der Zeile, und im zweiten Durchgang fuhr ein stehender Fräser ohne
+  Rückfrage durch das Teil (B-241). Jetzt merkt sie sich zu jeder Zeile alles, was galt, wenn LinuxCNC sie
+  las, und beurteilt die Fahrt unter jedem davon. Lieber fragt sie einmal zu viel. `test_spindle_truth.py`
+  vergleicht das an 800 zufälligen Programmen mit `rs274`, dem Interpreter von LinuxCNC.
+- **Drehzahl vom Werkzeug davor.** Ob ein `S` für das neue Werkzeug gemeint ist, entscheidet sein Wert und
+  nicht, was dazwischen steht. Am Ende eines Unterprogramms holt `M73` sonst das alte zurück, und kein Wort
+  im Programm verrät es (B-242).
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
   (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt

@@ -86,7 +86,7 @@ sie sonst weiter, wenn die Kette abschaltet.
 
 **Ist sie ausgeschaltet, wartet nichts.** LinuxCNC fragt auch dann, nach jedem `S`, und mit einem `S` endet jeder Lauf. Ein
 Umrichter im Stand meldet nichts, und die nächste getippte Fahrt stand ohne Ende (B-209). Oder sie fuhr erst Sekunden
-später los, wenn niemand mehr damit rechnete (B-240).
+später los, wenn niemand mehr damit rechnete (B-240). Im Simulator ist es genauso verdrahtet, denn dort wird geübt.
 
 **An einem Relais gibt es nur eine Drehzahl.** Bei `output = "on_off"` ist das `rpm_max`, gleich welches `S` im Programm
 steht. Der Hochlauf dauert also immer gleich lang. Sie gilt auch nach jedem Lauf weiter, bei jeder anderen Spindel gilt

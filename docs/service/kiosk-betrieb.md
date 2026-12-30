@@ -84,8 +84,9 @@ Bindestriche, vorn ein Buchstabe. Passt er nicht, nennt der Installer einen, der
 Hat es Warnungen, etwa weil ein Endschalter fehlt, nennt der Installer sie, und die Steuerung
 startet damit noch nicht. Erst unter „Konfiguration" jede lesen, bestätigen und das Profil
 aktivieren. Statt sie zu bestätigen, kann man auch die Datei berichtigen und danach „Steuerung neu
-starten" drücken. Das geht, solange noch niemand den Entwurf geändert hat. Danach zählt nur noch er,
-und die Meldung sagt es.
+starten" drücken. Ohne den Neustart nimmt der Service den Entwurf nicht an, denn darin stehen noch
+die alten Werte. Das alles geht, solange noch niemand den Entwurf geändert hat. Danach zählt nur noch
+er, und die Meldung sagt es.
 
 Wer den Installer später noch einmal ausführt, nennt dabei wieder dasselbe Profil. Ist schon eines
 aktiviert, ändert die Angabe nichts mehr.

@@ -125,8 +125,9 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal,
 > und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
 > Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand den Entwurf geändert
-> hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Danach zählt sie nicht mehr,
-> und die Meldung sagt es.
+> hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Ohne diesen Neustart lässt sich
+> der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte. Gilt erst ein Profil, zählt die Datei nicht mehr:
+> **Wer sie dann noch ändert, ändert an der Maschine nichts.**
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 

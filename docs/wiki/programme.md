@@ -74,8 +74,9 @@ nach:
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“ oder Not-Aus. Zu jedem `M3` gehört ein `S`, im Programm
-wie in MDI, und zu jedem neuen Werkzeug ein neues. Nur eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines.
+**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“, Not-Aus oder einem Werkzeugwechsel in MDI. Zu jedem
+`M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug ein neues. Nur eine Spindel, die sich nur ein-
+und ausschalten lässt, braucht keines.
 
 **Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und alles, was ein Programm an
 [Nullpunkten und Werkzeugen verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das
@@ -137,7 +138,7 @@ zeigt. Zum Beispiel:
 | `G88` | `G85` oder `G89`. In LinuxCNC ist es nicht fertig |
 | `G87` (Senken von unten) | einzelne Wege. Auch das ist nicht fertig |
 | `M100` bis `M199` | gibt es hier nicht |
-| ein Vorschub mit `S0` oder ganz ohne `S` | eine Drehzahl nennen. Die Spindel bliebe sonst stehen |
+| ein Vorschub mit `S0`, oder ohne `S`, wenn zurzeit keines gilt | eine Drehzahl nennen. Die Spindel bliebe sonst stehen. Nur eine, die sich bloß ein- und ausschalten lässt, kommt ohne `S` aus |
 | `G96` | `G97` und `S` in U/min. `G96` rechnet die Drehzahl aus dem Abstand zu X0, das ist für Drehmaschinen |
 | `M53 P0` | weglassen. Es nähme den Achsen die geregelte Bremse, falls die Steuerung ausfällt |
 | kein `M2` oder `M30` am Ende | anhängen |
@@ -190,10 +191,10 @@ Am häufigsten kommen diese:
 | Hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`. Am häufigsten nach einem Werkzeugwechsel, denn `M6` schaltet die Spindel aus. Im Programm ergänzen und neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es dort nur durch die Luft geht. Wie hoch das Teil ist, weiß der Dialog nicht. Wer mit `G0` parkt statt mit `G1`, wird nicht gefragt |
 | Hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel nur ihren eigenen Schalter, erst einschalten, dann bestätigen. Besser ist [ein Relais](maschinenprofil.md#die-spindel): Sonst schaltet „Stopp“ sie nicht aus |
 | Das Programm schaltet die Spindel ein, ohne eine Drehzahl zu nennen | Zu `M3` oder `M4` fehlt das `S`. Es gälte die letzte, die jemand in MDI eingegeben hat, vielleicht für einen viel kleineren Fräser. Gilt keine, ist der Start gesperrt. Im Programm ergänzen und neu laden |
-| Nach dem Werkzeugwechsel schaltet das Programm die Spindel ein, ohne eine neue Drehzahl zu nennen | Sie läuft so schnell wie mit dem Werkzeug davor. Für einen großen Fräser ist das vielleicht viel zu schnell. Im Programm ein `S` ergänzen und neu laden |
+| Hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Nach dem Wechsel nennt das Programm kein neues `S`. Oder es kommt aus einem Unterprogramm zurück, in dem `M72` oder `M73` steht: Damit gilt wieder das alte. Für einen großen Fräser ist das vielleicht viel zu schnell. Vor der genannten Zeile ein `S` ergänzen und neu laden |
 | Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
 | Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
-| Verfahrweg und Werkzeuge sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
+| Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
 
 Rät der Dialog, einen Nullpunkt neu zu setzen, nennt er auch das Koordinatensystem, das man dafür zuerst wählt.

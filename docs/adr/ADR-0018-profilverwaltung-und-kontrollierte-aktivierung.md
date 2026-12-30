@@ -41,6 +41,14 @@ und sein Profil nicht nennt, bekäme sonst den Simulator. In jedem dieser Fälle
 und `--check`. Ein Entwurf, der sich an anderer Stelle geändert hat, wird aus einer noch offenen Seite
 nicht überschrieben.
 
+Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
+genau die Werte, die er ändern wollte (B-245). Gilt erst ein Profil, zählt die Datei nicht mehr. Startet
+die Steuerung damit nicht, nennt die Ursache auch die geänderte Datei. Übernommen wird sie erst mit den
+Profilständen aus LP-10 (B-31).
+
+„Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
+nennt: Das hat niemand bestätigt.
+
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete
 Maschine wird mit `wrong_mode`, ein laufender, pausierter oder anderweitig

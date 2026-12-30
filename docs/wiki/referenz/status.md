@@ -179,7 +179,7 @@ Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Sol
 | `link.service` | `"connected"`, `"disconnected"` | connected, solange der Service läuft. |
 | `link.linuxcnc` | `"starting"`, `"connected"`, `"failed"` | Zustand der Steuerung (LinuxCNC samt Maschinenprozess): starting = wird gestartet; connected = Maschinenprozess meldet sich laufend; failed = beendet, nicht gestartet oder ohne Antwort. |
 | `link.linuxcnc_failure` | Abschnitt oder `null` | Ursache, wenn linuxcnc failed ist, sonst null. |
-| `link.linuxcnc_failure.cause` | Text | Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“ |
+| `link.linuxcnc_failure.cause` | Text | Ein deutscher Satz für den Bediener, etwa „milltask hat sich beendet.“ Ging schon der Start nicht, steht vielleicht in einer zweiten Zeile, dass die Datei aus --profile anders lautet als das Profil, das gilt. |
 | `link.linuxcnc_failure.during` | `"start"`, `"operation"` | start = die Steuerung war noch nie bereit, über die Maschine sagt der Ausfall nichts; operation = sie lief, die Freigabekette schaltet Achsen und Spindel ab. |
 | `link.linuxcnc_failure.output` | Liste aus: Text | Die letzten Zeilen, die LinuxCNC ausgegeben hat, älteste zuerst, ohne die Aufzählung aller Pins der Karte. Liegt die Zeile, an der die Konfiguration scheiterte, weiter zurück, steht sie davor. |
 | `link.hostmot2` | `"sim"`, `"connected"`, `"disconnected"`, `"error"`, `"not_configured"` | Mesa-Karte, sim im Simulator. |
@@ -199,7 +199,7 @@ Freigabekette im Echtzeitteil (ADR-0024). Reine Anzeige, niemals eine Freigabe f
 
 ## `profile_activation`
 
-Letzte Profilaktivierung seit dem Dienststart; null ohne Aktivierung.
+Letzte Profilaktivierung seit dem Dienststart, auch wenn control.restart das erste Profil aus der berichtigten Datei genommen hat; null ohne Aktivierung.
 
 | Feld | Werte | Bedeutung |
 |---|---|---|

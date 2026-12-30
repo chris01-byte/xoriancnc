@@ -405,7 +405,7 @@
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_word": {
               "type": "number",
-              "description": "Die zuletzt genannte Drehzahl (S). Mit ihr läuft die Spindel an, wenn bei M3 oder M4 keine steht, auch in einem anderen Programm. 0 nach jedem Start der Steuerung, nach jedem Programm und nach Stopp."
+              "description": "Die zuletzt genannte Drehzahl (S). Mit ihr läuft die Spindel an, wenn bei M3 oder M4 keine steht, auch in einem anderen Programm. Nach jedem Start der Steuerung, nach jedem Programm, nach Stopp und nach einem Werkzeugwechsel in MDI ist es 0, bei einer Spindel, die sich nur ein- und ausschalten lässt, rpm_max."
             },
             "switched_at": {
               "type": ["number", "null"],
