@@ -483,19 +483,20 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
     if preview.spindle_off_from_start_line is not None and not situation.spindle_is_on:
         yield Finding(
             "spindle_off",
-            "Hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet, und zurzeit "
-            "steht sie. Im Teil bräche ein Fräser ab. Bestätigen nur, wenn es hier durch die Luft "
-            "geht, jemand die Spindel von Hand einschaltet oder das Werkzeug keine braucht.",
+            "Ab hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet, und "
+            "zurzeit steht sie. Im Teil bräche ein Fräser ab. Bestätigen nur, wenn es bis zum "
+            "ersten M3 oder M4 durch die Luft geht, jemand die Spindel von Hand einschaltet oder "
+            "das Werkzeug keine braucht.",
             preview.spindle_off_from_start_line,
         )
     if preview.spindle_off_lines:
         first, *others = preview.spindle_off_lines
         yield Finding(
             "spindle_off",
-            "Hier fährt das Programm im Vorschub, und die Spindel steht: Seit dem letzten M5 oder "
-            "Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Im Teil bräche ein Fräser ab. "
-            "Bestätigen nur, wenn es hier durch die Luft geht oder das Werkzeug keine Spindel "
-            f"braucht.{_also_in(others)}",
+            "Ab hier fährt das Programm im Vorschub, und die Spindel steht: Seit dem letzten M5 "
+            "oder Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Im Teil bräche ein Fräser "
+            "ab. Bestätigen nur, wenn es bis zum nächsten M3 oder M4 durch die Luft geht oder das "
+            f"Werkzeug keine Spindel braucht.{_also_from(others)}",
             first,
         )
     yield from _unnamed_speeds(preview, situation)
@@ -544,14 +545,17 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
         )
     if situation.spindle.output == "on_off":
         return  # Dort ändert das S nichts. Es gilt, was an der Spindel eingestellt ist.
-    if preview.carried_speeds:
-        carried, *others = preview.carried_speeds
+    carried = [*preview.carried_speeds]
+    if preview.carried_from_start is not None and situation.spindle_is_on:
+        carried.insert(0, preview.carried_from_start)
+    if carried:
+        first, *others = carried
         yield Finding(
             "spindle_speed_unset",
-            f"Hier dreht die Spindel so schnell wie mit dem Werkzeug davor, {_rpm(carried.rpm)}. "
+            f"Ab hier dreht die Spindel so schnell wie mit dem Werkzeug davor, {_rpm(first.rpm)}. "
             "Für das neue nennt das Programm keine Drehzahl (S), oder M72 oder M73 holt die alte "
-            f"zurück.{_also_in([other.line for other in others])}",
-            carried.line,
+            f"zurück.{_also_from([other.line for other in others])}",
+            first.line,
         )
     if situation.rpm_word != 0.0 and preview.spindle_speed_line is not None:
         yield Finding(
@@ -562,7 +566,7 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
         )
 
 
-def _also_in(lines: Sequence[int]) -> str:
+def _also_from(lines: Sequence[int]) -> str:
     """Nenne auch die übrigen Stellen.
 
     SAFETY: Somebody confirms the first one, for there it goes through the air, and never hears of
@@ -572,7 +576,7 @@ def _also_in(lines: Sequence[int]) -> str:
         return ""
     shown = [str(line) for line in lines[: MOST_PLACES - 2]]
     last = "weiteren" if len(lines) > len(shown) else shown.pop()
-    return f" Ebenso in Zeile {' und '.join(filter(None, (', '.join(shown), last)))}."
+    return f" Ebenso ab Zeile {' und '.join(filter(None, (', '.join(shown), last)))}."
 
 
 def _rpm(speed: float) -> str:

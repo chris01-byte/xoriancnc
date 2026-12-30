@@ -1196,6 +1196,11 @@ def test_an_arc_may_dip_between_its_ends(plane: int, turns: int, line: int | Non
         ("S900 M3\nG0 X4\nT5 M6\nM3\nG1 X9", (900, 4)),
         ("S900 M3\nT5 M6\nM3\nG1 X9", None),
         ("S900\nG0 X4\nM0\nT5 M6\nM3\nG1 X9", None),
+        # Auch beim Warten auf einen Eingang läuft sie warm (B-262).
+        ("S900 M3\nM66 P0 L3 Q2\nM5\nT5 M6\nM3\nG1 X9", (900, 5)),
+        # Und in einer Pause dreht das neue Werkzeug schon mit der alten.
+        ("S900 M3\nG1 X9\nT5 M6\nM3\nM0\nS500\nG1 X8", (900, 4)),
+        ("S900 M3\nG1 X9\nT5 M6\nS500 M3\nM0\nG1 X8", None),
     ],
 )
 def test_the_speed_of_the_tool_before_is_noticed(
@@ -1250,6 +1255,79 @@ def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
     assert recorder.finish().carried_speeds == (SpindleSpeed(900.0, line),)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [["S900 M3", "T5 M6"], ["S900 T5 M6"], ["S400 M3", "G1 X1", "S#2 T5 M6"]],
+    ids=["davor", "in der Zeile", "berechnet"],
+)
+@pytest.mark.parametrize(
+    ("own", "carried"),
+    [
+        # T5 hat sein eigenes S bekommen. Das von davor holt nur noch M73 zurück.
+        (["S500 M3"], [900.0]),
+        (["S#1 M3"], [900.0]),
+        (["S500 M3", "G1 X9", "S600"], [900.0]),
+        (["S#1 M3 M72"], [900.0]),
+        # Hier lief T5 schon damit, bevor es ein anderes bekam. Dann ist es seines.
+        (["M3", "G1 X9", "S500"], []),
+        (["M3", "M0", "S500"], []),
+        # Oder es bekam gar kein anderes.
+        (["M3"], []),
+    ],
+)
+def test_a_speed_from_before_the_change_counts_until_the_tool_has_its_own(
+    change: list[str], own: list[str], carried: list[float]
+) -> None:
+    """# SAFETY: „S900 M3“, dann ein Unterprogramm mit M73, das T5 einwechselt und S500 nennt. An
+    dessen Ende gilt wieder S900. Weil sich damit noch nichts gedreht hatte, galt es als gemeint,
+    und T5 schnitt so schnell wie das Werkzeug davor (B-260)."""
+    lines = [*change, *own, "G1 X1"]
+    program = ProgramText("\n".join(lines).encode())
+    watch, code, rpm = SpindleWatch(brings_speeds_back=True), 5, 0.0
+    for line, text in enumerate(lines[:-1], start=1):
+        if text.startswith("G1"):
+            watch.feed(may_cut=True)
+            watch.end_line(line, code, rpm, following=line + 1)
+            continue
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+        for word in text.split():
+            rpm = {"S#1": 500.0, "S#2": 900.0}.get(word, rpm)
+            rpm = float(word[1:]) if word[0] == "S" and word[1:].isdigit() else rpm
+            code = {"M3": 3, "M6": 5}.get(word, code)
+            code, rpm = (3, 900.0) if word == "M72" else (code, rpm)
+        if "M6" in text:
+            watch.change_tool(is_another=True)
+    # Hier endet das Unterprogramm. Nur wenn T5 ein eigenes hatte, ist das jetzt ein anderes.
+    watch.read(len(lines), Block(()), code, rpm, is_ahead=False)
+    watch.feed(may_cut=True)
+    watch.end_line(len(lines), 3, 900.0)
+    assert [speed.rpm for speed in watch.carried_speeds] == carried
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("S900\nG1 X9\nT5 M6\nM3\nG1 X8", 4),
+        ("S900\nG4 P1\nT5 M6\nG0 X8\nM3 G1 X7", 5),
+        # Nichts bewegt sich damit, oder T5 bekommt ein eigenes.
+        ("S900\nT5 M6\nM3\nG1 X9", None),
+        ("S900\nG1 X9\nT5 M6\nS500 M3\nG1 X8", None),
+        ("S900\n#1=500\nG1 X9\nS#1 T5 M6\nM3\nG1 X8", None),
+        ("G1 X9\nS900\nT5 M6\nM3\nG1 X8", None),
+        # Ab hier schaltet das Programm sie selbst.
+        ("S900\nM5\nG0 X9\nT5 M6\nM3\nG1 X8", None),
+        ("S900 M3\nG1 X9\nT5 M6\nM3\nG1 X8", None),
+    ],
+)
+def test_a_spindle_that_somebody_has_switched_on_turns_with_the_speed_as_well(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: Läuft sie schon beim Start, schneidet T1 mit dem S des Programms, auch ohne M3.
+    Danach ist es nicht mehr für das nächste Werkzeug gemeint (B-262)."""
+    summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
+    assert summary.carried_from_start == (None if line is None else SpindleSpeed(900.0, line))
+
+
 @pytest.mark.parametrize("brings_back", [True, False])
 def test_a_calculated_speed_is_maybe_the_old_one(brings_back: bool) -> None:
     """# SAFETY: Welche Drehzahl „S#1“ war, zeigt erst der Stand danach. Benutzt das Programm M73,
@@ -1283,6 +1361,20 @@ def test_a_calculated_speed_for_the_next_tool_leaves_the_one_before_it_behind() 
     assert watch.carried_speeds == []
     watch.end_line(5, 3, 900.0)
     assert watch.carried_speeds == [SpindleSpeed(900.0, 5)]
+
+
+def test_a_calculated_speed_of_the_tool_itself_stays_its_own() -> None:
+    """„S#1“ erst nach dem Wechsel, danach ein anderes: Holt M73 das erste zurück, ist es trotzdem
+    eines für dieses Werkzeug. Sonst fragte es ohne Grund."""
+    program = ProgramText(b"T5 M6\nS#1\nS600 M3\nG1 X8")
+    watch = SpindleWatch(brings_speeds_back=True)
+    for line, code, rpm in ((1, 5, 0.0), (2, 5, 0.0), (3, 5, 500.0)):
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+        if line == 1:
+            watch.change_tool(is_another=True)
+    watch.end_line(4, 3, 600.0)
+    watch.end_line(5, 3, 500.0)
+    assert watch.carried_speeds == []
 
 
 def test_a_block_that_brings_the_old_speed_back_itself_tells_nothing() -> None:
@@ -1658,6 +1750,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         standing_spindle_line=50,
         standing_from_start_line=57,
         carried_speeds=(SpindleSpeed(60.0, 61), SpindleSpeed(60.0, 62)),
+        carried_from_start=SpindleSpeed(60.0, 63),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
         orient_line=59,

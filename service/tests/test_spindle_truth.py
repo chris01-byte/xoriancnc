@@ -4,7 +4,7 @@
 Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
 Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Mehrmals ließ die Startprüfung
 gerade dort einen Fräser ohne Frage durch, der stand oder so schnell lief wie der vorige (B-235,
-B-241, B-242, B-247).
+B-241, B-242, B-247, B-260).
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class _Writer:
             elif chance < 0.64:
                 self._switch()
             elif chance < 0.70:
-                self._write(dice.choice(["M0", "M8", "G4 P0.1"]))
+                self._write(dice.choice(["M0", "M8", "G4 P0.1", "M66 P0 L3 Q0.1"]))
             elif chance < 0.76 and not self._compensates:
                 self._write(dice.choice(["G41.1 D1", "G42.1 D1"]))
                 self._compensates = True
@@ -102,7 +102,8 @@ class _Writer:
                 self._write(dice.choice(self._subs))
             elif self._keeps_modes:
                 self._write("M70")
-                self._switch()
+                self._body(dice.randint(1, 3), depth=2, is_sub=is_sub)
+                self._end_compensation()
                 self._write("M72")
 
     def _place(self) -> str:
@@ -166,7 +167,7 @@ class _Truth:
     carried: set[int] = field(default_factory=set)
 
 
-def _truth(lines: list[tuple[str, int | None]], directory: Path) -> _Truth | None:
+def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[str, ...]] | None:
     """Lass ``rs274`` das Programm lesen, ``None``, wenn es fehlerhaft ist.
 
     Ein Kommentar in jeder Zeile sagt, welche gerade dran ist. Auch ihn hält LinuxCNC zurück.
@@ -190,24 +191,38 @@ def _truth(lines: list[tuple[str, int | None]], directory: Path) -> _Truth | Non
     ).stdout
     if "PROGRAM_END" not in output:
         return None
-    calls = [call.groups() for call in map(_CALL.match, output.splitlines()) if call is not None]
-    return _follow(calls)
+    return [call.groups() for call in map(_CALL.match, output.splitlines()) if call is not None]
 
 
-def _follow(calls: list[tuple[str, ...]]) -> _Truth:
+def _follow(calls: list[tuple[str, ...]], *, is_on: bool) -> _Truth:
+    """Spiele die Befehle nach. ``is_on`` heißt, dass die Spindel beim Start schon läuft."""
     truth, line, place = _Truth(), 0, _START
-    is_on = has_switched = is_unused = False
+    has_switched = is_unused = False
     speed, latest, tool, selected = 0.0, 0.0, 0, 0
-    named, meant = set[float](), set[float]()
+    named, own = set[float](), set[float]()
+    """Alle genannten, und die für das Werkzeug in der Spindel."""
+    waiting: float | None = None
+    """Vor dem Wechsel genannt und unbenutzt. Zählt, bis dieses Werkzeug eine eigene hat."""
+
+    def time_passes() -> bool:
+        """Melde, ob sie sich dabei mit der Drehzahl eines anderen Werkzeugs dreht."""
+        nonlocal is_unused
+        if not is_on:
+            return False
+        is_unused = is_unused and speed != latest
+        if speed == waiting:
+            own.add(speed)
+        return speed != 0.0 and speed in named and speed not in own
+
     for name, arguments in calls:
         if name == "COMMENT":
             comment = _COMMENT.match(arguments)
             if comment is not None:
                 line = int(comment[1])
                 if comment[3] is not None:
-                    latest, is_unused = float(comment[3]), True
+                    latest, is_unused, waiting = float(comment[3]), True, None
                     named.add(latest)
-                    meant.add(latest)
+                    own.add(latest)
         elif name == "SET_SPINDLE_SPEED":
             speed = float(arguments.split(",")[1])
         elif name.startswith("START_SPINDLE"):
@@ -218,12 +233,11 @@ def _follow(calls: list[tuple[str, ...]]) -> _Truth:
             selected = int(arguments)
         elif name == "CHANGE_TOOL":
             if selected != tool:
-                # Was vor dem Wechsel genannt ist, gilt dem nächsten, wenn sich nichts damit dreht.
-                meant = {latest} if is_unused else set()
+                waiting = latest if is_unused else None
+                own.clear()
             tool, is_on, has_switched = selected, False, True
-        elif name in {"DWELL", "PROGRAM_STOP"}:
-            is_unused = is_unused and not (is_on and speed == latest)
-            if name == "DWELL" and is_on and speed in named - meant - {0.0}:
+        elif name in {"DWELL", "PROGRAM_STOP", "WAIT"}:
+            if time_passes():
                 truth.carried.add(line)
         elif name in {"STRAIGHT_FEED", "ARC_FEED", "STRAIGHT_TRAVERSE"}:
             numbers = [float(number) for number in arguments.split(",")]
@@ -238,11 +252,10 @@ def _follow(calls: list[tuple[str, ...]]) -> _Truth:
                 if feeds and (sideways or rises < 0):
                     (truth.off if has_switched else truth.off_from_start).add(line)
                 continue
-            is_unused = is_unused and speed != latest
-            if speed == 0.0 and speed in named and feeds:
-                truth.standing.add(line)
-            elif speed in named - meant - {0.0}:
+            if time_passes():
                 truth.carried.add(line)
+            elif speed == 0.0 and speed in named and feeds:
+                truth.standing.add(line)
     return truth
 
 
@@ -280,21 +293,26 @@ def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> N
         answers = pool.imap(_summary, texts)
         # Wer abstürzt, antwortet nie. Ohne Frist stand hier alles still, bis die CI aufgab.
         summaries = [answers.next(timeout=60) for _ in texts]
-    compared, needless = 0, []
-    for lines, text, summary in zip(programs, texts, summaries, strict=True):
-        truth = _truth(lines, tmp_path)
-        if truth is None:
+    compared, needless = 0, set[str]()
+    for lines, text, one in zip(programs, texts, summaries, strict=True):
+        calls = _calls(lines, tmp_path)
+        if calls is None:
             continue  # Etwa ein Weg in eine Ecke, in die der Fräser nicht passt.
-        assert summary is not None, text
+        assert one is not None, text
         compared += 1
+        truth, by_hand = _follow(calls, is_on=False), _follow(calls, is_on=True)
         for found, true_lines in (
-            (summary.spindle_off_lines, truth.off),
-            (summary.spindle_off_from_start_line, truth.off_from_start),
-            (summary.standing_spindle_line, truth.standing),
-            (summary.carried_speeds, truth.carried),
+            (one.spindle_off_lines, truth.off),
+            (one.spindle_off_from_start_line, truth.off_from_start),
+            (one.standing_spindle_line, truth.standing),
+            (one.carried_speeds, truth.carried),
+            # Hat sie jemand vor dem Start eingeschaltet, kommt manches dazu.
+            (one.spindle_off_lines, by_hand.off),
+            (one.standing_spindle_line or one.standing_from_start_line, by_hand.standing),
+            (one.carried_speeds or one.carried_from_start, by_hand.carried),
         ):
             assert found or not true_lines, f"{sorted(true_lines)}\n{text}"
             if found and not true_lines:
-                needless.append(text)
+                needless.add(text)
     assert compared > 0.9 * _PROGRAMS
     assert len(needless) < 0.01 * _PROGRAMS, "\n\n".join(needless)

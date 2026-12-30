@@ -387,6 +387,7 @@ class Recorder:
             standing_spindle_line=self._spindle.standing_line,
             standing_from_start_line=self._spindle.standing_from_start_line,
             carried_speeds=tuple(self._spindle.carried_speeds),
+            carried_from_start=self._spindle.carried_from_start,
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
             orient_line=self._orient_line,

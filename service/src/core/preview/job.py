@@ -376,6 +376,8 @@ class Summary:
     carried_speeds: tuple[SpindleSpeed, ...] = ()
     """Hier läuft sie so schnell wie mit dem Werkzeug davor. Für dieses hat es die Drehzahl nicht
     genannt. Je Wechsel eine Zeile, aber nur die ersten."""
+    carried_from_start: SpindleSpeed | None = None
+    """Ebenso, aber nur, wenn die Spindel beim Start schon läuft."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
@@ -456,6 +458,7 @@ class Summary:
                 SpindleSpeed(**speed)
                 for speed in document["carried_speeds"]  # type: ignore[attr-defined]
             ),
+            carried_from_start=_spindle_speed(document["carried_from_start"]),
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
             orient_line=document["orient_line"],  # type: ignore[arg-type]

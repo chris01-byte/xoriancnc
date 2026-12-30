@@ -551,6 +551,10 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
     ]
     assert "bevor es die Spindel einschaltet" in findings[0].message
     assert "M5 oder Werkzeugwechsel" in findings[1].message
+    # Genannt ist nur, wo es beginnt. Der Schnitt kam vielleicht erst eine Zeile später (B-248).
+    assert "bis zum ersten M3 oder M4 durch die Luft" in findings[0].message
+    assert "bis zum nächsten M3 oder M4 durch die Luft" in findings[1].message
+    assert all(finding.message.startswith("Ab hier") for finding in findings)
     # Läuft sie beim Start schon, gilt das nur, bis das Programm sie selbst ausschaltet.
     (finding,) = _find(profile, preview, spindle_is_on=True)
     assert finding.line == 8
@@ -560,10 +564,10 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
     ("lines", "ending"),
     [
         ((8,), None),
-        ((8, 20), " Ebenso in Zeile 20."),
-        ((8, 20, 9), " Ebenso in Zeile 20 und 9."),
-        ((8, 20, 30, 40, 50, 60), " Ebenso in Zeile 20, 30, 40, 50 und 60."),
-        ((8, 20, 30, 40, 50, 60, 70), " Ebenso in Zeile 20, 30, 40, 50, 60 und weiteren."),
+        ((8, 20), " Ebenso ab Zeile 20."),
+        ((8, 20, 9), " Ebenso ab Zeile 20 und 9."),
+        ((8, 20, 30, 40, 50, 60), " Ebenso ab Zeile 20, 30, 40, 50 und 60."),
+        ((8, 20, 30, 40, 50, 60, 70), " Ebenso ab Zeile 20, 30, 40, 50, 60 und weiteren."),
     ],
 )
 def test_whoever_confirms_one_place_knows_the_others(
@@ -600,6 +604,20 @@ def test_what_no_spindle_can_do_never_starts(
         first = _find(profile, preview, asks_of_the_spindle=use)[0]
         assert (first.code, first.line, first.severity) == ("spindle_unable", 3, "block")
         assert words in first.message
+
+
+def test_a_speed_that_turned_by_hand_already_is_asked_about(profile: MachineProfile) -> None:
+    """# SAFETY: Nur wenn die Spindel beim Start läuft, hat sich T1 schon damit gedreht (B-262)."""
+    by_hand = Summary(INSIDE, carried_from_start=SpindleSpeed(18000.0, 4))
+    assert not _find(profile, by_hand)
+    (finding,) = _find(profile, by_hand, spindle_is_on=True)
+    assert (finding.code, finding.line, finding.severity) == ("spindle_speed_unset", 4, "confirm")
+    assert "18000 U/min" in finding.message
+    later = replace(by_hand, carried_speeds=(SpindleSpeed(900.0, 9),))
+    (finding,) = _find(profile, later, spindle_is_on=True)
+    assert finding.line == 4 and finding.message.endswith("Ebenso ab Zeile 9.")
+    relay = replace(SPINDLE, output="on_off")
+    assert not _find(profile, by_hand, spindle_is_on=True, spindle=relay)
 
 
 def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
