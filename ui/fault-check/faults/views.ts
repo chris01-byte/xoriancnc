@@ -646,7 +646,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Bei mehreren Nullpunktsystemen ist das erste vorgewählt',
         'useState<Wcs>();',
-        'useState<Wcs | undefined>(systems[0]?.wcs);',
+        'useState<Wcs | undefined>(inUse[0]?.wcs);',
       ],
       [
         'Bei mehreren Nullpunktsystemen fragt niemand',
