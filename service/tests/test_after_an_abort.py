@@ -17,7 +17,7 @@ import pytest
 from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
-from tests.hal.rig import ESTOP_CHAIN, Rig
+from tests.hal.rig import ESTOP_CHAIN, Rig, halcmd
 from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
@@ -335,3 +335,23 @@ def _tool() -> dict[str, object]:
         "diameter_mm": 4.0,
         "comment": "",
     }
+
+
+@pytest.mark.parametrize("line", ["G53 G1 X9999 F1500", "G0 XO", "G0 G1 X5 F1500"])
+def test_a_typing_error_says_that_the_spindle_went_off(workplace: Workplace, line: str) -> None:
+    """# SAFETY: LinuxCNC hält nach einer falschen Zeile alles an. „Abgelehnt“ klang, als wäre
+    nichts geschehen, und das nächste G1 fuhr 35 mm mit stehendem Fräser (B-270)."""
+    rig = workplace.rig
+    rig.move("M3 S6000")
+    assert halcmd("getp", "spindle.0.on") == "TRUE"
+
+    answer = rig.request("mdi.execute", line=line)
+    assert answer.reason == "not_executed"
+    assert str(answer.message).startswith("Die Spindel ist dabei ausgegangen. ")
+    assert "LinuxCNC" in str(answer.message), "Der Grund steht dahinter."
+    rig.until("idle")
+    assert halcmd("getp", "spindle.0.on") == "FALSE"
+
+    # Die nächste Zeile läuft wieder, und von der Spindel ist nicht noch einmal die Rede.
+    again = rig.request("mdi.execute", line=line)
+    assert "Spindel" not in str(again.message)

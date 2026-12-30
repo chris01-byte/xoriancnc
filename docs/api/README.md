@@ -611,7 +611,8 @@ Kommando; der Service schließt diese Verbindung mit einem Protokollfehler,
 statt eine fremde oder erfundene `id` zu antworten.
 
 Lehnt LinuxCNC eine schema-valide MDI-Zeile ab, wird auch das Kommando abgelehnt:
-mit `not_executed` und der Meldung von LinuxCNC. `M99`, Zeilen über 254 Byte (Umlaute
+mit `not_executed` und der Meldung von LinuxCNC. Dabei hält es alles an. Lief die Spindel, steht sie dann, und
+`message` beginnt damit (B-270). Ebenso nach jedem anderen Vorgang, der so scheitert. `M99`, Zeilen über 254 Byte (Umlaute
 zählen doppelt) und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen,
 lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 

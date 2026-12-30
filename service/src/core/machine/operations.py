@@ -1174,6 +1174,8 @@ class Operations:
     def _conduct(self, steps: Steps, *, keeps_running: bool = False) -> Steps:
         """Führe ``steps`` aus und hinterlasse die Maschine bereit oder im Programmlauf."""
         fault: OperationError | None = None
+        # Endet ein Programm mit einer Störung, sagt das schon seine eigene Meldung.
+        was_turning = self._run is None and readings.spindle_shall_turn(self._driver.stat)
         try:
             yield from steps
         except OperationError as error:
@@ -1197,8 +1199,16 @@ class Operations:
             # meldet es der nächste Versuch aufzuräumen.
             if fault is None:
                 raise
-        if fault is not None:
-            raise fault
+        if fault is None:
+            return
+        if was_turning and self._driver.powered:
+            # SAFETY: Halting stops the spindle, and LinuxCNC does so itself after a wrong line.
+            # „Rejected“ sounds as if nothing had happened, and after a typing error the next G1
+            # went with a cutter at rest (B-270). First, for the line on the screen is short.
+            raise OperationError(
+                f"Die Spindel ist dabei ausgegangen. {fault}", fault.reason
+            ) from fault
+        raise fault
 
     def _settle(self) -> Steps:
         """Warte auf Ruhe, kehre zum Handbetrieb zurück und schließe den Programmlauf ab."""

@@ -2925,24 +2925,82 @@ def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float
 
 
 @pytest.mark.parametrize("resting_speed", [0.0, 24000.0], ids=["Drehzahl", "Relais"])
+@pytest.mark.parametrize("turning", [3, 4])
 @pytest.mark.parametrize(
-    ("line", "speed", "code", "is_told"),
-    [("O<TURN> CALL", 0.0, 5, True), ("O<TURN> CALL", 9000.0, 3, False), ("G0 X1", 0.0, 5, False)],
+    ("line", "speed", "stays_on", "is_told"),
+    [
+        ("O<TURN> CALL", 0.0, False, True),
+        ("O<TURN> CALL", 9000.0, True, False),
+        ("G0 X1", 0.0, False, False),
+    ],
 )
 def test_no_subprogram_leaves_the_spindle_on_without_a_speed(
-    resting_speed: float, line: str, speed: float, code: int, is_told: bool
+    resting_speed: float, line: str, speed: float, stays_on: bool, is_told: bool, turning: int
 ) -> None:
     """# SAFETY: Der nächste Vorschub wartete ohne Ende, und ein „S12000“ allein schaltete sie ein
     (B-268)."""
     bench = Bench(resting_speed=resting_speed).ready().homed()
     bench.request("mdi.execute", line="G0 X2")
     bench.run_until("idle")
-    bench.machine.speed_word = speed
+    bench.machine.speed_word, bench.machine.turning_code = speed, turning
     bench.request("mdi.execute", line=line)
     bench.run_until("idle")
-    assert bench.machine.mcodes[2] == code
+    assert bench.machine.mcodes[2] == (turning if stays_on else 5)
     told = bench.events("sequence_failed")
     assert ["Die Spindel ist wieder aus" in text for text in told] == [True] * is_told
+
+
+def _with_a_turning_spindle() -> Bench:
+    """„M3 S18000“ hat jemand von Hand eingegeben."""
+    bench = Bench().ready().homed()
+    # Die erste Zeile stellt den Grundzustand her.
+    bench.request("mdi.execute", line="G0 X2")
+    bench.run_until("idle")
+    bench.machine.speed_word = 18000.0
+    bench.request("mdi.execute", line="O<TURN> CALL")
+    bench.run_until("idle")
+    assert bench.machine.spindle_speed == 18000.0
+    return bench
+
+
+@pytest.mark.parametrize("begins", [False, True], ids=["gleich abgelehnt", "schon angenommen"])
+def test_whoever_mistypes_learns_that_the_spindle_went_off(begins: bool) -> None:
+    """# SAFETY: Nach einem Tippfehler hält LinuxCNC alles an, auch die Spindel. Die Antwort nannte
+    nur den Fehler, und das nächste G1 fuhr mit stehendem Fräser (B-270)."""
+    bench = _with_a_turning_spindle()
+
+    def mistype() -> str:
+        response = bench.request("mdi.execute", line="G0 X30" if begins else "G0 X9999")
+        assert response["status"] == ("accepted" if begins else "rejected")
+        if begins:
+            bench.run_for(0.2)
+            bench.machine.report("Linear move on line 0 would exceed X's positive limit")
+        bench.run_until("idle")
+        return bench.events("sequence_failed")[-1] if begins else str(response["message"])
+
+    told = mistype()
+    assert told.startswith("Die Spindel ist dabei ausgegangen. ")
+    assert "would exceed X's positive limit" in told
+    assert bench.machine.spindle_speed == 0.0
+    # Stand sie schon, ist auch nichts zu sagen.
+    assert "Spindel" not in mistype()
+
+
+def test_a_line_that_never_reaches_linuxcnc_leaves_the_spindle_alone() -> None:
+    bench = _with_a_turning_spindle()
+    response = bench.request("mdi.execute", line="M99")
+    assert response["reason"] == "invalid_params"
+    assert "Spindel" not in str(response["message"])
+    assert bench.machine.spindle_speed == 18000.0
+
+
+def test_who_switches_the_machine_off_needs_no_word_about_the_spindle() -> None:
+    bench = _with_a_turning_spindle()
+    bench.request("mdi.execute", line="G0 X30")
+    bench.run_for(0.2)
+    bench.machine.lose_power(OFF)
+    bench.run_for(0.5)
+    assert ["Spindel" in text for text in bench.events("sequence_failed")] == [False]
 
 
 def test_the_status_names_the_moment_the_spindle_was_last_switched() -> None:

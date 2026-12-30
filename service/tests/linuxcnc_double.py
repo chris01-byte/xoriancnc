@@ -401,6 +401,8 @@ class LinuxCncDouble:
     """Zeile 200, damit niemand sie mit G20 verwechselt."""
     dtg = (0.0,) * 9
     tool_in_spindle = 0
+    turning_code = 3
+    """``M3`` oder ``M4``"""
     is_switched_on_without_speed = False
     """``M3``, ohne dass ein ``S`` gilt."""
 
@@ -408,7 +410,7 @@ class LinuxCncDouble:
     def mcodes(self) -> tuple[int, ...]:
         """Vorn steht die Nummer eines Satzes, hier eine, die wie ``M3`` aussieht."""
         is_on = self.spindle_speed > 0 or self.is_switched_on_without_speed
-        return (3, -1, 3 if is_on else 5, -1)
+        return (3, -1, self.turning_code if is_on else 5, -1)
 
     @property
     def settings(self) -> tuple[float, float, float]:
@@ -827,16 +829,15 @@ class CommandDouble:
             if match[3] is not None:
                 machine.speed_word = float(match[3])
             if match[2] is not None:
-                machine.spindle_speed = machine.speed_word
+                self._turn_spindle()
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif match := re.fullmatch(r"O<CHANGE> CALL \[(\d+)\] \[(\d+)\]", line):
             # Darin steht ein Wechsel und dann M3 mit dieser Drehzahl.
             machine.requested_tool, machine.speed_word = int(match[1]), float(match[2])
-            machine.spindle_speed = machine.speed_word
+            self._turn_spindle()
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif line == "O<TURN> CALL":  # Darin steht nur M3.
-            machine.spindle_speed = machine.speed_word
-            machine.is_switched_on_without_speed = machine.speed_word == 0.0
+            self._turn_spindle()
         elif match := re.fullmatch(r"G5([4-9])", line):
             self._select_system(int(match[1]) - 3)
         elif match := re.search(r"\bX(-?[\d.]+)", line):
@@ -848,6 +849,11 @@ class CommandDouble:
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif not re.match(r"[GM] ?\d|#<", line, re.IGNORECASE):
             machine.report("Bad character used")
+
+    def _turn_spindle(self) -> None:
+        machine = self.machine
+        machine.spindle_speed, machine._only_names_the_speed = machine.speed_word, False
+        machine.is_switched_on_without_speed = machine.speed_word == 0.0
 
     def _select_system(self, system: int) -> None:
         machine, interpreter = self.machine, self.machine.interpreter
