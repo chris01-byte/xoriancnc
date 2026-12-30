@@ -405,7 +405,7 @@
             "rpm_set": { "type": "number", "minimum": 0 },
             "rpm_word": {
               "type": "number",
-              "description": "Die zuletzt genannte Drehzahl (S). Mit ihr läuft die Spindel an, wenn bei M3 oder M4 keine steht, auch in einem anderen Programm. Nach jedem Start der Steuerung, nach jedem Programm, nach Stopp und nach einem Werkzeugwechsel in MDI ist es 0, bei einer Spindel, die sich nur ein- und ausschalten lässt, rpm_max."
+              "description": "Die zuletzt genannte Drehzahl (S). Mit ihr läuft die Spindel an, wenn bei M3 oder M4 keine steht, auch in einem anderen Programm. Nach jedem Start der Steuerung, nach jedem Programm und nach Stopp ist es 0, bei einer Spindel, die sich nur ein- und ausschalten lässt, rpm_max. 0 ist es auch nach einem Werkzeugwechsel in MDI, außer es steht ein S in derselben Zeile oder sie lässt sich nur ein- und ausschalten."
             },
             "switched_at": {
               "type": ["number", "null"],
@@ -491,7 +491,7 @@
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
             "tool_change_aborted", "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, oder eine Stufe der Stopp-Leiter hat nicht gewirkt; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, eine Stufe der Stopp-Leiter hat nicht gewirkt, oder die Spindel ist nach einer MDI-Zeile wieder aus, obwohl sie ein Unterprogramm eingeschaltet hatte; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },

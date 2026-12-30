@@ -92,6 +92,11 @@ def spindle_shall_turn(stat: Any) -> bool:
     return _spindle_direction(spindle) != "stopped" and spindle["override"] != 0
 
 
+def spindle_is_switched_on(stat: Any) -> bool:
+    """Melde, ob ``M3`` oder ``M4`` gilt, auch wenn keine Drehzahl dazu genannt ist."""
+    return not {3, 4}.isdisjoint(stat.mcodes[1:])  # Vorn steht die Nummer eines Satzes.
+
+
 def speed_word(stat: Any) -> float:
     """Nenne das letzte ``S``. So schnell liefe die Spindel nach einem ``M3`` ohne ``S``."""
     return float(stat.settings[2])

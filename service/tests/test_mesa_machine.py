@@ -300,18 +300,27 @@ def test_without_a_signal_the_feed_waits_for_the_calculated_time(tmp_path: Path)
 
 def test_a_spindle_without_a_speed_holds_the_feed_back(tmp_path: Path) -> None:
     """# SAFETY: „M3 S0“ lehnt schon der Service ab. Kommt es doch durch, weil LinuxCNC die Zahl
-    erst ausrechnet, steht wenigstens der Vorschub (B-197)."""
+    erst ausrechnet, steht in dieser Zeile wenigstens der Vorschub (B-197). Danach ist die Spindel
+    wieder aus und nicht nur ohne Drehzahl: Sonst liefe sie an, sobald jemand ein S eingibt
+    (B-268)."""
     with MesaRig(tmp_path, spindle__at_speed=None) as mill:
         mill.make_ready()
-        assert mill.request("mdi.execute", line="M3").reason is None, "Das prüft der Service."
-        mill.until("idle")
-        assert not mill.output("7i76.0.0.spinena")
         x = mill.place(0)
-        mill.accept("mdi.execute", line=f"G53 G1 X{x + 5:.3f} F600")
+        mill.accept("mdi.execute", line=f"M3 S[0] G53 G1 X{x + 5:.3f} F600")
         time.sleep(1.5)
         assert mill.place(0) == pytest.approx(x, abs=0.01)
+        assert not mill.output("7i76.0.0.spinena")
         mill.accept("program.stop")
         mill.until("idle")
+        mill.events()
+
+        mill.accept("mdi.execute", line="M3 S[0]")
+        mill.until("idle")
+        (event,) = mill.events()
+        assert "Die Spindel ist wieder aus" in str(event["message"])
+        mill.accept("mdi.execute", line="S8000")
+        time.sleep(0.5)
+        assert not mill.output("7i76.0.0.spinena")
 
 
 def test_a_relay_always_takes_the_whole_time(tmp_path: Path) -> None:

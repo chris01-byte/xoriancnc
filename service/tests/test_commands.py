@@ -777,6 +777,43 @@ def test_nobody_turns_the_new_tool_as_fast_as_the_old_one(
     assert response["status"] == "accepted"
 
 
+@pytest.mark.parametrize(
+    ("line", "loaded", "is_refused"),
+    [
+        ("O<wechsel> CALL [2] [6000]", "O<wechsel> SUB\nT#1 M6\nS#2 M3\nO<wechsel> ENDSUB", True),
+        ("M98 P100", "G0 X9\nM2\nO100\nT5 m 0(bis hier)6\nM99", True),
+        # Welche Nummer herauskommt, weiß nur LinuxCNC.
+        ("M98 P100", "O100\nM[2*3]\nM99", True),
+        ("M98 P100", "O100\nM61 Q5 M60\n(M6)\nG0 X6\nM5 ;M6\nM99", False),
+        ("T5 M6 S900", "O100\nT5 M6\nM99", False),
+    ],
+)
+def test_no_typed_line_calls_a_tool_change(
+    profile: MachineProfile, tmp_path: Path, line: str, loaded: str, is_refused: bool
+) -> None:
+    """# SAFETY: Viermal sah der Service erst danach nach, welche Drehzahl galt. Einmal lief der
+    große Fräser so schnell wie der kleine, einmal fuhr das nächste G1 mit stehender Spindel, und
+    niemand sagte etwas (B-268)."""
+    control = FakeMachineControl()
+    control.rpm_word = 18000.0
+
+    def answer(machine: MachineProfile) -> dict[str, object]:
+        service = command_service(control, machine)
+        service.programs._copy = RunCopy("a.ngc", tmp_path, loaded.encode(), tmp_path)
+        return asyncio.run(execute(service, "mdi.execute", {"line": line}))
+
+    response = answer(profile)
+    if is_refused:
+        assert (response["status"], response["reason"]) == ("rejected", "not_available")
+        assert "Bitte den Aufruf in ein Programm schreiben" in str(response["message"])
+        assert control.requests == []
+    else:
+        assert response["status"] == "accepted"
+    # Ein Relais kennt nur eine Drehzahl.
+    relay = replace(profile, spindle=replace(profile.spindle, output="on_off"))
+    assert answer(relay)["status"] == "accepted"
+
+
 @pytest.mark.parametrize("line", ["M70", "G0 X9 M72", "m073"])
 def test_nobody_brings_an_old_state_back_with_a_typed_line(
     profile: MachineProfile, line: str

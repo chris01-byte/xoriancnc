@@ -2896,8 +2896,8 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
         # Wer dabei eine nennt, meint sie auch, selbst wenn es wieder dieselbe ist.
         ("T5 M6 S9000", 9000.0),
         ("T5 M6 S18000", 18000.0),
-        # In einem Unterprogramm sieht niemand nach. Mit einer neuen darf sie laufen (B-250).
-        ("O<CHANGE> CALL [5] [9000]", 9000.0),
+        # Für welches Werkzeug ein Unterprogramm eine nennt, weiß niemand (B-268).
+        ("O<CHANGE> CALL [5] [9000]", 0.0),
         ("O<CHANGE> CALL [5] [18000]", 0.0),
         # Das Werkzeug ist dasselbe, nur seine Nummer war falsch.
         ("M61 Q5", 18000.0),
@@ -2917,9 +2917,32 @@ def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float
         bench.run_until("tool_change")
         bench.request("tool_change.confirm", request=1, tool=5)
     bench.run_until("idle")
-    assert bench.machine.speed_word == speed
     # Mit „S0“ allein gälte M3 weiter: Der nächste Vorschub wartete ohne Ende.
-    assert bench.machine.spindle_speed == (9000.0 if line.endswith("[9000]") else 0.0)
+    assert (bench.machine.speed_word, bench.machine.spindle_speed) == (speed, 0.0)
+    # Wer sie eben noch laufen sah, muss es erfahren. Sonst führe er mit stehendem Fräser ins Teil.
+    told = bench.events("sequence_failed")
+    assert ["Die Spindel ist wieder aus" in text for text in told] == [True] * ("CHANGE" in line)
+
+
+@pytest.mark.parametrize("resting_speed", [0.0, 24000.0], ids=["Drehzahl", "Relais"])
+@pytest.mark.parametrize(
+    ("line", "speed", "code", "is_told"),
+    [("O<TURN> CALL", 0.0, 5, True), ("O<TURN> CALL", 9000.0, 3, False), ("G0 X1", 0.0, 5, False)],
+)
+def test_no_subprogram_leaves_the_spindle_on_without_a_speed(
+    resting_speed: float, line: str, speed: float, code: int, is_told: bool
+) -> None:
+    """# SAFETY: Der nächste Vorschub wartete ohne Ende, und ein „S12000“ allein schaltete sie ein
+    (B-268)."""
+    bench = Bench(resting_speed=resting_speed).ready().homed()
+    bench.request("mdi.execute", line="G0 X2")
+    bench.run_until("idle")
+    bench.machine.speed_word = speed
+    bench.request("mdi.execute", line=line)
+    bench.run_until("idle")
+    assert bench.machine.mcodes[2] == code
+    told = bench.events("sequence_failed")
+    assert ["Die Spindel ist wieder aus" in text for text in told] == [True] * is_told
 
 
 def test_the_status_names_the_moment_the_spindle_was_last_switched() -> None:

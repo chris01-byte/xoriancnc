@@ -401,7 +401,14 @@ class LinuxCncDouble:
     """Zeile 200, damit niemand sie mit G20 verwechselt."""
     dtg = (0.0,) * 9
     tool_in_spindle = 0
-    mcodes = (0, 5, -1)
+    is_switched_on_without_speed = False
+    """``M3``, ohne dass ein ``S`` gilt."""
+
+    @property
+    def mcodes(self) -> tuple[int, ...]:
+        """Vorn steht die Nummer eines Satzes, hier eine, die wie ``M3`` aussieht."""
+        is_on = self.spindle_speed > 0 or self.is_switched_on_without_speed
+        return (3, -1, 3 if is_on else 5, -1)
 
     @property
     def settings(self) -> tuple[float, float, float]:
@@ -795,6 +802,7 @@ class CommandDouble:
             return
         elif match := re.fullmatch(r"M5(?: S(\d+))?", line):
             machine.spindle_speed = machine.speed_read_ahead = 0.0
+            machine.is_switched_on_without_speed = False
             if match[1] is not None:
                 machine.speed_word = float(match[1])
         elif line == "M71":
@@ -826,6 +834,9 @@ class CommandDouble:
             machine.requested_tool, machine.speed_word = int(match[1]), float(match[2])
             machine.spindle_speed = machine.speed_word
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
+        elif line == "O<TURN> CALL":  # Darin steht nur M3.
+            machine.spindle_speed = machine.speed_word
+            machine.is_switched_on_without_speed = machine.speed_word == 0.0
         elif match := re.fullmatch(r"G5([4-9])", line):
             self._select_system(int(match[1]) - 3)
         elif match := re.search(r"\bX(-?[\d.]+)", line):

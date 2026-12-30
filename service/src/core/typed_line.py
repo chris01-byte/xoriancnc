@@ -12,6 +12,7 @@ from core.preview.program_text import (
     SYSTEM_CODES,
     Block,
     ProgramText,
+    changes_tools,
     line_that_releases_the_brake,
     spindle_use,
 )
@@ -68,7 +69,17 @@ def obstacle_to(
                 "Ohne Drehzahl bliebe die Spindel stehen. Bitte eine nennen, etwa M3 S12000. "
                 "Zum Ausschalten M5."
             )
-    for program in (typed, loaded if text.calls_another(1) else b""):
+    called = loaded if text.calls_another(1) else b""
+    if spindle.output != "on_off" and changes_tools(called):
+        # SAFETY: In a program somebody is asked, when a cutter turns with the speed of another one.
+        # Here nobody is. The service looked afterwards which speed was left, and four times it let
+        # a wrong one pass or switched the spindle off without a word (B-244, B-250, B-268).
+        return (
+            "Im geladenen Programm steht ein Werkzeugwechsel. Ob danach für jedes Werkzeug die "
+            "richtige Drehzahl gilt, prüft in MDI niemand. Bitte den Aufruf in ein Programm "
+            "schreiben und dieses starten."
+        )
+    for program in (typed, called):
         if line_that_releases_the_brake(program) is not None:
             return BRAKE_STAYS_ON
         use = spindle_use(program)

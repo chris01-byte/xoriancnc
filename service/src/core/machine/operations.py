@@ -937,7 +937,7 @@ class Operations:
             raise OperationError(f"Der Schritt der Achse {axis.upper()} wurde nicht ausgeführt.")
 
     def _mdi(self, line: str) -> Steps:
-        changes, speed = self._tool_change.count, readings.speed_word(self._driver.stat)
+        changes = self._tool_change.count
         block = ProgramText(line.encode("utf-8")).block(1)
         names_speed = block is not None and block.has("s")
         yield from self._issue(line)
@@ -946,18 +946,29 @@ class Operations:
         if _NAMES_THE_TOOL.match(_code_of(line)):
             # Auch wenn es dasselbe ist wie vorher: Jetzt hat jemand nachgesehen.
             self._tool_change.settle()
-        if (
-            self._resting_speed == 0.0  # Ein Relais kennt nur eine. Sie gilt auch für das neue.
-            and self._tool_change.count != changes
-            and not names_speed
-            and readings.speed_word(self._driver.stat) == speed != 0.0
-        ):
-            # SAFETY: Otherwise the next „M3“ turns the big cutter as fast as the small one before
-            # it. In a program somebody is asked about that, here nobody (B-244). A subprogram may
-            # have switched it on already. With S0 alone the M3 would stay in force, the next feed
-            # would wait for ever, and an S would set it going again (B-250).
-            yield from self._enter("M5 S0")
-            yield from self._driver.until_settled()
+        has_changed = self._tool_change.count != changes and not names_speed
+        # Ein Relais kennt nur eine Drehzahl. Sie gilt auch für das neue Werkzeug.
+        yield from self._leave_no_foreign_speed(
+            is_new_tool=has_changed and self._resting_speed == 0.0
+        )
+
+    def _leave_no_foreign_speed(self, *, is_new_tool: bool) -> Steps:
+        """Lass nach einer getippten Zeile keine Drehzahl stehen, die für ein anderes Werkzeug
+        gemeint war, und keine Spindel, die ohne Drehzahl eingeschaltet ist, etwa von einem
+        Unterprogramm oder mit ``M3 S[#1]``.
+
+        SAFETY: Otherwise the next „M3“ turns the big cutter as fast as the small one before it. In
+        a program somebody is asked about that, here nobody (B-244). And with M3 and no speed the
+        next feed would wait for ever, and an S alone would set the spindle going (B-250, B-268).
+        """
+        stat = self._driver.stat
+        has_speed, is_on = readings.speed_word(stat) != 0.0, readings.spindle_is_switched_on(stat)
+        if not (is_new_tool if has_speed else is_on):
+            return
+        yield from self._enter("M5 S0")
+        yield from self._driver.until_settled()
+        if is_on:
+            self._report_failure(_IS_OFF_AGAIN)
 
     def _select_wcs(self, wcs: str) -> Steps:
         yield from self._issue(wcs.upper())
@@ -1362,6 +1373,11 @@ _OUTCOMES: Mapping[str, tuple[str, str]] = {
     ),
 }
 
+
+_IS_OFF_AGAIN = (
+    "Die Spindel ist wieder aus, denn für dieses Werkzeug ist keine Drehzahl genannt. Bitte neu "
+    "einschalten, etwa mit M3 S12000."
+)
 
 # M99 wiederholt ein Programm. Ohne Programm dreht sich LinuxCNC damit endlos im Kreis.
 _REPEATS = re.compile(r"M0*99(\.0*)?(?![.\d])", re.IGNORECASE)
