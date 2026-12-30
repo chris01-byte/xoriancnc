@@ -9510,6 +9510,18 @@ FAULTS: tuple[Mutation, ...] = (
         "        if rpm == 0.0 or not self._was_turning:\n            return\n",
     ),
     Mutation(
+        "Mitten im Satz gilt die alte Drehzahl als die, die er berechnet",
+        SPINDLE_WATCH,
+        "        if self._is_amid(line, following):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Fährt der Satz selbst, der eine Drehzahl berechnet, bleibt sie unbekannt",
+        SPINDLE_WATCH,
+        "and line != computed and following <= computed",
+        "and following <= computed",
+    ),
+    Mutation(
         "Was nicht dreht, fährt mit S0",
         SPINDLE_WATCH,
         "self.standing_from_start_line or line\n            return\n",

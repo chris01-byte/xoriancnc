@@ -1123,6 +1123,40 @@ def test_what_held_before_the_last_release_is_over() -> None:
     assert (watch.off_from_start_line, watch.off_lines) == (None, [])
 
 
+def test_a_calculated_speed_is_in_force_only_behind_its_block() -> None:
+    """# SAFETY: Vor einer Pause gibt LinuxCNC frei, was es mit Radiuskorrektur zurückhielt, und das
+    mitten im Satz. Dazu meldet es noch die alte Drehzahl. Sie galt als die berechnete, und das
+    nächste Werkzeug lief mit der, die niemand kannte (B-288)."""
+    watch, reads, cuts = _watching(b"S900 M3\nG1 X9\nG1 X8\nS[900+1] M1\nG1 X7\nT5 M6 M3\nG1 X6")
+    reads(1, 5, 0.0)
+    for line in (2, 3, 4):
+        reads(line, 3, 900.0)
+    cuts(2, 3, 900.0, following=3)
+    cuts(3, 3, 901.0, following=5)
+    reads(5, 3, 901.0)
+    cuts(5, 3, 901.0, following=6)
+    reads(6, 3, 901.0)
+    watch.change_tool(is_another=True)
+    reads(7, 3, 901.0)
+    cuts(7, 3, 901.0, following=8)
+    assert (watch.slowest, watch.fastest) == (SpindleSpeed(900.0, 1), SpindleSpeed(901.0, 4))
+    assert watch.unnamed_speed_line is None
+    assert watch.carried_speeds == [SpindleSpeed(901.0, 7)]
+
+
+def test_a_block_that_moves_itself_tells_what_it_calculated() -> None:
+    """In einer Schleife folgt auf den letzten Satz eine frühere Zeile. Fuhr er selbst, gilt seine
+    Drehzahl trotzdem schon. Sonst fragte es ohne Grund."""
+    watch, reads, cuts = _watching(b"S900 M3\nG1 X9\nS[900+1] G1 X8")
+    reads(1, 5, 0.0)
+    reads(2, 3, 900.0)
+    reads(3, 3, 900.0)
+    cuts(2, 3, 900.0, following=3)
+    cuts(3, 3, 901.0, following=2)
+    assert watch.fastest == SpindleSpeed(901.0, 3)
+    assert watch.unnamed_speed_line is None
+
+
 def _watching(text: bytes) -> tuple[SpindleWatch, Callable[..., None], Callable[..., None]]:
     """Eine Spindelwache in einem Programm mit Radiuskorrektur, und was LinuxCNC ihr meldet: Es hat
     eine Zeile gelesen, und die Fahrt einer Zeile kommt an."""
@@ -1131,9 +1165,9 @@ def _watching(text: bytes) -> tuple[SpindleWatch, Callable[..., None], Callable[
     def reads(line: int, code: int, rpm: float) -> None:
         watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=True)
 
-    def cuts(line: int, code: int, rpm: float) -> None:
+    def cuts(line: int, code: int, rpm: float, *, following: int = 0) -> None:
         watch.feed(may_cut=True)
-        watch.end_line(line, code, rpm)
+        watch.end_line(line, code, rpm, following=following)
 
     return watch, reads, cuts
 

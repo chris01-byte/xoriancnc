@@ -236,7 +236,10 @@ class SpindleWatch:
         ``code`` und ``rpm`` gelten nach dem Satz, den LinuxCNC gerade gelesen hat. Es schaltet die
         Spindel vor der Fahrt, auch wenn beides im selben Satz steht.
         """
-        now = self._held(code, rpm, following)
+        if self._is_amid(line, following):
+            now = self._with(code, rpm)
+        else:
+            now = self._held(code, rpm, following)
         if not self._read_ahead:
             self._judge(line, now)
         else:
@@ -244,6 +247,16 @@ class SpindleWatch:
                 self._judge(line, held)
             self._has_released = self._has_released or line != self._reading
         self._feeds = self._may_cut = False
+
+    def _is_amid(self, line: int, following: int) -> bool:
+        """Melde, ob LinuxCNC vielleicht noch in dem Satz steckt, der eine Drehzahl berechnet.
+
+        SAFETY: Before a pause it lets the moves go that it has held back, and tells the state of
+        before this block with them. The old speed passed for the calculated one, and the next tool
+        turned with one that nobody knew (B-288). The next block tells it for sure.
+        """
+        computed = self._computed_in
+        return bool(self._read_ahead and computed and line != computed and following <= computed)
 
     def _held_in(self, line: int, now: _Held) -> set[_Held]:
         """Nenne, was in dieser Zeile galt, als LinuxCNC sie las. In einer Schleife kann es mehreres
