@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createProfileApi, mesaBoards } from '../src/api/profile-api';
+import { de } from '../src/i18n/de';
 
 function jsonResponse(document: unknown, status = 200): Response {
   return new Response(JSON.stringify(document), {
@@ -48,13 +49,14 @@ describe('ProfileApi', () => {
     );
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await expect(api.activate('draft-sim', ['a:x', 'b:y'])).resolves.toMatchObject({
+    await expect(api.activate('draft-sim', '[x]', ['a:x', 'b:y'])).resolves.toMatchObject({
       status: 'rejected',
       reason: 'wrong_mode',
     });
     const [url, init] = fetchFn.mock.calls[0] ?? [];
     expect(url).toBe('http://service.test/api/v1/profiles/draft-sim/activate');
-    expect(init).toMatchObject({ method: 'POST', body: '{"v":1,"confirmed":["a:x","b:y"]}' });
+    const body = '{"v":1,"content":"[x]","confirmed":["a:x","b:y"]}';
+    expect(init).toMatchObject({ method: 'POST', body });
   });
 
   it('nennt den Grund, wenn der Service beim Aktivieren gerade beschäftigt ist', async () => {
@@ -65,7 +67,36 @@ describe('ProfileApi', () => {
       .mockResolvedValue(jsonResponse({ v: 1, reason: 'busy', message }, 409));
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await expect(api.activate('draft-sim', [])).rejects.toMatchObject({ message, reason: 'busy' });
+    await expect(api.activate('draft-sim', '', [])).rejects.toMatchObject({
+      message,
+      reason: 'busy',
+    });
+  });
+
+  it.each([
+    ['gar keine Antwort', () => new Promise<Response>(() => undefined)],
+    [
+      'nur der Anfang einer Antwort',
+      async () => new Response(new ReadableStream({ start: () => undefined })),
+    ],
+  ])('sagt, wenn der Service nicht antwortet: %s', async (_, answer) => {
+    // Klemmt seine Platte, blieb jede Taste grau, und niemand erfuhr, worauf er wartet.
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn<typeof fetch>().mockImplementation(answer);
+      const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+      const requests = [api.list(), api.read('sim'), api.activate('sim', 'x', [])];
+      const failures = requests.map((request) =>
+        expect(request).rejects.toThrow(de.localErrors.unanswered),
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await Promise.all(failures);
+      // Sechs hängende Anfragen, und der Browser schickte keine siebte.
+      const signals = fetchFn.mock.calls.map(([, init]) => init?.signal?.aborted);
+      expect(signals).toEqual([true, true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('SAFETY: hält ein Profil nicht für geprüft, wenn unklar ist, wovor es warnt', async () => {

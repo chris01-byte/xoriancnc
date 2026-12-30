@@ -537,21 +537,26 @@ class ProfileManager:
             return ProfileValidationResult(name, errors=error.issues)
         return ProfileValidationResult(name, warnings=profile.warnings)
 
-    def activate(self, name: str, confirmed: Collection[str] = ()) -> ProfileActivationResult:
+    def activate(
+        self, name: str, content: str, confirmed: Collection[str] = ()
+    ) -> ProfileActivationResult:
         """Beginne den Wechsel auf ein vollständiges Profil, dessen Warnungen bestätigt sind.
 
-        Als aktiv gilt es erst, wenn die Steuerung damit wirklich läuft.
+        ``content`` ist der Wortlaut, den der Bediener geprüft hat. Als aktiv gilt es erst, wenn die
+        Steuerung damit wirklich läuft.
         """
         # SAFETY: Never while a draft is being written, for the same reason as above. Without
         # waiting: Whoever holds the lock may be waiting for the disk.
         if not self._writing.acquire(blocking=False):
             raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
         try:
-            return self._activate(name, confirmed)
+            return self._activate(name, content, confirmed)
         finally:
             self._writing.release()
 
-    def _activate(self, name: str, confirmed: Collection[str]) -> ProfileActivationResult:
+    def _activate(
+        self, name: str, content: str, confirmed: Collection[str]
+    ) -> ProfileActivationResult:
         path = self._store.path_for(name)
         corrected = self._store.corrected_file
         if corrected is not None:
@@ -561,6 +566,16 @@ class ProfileManager:
                 reason="confirmation_required",
                 message=f"{corrected} lautet inzwischen anders. Zuerst die Steuerung neu starten: "
                 "Danach steht unter „Konfiguration“, was gilt.",
+            )
+        if self._store.read(name) != content:
+            # SAFETY: A page only knows what it has sent itself. Somebody left it, came back and
+            # saved something else. That was activated then, and nobody had asked for it (B-251).
+            return ProfileActivationResult(
+                name=name,
+                status="rejected",
+                reason="confirmation_required",
+                message=f"„{name}“ lautet inzwischen anders als das, was geprüft ist. Bitte unter "
+                "„Konfiguration“ noch einmal prüfen.",
             )
         try:
             profile = load_profile(path)

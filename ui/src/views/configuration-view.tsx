@@ -42,8 +42,8 @@ interface ConfigurationViewProps {
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
   activation?: ProfileActivationStatus | null;
-  /** Etwas Verlangtes ging nicht, und der Bediener hat die Ansicht schon verlassen. */
-  onMissed(message: string): void;
+  /** Etwas Verlangtes ging nicht. In der Ansicht selbst steht es vielleicht außer Sicht. */
+  onFailure(message: string): void;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
@@ -135,7 +135,7 @@ export function ConfigurationView({
   api,
   draft,
   onDraft,
-  onMissed,
+  onFailure,
   sendCommand,
   status,
   activation = null,
@@ -154,7 +154,14 @@ export function ConfigurationView({
   const [profiles, setProfiles] = useState<ProfileDescriptor[] | null>(null);
   const [activeToml, setActiveToml] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Warum etwas nicht ging, das der Bediener verlangt hat. Es bleibt stehen, bis er weitermacht. */
   const [error, setError] = useState<string | null>(null);
+  /** Warum die Liste oder ein Text daraus fehlt. */
+  const [listError, setListError] = useState<string | null>(null);
+  const forgetErrors = () => {
+    setError(null);
+    setListError(null);
+  };
   const [isLoading, setIsLoading] = useState(true);
 
   // Läuft die Steuerung wieder an, ist es vielleicht eine andere Maschine: ein anderes Gerät hat
@@ -221,14 +228,18 @@ export function ConfigurationView({
     };
   }, []);
   /** Tut, was der Bediener verlangt, und sagt ihm, wo auch immer er ist, woran es scheitert. */
-  const ask = async (work: () => Promise<void>, describe = failed) => {
+  const ask = async (work: () => Promise<void>, describe?: (message: string) => string) => {
     if (isAsking) return;
     setIsAsking(true);
-    setError(null);
+    forgetErrors();
     try {
       await work();
     } catch (cause) {
-      (hasLeft.current ? onMissed : setError)(describe(messageFrom(cause)));
+      const message = messageFrom(cause);
+      // SAFETY: Here it stands above the list, and the key may be a page below. Whoever saw nothing
+      // took the new profile for active (B-252).
+      onFailure(describe?.(message) ?? message);
+      setError(describe?.(message) ?? failed(message));
     } finally {
       setIsAsking(false);
     }
@@ -289,9 +300,9 @@ export function ConfigurationView({
           show({ from: first, name, step: 0 }, text);
         }
       }
-      setError(null);
+      setListError(null);
     } catch (cause) {
-      setError(failed(messageFrom(cause)));
+      setListError(failed(messageFrom(cause)));
     } finally {
       setIsLoading(false);
     }
@@ -305,9 +316,9 @@ export function ConfigurationView({
   const refreshList = useCallback(async () => {
     try {
       await readList();
-      setError(null);
+      setListError(null);
     } catch (cause) {
-      setError(failed(messageFrom(cause)));
+      setListError(failed(messageFrom(cause)));
     }
   }, [readList]);
 
@@ -405,7 +416,7 @@ export function ConfigurationView({
       }
       show(opening, text);
       setNotice(null);
-      setError(null);
+      forgetErrors();
     } catch (cause) {
       setError(failed(messageFrom(cause)));
     }
@@ -431,6 +442,7 @@ export function ConfigurationView({
       }
       const answer = await api.activate(
         toProfileName(profileName),
+        toml,
         result.warnings.map(({ id }) => id),
       );
       isAccepted = answer.status === 'accepted';
@@ -488,9 +500,9 @@ export function ConfigurationView({
       </Softkeys>
 
       {isLoading ? <p className="hint">{de.configuration.loading}</p> : null}
-      {error !== null ? (
+      {error !== null || listError !== null ? (
         <p className="note" data-tone="danger" role="alert">
-          {error}
+          {error ?? listError}
         </p>
       ) : null}
       {notice !== null ? <p className="note">{notice}</p> : null}

@@ -55,17 +55,16 @@ export interface ControllerDetection {
 }
 
 export interface ProfileApi {
-  list(signal?: AbortSignal): Promise<ProfileDescriptor[]>;
-  read(name: string, signal?: AbortSignal): Promise<string>;
-  save(name: string, content: string, signal?: AbortSignal): Promise<ProfileDescriptor>;
-  validate(name: string, signal?: AbortSignal): Promise<ProfileValidation>;
-  /** `confirmed` nennt die Warnungen, die der Bediener bestätigt hat. */
-  activate(
-    name: string,
-    confirmed: readonly string[],
-    signal?: AbortSignal,
-  ): Promise<ProfileActivation>;
-  detect(name: string, signal?: AbortSignal): Promise<ControllerDetection>;
+  list(): Promise<ProfileDescriptor[]>;
+  read(name: string): Promise<string>;
+  save(name: string, content: string): Promise<ProfileDescriptor>;
+  validate(name: string): Promise<ProfileValidation>;
+  /**
+   * `content` ist der Text, den der Bediener geprüft hat, `confirmed` nennt die Warnungen, die er
+   * dazu bestätigt hat.
+   */
+  activate(name: string, content: string, confirmed: readonly string[]): Promise<ProfileActivation>;
+  detect(name: string): Promise<ControllerDetection>;
 }
 
 export class ProfileApiError extends Error {
@@ -86,6 +85,9 @@ export interface CreateProfileApiOptions {
   accessToken?: () => string | null;
 }
 
+/** So lange darf der Service für eine Antwort brauchen. Eine Karte zu fragen dauert Sekunden. */
+const answersWithinMs = 15_000;
+
 /** Erzeugt einen Client, der TOML ausschließlich als Text überträgt. */
 export function createProfileApi(options: CreateProfileApiOptions = {}): ProfileApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
@@ -93,108 +95,86 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
   const accessToken = options.accessToken;
   const profilesUrl = `${baseUrl}/api/v1/profiles`;
 
+  const send = (path: string, init: RequestInit): Promise<Response> =>
+    responseFromFetch(fetchFn, `${profilesUrl}${path}`, withAccess(init, accessToken));
+  const ask = async (path: string, init: RequestInit): Promise<Response> => {
+    const response = await send(path, init);
+    if (!response.ok) throw await responseError(response);
+    return response;
+  };
+
   return {
-    async list(signal) {
-      const document = await jsonDocument(
-        await request(fetchFn, profilesUrl, withAccess({ signal }, accessToken)),
-      );
-      if (!isProfileList(document)) {
-        throw invalidResponse(200);
-      }
-      return document.profiles;
-    },
-    async read(name, signal) {
-      const response = await request(
-        fetchFn,
-        profileUrl(profilesUrl, name),
-        withAccess({ signal }, accessToken),
-      );
-      return response.text();
-    },
-    async save(name, content, signal) {
-      const document = await jsonDocument(
-        await request(
-          fetchFn,
-          profileUrl(profilesUrl, name),
-          withAccess(
-            {
-              method: 'PUT',
-              headers: { 'content-type': 'text/plain; charset=utf-8' },
-              body: content,
-              signal,
-            },
-            accessToken,
-          ),
-        ),
-      );
-      if (!isProfilePut(document)) {
-        throw invalidResponse(200);
-      }
-      return document.profile;
-    },
-    async validate(name, signal) {
-      const document = await jsonDocument(
-        await request(
-          fetchFn,
-          `${profileUrl(profilesUrl, name)}/validate`,
-          withAccess(
-            {
-              method: 'POST',
-              signal,
-            },
-            accessToken,
-          ),
-        ),
-      );
-      if (!isValidation(document)) {
-        throw invalidResponse(200);
-      }
-      return document;
-    },
-    async activate(name, confirmed, signal) {
-      const response = await requestAllowingActivationRejection(
-        fetchFn,
-        `${profileUrl(profilesUrl, name)}/activate`,
-        withAccess(
-          {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ v: 1, confirmed }),
-            signal,
-          },
-          accessToken,
-        ),
-      );
-      const document = await jsonDocument(response);
-      if (!isActivation(document)) {
-        throw errorFrom(document, response.status);
-      }
-      return document;
-    },
-    async detect(name, signal) {
-      const document = await jsonDocument(
-        await request(
-          fetchFn,
-          `${profileUrl(profilesUrl, name)}/detect`,
-          withAccess(
-            {
-              method: 'POST',
-              signal,
-            },
-            accessToken,
-          ),
-        ),
-      );
-      if (!isDetection(document)) {
-        throw invalidResponse(200);
-      }
-      return document;
-    },
+    list: () =>
+      answered(async (signal) => {
+        const document = await jsonDocument(await ask('', { signal }));
+        if (!isProfileList(document)) throw invalidResponse(200);
+        return document.profiles;
+      }),
+    read: (name) => answered(async (signal) => (await ask(pathOf(name), { signal })).text()),
+    save: (name, content) =>
+      answered(async (signal) => {
+        const init = {
+          method: 'PUT',
+          headers: { 'content-type': 'text/plain; charset=utf-8' },
+          body: content,
+          signal,
+        };
+        const document = await jsonDocument(await ask(pathOf(name), init));
+        if (!isProfilePut(document)) throw invalidResponse(200);
+        return document.profile;
+      }),
+    validate: (name) =>
+      answered(async (signal) => {
+        const answer = await ask(`${pathOf(name)}/validate`, { method: 'POST', signal });
+        const document = await jsonDocument(answer);
+        if (!isValidation(document)) throw invalidResponse(200);
+        return document;
+      }),
+    activate: (name, content, confirmed) =>
+      answered(async (signal) => {
+        const response = await send(`${pathOf(name)}/activate`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ v: 1, content, confirmed }),
+          signal,
+        });
+        const document = await jsonDocument(response);
+        // Eine Ablehnung kommt mit 409 und in derselben Form.
+        if (!isActivation(document)) throw errorFrom(document, response.status);
+        return document;
+      }),
+    detect: (name) =>
+      answered(async (signal) => {
+        const answer = await ask(`${pathOf(name)}/detect`, { method: 'POST', signal });
+        const document = await jsonDocument(answer);
+        if (!isDetection(document)) throw invalidResponse(200);
+        return document;
+      }),
   };
 }
 
-function profileUrl(profilesUrl: string, name: string): string {
-  return `${profilesUrl}/${encodeURIComponent(name)}`;
+/**
+ * Wartet auf die ganze Antwort, aber nicht ewig. Klemmt die Platte des Service, kommt gar keine, und
+ * niemand erführe, worauf die Seite wartet.
+ */
+async function answered<Answer>(ask: (signal: AbortSignal) => Promise<Answer>): Promise<Answer> {
+  const patience = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ProfileApiError(de.localErrors.unanswered, 'internal_error', 0));
+      patience.abort();
+    }, answersWithinMs);
+  });
+  try {
+    return await Promise.race([ask(patience.signal), tooLate]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pathOf(name: string): string {
+  return `/${encodeURIComponent(name)}`;
 }
 
 function withAccess(
@@ -205,26 +185,6 @@ function withAccess(
   return token === null || token === undefined
     ? init
     : { ...init, headers: { ...init.headers, 'X-Xorian-Access': token } };
-}
-
-async function request(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {
-  const response = await responseFromFetch(fetchFn, url, init);
-  if (response.ok) {
-    return response;
-  }
-  throw await responseError(response);
-}
-
-async function requestAllowingActivationRejection(
-  fetchFn: typeof fetch,
-  url: string,
-  init: RequestInit,
-): Promise<Response> {
-  const response = await responseFromFetch(fetchFn, url, init);
-  if (response.ok || response.status === 409) {
-    return response;
-  }
-  throw await responseError(response);
 }
 
 async function responseFromFetch(

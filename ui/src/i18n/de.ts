@@ -768,6 +768,8 @@ export const de = {
   localErrors: {
     connectionLost: 'Die Verbindung zum Machine-Service wurde unterbrochen.',
     invalidServiceResponse: 'Der Machine-Service hat eine ungültige Antwort geliefert.',
+    unanswered:
+      'Der Machine-Service antwortet nicht. Vielleicht holt er es noch nach. Bitte warten und dann nachsehen.',
   },
   axis: {
     x: 'X',

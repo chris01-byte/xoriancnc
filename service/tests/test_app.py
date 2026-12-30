@@ -560,22 +560,22 @@ def test_nobody_confirms_the_old_values_after_correcting_the_file(home: Path) ->
     first.write_text(corrected, encoding="utf-8")
 
     for _ in range(2):
-        answer = manager.activate("mine", ids)
+        answer = manager.activate("mine", store.read("mine"), ids)
         assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
         assert str(first) in str(answer.message) and "neu starten" in str(answer.message)
     # Nach dem Neustart steht im Entwurf, was in der Datei steht.
     app._active_profile(store, first)
     assert store.read("mine") == corrected
-    assert manager.activate("mine", ids).status == "accepted"
+    assert manager.activate("mine", store.read("mine"), ids).status == "accepted"
 
     # Eine Datei, die es nicht mehr gibt, sagt auch nichts anderes.
     first.unlink()
-    assert manager.activate("mine", ids).status == "accepted"
+    assert manager.activate("mine", store.read("mine"), ids).status == "accepted"
     # Gilt erst eines, zählt sie nicht mehr. Die Steuerung ließe sich dafür auch nicht neu starten.
     store.mark_active("mine")
     first.write_text(_risky(home), encoding="utf-8")
     store.put("other", corrected)
-    assert manager.activate("other", ids).status == "accepted"
+    assert manager.activate("other", store.read("other"), ids).status == "accepted"
 
 
 def test_a_file_that_does_not_count_any_more_is_named(home: Path) -> None:

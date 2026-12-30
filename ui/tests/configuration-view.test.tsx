@@ -287,7 +287,7 @@ ip = "10.0.0.5"
 
     fireEvent.click(apply());
     await waitFor(() => expect(api.activate).toHaveBeenCalled());
-    expect(api.activate.mock.calls[0]?.[1]).toEqual([first.id, second.id]);
+    expect(api.activate.mock.calls[0]?.[2]).toEqual([first.id, second.id]);
   });
 
   it('SAFETY: aktiviert nicht, wenn inzwischen eine andere Warnung dazugekommen ist', async () => {
@@ -483,7 +483,8 @@ ip = "10.0.0.5"
     await texts.give('alt', `${profileToml}# alt\n`);
     expect(screen.getByText(de.configuration.valid)).toBeInTheDocument();
     fireEvent.click(apply('neu'));
-    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('neu', []));
+    const [, saved] = api.save.mock.lastCall ?? [];
+    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('neu', saved, []));
     expect(api.save.mock.lastCall).toEqual(['neu', `${profileToml}# neu\n`]);
   });
 
@@ -1021,12 +1022,18 @@ ip = "10.0.0.5"
     expect(apply()).toBeEnabled();
   });
 
-  describe('wenn der Bediener die Ansicht gleich nach „aktivieren“ verlässt', () => {
-    const view = (api: ReturnType<typeof fakeApi>, onMissed = vi.fn()) => (
-      <Page api={api} onMissed={onMissed} sendCommand={acceptedCommand} status={baseStatus} />
+  describe('nach „aktivieren“', () => {
+    const view = (api: ReturnType<typeof fakeApi>, onFailure = vi.fn(), isShown = true) => (
+      <Page
+        api={api}
+        isShown={isShown}
+        onFailure={onFailure}
+        sendCommand={acceptedCommand}
+        status={baseStatus}
+      />
     );
-    const readyToActivate = async (api: ReturnType<typeof fakeApi>, onMissed = vi.fn()) => {
-      const page = render(view(api, onMissed));
+    const readyToActivate = async (api: ReturnType<typeof fakeApi>, onFailure = vi.fn()) => {
+      const page = render(view(api, onFailure));
       await screen.findByText('1/6');
       fireEvent.click(button(de.configuration.expert));
       fireEvent.click(button(de.configuration.validate));
@@ -1034,7 +1041,7 @@ ip = "10.0.0.5"
       return page;
     };
 
-    it('SAFETY: aktiviert trotzdem, auch mit einer trägen Platte', async () => {
+    it('SAFETY: geht es durch, auch wenn jemand die Ansicht gleich verlässt', async () => {
       // Sonst gälte still das alte Profil weiter, und die Maschine ließe sich damit einschalten.
       const api = fakeApi();
       const { unmount } = await readyToActivate(api);
@@ -1047,60 +1054,125 @@ ip = "10.0.0.5"
       await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
       unmount();
       await act(async () => saved());
-      await waitFor(() => expect(api.activate).toHaveBeenCalledWith('draft-sim', []));
+      await waitFor(() => expect(api.activate).toHaveBeenCalledWith('draft-sim', profileToml, []));
     });
 
-    it.each([
-      [
-        'der Service es ablehnt',
-        (api: ReturnType<typeof fakeApi>) =>
-          api.activate.mockResolvedValue({
-            name: 'draft-sim',
-            status: 'rejected',
-            reason: 'wrong_mode',
-            message: 'Die Maschine ist eingeschaltet.',
-          }),
-        'Die Maschine ist eingeschaltet.',
-      ],
-      [
-        'es sich nicht speichern lässt',
-        (api: ReturnType<typeof fakeApi>) => api.save.mockRejectedValue(new Error('Platte voll.')),
-        'Platte voll.',
-      ],
-      [
-        'es inzwischen eine neue Warnung gibt',
-        (api: ReturnType<typeof fakeApi>) =>
-          api.validate.mockImplementation(async (name) => ({
-            ...valid(name),
-            warnings: [warning('normally_open')],
-          })),
-        de.configuration.hasNewWarnings,
-      ],
-      [
-        'er danach noch etwas getippt hat',
-        (api: ReturnType<typeof fakeApi>) => {
-          // Der Klick wirkt sofort, gespeichert ist noch nichts.
-          const keep = api.list.getMockImplementation();
-          api.list.mockImplementationOnce(async () => {
-            fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
-              target: { value: `${profileToml}# noch etwas\n` },
-            });
-            return (await keep?.()) ?? [];
-          });
-        },
-        de.configuration.changedMeanwhile,
-      ],
-    ])('SAFETY: sagt es in der Meldungszeile, wenn %s', async (_, prepare, reason) => {
+    it('SAFETY: nennt der Auftrag den Text von diesem Moment', async () => {
+      // Die Platte klemmt, er verlässt die Ansicht, kommt wieder und speichert etwas anderes. Aktiv
+      // wurde das, und niemand hatte es verlangt. Der Service vergleicht den Text (B-251).
       const api = fakeApi();
-      const onMissed = vi.fn();
-      const { unmount } = await readyToActivate(api, onMissed);
-      prepare(api);
+      const { rerender } = await readyToActivate(api);
+      let saved: () => void = () => undefined;
+      api.save.mockImplementationOnce(
+        (name) =>
+          new Promise((resolve) => (saved = () => resolve({ name, active: false, draft: true }))),
+      );
       fireEvent.click(apply());
-      unmount();
-      await waitFor(() => expect(onMissed).toHaveBeenCalledTimes(1));
-      expect(onMissed.mock.calls[0]?.[0]).toContain('draft-sim');
-      expect(onMissed.mock.calls[0]?.[0]).toContain(reason);
+      await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+      rerender(view(api, undefined, false));
+      rerender(view(api));
+      const later = `${profileToml}# danach\n`;
+      await screen.findByText('Profil „draft-sim“ aktivieren');
+      fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
+        target: { value: later },
+      });
+      fireEvent.click(button(de.configuration.saveDraft));
+      await waitFor(() => expect(api.save).toHaveBeenLastCalledWith('draft-sim', later));
+      await act(async () => saved());
+      await waitFor(() => expect(api.activate).toHaveBeenCalledWith('draft-sim', profileToml, []));
     });
+
+    describe.each([
+      ['der Bediener die Ansicht verlassen hat', true],
+      ['er noch da ist', false],
+    ])('auch wenn %s', (_where, leaves) => {
+      it.each([
+        [
+          'der Service es ablehnt',
+          (api: ReturnType<typeof fakeApi>) =>
+            api.activate.mockResolvedValue({
+              name: 'draft-sim',
+              status: 'rejected',
+              reason: 'wrong_mode',
+              message: 'Die Maschine ist eingeschaltet.',
+            }),
+          'Die Maschine ist eingeschaltet.',
+        ],
+        [
+          'es sich nicht speichern lässt',
+          (api: ReturnType<typeof fakeApi>) =>
+            api.save.mockRejectedValue(new Error('Platte voll.')),
+          'Platte voll.',
+        ],
+        [
+          'es inzwischen eine neue Warnung gibt',
+          (api: ReturnType<typeof fakeApi>) =>
+            api.validate.mockImplementation(async (name) => ({
+              ...valid(name),
+              warnings: [warning('normally_open')],
+            })),
+          de.configuration.hasNewWarnings,
+        ],
+        [
+          'er danach noch etwas getippt hat',
+          (api: ReturnType<typeof fakeApi>) => {
+            // Der Klick wirkt sofort, gespeichert ist noch nichts.
+            const keep = api.list.getMockImplementation();
+            api.list.mockImplementationOnce(async () => {
+              fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
+                target: { value: `${profileToml}# noch etwas\n` },
+              });
+              return (await keep?.()) ?? [];
+            });
+          },
+          de.configuration.changedMeanwhile,
+        ],
+      ])('SAFETY: sagt die Meldungszeile, wenn %s', async (_, prepare, reason) => {
+        // Unter der Liste und dem ganzen Text war die Ablehnung selbst in der Ansicht nicht zu sehen.
+        const api = fakeApi();
+        const onFailure = vi.fn();
+        const { unmount } = await readyToActivate(api, onFailure);
+        prepare(api);
+        fireEvent.click(apply());
+        if (leaves) unmount();
+        await waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
+        expect(onFailure.mock.calls[0]?.[0]).toContain('draft-sim');
+        expect(onFailure.mock.calls[0]?.[0]).toContain(reason);
+      });
+    });
+  });
+
+  it('lässt stehen, warum nichts aktiviert ist, auch wenn eine neue Liste kommt', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(null));
+    await screen.findByText('1/6');
+    fireEvent.click(button(de.configuration.expert));
+    fireEvent.click(button(de.configuration.validate));
+    await screen.findByText(de.configuration.valid);
+    api.activate.mockRejectedValueOnce(new Error('Keine Verbindung.'));
+    fireEvent.click(apply());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
+    const asked = api.list.mock.calls.length;
+    rerender(view({ name: 'anderes', state: 'ready', message: null }));
+    await waitFor(() => expect(api.list.mock.calls.length).toBeGreaterThan(asked));
+    await act(async () => undefined);
+    expect(screen.getByRole('alert')).toHaveTextContent('Keine Verbindung.');
+  });
+
+  it('sagt auch in der Meldungszeile, warum es nicht weitergeht', async () => {
+    const api = fakeApi();
+    const onFailure = vi.fn();
+    const shared = { api, onFailure, sendCommand: acceptedCommand, status: baseStatus };
+    render(<Page {...shared} />);
+    fireEvent.change(await screen.findByLabelText(de.configuration.profileName), {
+      target: { value: ' ' },
+    });
+    fireEvent.click(button(de.configuration.next));
+    await waitFor(() => expect(onFailure).toHaveBeenCalledWith(de.configuration.missing.names));
+    expect(screen.getByRole('alert')).toHaveTextContent(de.configuration.missing.names);
   });
 
   it('nimmt keine zweite Anfrage an, solange die erste läuft', async () => {
@@ -1147,6 +1219,7 @@ ip = "10.0.0.5"
     await listed('neu');
     fireEvent.click(button(de.configuration.resume));
     expect(await screen.findByLabelText(de.configuration.profileName)).toHaveValue('neu');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('SAFETY: glaubt keiner alten Liste, wenn die neue nicht zu haben ist', async () => {
@@ -1166,6 +1239,21 @@ ip = "10.0.0.5"
     expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument();
     fireEvent.click(button(de.configuration.reload));
     expect(await screen.findByText(de.configuration.directionTest)).toBeInTheDocument();
+  });
+
+  it('sagt nicht mehr, dass die Liste fehlt, sobald sie von allein wieder da ist', async () => {
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(null));
+    await listed('sim');
+    api.list.mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
+    rerender(view({ name: 'fremd', state: 'ready', message: null }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
+    rerender(view({ name: 'sim', state: 'ready', message: null }));
+    await listed('sim');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('lässt Haken und Ergebnis stehen, wenn jemand dasselbe noch einmal wählt', async () => {
@@ -1232,7 +1320,7 @@ ip = "10.0.0.5"
     fireEvent.click(button(de.configuration.validate));
     await screen.findByText(de.configuration.valid);
     fireEvent.click(apply('fraese'));
-    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('fraese', []));
+    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('fraese', right, []));
     expect(api.save).not.toHaveBeenCalled();
   });
 
@@ -1301,12 +1389,12 @@ ip = "10.0.0.5"
 function Page({
   isShown = true,
   ...props
-}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft' | 'onMissed'> & {
+}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft' | 'onFailure'> & {
   isShown?: boolean;
-  onMissed?: (message: string) => void;
+  onFailure?: (message: string) => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
-  const shown = { onMissed: () => undefined, ...props, draft, onDraft: setDraft };
+  const shown = { onFailure: () => undefined, ...props, draft, onDraft: setDraft };
   return isShown ? <ConfigurationView {...shown} /> : null;
 }
 
@@ -1358,7 +1446,11 @@ function fakeApi(initial: ProfileDescriptor[] = [{ name: 'sim', active: true, dr
       return descriptor;
     }),
     validate: vi.fn<ProfileApi['validate']>().mockImplementation(async (name) => valid(name)),
-    activate: vi.fn<ProfileApi['activate']>().mockImplementation(async (name) => {
+    activate: vi.fn<ProfileApi['activate']>().mockImplementation(async (name, content) => {
+      if (toml.get(name) !== content) {
+        const message = `„${name}“ lautet inzwischen anders.`;
+        return { name, status: 'rejected', reason: 'confirmation_required', message };
+      }
       profiles = profiles.map((profile) => ({
         ...profile,
         active: profile.name === name,

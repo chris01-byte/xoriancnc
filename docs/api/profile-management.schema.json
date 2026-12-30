@@ -73,12 +73,13 @@
     },
     "profile_activation_request": {
       "type": "object",
-      "description": "Auftrag zur Aktivierung. confirmed nennt die Kennungen aller Warnungen, die der Bediener bestätigt hat. Fehlt eine, wird er mit confirmation_required abgelehnt.",
+      "description": "Auftrag zur Aktivierung, für genau diesen Wortlaut. Lautet das gespeicherte Profil anders oder ist eine Warnung nicht bestätigt, wird er mit confirmation_required abgelehnt.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
-        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true }
+        "content": { "type": "string", "minLength": 1, "description": "Was der Bediener geprüft und bestätigt hat, so wie es GET liefert." },
+        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true, "description": "Kennungen aller Warnungen, die er bestätigt hat." }
       },
-      "required": ["v", "confirmed"],
+      "required": ["v", "content", "confirmed"],
       "additionalProperties": false
     },
     "profile_activation": {

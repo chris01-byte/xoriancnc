@@ -203,8 +203,9 @@ class ProfileManager(Protocol):
     def validate(self, name: str) -> object:
         """Validiere ein Profil vollständig."""
 
-    def activate(self, name: str, confirmed: Collection[str]) -> object:
-        """Beginne den kontrollierten Wechsel auf ein Profil, dessen Warnungen bestätigt sind."""
+    def activate(self, name: str, content: str, confirmed: Collection[str]) -> object:
+        """Beginne den kontrollierten Wechsel auf ein Profil mit genau diesem Wortlaut, dessen
+        Warnungen bestätigt sind."""
 
     def detect(self, name: str) -> object:
         """Führe die lesende Aktion ``controller.detect`` aus."""
@@ -1005,7 +1006,8 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            result = manager.activate(request.match_info["name"], await self._confirmed(request))
+            content, confirmed = await self._checked_by_the_operator(request)
+            result = manager.activate(request.match_info["name"], content, confirmed)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = _as_profile_document(result)
@@ -1022,16 +1024,17 @@ class StatusWebSocketServer:
         status = 202 if document["status"] == "accepted" else 409
         return web.json_response(document, status=status)
 
-    async def _confirmed(self, request: web.Request) -> list[str]:
-        """Lies, welche Warnungen der Bediener bestätigt hat."""
+    async def _checked_by_the_operator(self, request: web.Request) -> tuple[str, list[str]]:
+        """Lies, welchen Wortlaut der Bediener geprüft und welche Warnungen er bestätigt hat."""
         try:
             document = await request.json()
             self._schema_validator.validate_profile_activation_request(document)
         except ValueError as error:
             raise ProfileStoreError(
-                "Der Auftrag nennt nicht, welche Warnungen bestätigt sind.", reason="invalid_params"
+                "Der Auftrag nennt nicht, was geprüft ist und welche Warnungen bestätigt sind.",
+                reason="invalid_params",
             ) from error
-        return cast(list[str], document["confirmed"])
+        return str(document["content"]), cast(list[str], document["confirmed"])
 
     async def _detect_controller(self, request: web.Request) -> web.Response:
         denied = self._require_profile_access(request)

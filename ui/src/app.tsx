@@ -260,7 +260,7 @@ export function App() {
                 api={profileApi}
                 draft={profileDraft}
                 onDraft={setProfileDraft}
-                onMissed={(message) => store.recordFailure(message)}
+                onFailure={(message) => store.recordFailure(message)}
                 sendCommand={sendCommand}
                 status={machine}
               />

@@ -481,8 +481,10 @@ async def _run_profile_activation_restart(repository_root: Path, tmp_path: Path)
             state = await _wait_for_state(
                 websocket, {}, lambda status: _control(status) == "connected", timeout_seconds=25.0
             )
+            sim = f"http://{base}/api/v1/profiles/sim"
+            content = await (await session.get(sim)).text()
             response = await session.post(
-                f"http://{base}/api/v1/profiles/sim/activate", json={"v": 1, "confirmed": []}
+                f"{sim}/activate", json={"v": 1, "content": content, "confirmed": []}
             )
             assert response.status == 202
             document = await response.json()

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import get_args
 
@@ -99,12 +100,12 @@ def test_nothing_is_activated_while_a_draft_is_being_written(
     assert writing.wait(5.0)
 
     with pytest.raises(ProfileStoreError) as raised:
-        manager.activate("sim")
+        _activate(manager, "sim")
 
     finish.set()
     saving.join()
     assert raised.value.reason == "busy"
-    assert manager.activate("sim").status == "accepted"
+    assert _activate(manager, "sim").status == "accepted"
 
 
 def test_a_draft_never_undoes_an_activation(
@@ -116,7 +117,7 @@ def test_a_draft_never_undoes_an_activation(
     manager = _manager(repository_root, tmp_path, activator)
     text = manager.read("sim")
     manager.put("neu", text)
-    assert manager.activate("neu").status == "accepted"
+    assert _activate(manager, "neu").status == "accepted"
     writing, finish = threading.Event(), threading.Event()
     fsync = os.fsync
 
@@ -185,7 +186,7 @@ def test_a_profile_that_was_active_stays_as_it_was(repository_root: Path, tmp_pa
     right = manager.read("sim")
     trial = f"{right}\n# Versuch\n"
     manager.put("versuch", trial)
-    assert manager.activate("versuch").status == "accepted"
+    assert _activate(manager, "versuch").status == "accepted"
     activator.on_ready()
     assert manager.descriptor("versuch").active
 
@@ -193,7 +194,7 @@ def test_a_profile_that_was_active_stays_as_it_was(repository_root: Path, tmp_pa
         manager.put("sim", trial)
     assert error.value.reason == "invalid_params"
     assert manager.read("sim") == right
-    assert manager.activate("sim").status == "accepted"
+    assert _activate(manager, "sim").status == "accepted"
     activator.on_ready()
     listed = {profile.name: (profile.draft, profile.active) for profile in manager.list()}
     assert listed == {"sim": (False, True), "versuch": (False, False)}
@@ -277,7 +278,23 @@ def test_a_profile_with_own_hal_lines_is_never_activated(
     assert "/etc/xoriancnc/custom.hal" in issue.message
     assert (issue.path, issue.found) == ("custom_hal", "einer")
     activator.activate_profile = pytest.fail  # type: ignore[method-assign, assignment]
-    assert manager.activate("evil").reason == "profile_invalid"
+    assert _activate(manager, "evil").reason == "profile_invalid"
+
+
+def test_only_what_has_been_checked_is_activated(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Er drückte „aktivieren“, die Platte klemmte, und in der Zwischenzeit speicherte er
+    andere Schritte je Millimeter. Aktiv wurden die, die niemand aktivieren wollte (B-251)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    checked = manager.read("sim")
+    manager.put("neu", checked)
+    manager.put("neu", f"{checked}\n# danach geändert\n")
+
+    answer = manager.activate("neu", checked)
+    assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
+    assert "„neu“ lautet inzwischen anders" in str(answer.message)
+    assert activator.activated is None
+    assert manager.activate("neu", manager.read("neu")).status == "accepted"
 
 
 def test_every_warning_has_to_be_confirmed(repository_root: Path, tmp_path: Path) -> None:
@@ -296,17 +313,17 @@ def test_every_warning_has_to_be_confirmed(repository_root: Path, tmp_path: Path
     assert len(ids) == 2
 
     for confirmed in ((), ids[:1], ids[1:], ["alle"]):
-        answer = manager.activate("fraese", confirmed)
+        answer = _activate(manager, "fraese", confirmed)
         assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
-    assert "noch eine Warnung zu bestätigen" in str(manager.activate("fraese", ids[:1]).message)
+    assert "noch eine Warnung zu bestätigen" in str(_activate(manager, "fraese", ids[:1]).message)
     assert activator.activated is None
 
-    assert manager.activate("fraese", ids).status == "accepted"
+    assert _activate(manager, "fraese", ids).status == "accepted"
     assert activator.activated == "fraese"
     # SAFETY: Wer den Entwurf danach ändert, bestätigt die neue Angabe noch einmal.
     wanted["axes"]["x"]["switches"]["min"]["input"] = 20
     manager.put("fraese", mesa_profiles.as_toml(wanted))
-    assert manager.activate("fraese", ids).reason == "confirmation_required"
+    assert _activate(manager, "fraese", ids).reason == "confirmation_required"
 
 
 @pytest.mark.parametrize(
@@ -429,19 +446,23 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 reason="wrong_mode",
                 message="Aktivierung ist nur bei ausgeschalteter Maschine zulässig.",
             )
-            for body in ("", "[]", '{"v": 1}', '{"v": 1, "confirmed": "alle"}'):
+            whole = {"v": 1, "content": manager.read("new-sim"), "confirmed": []}
+            for body in (
+                *("", "[]", '{"v": 1}'),
+                json.dumps(whole | {"confirmed": "alle"}),
+                json.dumps({name: whole[name] for name in ("v", "confirmed")}),
+            ):
                 unclear = await session.post(f"{base_url}/new-sim/activate", data=body)
                 assert unclear.status == 400, body
                 ApiSchemaValidator().validate_profile_error(await unclear.json())
-            order: dict[str, object] = {"v": 1, "confirmed": []}
-            rejected = await session.post(f"{base_url}/new-sim/activate", json=order)
+            rejected = await session.post(f"{base_url}/new-sim/activate", json=whole)
             rejected_document = await rejected.json()
             assert rejected.status == 409
             ApiSchemaValidator().validate_profile_activation(rejected_document)
             assert rejected_document["reason"] == "wrong_mode"
 
             activator.result = ProfileActivationResult(name="new-sim", status="accepted")
-            accepted = await session.post(f"{base_url}/new-sim/activate", json=order)
+            accepted = await session.post(f"{base_url}/new-sim/activate", json=whole)
             accepted_document = await accepted.json()
             assert accepted.status == 202
             ApiSchemaValidator().validate_profile_activation(accepted_document)
@@ -457,6 +478,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             ApiSchemaValidator().validate_profile_validation(checked)
             ids = [warning["id"] for warning in checked["warnings"]]
             assert ids != []
+            order = {"v": 1, "content": manager.read("fraese"), "confirmed": []}
             unconfirmed = await session.post(f"{base_url}/fraese/activate", json=order)
             assert unconfirmed.status == 409
             assert (await unconfirmed.json())["reason"] == "confirmation_required"
@@ -466,6 +488,13 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert confirmed.status == 202, await confirmed.text()
     finally:
         await server.close()
+
+
+def _activate(
+    manager: ProfileManager, name: str, confirmed: Collection[str] = ()
+) -> ProfileActivationResult:
+    """Aktiviere, was gerade gespeichert ist."""
+    return manager.activate(name, manager.read(name), confirmed)
 
 
 def _manager(

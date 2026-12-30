@@ -173,7 +173,7 @@ export class MachineStore {
     this.setState({ commandError: { ...response, at: new Date().toISOString(), after } });
   }
 
-  /** Etwas Verlangtes ging nicht, und die Ansicht dafür ist schon wieder zu. */
+  /** Etwas Verlangtes ging nicht, das kein Kommando ist. Es steht trotzdem in der Meldungszeile. */
   public recordFailure(message: string): void {
     this.recordCommandRejection({
       v: 1,

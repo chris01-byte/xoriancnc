@@ -19,7 +19,12 @@ from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
-from core.profile_manager import ProfileManager, ProfileStore, ProfileStoreError
+from core.profile_manager import (
+    ProfileActivationResult,
+    ProfileManager,
+    ProfileStore,
+    ProfileStoreError,
+)
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
@@ -143,6 +148,9 @@ class Plant:
         text = self.store.read("sim")
         self.store.put(name, text.replace('name = "Simulator"', f'name = "{name}"'))
 
+    def activate(self, name: str) -> ProfileActivationResult:
+        return self.manager.activate(name, self.store.read(name))
+
     async def command(self, action: str) -> dict[str, object]:
         command = {"v": 1, "type": "command", "id": action, "action": action, "params": {}}
         response = await self.supervisor.execute(command, "client", time.monotonic())
@@ -255,7 +263,7 @@ def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # ty
             await plant.command(action)
             await asyncio.sleep(0.15)
         fake_linuxcnc.play(plant.fake, "wait 0.3\nready\nserve")
-        plant.manager.activate("neu")
+        plant.activate("neu")
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         await asyncio.sleep(0.15)
         assert [event["message"] for event in plant.events] == ["Profil neu ist aktiv."]
@@ -313,15 +321,15 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
 
     async def scenario(plant: Plant) -> None:
         plant.add_profile("neu")
-        assert plant.manager.activate("neu").reason == "busy"  # die Steuerung startet noch
+        assert plant.activate("neu").reason == "busy"  # die Steuerung startet noch
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         assert plant.status()["profile_activation"] is None
 
-        assert plant.manager.activate("neu").status == "accepted"
+        assert plant.activate("neu").status == "accepted"
 
         assert plant.status()["profile_activation"]["state"] == "starting"
         assert plant.store.active_name() == "sim"
-        assert plant.manager.activate("neu").reason == "busy"
+        assert plant.activate("neu").reason == "busy"
         status = await plant.until(
             lambda status: status["profile_activation"]["state"] != "starting"
         )
@@ -427,7 +435,7 @@ def test_an_activation_holds_nobody_up(run) -> None:  # type: ignore[no-untyped-
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(SimulatorRuntime, "stop", slowly(SimulatorRuntime.stop))
                 patch.setattr(SimulatorRuntime, "start", slowly(SimulatorRuntime.start))
-                assert plant.manager.activate("neu").status == "accepted"
+                assert plant.activate("neu").status == "accepted"
                 await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         assert turns.went_on == [True, True]
 
@@ -443,7 +451,7 @@ def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) ->
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         # Der erste neue Lauf scheitert, der Rückfall je nach Testfall auch.
         fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
-        assert plant.manager.activate("neu").status == "accepted"
+        assert plant.activate("neu").status == "accepted"
         url = f"http://127.0.0.1:{plant.server.bound_port}/api/v1/health"
         async with ClientSession() as session:
             while len(_starts(plant)) < 2:
@@ -532,7 +540,7 @@ def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_run
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         fake_linuxcnc.play(plant.fake, "fail Pin fehlt.\nexit 3")
-        plant.manager.activate("neu")
+        plant.activate("neu")
         await plant.until(lambda status: status["profile_activation"]["state"] == "failed")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
 
@@ -561,7 +569,7 @@ def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # ty
         before = plant.status()
 
         fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
-        plant.manager.activate("neu")
+        plant.activate("neu")
         await plant.until(
             lambda status: status["tool_table_checksum"] != before["tool_table_checksum"], 0.15
         )
@@ -617,7 +625,7 @@ def test_what_a_session_says_while_it_ends_is_never_lost(run, monkeypatch) -> No
     async def scenario(plant: Plant) -> None:
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        assert plant.manager.activate("neu").status == "accepted"
+        assert plant.activate("neu").status == "accepted"
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         plant.supervisor.drain_events()
         assert "das Letzte" in str(plant.events)
@@ -636,14 +644,14 @@ def test_a_switched_on_machine_never_loses_its_control(
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         await plant.command("machine.enable")
 
-        assert plant.manager.activate("neu").reason == "wrong_mode"
+        assert plant.activate("neu").reason == "wrong_mode"
         await plant.command("machine.disable")
         with monkeypatch.context() as patch:
             # Hängt die Überwachung, sagt „aus" nichts mehr. Inzwischen fährt sie vielleicht.
             long_ago = time.monotonic() - 2.1
             patch.setattr(RuntimeSupervisor, "measured_at", property(lambda _self: long_ago))
-            assert "lässt sich gerade nicht lesen" in str(plant.manager.activate("neu").message)
-        assert plant.manager.activate("neu").status == "accepted"
+            assert "lässt sich gerade nicht lesen" in str(plant.activate("neu").message)
+        assert plant.activate("neu").status == "accepted"
 
     run(scenario)
 
@@ -668,7 +676,7 @@ def test_an_unexpected_error_never_leaves_the_control_starting(
             monkeypatch.setattr("core.simulator.Control", fail)
         else:
             fake_linuxcnc.play(plant.fake, "wait 0.1\nfail Pin fehlt.\nexit 3")
-        assert plant.manager.activate("neu").status == "accepted"
+        assert plant.activate("neu").status == "accepted"
         if place == "session":
             monkeypatch.setattr(plant.supervisor, "_new_session", fail)
 
@@ -688,7 +696,7 @@ def test_the_service_can_end_in_the_middle_of_a_transition(run) -> None:  # type
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
         fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")
-        plant.manager.activate("neu")
+        plant.activate("neu")
         while len(_starts(plant)) < 2:
             await asyncio.sleep(0.01)
 
