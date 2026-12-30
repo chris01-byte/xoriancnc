@@ -2099,8 +2099,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-283 | S2 | `S12.000` sind für LinuxCNC 12 U/min. Nennt das Profil keine kleinste Drehzahl, wie in der Vorlage, fragte danach niemand, weder in MDI noch der Startdialog. Der Fräser bräche beim ersten Vorschub ab | K | LP-9 | `test_commands.py`, `test_program_check.py` | behoben (höchstens ein Tausendstel der größten Drehzahl gilt immer als Versehen) |
 | B-284 | S3 | Kommt nach `M3` zuerst eine Pause (`M0`, `M66`) und erst dann das `S`, dreht das Werkzeug darin mit der letzten Drehzahl aus MDI, und niemand fragte. Wartet ein Satz zweimal, sah die Prüfung nur das zweite Mal | K | LP-9 | `test_preview.py`, `test_spindle_truth.py` | behoben |
 | B-285 | S2 | Das Wiki riet, einen Aufruf ans Ende der Datei zu schreiben und sie zu starten. Steht darin auch ein Hauptprogramm, fräst es los, und der Aufruf kommt nie dran | K | LP-9 | Durchsicht | behoben (der Aufruf gehört in eine eigene Datei) |
+| B-286 | S3 | Den genauen Grund einer Ablehnung zeigte der Schirm nur in vier Fällen, obwohl der Service ihn immer dazu schickt. Zu einer Drehzahl, die MDI nicht nimmt, stand dort „Diese Funktion ist in dieser Version gesperrt", zu einer unlesbaren Werkzeugtabelle „Das Kommando konnte nicht ausgeführt werden" | K | LP-9 | `messages.test.tsx`, `tools-view.test.tsx`, `machine.spec.ts` | behoben (der Satz des Service geht vor, das Wichtige steht vorn) |
 
-B-66 bis B-285 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
+B-66 bis B-286 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den

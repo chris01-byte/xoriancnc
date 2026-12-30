@@ -28,7 +28,7 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `invalid_params` | Die Kommando-Parameter sind ungültig. | ein Parameter fehlt oder hat einen unzulässigen Wert |
 | `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
 | `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, message nennt es |
-| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, oder das Profil sieht sie nicht vor |
+| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
 | `control_starting` | Die Steuerung startet noch. | die Steuerung startet noch |
 | `control_failed` | Die Steuerung ist ausgefallen, das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken. | die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache |
 | `profile_invalid` | Das Profil ist nicht gültig. | das Profil ist nicht vollständig und gültig |

@@ -497,7 +497,12 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Was an einem Werkzeug nicht stimmt, sagt niemand',
         "response.status === 'rejected' ? rejectionText(response) : de.tools.updateError",
-        "response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.updateError",
+        "response.status === 'rejected' ? '' : de.tools.updateError",
+      ],
+      [
+        'Warum sich die Werkzeugtabelle nicht lesen lässt, sagt niemand',
+        "response.status === 'rejected' ? rejectionText(response) : de.tools.loadError",
+        'de.tools.loadError',
       ],
     ],
   },

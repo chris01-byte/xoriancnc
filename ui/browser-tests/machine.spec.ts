@@ -255,6 +255,13 @@ test('Eine unmögliche Fahrt lehnt LinuxCNC ab, und das steht auf Deutsch da', a
   await expect(state(page)).toContainText('Bereit');
 });
 
+test('SAFETY: Was MDI nicht annimmt, steht mit seinem Grund da', async ({ page }) => {
+  await makeReady(page);
+  await execute(page, 'M3 S12.000');
+  await expect(page.locator('.message-line')).toContainText('S12.000 sind für LinuxCNC 12 U/min');
+  await expect(state(page)).toContainText('Bereit');
+});
+
 test('SAFETY: „Stopp“ hält eine MDI-Zeile an', async ({ page }) => {
   await makeReady(page);
   await goTo(page, 20, 20, -20);

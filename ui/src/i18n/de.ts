@@ -792,23 +792,19 @@ export function interpolate(template: string, values: Record<string, string | nu
   });
 }
 
-const causesFromService = new Set<string>([
-  'confirmation_required',
-  'invalid_params',
-  'not_executed',
-  'not_found',
-]);
-
 export function commandReasonText(reason: string): string {
   return de.commandReasons[reason as keyof typeof de.commandReasons] ?? de.commandReasons.unknown;
 }
 
 /**
- * Warum LinuxCNC etwas nicht ausgeführt hat, welches Programm fehlt und was an den Angaben nicht
- * stimmt, weiß nur der Service. Alles andere steht hier.
+ * Nennt, warum etwas abgelehnt ist. Den genauen Grund und was stattdessen geht, weiß nur der Service.
+ *
+ * SAFETY: A list of the reasons that come with a sentence of their own lacked one, and a speed that
+ * MDI refuses read „Diese Funktion ist in dieser Version gesperrt“ (B-286). Only once the control has
+ * failed our own comes first: Behind a long cause „Not-Aus drücken“ would be cut off.
  */
 export function rejectionText({ reason, message }: RejectedCommandResponse): string {
-  return causesFromService.has(reason) && message ? message : commandReasonText(reason);
+  return message && reason !== 'control_failed' ? message : commandReasonText(reason);
 }
 
 /** Überschrift einer Meldung: ihr eigener Name oder, wie schwer sie wiegt. */

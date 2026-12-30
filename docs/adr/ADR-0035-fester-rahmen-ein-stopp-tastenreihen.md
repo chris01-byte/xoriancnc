@@ -189,6 +189,11 @@ SAFETY: Eine ungelesene Störung verdeckt es nie. Fällt beim Joggen ein Antrieb
 nächste Erneuerung ab, und „Kommando abgelehnt" stand dort statt des Grundes. Ein Druck darauf öffnet die
 ganze Liste.
 
+Warum etwas abgelehnt ist, sagt der Satz des Service. Die eigenen Texte der Oberfläche gelten nur, wo er keinen
+schickt. SAFETY: Zuerst stand sein Satz nur bei vier Gründen da. Als MDI Zeilen aus einem fünften ablehnte, las der
+Bediener, die Funktion sei „in dieser Version gesperrt" (B-286). Eine Ausnahme bleibt: Ist die Steuerung ausgefallen, steht
+der eigene vorn, sonst wäre „Not-Aus drücken" hinter der Ursache abgeschnitten. Die steht groß daneben.
+
 ### Große Programme
 
 Gezeichnet werden nur die Zeilen, die zu sehen sind. Bearbeiten lassen sich Programme bis 20 000 Zeilen und

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { isToolEntry, type ToolEntry, type ToolTable } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
-import { commandReasonText, de, rejectionText } from '../i18n/de';
+import { de, rejectionText } from '../i18n/de';
 
 export interface ToolTableState {
   table: ToolTable | null;
@@ -32,9 +32,7 @@ export function useToolTable(
         setError(null);
         return;
       }
-      setError(
-        response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.loadError,
-      );
+      setError(response.status === 'rejected' ? rejectionText(response) : de.tools.loadError);
     } catch {
       setError(de.tools.loadError);
     }

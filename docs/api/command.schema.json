@@ -211,7 +211,7 @@
         "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
         "message": {
           "type": "string",
-          "description": "Menschlich lesbare Erläuterung auf Deutsch mit Glossarbegriffen."
+          "description": "Menschlich lesbare Erläuterung auf Deutsch mit Glossarbegriffen: der genaue Grund und, wo es geht, was stattdessen hilft. Die UI zeigt sie. Nur bei control_failed zeigt sie zuerst, was zu tun ist, wenn sich noch etwas bewegt."
         },
         "data": {
           "type": "object",

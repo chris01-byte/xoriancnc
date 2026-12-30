@@ -44,7 +44,12 @@ describe('Ablehnungen', () => {
     ['not_executed', 'LinuxCNC meldet: Bad character', 'LinuxCNC meldet: Bad character'],
     ['not_executed', undefined, de.commandReasons.not_executed],
     ['not_found', "Das Programm 'a.ngc' wurde nicht gefunden.", "Das Programm 'a.ngc' wurde"],
-    ['busy', 'The machine is busy.', de.commandReasons.busy],
+    ['busy', 'Es sind schon zu viele Kommandos offen.', 'zu viele Kommandos offen'],
+    ['busy', undefined, de.commandReasons.busy],
+    // SAFETY: Dort stand, die Funktion sei in dieser Version gesperrt (B-286).
+    ['not_available', 'S12.000 sind für LinuxCNC 12 U/min', 'S12.000 sind für LinuxCNC 12 U/min'],
+    // SAFETY: Hinter einer langen Ursache wäre „Not-Aus drücken“ abgeschnitten.
+    ['control_failed', 'Die Karte antwortet nicht mehr.', de.commandReasons.control_failed],
     ['jog_ended', undefined, de.commandReasons.jog_ended],
     ['something_new', undefined, de.commandReasons.unknown],
     [

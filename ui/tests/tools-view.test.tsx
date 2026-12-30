@@ -288,6 +288,15 @@ describe('Stand der Tabelle', () => {
     expect(service.sendCommand).toHaveBeenCalledTimes(2);
   });
 
+  it('sagt, warum sich die Tabelle nicht lesen lässt', async () => {
+    const service = toolService();
+    const cause = 'Die Werkzeugtabelle lässt sich nicht lesen: Zeile 3.';
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'internal_error', cause));
+    render(<View sendCommand={service.sendCommand} />);
+    expect(await screen.findByText(cause)).toBeInTheDocument();
+    expect(button(de.tools.create)).toBeDisabled();
+  });
+
   it('SAFETY: schreibt nie eine Tabelle, die es nicht kennt, und liest sie nach einem Abriss neu', async () => {
     // Das Kommando ersetzt die ganze Tabelle. Aus zwölf Werkzeugen wurde so das eine neue.
     const service = toolService();

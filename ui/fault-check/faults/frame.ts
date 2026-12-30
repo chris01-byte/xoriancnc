@@ -829,6 +829,16 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       ['Texte: ein Ablehnungsgrund ohne Text', '    wrong_tool:', '    wrong_tol:'],
       [
+        'Der Schirm sagt nicht, warum etwas abgelehnt ist',
+        "message && reason !== 'control_failed'",
+        "message && reason === 'not_executed'",
+      ],
+      [
+        'Ist die Steuerung ausgefallen, steht die Ursache vor dem, was zu tun ist',
+        "message && reason !== 'control_failed'",
+        'message',
+      ],
+      [
         'Halten: sagt nicht, wie lange loszulassen ist',
         "'1 Sekunde loslassen, dann neu halten'",
         "'Kurz loslassen, dann neu halten'",
@@ -842,16 +852,6 @@ export const frameFaults: readonly FaultyFile[] = [
         'Ein ausgelöster Schalter heißt „frei“',
         "free: 'frei',\n    triggered: 'ausgelöst',",
         "free: 'ausgelöst',\n    triggered: 'frei',",
-      ],
-      [
-        'Was an den Angaben nicht stimmt, sagt niemand',
-        "  'invalid_params',\n  'not_executed',",
-        "  'not_executed',",
-      ],
-      [
-        'Warum ein Start eine Bestätigung braucht, sagt niemand',
-        "  'confirmation_required',\n  'invalid_params',",
-        "  'invalid_params',",
       ],
       [
         'Texte: „Maschine ausschalten“ schaltet ein',
