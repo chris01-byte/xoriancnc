@@ -773,6 +773,40 @@ def test_a_file_that_cannot_be_read_may_have_changed(
     assert store.read("mine") == text
 
 
+@pytest.mark.parametrize("is_edited", [False, True])
+def test_the_screen_comes_up_even_if_the_first_file_never_answers(
+    home: Path, cannot_be_read: Callable[[Path, str], None], is_edited: bool
+) -> None:
+    """Beim ersten Start wartete der Service ohne Ende auf den Stick, und niemand sah, warum
+    (B-280)."""
+    store, first = ProfileStore(home / "profiles"), home / "mine.toml"
+    first.write_text(_risky(home), encoding="utf-8")
+    if is_edited:
+        assert app._active_profile(store, first).obstacle is not None
+        store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+    cannot_be_read(first, "hangs")
+    begin = time.monotonic()
+    obstacle = str(app._active_profile(store, first).obstacle)
+    assert time.monotonic() - begin < 5.0
+    assert f"{first} antwortet nicht." in obstacle
+    first.unlink()
+    first.write_text(_risky(home), encoding="utf-8")
+    assert "antwortet nicht" not in str(app._active_profile(store, first).obstacle)
+
+
+def test_activating_does_not_wait_for_a_file_that_never_answers(
+    home: Path, cannot_be_read: Callable[[Path, str], None]
+) -> None:
+    """# SAFETY: Dieselbe Schleife trägt auch „Stopp“."""
+    store, first, _text = _running(home)
+    first.write_text(_risky(home), encoding="utf-8")
+    assert app._active_profile(store, first).obstacle is not None
+    cannot_be_read(first, "hangs")
+    begin = time.monotonic()
+    assert store.corrected_file is None
+    assert time.monotonic() - begin < 5.0
+
+
 def test_a_missing_file_counts_once_somebody_has_decided(home: Path) -> None:
     """Sonst müsste er bei jedem Start entscheiden, der die Datei nach dem Installieren löscht."""
     _store, first, text = _running(home)
@@ -808,26 +842,40 @@ def test_a_missing_file_counts_once_somebody_has_decided(home: Path) -> None:
     assert "fehlt oder ist nicht zu lesen" in str(_asks(home, first))
 
 
-def test_whoever_types_a_file_means_it_every_time(home: Path, repository_root: Path) -> None:
+def test_whoever_names_a_file_by_hand_means_it_every_time(
+    home: Path, repository_root: Path
+) -> None:
     """# SAFETY: Beim ersten Mal wählte er das Profil der Karte. Beim nächsten Mal tippte er
     dasselbe, um zu probieren, und die echte Maschine fuhr, ohne ein Wort (B-276)."""
     simulator = repository_root / "profiles/sim.toml"
     _store, first, text = _running(home, program_file=simulator)
-    typed = {"program_file": simulator, "is_typed": True}
+    by_hand = {"program_file": simulator, "is_by_hand": True}
     other = home / "other.toml"
     other.write_text(_risky(home), encoding="utf-8")
     for file in (simulator, simulator, other, other, home / "nowhere.toml", home / "nowhere.toml"):
-        assert "Bisher galt „mine“." in str(_asks(home, file, **typed)), file
-        store = ProfileStore(home / "profiles", **typed)
+        question = str(_asks(home, file, **by_hand))
+        assert "Bisher galt „mine“." in question, file
+        # Wer täglich so startet, liest auch, wie es ohne die Frage geht.
+        assert question.endswith("Ohne „--profile“ startet sie gleich mit „mine“."), file
+        store = ProfileStore(home / "profiles", **by_hand)
         app._active_profile(store, file)
         store.mark_active("mine")
         # Bis der Service endet, gilt die Entscheidung. Sonst bliebe sie nach jedem Ausfall aus.
         assert store.what_is_undecided(file) == []
         assert app._active_profile(store, file).obstacle is None
-    assert _asks(home, first, **typed) is None  # Sie lautet wie das, was gilt.
+    assert _asks(home, first, **by_hand) is None  # Sie lautet wie das, was gilt.
+    assert _asks(home, None, **by_hand) is None  # So, wie es die Meldung sagt.
+
+    # Kam ein Aktivieren nicht zu Ende, fragt er auch ohne. Dann verspricht er nichts anderes.
+    store = ProfileStore(home / "profiles", **by_hand)
+    store.begin_activation("mine")
+    question = str(_asks(home, simulator, **by_hand))
+    assert "nicht zu Ende gekommen" in question and "Ohne „--profile“" not in question
+    store.mark_active("mine")
 
     # Nennt sie der Dienst, hat es jemand so eingerichtet und einmal entschieden.
-    assert _asks(home, simulator, program_file=simulator) is not None
+    question = str(_asks(home, simulator, program_file=simulator))
+    assert "Bisher galt „mine“." in question and "--profile" not in question
     store = ProfileStore(home / "profiles", program_file=simulator)
     app._active_profile(store, simulator)
     store.mark_active("mine")
@@ -838,16 +886,20 @@ def test_whoever_types_a_file_means_it_every_time(home: Path, repository_root: P
     store.put("sim", text := simulator.read_text(encoding="utf-8").replace("400.0", "500.0"))
     assert text != simulator.read_text(encoding="utf-8")
     store.mark_active("sim")
-    assert _asks(home, simulator, **typed) is None
+    assert _asks(home, simulator, **by_hand) is None
 
 
-def test_without_a_file_there_is_nothing_to_ask_about(home: Path, repository_root: Path) -> None:
+def test_without_a_file_there_is_nothing_to_ask_about(
+    home: Path, repository_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Beim Update hieß es, eine andere Profildatei sei genannt und die Steuerung starte nicht.
     Beides stimmte nicht (B-277)."""
     simulator = repository_root / "profiles/sim.toml"
     store, first, text = _running(home, program_file=simulator)
-    for typed in (False, True):
-        assert _asks(home, None, program_file=simulator, is_typed=typed) is None
+    for by_hand in (False, True):
+        assert _asks(home, None, program_file=simulator, is_by_hand=by_hand) is None
+    assert main(["--check"]) == 0
+    assert capsys.readouterr().out == "Das Profil „mine“ passt zu dieser Fassung.\n"
     first.write_text(_risky(home), encoding="utf-8")
     assert _asks(home, None, program_file=simulator) is None
     # Was mit der eigenen ist, bleibt offen, auch wenn dazwischen jemand etwas aktiviert.
@@ -1273,24 +1325,61 @@ def test_who_starts_the_service_reads_which_profile_applies(
     assert "Es gilt das Profil „mill“." in said and "Achtung" not in said
 
 
-@pytest.mark.parametrize("typed_into", ["stdin", "stdout", "stderr", None])
-def test_the_service_knows_whether_somebody_has_typed_the_command(
-    monkeypatch: pytest.MonkeyPatch, typed_into: str | None
+@pytest.mark.parametrize(
+    ("numbered", "is_by_hand"),
+    [("nobody", True), ("somebody else", True), ("this process", False)],
+)
+def test_the_service_knows_whether_somebody_has_started_it_by_hand(
+    monkeypatch: pytest.MonkeyPatch, numbered: str, is_by_hand: bool
 ) -> None:
-    """# SAFETY: Leitet er die Ausgabe in eine Datei um, hat er den Simulator trotzdem gemeint."""
+    """# SAFETY: Mit „nohup“ oder aus einem Skript nannte er den Simulator ohne Terminal, und der
+    Service hielt sich für den Dienst. Die echte Maschine fuhr, ohne ein Wort (B-278)."""
     started = list[tuple[object, object]]()
 
-    async def start(profile_path: object, *_: object, is_typed: bool) -> None:
-        started.append((profile_path, is_typed))
+    async def start(profile_path: object, *_: object, is_by_hand: bool) -> None:
+        started.append((profile_path, is_by_hand))
 
     monkeypatch.setattr(app, "run_service", start)
     monkeypatch.setattr(app, "_allow_open_files", lambda _count: None)
-    for name in ("stdin", "stdout", "stderr"):
-        monkeypatch.setattr(f"sys.{name}.isatty", lambda name=name: name == typed_into)
-    assert main(["--profile", "mine.toml"]) == 0
-    assert main([]) == 0
-    is_typed = typed_into is not None
-    assert started == [(Path("mine.toml"), is_typed), (None, is_typed)]
+    # systemd nennt dem Dienst seine eigene Nummer. Was in einem Dienst gestartet wird, etwa in
+    # einem Terminal, erbt eine fremde.
+    monkeypatch.delenv("SYSTEMD_EXEC_PID", raising=False)
+    if numbered != "nobody":
+        number = os.getpid() if numbered == "this process" else os.getppid()
+        monkeypatch.setenv("SYSTEMD_EXEC_PID", str(number))
+    for is_a_terminal in (True, False):
+        for name in ("stdin", "stdout", "stderr"):
+            monkeypatch.setattr(f"sys.{name}.isatty", lambda answer=is_a_terminal: answer)
+        assert main(["--profile", "mine.toml"]) == 0
+        assert main([]) == 0
+    assert started == [(Path("mine.toml"), is_by_hand), (None, is_by_hand)] * 2
+
+
+def test_whoever_begins_with_the_simulator_is_asked_when_naming_it_by_hand(
+    repository_root: Path,
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """# SAFETY: So, wie es der Leitfaden sagt: mit dem Simulator beginnen und auf der Seite das
+    Profil der Karte aktivieren. Nennt danach jemand von Hand den Simulator, meint er ihn (B-278).
+    """
+    simulator = repository_root / "profiles/sim.toml"
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+
+    async def output(**options: object) -> str:
+        async with _service(home, monkeypatch, simulator, **options):
+            await asyncio.sleep(0.1)
+        return capsys.readouterr().out
+
+    assert "Es gilt das Profil „sim“." in asyncio.run(output())
+    store = ProfileStore(home / "profiles")
+    store.put("mine", _risky(home))
+    store.mark_active("mine")
+    assert "Es gilt das zuletzt aktivierte Profil „mine“" in asyncio.run(output())
+    for _ in range(2):
+        assert "Die Steuerung startet nicht." in asyncio.run(output(is_by_hand=True))
 
 
 def test_the_service_knows_which_file_belongs_to_the_program(

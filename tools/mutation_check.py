@@ -2006,7 +2006,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass die Datei anders lautet als der Entwurf, sagt niemand",
         PROFILE_MANAGER,
-        "        if self.read(name) == _text_of(first):\n",
+        "        if self.read(name) == _in_time(first, _text_of):\n",
         "        if True:\n",
     ),
     Mutation(
@@ -2073,8 +2073,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Dienst weiß nicht, welche Datei zum Programm gehört",
         APP,
-        "ProfileStore(program_file=_default_profile_path(), is_typed=is_typed)",
-        'ProfileStore(program_file=Path("sim.toml"), is_typed=is_typed)',
+        "ProfileStore(program_file=_default_profile_path(), is_by_hand=is_by_hand)",
+        'ProfileStore(program_file=Path("sim.toml"), is_by_hand=is_by_hand)',
+    ),
+    Mutation(
+        "Dass jemand selbst gestartet hat, erfährt die Ablage nicht",
+        APP,
+        "is_by_hand=is_by_hand)",
+        "is_by_hand=False)",
+    ),
+    Mutation(
+        "Dass jemand selbst gestartet hat, geht unterwegs verloren",
+        APP,
+        "            is_by_hand,\n",
+        "            False,\n",
+    ),
+    Mutation(
+        "Ein Update fragt nach einer Datei, die niemand genannt hat",
+        APP,
+        "            _check(arguments.profile)\n",
+        "            _check(arguments.profile or _default_profile_path())\n",
     ),
     Mutation(
         "„--check“ weiß nicht, welche Datei zum Programm gehört",
@@ -2252,8 +2270,27 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Datenträger, der nicht antwortet, hält den ganzen Service auf",
         PROFILE_MANAGER,
-        "found.get(timeout=_WAITS_FOR_THE_FILE_SECONDS)",
-        "found.get()",
+        "found.result(_WAITS_FOR_THE_FILE_SECONDS)",
+        "found.result()",
+    ),
+    Mutation(
+        "Beim allerersten Start wartet der Service ohne Ende auf die Datei",
+        PROFILE_MANAGER,
+        "        warnings, text = _in_time(\n            source, lambda path: "
+        "(load_profile(path).warnings, _text_of(path))\n        )\n",
+        "        warnings, text = load_profile(source).warnings, _text_of(source)\n",
+    ),
+    Mutation(
+        "Gibt es schon einen Entwurf, wartet der Start ohne Ende auf die Datei",
+        PROFILE_MANAGER,
+        "_in_time(first, _text_of)",
+        "_text_of(first)",
+    ),
+    Mutation(
+        "Beim Aktivieren wartet der Service ohne Ende auf die Datei",
+        PROFILE_MANAGER,
+        "_bytes_in_time(file.path) not in",
+        "_bytes_if_there(file.path) not in",
     ),
     Mutation(
         "Fehlt die Datei, sagt niemand, dass sie nur wieder da sein muss",
@@ -2475,22 +2512,40 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
-        "Wer den Simulator zum zweiten Mal eintippt, bewegt still die echte Maschine",
+        "Wer den Simulator zum zweiten Mal nennt, bewegt still die echte Maschine",
         PROFILE_MANAGER,
-        "        if self._is_typed and moves_a_machine and not self._has_decided:\n",
+        "        if self._is_by_hand and moves_a_machine and not self._has_decided:\n",
         "        if False:\n",
     ),
     Mutation(
-        "Wer im Terminal gestartet hat, muss nach jedem Ausfall wieder entscheiden",
+        "Wer von Hand gestartet hat, muss nach jedem Ausfall wieder entscheiden",
         PROFILE_MANAGER,
         "moves_a_machine and not self._has_decided",
         "moves_a_machine",
     ),
     Mutation(
-        "Im Terminal hält auch ein Simulator den anderen auf",
+        "Von Hand gestartet, hält auch ein Simulator den anderen auf",
         PROFILE_MANAGER,
-        "self._is_typed and moves_a_machine and",
-        "self._is_typed and",
+        "self._is_by_hand and moves_a_machine and",
+        "self._is_by_hand and",
+    ),
+    Mutation(
+        "Wer täglich von Hand startet, erfährt nicht, wie es ohne die Frage geht",
+        PROFILE_MANAGER,
+        'is_avoidable = self._is_by_hand and state["activating"] is None',
+        "is_avoidable = False",
+    ),
+    Mutation(
+        "Nach einem halben Aktivieren verspricht die Frage einen Start, den es nicht gibt",
+        PROFILE_MANAGER,
+        'is_avoidable = self._is_by_hand and state["activating"] is None',
+        "is_avoidable = self._is_by_hand",
+    ),
+    Mutation(
+        "Am Bildschirm der Maschine rät die Frage zu einem Start ohne --profile",
+        PROFILE_MANAGER,
+        'is_avoidable = self._is_by_hand and state["activating"] is None',
+        'is_avoidable = state["activating"] is None',
     ),
     Mutation(
         "Ohne --profile fragt der Start nach einer Datei, die niemand genannt hat",
@@ -2626,16 +2681,28 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
-        "Der Service weiß nicht, dass jemand den Befehl selbst eingegeben hat",
+        "Der Service weiß nicht, dass ihn jemand selbst gestartet hat",
         APP,
-        "is_typed=_is_typed(),",
-        "is_typed=False,",
+        "is_by_hand=_is_by_hand(),",
+        "is_by_hand=False,",
     ),
     Mutation(
-        "Mit umgeleiteter Ausgabe gilt der Befehl nicht als eingegeben",
+        "Ohne Terminal gestartet, hält sich der Service für den Dienst",
         APP,
-        "streams = (sys.stdin, sys.stdout, sys.stderr)",
-        "streams = (sys.stdout,)",
+        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
+        "sys.stdout.isatty()",
+    ),
+    Mutation(
+        "Was ein anderer Dienst startet, hält sich für den Dienst",
+        APP,
+        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
+        '"SYSTEMD_EXEC_PID" not in os.environ',
+    ),
+    Mutation(
+        "Bei jedem Einschalten fragt der Dienst nach dem Simulator",
+        APP,
+        'os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())',
+        "True",
     ),
     Mutation(
         "Die Probe vor dem Update prüft nicht das Profil, das gilt",
@@ -2677,8 +2744,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein ungültiges erstes Profil gilt für immer",
         PROFILE_MANAGER,
-        "        warnings, text = load_profile(source).warnings, _text_of(source)\n",
-        "        warnings, text = (), _text_of(source)\n",
+        "(load_profile(path).warnings, _text_of(path))",
+        "((), _text_of(path))",
     ),
     Mutation(
         "Wer Kennwörter rät, macht das Protokoll voll",

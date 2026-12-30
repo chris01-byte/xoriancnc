@@ -82,12 +82,12 @@ async def run_service(
     ui_directory: Path | None = None,
     lan_access_config_path: Path = DEFAULT_CONFIGURATION,
     *,
-    is_typed: bool = False,
+    is_by_hand: bool = False,
 ) -> None:
     """Starte API und UI, danach im Hintergrund die Steuerung.
 
-    ``profile_path`` ist die genannte Profildatei. ``is_typed`` heißt, dass jemand den Befehl im
-    Terminal eingegeben hat und nicht der Dienst.
+    ``profile_path`` ist die genannte Profildatei. ``is_by_hand`` heißt, dass jemand den Service
+    selbst gestartet hat und nicht systemd.
     """
     operation_log = OperationLog(default_log_directory())
     operation_log.start()
@@ -98,7 +98,7 @@ async def run_service(
             runtime_directory,
             ui_directory,
             lan_access_config_path,
-            is_typed,
+            is_by_hand,
         )
     finally:
         operation_log.close()
@@ -110,9 +110,9 @@ async def _run_with_log(
     runtime_directory: Path | None,
     ui_directory: Path | None,
     lan_access_config_path: Path,
-    is_typed: bool,
+    is_by_hand: bool,
 ) -> None:
-    profile_store = ProfileStore(program_file=_default_profile_path(), is_typed=is_typed)
+    profile_store = ProfileStore(program_file=_default_profile_path(), is_by_hand=is_by_hand)
     profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
@@ -234,7 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 arguments.runtime_directory,
                 arguments.ui_directory,
                 arguments.lan_access_config,
-                is_typed=_is_typed(),
+                is_by_hand=_is_by_hand(),
             )
         )
     except (
@@ -255,10 +255,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _is_typed() -> bool:
-    """Melde, ob jemand den Service im Terminal gestartet hat, auch mit umgeleiteter Ausgabe."""
-    streams = (sys.stdin, sys.stdout, sys.stderr)
-    return any(stream is not None and stream.isatty() for stream in streams)
+def _is_by_hand() -> bool:
+    """Melde, ob jemand den Service selbst gestartet hat, im Terminal oder mit einem Skript.
+
+    SAFETY: Not only at a terminal. Whoever named the simulator with „nohup“ or in a script moved
+    the real machine without a word (B-278). systemd tells the process that it starts its own
+    number, and whatever that one starts in turn inherits a wrong one.
+    """
+    return os.environ.get("SYSTEMD_EXEC_PID") != str(os.getpid())
 
 
 def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:

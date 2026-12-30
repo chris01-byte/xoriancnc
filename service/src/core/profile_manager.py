@@ -6,18 +6,18 @@ import hashlib
 import itertools
 import json
 import os
-import queue
 import re
 import stat
 import tempfile
 import threading
 import tomllib
 from collections.abc import Callable, Collection, Mapping, Sequence
+from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, TypeVar
 
 from config.cards import CARDS, is_card_address
 from config.issues import ProfileIssue
@@ -30,6 +30,8 @@ from config.profile import (
 from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
+
+_Result = TypeVar("_Result")
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 256 * 1024
@@ -243,18 +245,18 @@ class ProfileStore:
         root: Path | None = None,
         *,
         program_file: Path | None = None,
-        is_typed: bool = False,
+        is_by_hand: bool = False,
     ) -> None:
         """``program_file`` ist das Profil, das zum Programm gehört. Es ändert sich mit manchem
-        Update und nicht, weil jemand etwas will. ``is_typed`` heißt, dass jemand den Service im
-        Terminal gestartet hat."""
+        Update und nicht, weil jemand etwas will. ``is_by_hand`` heißt, dass jemand den Service
+        selbst gestartet hat und nicht systemd."""
         self._root = (root or DEFAULT_PROFILE_DIRECTORY).expanduser().resolve()
         self._program_file = None if program_file is None else program_file.expanduser().resolve()
         self._state_path = self._root / ".profiles.json"
         self.writing = threading.RLock()
         """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
         ein Aktivator schon während des Aufrufs fertig meldet."""
-        self._is_typed = is_typed
+        self._is_by_hand = is_by_hand
         self._first: _FirstFile | None = None
         self._awaits_a_decision = False
         """Welches Profil gilt, steht nicht fest, obwohl schon eines galt."""
@@ -296,7 +298,9 @@ class ProfileStore:
         instead = self.what_counts_instead_of(source if first.is_named else None)
         if instead is not None:
             raise ProfileStoreError(instead, reason="confirmation_required")
-        warnings, text = load_profile(source).warnings, _text_of(source)
+        warnings, text = _in_time(
+            source, lambda path: (load_profile(path).warnings, _text_of(path))
+        )
         is_the_same = known == [name] and self.read(name) == text
         if known and state["from_file"] is None and not is_the_same:
             raise ProfileStoreError(
@@ -330,7 +334,7 @@ class ProfileStore:
             return None
         if name not in known:
             return f"{_NOBODY_CHOSE} {first} zählt nicht, denn es gibt schon andere Entwürfe."
-        if self.read(name) == _text_of(first):
+        if self.read(name) == _in_time(first, _text_of):
             return _NOBODY_CHOSE
         return (
             f"{_NOBODY_CHOSE} {first} zählt nicht mehr, nur noch der Entwurf „{name}“, und der "
@@ -395,9 +399,10 @@ class ProfileStore:
         if in_force is not None and file.says(in_force):
             return False
         moves_a_machine = in_force is None or not _is_for_the_simulator(in_force)
-        if self._is_typed and moves_a_machine and not self._has_decided:
-            # SAFETY: Whoever types a file means it now, whatever somebody decided last week. When
-            # the simulator was named again, the real machine moved without a word (B-276).
+        if self._is_by_hand and moves_a_machine and not self._has_decided:
+            # SAFETY: Whoever names a file by hand means it now, whatever somebody decided last
+            # week. When the simulator was named again, the real machine moved without a word
+            # (B-276).
             return True
         settled = state["settled_file"]
         is_as_before = file.is_part_of_the_program and (settled is None or settled["path"] is None)
@@ -421,6 +426,7 @@ class ProfileStore:
             if not reasons:
                 return None
             is_about_the_file = self._says_something_else(file, state)
+            is_avoidable = self._is_by_hand and state["activating"] is None
             return " ".join(
                 [
                     *reasons,
@@ -428,6 +434,10 @@ class ProfileStore:
                     f"Bisher galt „{state['active']}“.",
                     *([self._offer(file)] if is_about_the_file else []),
                     "Unter „Konfiguration“ das richtige prüfen und aktivieren.",
+                    *(
+                        [f"Ohne „--profile“ startet sie gleich mit „{state['active']}“."]
+                        * is_avoidable
+                    ),
                 ]
             )
 
@@ -1002,17 +1012,35 @@ def _bytes_if_there(path: Path) -> bytes | None:
 
 
 def _bytes_in_time(path: Path) -> bytes | None:
+    """Lies eine Datei, oder gib ``None`` zurück, wenn sie fehlt oder nicht antwortet."""
+    with suppress(ProfileStoreError):
+        return _in_time(path, _bytes_if_there)
+    return None
+
+
+def _in_time(path: Path, read: Callable[[Path], _Result]) -> _Result:
     """Lies eine Datei, die sonst wo liegt, etwa auf einem Stick oder im Netz.
 
     SAFETY: With a medium that hangs the service would wait for ever, and nobody would see a screen.
     """
-    found: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+    found: Future[_Result] = Future()
+
+    def look() -> None:
+        try:
+            found.set_result(read(path))
+        except Exception as error:
+            found.set_exception(error)
+
     # Der Thread bleibt dann übrig. Er darf niemanden daran hindern, den Service zu beenden.
-    threading.Thread(target=lambda: found.put(_bytes_if_there(path)), daemon=True).start()
+    threading.Thread(target=look, daemon=True).start()
     try:
-        return found.get(timeout=_WAITS_FOR_THE_FILE_SECONDS)
-    except queue.Empty:
-        return None
+        return found.result(_WAITS_FOR_THE_FILE_SECONDS)
+    except TimeoutError as error:
+        raise ProfileStoreError(
+            f"{path} antwortet nicht. Antwortet sie wieder, sieht „Steuerung neu starten“ noch "
+            "einmal nach.",
+            reason="internal_error",
+        ) from error
 
 
 def _is_profile_name(name: object) -> bool:
