@@ -194,10 +194,12 @@ Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen.
   }
   ! belongs_to_somebody "$repository_root" \
     || die "$repository_root liegt im Ordner eines Benutzers. Bitte nach /opt/xoriancnc."
-  ! belongs_to_somebody "$(realpath "$profile_path")" \
-    || die "$profile_path liegt im Ordner eines Benutzers, und den sieht der Dienst nicht. Die Datei nach
+  # Im Ordner profiles liegt vielleicht nur ein Verweis darauf.
+  profile_file="$(realpath -m "$profile_path")"
+  ! belongs_to_somebody "$profile_file" \
+    || die "$profile_file liegt im Ordner eines Benutzers, und den sieht der Dienst nicht. Die Datei nach
 $repository_root/profiles verschieben und sie dann einmal nennen:
-sudo env XORIAN_PROFILE=$repository_root/profiles/${profile_path##*/} $script_directory/install.sh"
+sudo env XORIAN_PROFILE=$repository_root/profiles/${profile_file##*/} $script_directory/install.sh"
   python3 -c 'import ensurepip' 2>/dev/null || die 'Voraussetzung fehlt: das Paket python3-venv'
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
   # Von einem Stick kopiert, fehlt den Skripten vielleicht das Recht dazu. Der Kiosk startete dann nie.

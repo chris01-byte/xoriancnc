@@ -1506,8 +1506,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Liegt die Profildatei bei einem Benutzer, merkt es der Installer nicht",
         INSTALL_SCRIPT,
-        '  ! belongs_to_somebody "$(realpath "$profile_path")" \\\n',
+        '  ! belongs_to_somebody "$profile_file" \\\n',
         "  true \\\n",
+    ),
+    Mutation(
+        "Ist die Profildatei nur ein Verweis zu einem Benutzer, merkt es der Installer nicht",
+        INSTALL_SCRIPT,
+        'profile_file="$(realpath -m "$profile_path")"',
+        'profile_file="$profile_path"',
+    ),
+    Mutation(
+        "Liegt der Ordner der Profildatei gerade nicht da, bricht der Installer wortlos ab",
+        INSTALL_SCRIPT,
+        'realpath -m "$profile_path"',
+        'realpath "$profile_path"',
     ),
     Mutation(
         "Wohin mit der Profildatei eines Benutzers, steht da, aber nicht, wie es weitergeht",

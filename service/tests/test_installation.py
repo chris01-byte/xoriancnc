@@ -163,6 +163,9 @@ def test_another_installation_keeps_what_the_service_names(computer: Computer) -
     mine.unlink()
     assert computer.run("install.sh").returncode == 0
     assert _named(computer) == ("miller", mine)
+    on_a_stick = computer.folder / "stick/mine.toml"
+    assert computer.run("install.sh", XORIAN_PROFILE=on_a_stick).returncode == 0
+    assert _named(computer) == ("miller", on_a_stick)
     other.write_text("other\n", encoding="utf-8")
     assert computer.run("install.sh", XORIAN_PROFILE=other).returncode == 0
     assert _named(computer) == ("miller", other)
@@ -193,6 +196,21 @@ def test_a_program_in_a_new_folder_names_the_file_there(computer: Computer, name
         (place / "profiles/mine.toml").rename(computer.program / "profiles/mine.toml")
         computer.types(next(line for line in result.stderr.splitlines() if "sudo env" in line))
         assert _named(computer) == ("xorian", computer.program / "profiles/mine.toml")
+
+
+def test_a_link_into_somebodys_folder_names_the_file_itself(computer: Computer) -> None:
+    """Sonst nennt die Absage den Verweis und verlangt, ihn dorthin zu bringen, wo er schon ist."""
+    own, link = computer.old_home / "mill.toml", computer.program / "profiles/mine.toml"
+    own.write_text("mine\n", encoding="utf-8")
+    link.symlink_to(own)
+
+    result = computer.run("install.sh", XORIAN_PROFILE=link)
+
+    assert result.returncode != 0
+    assert f"{own} liegt im Ordner eines Benutzers" in result.stderr
+    own.rename(computer.program / "profiles/mill.toml")
+    computer.types(next(line for line in result.stderr.splitlines() if "sudo env" in line))
+    assert _named(computer) == ("xorian", computer.program / "profiles/mill.toml")
 
 
 def test_an_old_installation_moves_with_its_data(computer: Computer) -> None:
