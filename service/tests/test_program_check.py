@@ -690,8 +690,13 @@ def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> Non
         ("analog", 6000.0, 30000.0, [(2, "30000 U/min. Schneller als 24000 U/min")]),
         ("analog", 500.0, 30000.0, [(1, "Langsamer als"), (2, "Schneller als")]),
         # Ein Punkt trennt für LinuxCNC keine Tausender (B-283).
-        ("analog", 12.0, 30000.0, [(1, "S12.000 sind 12 U/min, S12000"), (2, "Schneller als")]),
-        ("step_dir", 18.5, 24.0, [(1, "S18.500 sind 18.5 U/min, S18500 sind 18500")]),
+        (
+            "analog",
+            12.0,
+            30000.0,
+            [(1, "S12.000 sind für LinuxCNC 12 U/min"), (2, "Schneller als")],
+        ),
+        ("step_dir", 18.5, 24.0, [(1, "LinuxCNC 18.5 U/min, nicht 18500.")]),
         # Ein Relais kennt nur eine Drehzahl. Jede andere stellt jemand an der Spindel ein.
         ("on_off", 24000.0, 24000.0, []),
         ("on_off", 12000.0, 12000.0, [(1, "verlangt 12000 U/min. Diese Spindel lässt sich nur")]),

@@ -555,11 +555,12 @@ def looks_like_thousands(rpm: float, spindle: SpindleProfile) -> bool:
 
 
 def in_thousands(rpm: float) -> str:
-    """Sage dazu, was LinuxCNC liest und was wohl gemeint ist."""
-    meant = f"{abs(rpm) * 1000:.0f}"
+    """Sage dazu, was LinuxCNC liest und was wohl gemeint ist. Auf dem Schirm sind zuerst nur gut
+    50 Zeichen davon zu sehen."""
+    rpm = abs(rpm)
     return (
-        f"So langsam fräst diese Spindel nicht. Ein Punkt trennt für LinuxCNC keine Tausender: "
-        f"S{abs(rpm):.3f} sind {abs(rpm):g} U/min, S{meant} sind {meant}."
+        f"S{rpm:.3f} sind für LinuxCNC {rpm:g} U/min, nicht {rpm * 1000:.0f}. Ein Punkt trennt "
+        "keine Tausender, und so langsam fräst diese Spindel nicht."
     )
 
 

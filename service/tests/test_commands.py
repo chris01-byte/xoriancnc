@@ -766,9 +766,9 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         ("G0 X9 M5 S180000", 9000.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
         ("M3", 500.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
         # Ein Punkt trennt für LinuxCNC keine Tausender.
-        ("M3 S12.000", 0.0, "S12.000 sind 12 U/min, S12000 sind 12000"),
-        ("T2 M6 M4 S18.5", 0.0, "S18.500 sind 18.5 U/min, S18500 sind 18500"),
-        ("s 2 4", 9000.0, "S24.000 sind 24 U/min, S24000 sind 24000"),
+        ("M3 S12.000", 0.0, "S12.000 sind für LinuxCNC 12 U/min, nicht 12000."),
+        ("T2 M6 M4 S18.5", 0.0, "S18.500 sind für LinuxCNC 18.5 U/min, nicht 18500."),
+        ("s 2 4", 9000.0, "S24.000 sind für LinuxCNC 24 U/min, nicht 24000."),
         # Was herauskommt, weiß nur LinuxCNC.
         ("M3 S[6000*2]", 0.0, "Bitte die Drehzahl als Zahl eingeben"),
         ("S#1", 9000.0, "Bitte die Drehzahl als Zahl eingeben"),
@@ -799,7 +799,8 @@ def test_nobody_types_a_speed_the_spindle_does_not_have(
         assert response["status"] == "accepted"
     else:
         assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert words in str(response["message"])
+        # Vorn: Auf dem Schirm sind zuerst nur gut 50 Zeichen zu sehen.
+        assert str(response["message"]).find(words) in range(20)
         assert control.requests == []
     # An einem Relais ändert das S nichts. Dort gilt, was an der Spindel eingestellt ist.
     assert answer(output="on_off", reverse=1)["status"] == "accepted"
@@ -816,7 +817,7 @@ def test_nobody_turns_the_new_tool_as_fast_as_the_old_one(
     request = {"line": line}
     response = asyncio.run(execute(command_service(control, profile), "mdi.execute", request))
     assert (response["status"], response["reason"]) == ("rejected", "not_available")
-    assert "Bitte eine nennen, etwa T2 M6 M3 S12000" in str(response["message"])
+    assert str(response["message"]).startswith("Bitte eine Drehzahl nennen, etwa T2 M6 M3 S12000")
     assert control.requests == []
 
     # Ein Relais kennt nur eine Drehzahl.
