@@ -290,9 +290,8 @@ def _profile_again(store: ProfileStore, first: Path, before: MachineProfile) -> 
 
 
 def _with_note(store: ProfileStore, first: Path, profile: MachineProfile) -> MachineProfile:
-    """Vermerke, dass die Datei vom Start nicht zählt, falls sie anders lautet."""
-    note, has_changed = store.note_on(profile.runtime_name, first), store.sees_a_change_in(first)
-    return replace(profile, note=note, is_note_new=has_changed and note is not None)
+    """Vermerke, wenn jemand die Datei vom Start geändert hat, obwohl sie nicht mehr zählt."""
+    return replace(profile, note=store.note_on(profile.runtime_name, first))
 
 
 def _tell_whoever_started(*lines: str) -> None:
@@ -516,11 +515,12 @@ class RuntimeSupervisor:
         except SimulatorRuntimeError:
             return False
         note = session.profile.note
-        if note is not None and session.profile.is_note_new:
-            # SAFETY: Somebody has just changed the file, and the machine runs with the old values
-            # (B-31). If it does not start, the cause says so.
-            record("profile", "warning", note)
-            self._left_over.append(new_event("message", "warning", note))
+        if note is not None:
+            # SAFETY: The machine runs with the old values (B-31). A warning would stand behind
+            # every older fault, for example behind the start that failed just before (B-258). If
+            # the control does not start, the cause says so.
+            record("profile", "error", note)
+            self._left_over.append(new_event("message", "error", note))
         return True
 
     async def _take_down(self, session: _RuntimeSession) -> None:
@@ -576,7 +576,8 @@ class RuntimeSupervisor:
             return
         failure = candidate.runtime.control_failure
         cause = failure.summary if failure is not None else "Der Start wurde abgebrochen."
-        self._session = self._new_session(previous.profile)
+        # Was beim Start dazu zu sagen war, ist gesagt. Jetzt zählt, was gerade gescheitert ist.
+        self._session = self._new_session(replace(previous.profile, note=None))
         recovered = await self._replace(candidate, self._session)
         self._set_activation(name, "rolled_back" if recovered else "failed", cause)
 

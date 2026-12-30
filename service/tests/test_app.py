@@ -604,68 +604,116 @@ def test_a_file_that_does_not_count_any_more_is_named(home: Path) -> None:
         app._active_profile(ProfileStore(home / "profiles"), first),
     ):
         assert again.axes == profile.axes
-        assert "Es gilt das Profil „mine“" in str(again.note) and str(first) in str(again.note)
+        assert "Die geänderte Profildatei wirkt nicht" in str(again.note)
+        assert str(first) in str(again.note)
     first.write_text(f"{text}# für Holz\n", encoding="latin-1")
-    assert "Es gilt das Profil „mine“" in str(app._profile_again(store, first, profile).note)
+    assert "wirkt nicht" in str(app._profile_again(store, first, profile).note)
     first.write_text(text, encoding="utf-8")
     assert app._profile_again(store, first, profile).note is None
     first.unlink()
     assert app._profile_again(store, first, profile).note is None
 
 
-def test_a_changed_file_is_told_once(home: Path) -> None:
+def _told_at_two_starts(home: Path, first: Path) -> tuple[bool, bool]:
+    """Zwei Starts nacheinander, jeder mit frischem Gedächtnis. Ist die Rede von der Datei?"""
+    one, two = (
+        app._active_profile(ProfileStore(home / "profiles"), first).note is not None
+        for _ in range(2)
+    )
+    return one, two
+
+
+def test_a_changed_file_is_told_until_somebody_activates_a_profile(home: Path) -> None:
     """# SAFETY: Er änderte darin die Schritte je Millimeter und startete neu. Es lief mit den
-    alten, und niemand sagte es (B-31). Bei jedem Start dasselbe zu lesen, hilft auch niemandem."""
+    alten, und niemand sagte es (B-31). Nur beim ersten Mal genügt auch nicht: Da sah vielleicht
+    gerade niemand hin (B-258)."""
     first = home / "mine.toml"
     text = mesa_profiles.as_toml(mesa_profiles.document())
     first.write_text(text, encoding="utf-8")
-
-    def starts() -> tuple[bool, bool]:
-        """Zwei Starts nacheinander, jeder mit frischem Gedächtnis. Erfährt er dabei etwas?"""
-        return tuple(  # type: ignore[return-value]
-            app._active_profile(ProfileStore(home / "profiles"), first).is_note_new
-            for _ in range(2)
-        )
-
-    assert starts() == (False, False)
-    for change in ("# eins\n", "# zwei\n"):
-        first.write_text(text + change, encoding="utf-8")
-        assert starts() == (True, False)
-    # Wieder wie zuvor, dann noch einmal geändert.
+    assert _told_at_two_starts(home, first) == (False, False)
+    first.write_text(f"{text}# eins\n", encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (True, True)
+    ProfileStore(home / "profiles").put("draft", text)  # Ein Entwurf ändert daran nichts.
+    assert _told_at_two_starts(home, first) == (True, True)
     first.write_text(text, encoding="utf-8")
-    assert starts() == (False, False)
+    assert _told_at_two_starts(home, first) == (False, False)
+
     first.write_text(f"{text}# zwei\n", encoding="utf-8")
     store = ProfileStore(home / "profiles")
     running = app._active_profile(store, first)
-    assert running.is_note_new
-    # „Steuerung neu starten“ sagt es auch, wenn erst danach jemand etwas ändert.
-    assert not app._profile_again(store, first, running).is_note_new
-    first.write_text(f"{text}# drei\n", encoding="utf-8")
-    assert app._profile_again(store, first, running).is_note_new
-    # Und wer das Profil unter „Konfiguration“ wechselt, hat an der Datei nichts geändert.
     store.put("other", _risky(home))
     store.mark_active("other")
-    assert starts() == (False, False)
+    # Dass sie nicht zählt, stand da, und trotzdem gilt jetzt dieses.
+    assert _told_at_two_starts(home, first) == (False, False)
+    # Trägt er dort dasselbe ein, was ohnehin gilt, fehlt nichts.
+    first.write_text(store.read("other"), encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (False, False)
+
+    # Hier hat er sie erst danach geändert. Das weiß er noch nicht.
+    first.write_text(f"{text}# drei\n", encoding="utf-8")
+    store.put("third", _risky(home))
+    store.mark_active("third")
+    assert _told_at_two_starts(home, first) == (True, True)
+    # „Steuerung neu starten“ sagt es ihm ebenso.
+    assert app._profile_again(store, first, running).note is not None
+    store.mark_active("other")
+    assert _told_at_two_starts(home, first) == (False, False)
 
 
-def test_a_full_disk_does_not_keep_the_control_from_starting(
+def test_nobody_is_sent_back_to_the_values_of_an_untouched_file(home: Path) -> None:
+    """# SAFETY: Er berichtigte den Entwurf auf der Seite und aktivierte ihn. Am nächsten Tag hieß
+    es, die Datei laute anders. Wer dem folgte, trug die alten Werte wieder ein (B-258)."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+    store.mark_active("mine")
+    assert _told_at_two_starts(home, first) == (False, False)
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=160), encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (True, True)
+
+
+def test_a_store_from_before_knows_nothing_of_an_older_change(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Dann erfährt er es eben beim nächsten Mal noch einmal."""
+    """Ob die Datei geändert ist oder das Profil weiterentwickelt, weiß dann niemand. Ist die Platte
+    voll, startet die Steuerung trotzdem."""
     first = home / "mine.toml"
-    text = mesa_profiles.as_toml(mesa_profiles.document())
-    first.write_text(text, encoding="utf-8")
+    first.write_text(_risky(home), encoding="utf-8")
     store = ProfileStore(home / "profiles")
-    app._active_profile(store, first)
-    first.write_text(f"{text}# eins\n", encoding="utf-8")
+    store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+    state = {"active": "mine", "drafts": [], "from_file": None}
+    (home / "profiles" / ".profiles.json").write_text(json.dumps(state), encoding="utf-8")
 
     def is_full(*_: object) -> None:
         raise ProfileStoreError("Es ist kein Platz mehr.", reason="internal_error")
 
-    monkeypatch.setattr(store, "_atomic_write", is_full)
-    for _ in range(2):
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_atomic_write", is_full)
         profile = app._active_profile(store, first)
-        assert (profile.obstacle, profile.is_note_new) == (None, True)
+        assert (profile.obstacle, profile.note) == (None, None)
+    assert _told_at_two_starts(home, first) == (False, False)
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=160), encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (True, True)
+
+
+def test_an_update_of_the_simulator_means_nothing_to_a_mill(
+    home: Path, repository_root: Path
+) -> None:
+    """Wer ohne eigene Datei installiert, startet mit der vom Simulator. Die ändert manches Update,
+    und nicht er."""
+    first, simulator = home / "sim.toml", (repository_root / "profiles/sim.toml").read_text("utf-8")
+    first.write_text(simulator, encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    app._active_profile(store, first)
+    store.put("mine", _risky(home))
+    store.mark_active("mine")
+    first.write_text(f"{simulator}# neu\n", encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (False, False)
+    # Wird daraus von Hand eine für eine Karte, meint er seine Maschine.
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=640), encoding="utf-8")
+    assert _told_at_two_starts(home, first) == (True, True)
+    first.write_text(f"{simulator}# neu\n", encoding="utf-8")
+    store.mark_active("sim")
+    assert _told_at_two_starts(home, first) == (True, True)
 
 
 def test_a_restart_looks_for_another_profile_only_if_none_ran(home: Path) -> None:

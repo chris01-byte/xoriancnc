@@ -38,7 +38,9 @@ _NOTHING_KNOWN: Final[Mapping[str, object]] = {
     "from_file": None,
     "file_seen": None,
 }
-"""So beginnt der Stand der Ablage. ``file_seen`` ist die Prüfsumme der Datei vom letzten Start."""
+"""So beginnt der Stand der Ablage. ``file_seen`` ist die Prüfsumme der Datei vom Start, wie sie
+lautete, als sie übernommen oder danach ein Profil aktiviert wurde. Was seither geändert ist, sagt
+jeder Start."""
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 ProfileReason = Literal[
     "invalid_params",
@@ -264,41 +266,42 @@ class ProfileStore:
         return file if _bytes_if_there(file) not in (content, None) else None
 
     def note_on(self, name: str, first: Path) -> str | None:
-        """Sage, dass die Datei vom Start nicht zählt, wenn sie anders lautet als dieses Profil.
+        """Sieh in der Datei vom Start nach, und sage, wenn dort eine Änderung nicht wirkt.
 
         SAFETY: Somebody lowers a limit in it, and the machine still drives with the old one (B-31).
-        How to take it over comes with the versions of a profile in LP-10.
+        Every start says so until somebody activates a profile: Told only once, it got lost whenever
+        nobody was looking (B-258). How to take the file over comes with the versions of a profile
+        in LP-10.
         """
         file = first.expanduser().resolve()
+        content = _bytes_if_there(file)
+        self._first = file, content
+        if content is None:
+            return None
         try:
-            # In fremder Kodierung lautet sie auf jeden Fall anders.
-            if file.read_text(encoding="utf-8", errors="replace") == self.read(name):
-                return None
-        except (OSError, ProfileStoreError):
-            return None  # Fehlt eine der beiden, gibt es nichts zu vergleichen.
+            seen, in_force = self._read_state()["file_seen"], self.read(name)
+            if seen is None:
+                # Gerade übernommen, oder die Ablage ist von vor dem Update. Ob dann die Datei
+                # geändert ist oder das Profil weiterentwickelt, weiß niemand mehr.
+                with self.writing:
+                    self._write_state(**self._read_state() | {"file_seen": self._seen})
+        except ProfileStoreError:
+            return None
+        text = re.sub(r"\r\n?", "\n", content.decode("utf-8", errors="replace"))
+        # Installiert jemand ohne eigene Datei, ist es die vom Simulator. Die ändert manches Update.
+        is_of_another_machine = _is_for_the_simulator(text) and not _is_for_the_simulator(in_force)
+        if seen in (None, self._seen) or text == in_force or is_of_another_machine:
+            return None
         return (
-            f"Es gilt das Profil „{name}“, und {file} lautet anders. Diese Datei zählt nicht mehr. "
-            "Änderungen bitte unter „Konfiguration“ eintragen und aktivieren."
+            f"Die geänderte Profildatei wirkt nicht: {file} zählt nur beim allerersten Start. Wer "
+            "die Änderung will, trägt sie unter „Konfiguration“ ein und aktiviert sie."
         )
 
-    def sees_a_change_in(self, first: Path) -> bool:
-        """Melde, ob seit dem letzten Mal jemand die Datei vom Start geändert hat.
-
-        Danach ist es nicht mehr neu. Wer sie jedes Mal genannt bekäme, läse bald nicht mehr hin.
-        """
-        content = _bytes_if_there(first.expanduser().resolve())
-        if content is None:
-            return False
-        digest = hashlib.sha256(content).hexdigest()
-        with self.writing:
-            try:
-                state = self._read_state()
-                if state["file_seen"] == digest:
-                    return False
-                self._write_state(**state | {"file_seen": digest})
-            except ProfileStoreError:
-                pass  # Dann erfährt er es beim nächsten Mal noch einmal.
-        return True
+    @property
+    def _seen(self) -> str | None:
+        """Die Prüfsumme der Datei vom Start, wie sie beim letzten Nachsehen lautete."""
+        content = None if self._first is None else self._first[1]
+        return None if content is None else hashlib.sha256(content).hexdigest()
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
@@ -362,7 +365,7 @@ class ProfileStore:
         state = self._state()
         drafts = set(state["drafts"])
         drafts.discard(name)
-        self._write_state(active=name, drafts=drafts)
+        self._write_state(active=name, drafts=drafts, file_seen=self._seen)
         return self.descriptor(name)
 
     def remembered_name(self) -> str | None:
@@ -713,6 +716,14 @@ def _text_of(path: Path) -> str:
         raise ProfileStoreError(
             f"{path} lässt sich nicht lesen.", reason="internal_error"
         ) from error
+
+
+def _is_for_the_simulator(text: str) -> bool:
+    try:
+        controller = tomllib.loads(text).get("controller")
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(controller, Mapping) and controller.get("type") == "sim"
 
 
 def _bytes_if_there(path: Path) -> bytes | None:

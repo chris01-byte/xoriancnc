@@ -533,21 +533,38 @@ def test_a_failed_start_says_that_the_file_does_not_count(run) -> None:  # type:
     run(scenario, "broken")
 
 
-@pytest.mark.parametrize("is_new", [True, False])
-def test_a_start_with_the_old_values_is_told(run, is_new: bool) -> None:  # type: ignore[no-untyped-def]
-    """# SAFETY: Er hat die Datei geändert, und es läuft mit den alten Werten (B-31). Stünde das bei
-    jedem Start da, läse es bald niemand mehr."""
+def test_a_start_with_the_old_values_is_told(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Er hat die Datei geändert, und es läuft mit den alten Werten (B-31). Als Warnung
+    verschwand das hinter einer älteren Störung (B-258)."""
 
     async def scenario(plant: Plant) -> None:
-        note = "Es gilt das Profil „sim“, und /home/sim.toml lautet anders."
+        note = "Die geänderte Profildatei wirkt nicht."
+
+        def told() -> list[object]:
+            plant.supervisor.drain_events()
+            return [event["severity"] for event in plant.events if event["message"] == note]
+
+        def is_connected(status: dict) -> bool:
+            return status["link"]["linuxcnc"] == "connected"
+
         await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
-        plant.supervisor._look_again = lambda b: replace(b, note=note, is_note_new=is_new)
+        assert told() == []
+        plant.supervisor._look_again = lambda before: replace(before, note=note)
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         assert (await plant.command("control.restart"))["status"] == "accepted"
-        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        plant.supervisor.drain_events()
-        told = [event["severity"] for event in plant.events if note in str(event["message"])]
-        assert told == (["warning"] if is_new else [])
+        await plant.until(is_connected)
+        assert told() == ["error"]
+
+        # Scheitert danach ein anderes Profil, hat er das schon gelesen.
+        plant.add_profile("neu")
+        before = len(_starts(plant))
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        assert plant.activate("neu").status == "accepted"
+        while len(_starts(plant)) == before:
+            await asyncio.sleep(0.02)
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        await plant.until(is_connected)
+        assert told() == ["error"]
 
     run(scenario, "broken")
 

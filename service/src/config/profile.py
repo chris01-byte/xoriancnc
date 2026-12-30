@@ -256,9 +256,7 @@ class MachineProfile:
     obstacle: str | None = None
     """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
     note: str | None = None
-    """Was dazu noch zu sagen ist, wenn die Steuerung damit nicht startet."""
-    is_note_new: bool = False
-    """Das hat noch niemand gelesen. Es ist auch zu sagen, wenn sie startet."""
+    """Was der Bediener bei jedem Start mit diesem Profil noch wissen muss."""
 
     @property
     def has_card(self) -> bool:
