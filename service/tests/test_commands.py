@@ -777,6 +777,23 @@ def test_nobody_turns_the_new_tool_as_fast_as_the_old_one(
     assert response["status"] == "accepted"
 
 
+@pytest.mark.parametrize("line", ["M70", "G0 X9 M72", "m073"])
+def test_nobody_brings_an_old_state_back_with_a_typed_line(
+    profile: MachineProfile, line: str
+) -> None:
+    """# SAFETY: „M3 S18000“, „M70“, „T5 M6“, „M72“: Die Spindel lief mit dem neuen Werkzeug sofort
+    wieder an, mit 18000 U/min und ohne ein M3 (B-261)."""
+    control = FakeMachineControl()
+    service = command_service(control, profile)
+    response = asyncio.run(execute(service, "mdi.execute", {"line": line}))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "holen einen früheren Zustand zurück" in str(response["message"])
+    assert control.requests == []
+    # „M71“ vergisst nur, was gemerkt ist.
+    response = asyncio.run(execute(service, "mdi.execute", {"line": "M71"}))
+    assert response["status"] == "accepted"
+
+
 @pytest.mark.parametrize(
     "line", ["M[53] P0", "M#1", "g[33] z-9 k1", "G0 X9 M[2+1]", "M--53 P0", "Mabs[53] P0"]
 )

@@ -814,10 +814,12 @@ class CommandDouble:
             self._set_offsets(line)
         elif match := re.fullmatch(r"S(\d+)", line):
             machine.speed_word = float(match[1])
-        elif match := re.fullmatch(r"T(\d+) M6(?: S(\d+))?", line):
+        elif match := re.fullmatch(r"T(\d+) M6( M3)?(?: S(\d+))?", line):
             machine.requested_tool = int(match[1])
+            if match[3] is not None:
+                machine.speed_word = float(match[3])
             if match[2] is not None:
-                machine.speed_word = float(match[2])
+                machine.spindle_speed = machine.speed_word
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif match := re.fullmatch(r"O<CHANGE> CALL \[(\d+)\] \[(\d+)\]", line):
             # Darin steht ein Wechsel und dann M3 mit dieser Drehzahl.

@@ -45,6 +45,13 @@ def obstacle_to(
             "Bitte jeden G- und M-Befehl als Zahl eingeben. Was ein berechneter tut, kann hier "
             "niemand vorher prüfen."
         )
+    if block is not None and block.has("m", 70.0, 72.0, 73.0):
+        # SAFETY: After „M70“ and a tool change, „M72“ set the new tool going at once, as fast as
+        # the old one and without any M3 (B-261).
+        return (
+            "M70, M72 und M73 holen einen früheren Zustand zurück, auch eine laufende Spindel. "
+            "Einzeln eingegeben geht das nicht. Bitte jeden Befehl nennen, der gelten soll."
+        )
     if block is not None:
         turns = block.has("m", 3.0, 4.0)
         if turns and block.has("m", 6.0) and not block.has("s") and spindle.output != "on_off":

@@ -2311,6 +2311,21 @@ def test_behind_a_relay_the_only_speed_always_counts() -> None:
     assert (bench.machine.spindle_speed, bench.machine.speed_word) == (0.0, 24000.0)
 
 
+@pytest.mark.parametrize("line", ["T5 M6 M3", "O<CHANGE> CALL [5] [9000]", "T5 M6"])
+def test_behind_a_relay_a_typed_tool_change_switches_nothing_off(line: str) -> None:
+    """# SAFETY: „T5 M6 M3“ lief kurz an, dann schaltete der Service sie wieder aus. Das nächste G1
+    fuhr mit stehender Spindel (B-261)."""
+    bench = Bench(resting_speed=24000.0).ready().homed()
+    bench.request("mdi.execute", line="G0 X2")
+    bench.run_until("idle")
+    bench.machine.speed_word = 9000.0
+    bench.request("mdi.execute", line=line)
+    bench.run_until("tool_change")
+    bench.request("tool_change.confirm", request=1, tool=5)
+    bench.run_until("idle")
+    assert bench.machine.spindle_speed == (0.0 if line == "T5 M6" else 9000.0)
+
+
 def test_a_program_leaves_a_spindle_alone_that_was_switched_on_by_hand() -> None:
     bench = Bench().ready().homed().loaded([Move(1, 20.0), End(2)])
     bench.machine.spindle_speed = bench.machine.speed_word = 12000.0
