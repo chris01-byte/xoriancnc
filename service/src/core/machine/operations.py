@@ -33,6 +33,7 @@ from core.machine.offsets import Offsets, Vector, interpreter_uses_another_syste
 from core.machine.release_chain import Timing
 from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.machine.tool_change import ToolChange, ToolChanger
+from core.preview.program_text import ProgramText
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
@@ -937,6 +938,8 @@ class Operations:
 
     def _mdi(self, line: str) -> Steps:
         changes, speed = self._tool_change.count, readings.speed_word(self._driver.stat)
+        block = ProgramText(line.encode("utf-8")).block(1)
+        names_speed = block is not None and block.has("s")
         yield from self._issue(line)
         self._accept_early()
         yield from self._driver.until_settled()
@@ -945,11 +948,14 @@ class Operations:
             self._tool_change.settle()
         if (
             self._tool_change.count != changes
+            and not names_speed
             and readings.speed_word(self._driver.stat) == speed != self._resting_speed
         ):
             # SAFETY: Otherwise the next „M3“ turns the big cutter as fast as the small one before
-            # it. In a program somebody is asked about that, here nobody (B-244).
-            yield from self._enter(f"S{self._resting_speed:.15g}")
+            # it. In a program somebody is asked about that, here nobody (B-244). A subprogram may
+            # have switched it on already. With S0 alone the M3 would stay in force, the next feed
+            # would wait for ever, and an S would set it going again (B-250).
+            yield from self._enter(f"M5 S{self._resting_speed:.15g}")
             yield from self._driver.until_settled()
 
     def _select_wcs(self, wcs: str) -> Steps:

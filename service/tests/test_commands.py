@@ -735,6 +735,9 @@ def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
         ("S900", 0.0, False),
         ("M5", 0.0, False),
         ("(M3) G0 X9", 0.0, False),
+        # Danach gilt die des vorigen Werkzeugs nicht mehr (B-250).
+        ("T5 M6 M3 S900", 12000.0, False),
+        ("T5 M6", 12000.0, False),
     ],
 )
 def test_nobody_switches_the_spindle_on_without_a_speed(
@@ -752,6 +755,26 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
+
+
+@pytest.mark.parametrize("line", ["T5 M6 M3", "M3 M6 T5 G0 X9", "T5 M06 M03 (S900)"])
+def test_nobody_turns_the_new_tool_as_fast_as_the_old_one(
+    profile: MachineProfile, line: str
+) -> None:
+    """# SAFETY: In derselben Zeile lief sie mit der Drehzahl des vorigen an. Dann nahm der Service
+    das S zurück, M3 galt weiter, und ein S allein setzte sie wieder in Gang (B-250)."""
+    control = FakeMachineControl()
+    control.rpm_word = 18000.0
+    request = {"line": line}
+    response = asyncio.run(execute(command_service(control, profile), "mdi.execute", request))
+    assert (response["status"], response["reason"]) == ("rejected", "not_available")
+    assert "Bitte eine nennen, etwa T2 M6 M3 S12000" in str(response["message"])
+    assert control.requests == []
+
+    # Ein Relais kennt nur eine Drehzahl.
+    relay = replace(profile, spindle=replace(profile.spindle, output="on_off"))
+    response = asyncio.run(execute(command_service(control, relay), "mdi.execute", request))
+    assert response["status"] == "accepted"
 
 
 @pytest.mark.parametrize(

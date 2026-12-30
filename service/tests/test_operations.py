@@ -2878,8 +2878,12 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
     ("line", "speed"),
     [
         ("T5 M6", 0.0),
-        # Wer dabei eine neue nennt, meint sie auch.
+        # Wer dabei eine nennt, meint sie auch, selbst wenn es wieder dieselbe ist.
         ("T5 M6 S9000", 9000.0),
+        ("T5 M6 S18000", 18000.0),
+        # In einem Unterprogramm sieht niemand nach. Mit einer neuen darf sie laufen (B-250).
+        ("O<CHANGE> CALL [5] [9000]", 9000.0),
+        ("O<CHANGE> CALL [5] [18000]", 0.0),
         # Das Werkzeug ist dasselbe, nur seine Nummer war falsch.
         ("M61 Q5", 18000.0),
         ("G0 X1", 18000.0),
@@ -2894,11 +2898,13 @@ def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float
     bench.run_until("idle")
     bench.machine.speed_word = 18000.0
     bench.request("mdi.execute", line=line)
-    if "M6 " in f"{line} ":
+    if "M6 " in f"{line} " or "CHANGE" in line:
         bench.run_until("tool_change")
         bench.request("tool_change.confirm", request=1, tool=5)
     bench.run_until("idle")
     assert bench.machine.speed_word == speed
+    # Mit „S0“ allein gälte M3 weiter: Der nächste Vorschub wartete ohne Ende.
+    assert bench.machine.spindle_speed == (9000.0 if line.endswith("[9000]") else 0.0)
 
 
 def test_the_status_names_the_moment_the_spindle_was_last_switched() -> None:

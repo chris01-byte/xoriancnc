@@ -819,6 +819,11 @@ class CommandDouble:
             if match[2] is not None:
                 machine.speed_word = float(match[2])
             machine._mdi_moving, machine._interp = True, machine.INTERP_READING
+        elif match := re.fullmatch(r"O<CHANGE> CALL \[(\d+)\] \[(\d+)\]", line):
+            # Darin steht ein Wechsel und dann M3 mit dieser Drehzahl.
+            machine.requested_tool, machine.speed_word = int(match[1]), float(match[2])
+            machine.spindle_speed = machine.speed_word
+            machine._mdi_moving, machine._interp = True, machine.INTERP_READING
         elif match := re.fullmatch(r"G5([4-9])", line):
             self._select_system(int(match[1]) - 3)
         elif match := re.search(r"\bX(-?[\d.]+)", line):
