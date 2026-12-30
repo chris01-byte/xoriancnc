@@ -375,6 +375,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Nummer mehrmals, und besteht sie aus einem einzigen Satz, ist auch der Stand noch der von davor (B-241).
 - **`M72` und `M73` holen auch Spindel und Drehzahl zurück,** ohne dass irgendwo ein `S` steht (B-242). Welche Bewegungen
   wirklich in welcher Reihenfolge kommen, zeigt `rs274 -g -t WERKZEUGTABELLE PROGRAMM`.
+- **Eine Funktion darf gleich hinter dem Buchstaben stehen:** `S FIX[…]` oder `Z-ABS[…]`. Auch das ist ein berechneter
+  Wert (B-249).
+- **`M6` schaltet die Spindel immer aus,** auch wenn das Werkzeug schon steckt. In einer getippten Zeile wie `T2 M6 M3`
+  läuft sie danach wieder an, mit der Drehzahl des vorigen, wenn dort kein `S` steht (B-250).
 - **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
   außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins
@@ -395,6 +399,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Alle Prozesse teilen sich die Werkzeugdaten in `~/.tool.mmap` samt einer Sperre.** Endet
   einer, der sie gerade hält, steht `milltask`, und die Freigabekette schaltet ab. Der
   Vorschauprozess bekommt deshalb einen eigenen Heimatordner.
+- **Den Ort dieser Datei merkt sich LinuxCNC beim ersten Zugriff, bis der Prozess endet.** Danach hilft auch ein anderes
+  `HOME` nichts mehr, und ein abgespaltener Prozess (`fork`) erbt den alten Ort. Legt er seine Werkzeugdaten an, leert er
+  die Datei, und wer sie gerade liest, stürzt mit „Bus error“ ab. Die Vorschau startet deshalb immer als neues Programm
+  (B-255).
 - **Werkzeuge zählt LinuxCNC nach ihrer Zeile in der Tabelle**, nicht nach der Tasche (B-72).
 - **Der Interpreter schreibt die Parameterdatei schon beim Einlesen** und führt Namen von
   Unterprogrammen durch eine Shell (B-71, B-73). Er bekommt nur Kopien, und solche Namen

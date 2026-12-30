@@ -107,8 +107,9 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
 5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
    einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
 6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
-7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird. Die Steuerung startet neu. Scheitert
-   das, startet das vorige Profil wieder.
+7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird, und es wird genau der Text, der dabei im
+   Editor steht. Die Steuerung startet neu. Scheitert das, startet das vorige Profil wieder. Ob es geklappt hat, steht
+   oben in der Meldungszeile.
 
 **Danach an der Maschine prüfen:** **„Funktionstests“** beim aktiven Profil bietet den Richtungstest der X-Achse an und
 zeigt dahinter, welcher Endschalter gerade ausgelöst ist. Beides gibt es nur, solange im Editor genau das steht, womit
@@ -127,7 +128,7 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand den Entwurf geändert
 > hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Ohne diesen Neustart lässt sich
 > der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte. Gilt erst ein Profil, zählt die Datei nicht mehr:
-> **Wer sie dann noch ändert, ändert an der Maschine nichts.**
+> **Wer sie dann noch ändert, ändert an der Maschine nichts.** Der nächste Start sagt es einmal in der Meldungszeile.
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 

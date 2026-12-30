@@ -304,7 +304,8 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   `M71`: Was ein Programm sich mit `M70` gemerkt hat, überlebte es sonst, und `M72` in MDI schaltete
   die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238).
   Ein Werkzeugwechsel in MDI nimmt sie ebenso zurück: Sonst drehte `M3` das neue Werkzeug so schnell wie
-  das alte, und dort fragt niemand (B-244). Auch eine Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
+  das alte, und dort fragt niemand (B-244). `T2 M6 M3` in einer Zeile braucht deshalb gleich ein `S` (B-250).
+  Auch eine Längenkorrektur zur Seite bleibt: Nach `G43.1 X5` fuhr das nächste Programm 5 mm daneben, und die
   Länge passte (B-134). Danach fragt die Prüfung.
 - **Stehende Spindel.** Die Prüfung fragt bei jedem Vorschub zur Seite oder nach unten. Frei ist nur,
   was ganz oben an Z bleibt, wo auch die Werkzeuge gewechselt werden. Ein Vorschub ist noch kein
@@ -318,9 +319,13 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Rückfrage durch das Teil (B-241). Jetzt merkt sie sich zu jeder Zeile alles, was galt, wenn LinuxCNC sie
   las, und beurteilt die Fahrt unter jedem davon. Lieber fragt sie einmal zu viel. `test_spindle_truth.py`
   vergleicht das an 800 zufälligen Programmen mit `rs274`, dem Interpreter von LinuxCNC.
-- **Drehzahl vom Werkzeug davor.** Ob ein `S` für das neue Werkzeug gemeint ist, entscheidet sein Wert und
-  nicht, was dazwischen steht. Am Ende eines Unterprogramms holt `M73` sonst das alte zurück, und kein Wort
-  im Programm verrät es (B-242).
+- **Drehzahl vom Werkzeug davor.** Ein `S` ist für ein Werkzeug gemeint, wenn das Programm es nennt, solange
+  dieses steckt, oder vor dem Wechsel, wenn sich seither nichts damit dreht. Sonst fragt die Prüfung, sobald
+  die Spindel so läuft. Weder das Wort `M73` zählt, das am Ende eines Unterprogramms das alte `S`
+  zurückholt (B-242), noch was dasselbe Werkzeug früher einmal hatte: Ein `S` in der Zeile des Wechsels galt
+  sonst für beide, und kam das große zurück, lief es wie das kleine (B-247).
+- **Mehrere Stellen.** Die Frage nennt auch die weiteren Zeilen. Vorher stand dort nur die erste: Wer sie
+  bestätigte, weil es da durch die Luft geht, erfuhr vom Schnitt danach nichts (B-248).
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
   (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt

@@ -42,12 +42,19 @@ und `--check`. Ein Entwurf, der sich an anderer Stelle geändert hat, wird aus e
 nicht überschrieben.
 
 Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
-genau die Werte, die er ändern wollte (B-245). Gilt erst ein Profil, zählt die Datei nicht mehr. Startet
-die Steuerung damit nicht, nennt die Ursache auch die geänderte Datei. Übernommen wird sie erst mit den
-Profilständen aus LP-10 (B-31).
+genau die Werte, die er ändern wollte (B-245). Gilt erst ein Profil, zählt die Datei nicht mehr. Ändert sie
+danach noch jemand, sagt es der nächste Start als Warnung, zu jeder Änderung einmal (B-254). Die Metadaten
+halten dazu unter `file_seen` ihre Prüfsumme fest. Startet die Steuerung nicht, steht es in der Ursache.
+Übernommen wird die Datei erst mit den Profilständen aus LP-10 (B-31).
 
 „Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
 nennt: Das hat niemand bestätigt.
+
+Der Auftrag zum Aktivieren enthält den ganzen Text, den der Bediener geprüft hat. Lautet das gespeicherte
+Profil anders, lehnt der Service ab. Mit dem Namen allein wurde aktiv, was gerade gespeichert war: Klemmte
+die Platte und speicherte jemand inzwischen etwas anderes, liefen die Achsen mit Werten, die niemand
+aktivieren wollte (B-251). Eine Prüfsumme genügte auch. Aber die Seite müsste sie selbst berechnen, und der
+Text ist nur wenige Kilobyte lang.
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete

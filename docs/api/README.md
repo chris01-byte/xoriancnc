@@ -242,8 +242,8 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `probing` | `confirm` | Das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
-| `spindle_off` | `confirm` | Das Programm fährt im Vorschub, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Gefragt wird bei jedem Vorschub zur Seite oder nach unten, nur nicht, wenn Z dabei ganz oben bleibt. Wie hoch das Teil reicht, weiß der Service nicht. Antasten (`G38`) zählt nicht, danach fragt `probing` |
-| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. Oder sie läuft nach einem Werkzeugwechsel so schnell wie mit dem Werkzeug davor: Das Programm nennt kein neues `S`, oder `M72` oder `M73` holt das alte zurück. Lässt sie sich nur ein- und ausschalten, fragt niemand, dort ändert das `S` nichts |
+| `spindle_off` | `confirm` | Das Programm fährt im Vorschub, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Läuft sie beim Start schon, zählt das bis dahin. Gefragt wird bei jedem Vorschub zur Seite oder nach unten, nur nicht, wenn Z dabei ganz oben bleibt. Wie hoch das Teil reicht, weiß der Service nicht. Antasten (`G38`) zählt nicht, danach fragt `probing`. `line` ist die erste Stelle, die nächsten nennt `message` |
+| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. Oder sie läuft nach einem Werkzeugwechsel mit einer Drehzahl, die für ein anderes Werkzeug genannt ist: Das Programm nennt kein neues `S`, oder `M72` oder `M73` holt das alte zurück. Vor dem Wechsel genannt, zählt ein `S` für das neue Werkzeug, wenn sich seither nichts damit gedreht hat. Auch hier nennt `message` die weiteren Stellen. Lässt sie sich nur ein- und ausschalten, fragt niemand, dort ändert das `S` nichts |
 | `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft, auch nicht, ob sich die Spindel dreht |
@@ -376,10 +376,12 @@ gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
 `expected`, `found` und `message`. Ist keiner da, nennt es die Warnungen: Erlaubtes mit Folgen,
 die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine `id`.
 
-`POST /activate` erwartet `profile_activation_request` mit den `id` aller Warnungen, die er bestätigt
-hat. Fehlt eine, lehnt der Service mit `confirmation_required` ab. Ebenso, solange noch kein Profil
-gilt und die Datei aus `--profile` inzwischen anders lautet: Im Entwurf stehen dann noch die alten
-Werte, und erst `control.restart` holt die neuen (B-245). Es geht nur bei ausgeschalteter
+`POST /activate` erwartet `profile_activation_request`: in `content` den Text, den der Bediener geprüft
+hat, und in `confirmed` die `id` aller Warnungen, die er dazu bestätigt hat. Fehlt eine, lehnt der Service
+mit `confirmation_required` ab. Ebenso, wenn das gespeicherte Profil anders lautet als `content` (B-251),
+und solange noch kein Profil gilt und die Datei aus `--profile` inzwischen anders lautet: Im Entwurf
+stehen dann noch die alten Werte, und erst `control.restart` holt die neuen (B-245). Verglichen wird mit
+dem Text, den `GET` liefert, also mit `\n` am Ende jeder Zeile. Es geht nur bei ausgeschalteter
 Maschine (sonst `wrong_mode`) und nicht, während die Steuerung schon startet
 (`busy`). Er antwortet sofort mit `202`, und der Wechsel läuft
 im Hintergrund weiter. Den Verlauf zeigt das Statusfeld `profile_activation`:
@@ -402,7 +404,8 @@ bleiben bestehen. Das Profil, auf das er gerade wechselt, lehnt `PUT` mit `busy`
 Beim allerersten Start gilt das Profil aus `--profile` ohne diesen Weg, aber nur, wenn es keine
 Warnungen hat. Sonst legt der Service es als Entwurf ab, und die Steuerung bleibt aus, bis es jemand
 aktiviert. Bis dieser Entwurf anders lautet oder ein weiterer dazukommt, nimmt jeder Start die Datei
-neu, auch `control.restart`. Danach zählt sie nicht mehr (ADR-0018).
+neu, auch `control.restart`. Danach zählt sie nicht mehr (ADR-0018). Hat sie dann noch jemand geändert,
+sagt es der nächste Start einmal als Ereignis `message` mit `warning`.
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer
