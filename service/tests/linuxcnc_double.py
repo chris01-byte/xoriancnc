@@ -278,6 +278,8 @@ class LinuxCncDouble:
         self.speed_word = 0.0
         """Das letzte ``S``, das der Interpreter gelesen hat."""
         self.kept_speed: float | None = None
+        self.parameters: dict[int, float] = {}
+        """Was jemand mit ``#5161=…`` gesetzt hat."""
         """Mit dieser Drehzahl lief die Spindel, als ein Programm mit ``M70`` alles merken ließ.
         ``M72`` stellt es wieder her, auch lange nach seinem Ende."""
         self._only_names_the_speed = False
@@ -809,17 +811,31 @@ class CommandDouble:
                 machine.speed_word = float(match[1])
         elif line == "M71":
             machine.kept_speed = None
-        elif line.startswith("G10 L20"):
-            origin = machine.interpreter.origins[machine.interpreter.system]
+        elif match := re.search(r"\bG10 L20 P(\d+)", line):
+            for word in line.split():
+                machine.interpreter.set_mode(word)
+            millimetres = 25.4 if machine.interpreter.modes[5] == 200 else 1.0
+            origin = machine.interpreter.origins[int(match[1])]
             for name, value in re.findall(r"([XYZ])(-?[\d.]+)", line):
                 index = "XYZ".index(name)
                 shift = machine.g92_offset[index] + machine.tool_offset[index]
-                origin[index] = machine.position[index] - shift - float(value)
-            machine.g5x_offset = tuple(origin)
+                origin[index] = machine.position[index] - shift - float(value) * millimetres
+            if int(match[1]) == machine.interpreter.system:
+                machine.g5x_offset = tuple(origin)
+        elif numbers := re.findall(r"#(\d+)=(-?[\d.]+)", line):
+            machine.parameters |= {int(number): float(value) for number, value in numbers}
         elif match := re.fullmatch(r"G10 L1 P(\d+) Z(-?[\d.]+)", line):
             changed = ToolEntry(int(match[1]), float(match[2]))
             others = [tool for tool in machine.tool_table[1:] if tool.id != changed.id]
             machine.tool_table = (machine.tool_table[0], *others, changed)
+        elif match := re.fullmatch(r"M61 Q(\d+) (?:G43 H\d+|G49)", line):
+            tool = next(
+                (one for one in machine.tool_table if one.id == int(match[1])), ToolEntry(0)
+            )
+            machine.tool_in_spindle = int(match[1])
+            interpreter = machine.interpreter
+            interpreter.tool_offset = (0.0, 0.0, tool.zoffset, *(0.0,) * 6)
+            machine.tool_offset = interpreter.tool_offset
         elif re.search(r"\bG(?:40|49|43\.1|52|92\.2|10 L2 |[29][01]\b)", line):
             self._set_offsets(line)
         elif match := re.fullmatch(r"(?:M61 Q\d+ )?S(\d+)", line):
@@ -871,7 +887,10 @@ class CommandDouble:
             interpreter.set_mode(word)
             if match := re.fullmatch(r"G5([4-9])", word):
                 self._select_system(int(match[1]) - 3)
-        if "L2" in words and f"P{interpreter.system}" in words:
+        named = next((int(word[1:]) for word in words if re.fullmatch(r"P\d", word)), 0)
+        if "L2" in words and named != interpreter.system:
+            interpreter.origins[named] = list(vector)
+        elif "L2" in words:
             interpreter.origins[interpreter.system] = list(vector)
             interpreter.rotation = float(values["R"])
             machine.g5x_index, machine.g5x_offset = interpreter.system, vector

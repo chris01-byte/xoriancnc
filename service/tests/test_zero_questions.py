@@ -9,8 +9,11 @@ import pytest
 
 from core.machine.offsets import Vector
 from core.zero_points import (
+    FIXED_PLACES,
     SHIFTS,
     SYSTEM,
+    Act,
+    Doubt,
     Known,
     SystemUse,
     ZeroPoints,
@@ -33,6 +36,7 @@ from core.zero_questions import (
 )
 
 X, Y, Z = range(3)
+ZERO_X = Act(1, places=frozenset({origin_number(1, X)}))
 
 
 def _with(**changes: float) -> ZeroPoints:
@@ -536,3 +540,55 @@ def test_a_fixed_place_moved_by_a_program() -> None:
     (one,) = _found(now, known)
     assert one.put_right[fixed_place_number(28, Z)] > 1000.0
     assert _text(one, now, known).startswith("Ob die Stelle stimmt, an die G28 fährt, ist unklar.")
+
+
+# ---- Zwei Anlässe, nach denen er jede Stelle einmal bestätigt (ADR-0030) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("why", "begins"),
+    [
+        (
+            "power",
+            "Der Rechner ist ausgegangen, ohne dass die Steuerung beendet war. Die letzte Änderung "
+            "kann fehlen.",
+        ),
+        (
+            "axes",
+            "Im Profil ist an einer Achse geändert, wovon Maschinenkoordinaten abhängen: "
+            "Verfahrweg, Referenzfahrt oder Antrieb.",
+        ),
+    ],
+)
+def test_the_question_names_what_has_happened(why: Doubt, begins: str) -> None:
+    """Sonst suchte er den Fehler bei sich oder in seinem Programm."""
+    now = _with(origin_x=5.0, g28_z=-1.0)
+    known = Known(now).in_doubt(why)
+    found = {one.numbers: one for one in _found(now, known)}
+    text = _text(found[numbers_of(1)], now, known)
+    assert text == (
+        f"{begins} Stimmt der Nullpunkt G54 in X, Y und Z noch? Stimmt er nicht, ihn neu setzen "
+        "und neu prüfen."
+    )
+    text = _text(found[FIXED_PLACES[28]], now, known)
+    assert text.startswith(f"{begins} Stimmt die Stelle noch, an die G28 fährt? Stimmt sie nicht")
+
+
+def test_only_what_he_has_not_set_since_is_in_doubt() -> None:
+    """X hat er schon neu gesetzt."""
+    now = _with(origin_x=5.0)
+    known = Known(now).in_doubt("power").zeroing(ZERO_X, now, is_told=False)
+    (one,) = (one for one in _found(now, known) if one.numbers == numbers_of(1))
+    assert "Stimmt der Nullpunkt G54 in Y und Z noch?" in _text(one, now, known)
+
+
+def test_what_a_program_has_moved_since_is_said_as_well() -> None:
+    """Nach dem Stromausfall hat er gestartet und gestoppt, und das Programm hat Z verstellt."""
+    now = _with(origin_z=-8.0)
+    known = Known(ZeroPoints()).in_doubt("power")
+    known = replace(known, unclear=frozenset({origin_number(1, X)}))
+    (one,) = (one for one in _found(now, known) if one.numbers == numbers_of(1))
+    text = _text(one, now, known)
+    assert text.startswith("Der Nullpunkt G54 ist verstellt: Z um -8 mm.")
+    assert "Der Rechner ist ausgegangen" in text
+    assert "Stimmt der Nullpunkt G54 in X noch?" in text

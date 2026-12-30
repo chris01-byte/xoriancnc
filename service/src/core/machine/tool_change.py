@@ -41,6 +41,8 @@ class ToolChange:
         """Das Kommando, das auf LinuxCNC wartet, und bis wann."""
         self.aborted: AbortedChange | None = None
         """Seitdem weiß niemand genau, was in der Spindel steckt."""
+        self.is_told = False
+        """Seit dem Start steht fest, was in ihr steckt. LinuxCNC beginnt mit einer leeren."""
         self._report_at: float | None = None
         """Gilt das dann noch, erfährt es der Bediener."""
 
@@ -110,7 +112,7 @@ class ToolChange:
 
     def settle(self) -> None:
         """Was in der Spindel steckt, steht wieder fest."""
-        self.aborted = self._report_at = None
+        self.aborted, self._report_at, self.is_told = None, None, True
 
     def new_abort(self) -> AbortedChange | None:
         """Nenne einen abgebrochenen Wechsel genau einmal, sobald kein Zweifel daran bleibt."""

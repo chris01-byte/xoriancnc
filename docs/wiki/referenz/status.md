@@ -54,6 +54,22 @@ Istwerte der Achsen in mm.
 | `position.dtg` | Abschnitt | Restweg des laufenden Satzes. |
 | `position.dtg.x, y, z` | Zahl | Wert der Achse in mm. |
 | `position.shifted` | `true`, `false` | true, wenn eine Verschiebung gilt (G52 oder G92). Sie ist in work eingerechnet und wirkt in allen Koordinatensystemen. |
+| `position.measured` | Abschnitt oder `null` | Weg je Achse seit position.measure_from_here, entlang der Achsen der Maschine und ohne Werkzeuglänge. null, solange niemand misst, und sobald eine Achse ihre Referenz verliert. |
+| `position.measured.x, y, z` | Zahl | Wert der Achse in mm. |
+
+## `origins`
+
+Benutzte Nullpunktsysteme mit ihrer Null, und eine Prüfsumme des Verlaufs.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `origins.history_checksum` | Text oder `null` | SHA-256 des Verlaufs. Ändert sie sich, ist er neu zu holen (wcs.history.get), auch nach einem Profilwechsel; null, solange es keinen gibt. |
+| `origins.systems` | Liste | Das geltende und jedes, in dem etwas anderes als 0 steht, in ihrer Reihenfolge. Sind es mehrere, muss vor dem Nullen jemand sagen, welches er meint. |
+| `origins.systems[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | Koordinatensystem für das Werkstück. |
+| `origins.systems[].zero` | Abschnitt | Lage einer Stelle. Eine feste Stelle (G28, G30) hat keine Drehung. |
+| `origins.systems[].zero.x, y, z` | Zahl |  |
+| `origins.systems[].zero.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
+| `origins.systems[].program` | Text oder `null` | Dieses Programm hat hier zuletzt gefräst, soweit bekannt. |
 
 ## `active_wcs`
 
@@ -71,6 +87,8 @@ Was LinuxCNC über das Werkzeug in der Spindel weiß.
 | `tool.length_offset_active` | `true`, `false` | true, wenn eine Längenkorrektur gilt (G43). |
 | `tool.length_offset_mm` | Zahl | Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur. |
 | `tool.doubtful_numbers` | Liste aus: ganze Zahl ab 0 | Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt. |
+| `tool.confirmed` | `true`, `false` | false, solange seit dem Start der Steuerung niemand gesagt hat, was steckt. LinuxCNC beginnt immer mit einer leeren Spindel. true nach einem Werkzeugwechsel, tool.set_in_spindle oder M61. |
+| `tool.last_number` | ganze Zahl ab 0 oder `null` | Solange confirmed false ist: Dieses Werkzeug steckte zuletzt, 0 = keines. null, wenn es niemand weiß oder jemand es schon bestätigt hat. |
 
 ## `overrides`
 
@@ -224,6 +242,15 @@ Worauf die Maschine wartet, bis jemand bestätigt. Leer, wenn nichts offen ist.
 | `pending[].tool.comment` | Text bis 120 Zeichen | Freier Text. |
 | `pending[].since` | Text | ISO 8601, UTC. |
 | `pending[].spindle_at_rest` | `true`, `false` oder `null` | Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Nur Anzeige, kein Sicherheitskanal. LinuxCNC schaltet sie aus und wartet nicht auf ihren Stillstand. |
+
+## `length_reference`
+
+Gemerkte Höhe, gegen die tool.length_from_position rechnet; null, solange es keine gibt.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `length_reference.tool` | ganze Zahl ab 0 | Damit ist sie gesetzt, 0 = mit der leeren Spindel. |
+| `length_reference.set_at` | Text |  |
 
 ## `tool_table_checksum`
 

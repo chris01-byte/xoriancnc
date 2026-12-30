@@ -53,6 +53,11 @@ _MAYBE_SHIFTED: Final = 260_000
 _DOUBTED: Final = 270_000
 _MAYBE_IN: Final = 280_000
 """Dahinter folgt je Nullpunktsystem eine Nummer."""
+Doubt = Literal["power", "axes"]
+"""Warum niemand mehr sicher sagen kann, ob ein Nullpunkt stimmt: Der Rechner ging aus, ohne dass
+die Steuerung beendet war, oder im Profil sind Achsen geändert (ADR-0030)."""
+_DOUBTS: Final[Mapping[Doubt, float]] = {"power": 2.0, "axes": 3.0}
+"""Das steht in der Notiz statt der 1. Eine ältere Fassung liest es genauso als „unklar“."""
 ELSEWHERE_MM: Final = 10_000.0
 """So weit weg liegt keine Null an einer Maschine."""
 
@@ -129,6 +134,11 @@ class ZeroPoints:
         if not found.get(_SHIFT_COUNTS):
             values |= {n + _SUSPENDED: values.pop(n) for n in SHIFTS if n in values}
         return cls(values)
+
+    @property
+    def systems_in_use(self) -> tuple[int, ...]:
+        """Nenne die Nullpunktsysteme, in denen etwas anderes als 0 steht, 1 für G54."""
+        return tuple(s for s in _SYSTEMS if any(self[number] for number in numbers_of(s)))
 
     def with_offsets(self, offsets: Offsets) -> ZeroPoints:
         """Setze ein, was laut Status gerade gilt."""
@@ -338,6 +348,9 @@ class Known:
     er danach erwartet, weiß niemand."""
     shifts: Mapping[int, tuple[Vector, ...]] = field(default_factory=dict)
     """Und um diese ging es dabei, je System, die letzte zuerst. Ob er fragt, hängt nicht daran."""
+    why: Mapping[int, Doubt] = field(default_factory=dict)
+    """Was ihm zu diesen unklaren oder bezweifelten der Dialog als Grund nennt. Auch daran hängt
+    keine Frage."""
     set_by_hand: frozenset[int] = field(default=frozenset(), compare=False)
     """Diese Nullpunkte hat er seit dem letzten Start gesetzt. Das steht nicht in der Datei."""
 
@@ -347,6 +360,9 @@ class Known:
         object.__setattr__(self, "points", self.points.without_shift)
         object.__setattr__(self, "doubted", self.doubted - self.unclear)
         object.__setattr__(self, "shifts", shifts)
+        in_doubt = self.unclear | self.doubted
+        why = {number: doubt for number, doubt in self.why.items() if number in in_doubt}
+        object.__setattr__(self, "why", why)
 
     @classmethod
     def forgotten(cls, now: ZeroPoints) -> Known:
@@ -365,6 +381,15 @@ class Known:
         SAFETY: Whether a rotation or another system is anybody's intention, nobody can tell.
         """
         return cls(now.taking((SYSTEM, *map(rotation_number, _SYSTEMS)), ZeroPoints()))
+
+    def in_doubt(self, why: Doubt) -> Known:
+        """Nenne, was er kennt, wenn keine Stelle mehr sicher ist. Er bestätigt jede einmal."""
+        return replace(
+            self,
+            unclear=frozenset(_ORIGINS),
+            doubted=self.doubted | _FIXED,
+            why={**self.why, **dict.fromkeys((*_ORIGINS, *_FIXED), why)},
+        )
 
     @property
     def trusted(self) -> ZeroPoints:
@@ -584,12 +609,17 @@ class Known:
                 for number, (system, axis) in _ORIGINS.items()
                 for place, shift in zip(_SHIFTS_NAMED, self.shifts.get(system, ()), strict=False)
             },
-            **{_UNCLEAR + number: float(number in self.unclear) for number in _ORIGINS},
+            **{_UNCLEAR + number: self._mark(number, self.unclear) for number in _ORIGINS},
             **{_MAYBE_SHIFTED + n: float(n in self.maybe_shifted) for n in _ORIGINS},
-            **{_DOUBTED + number: float(number in self.doubted) for number in _FIXED},
-            **{_DOUBTED + number: float(number in self.doubted) for number in _ORIGINS},
+            **{_DOUBTED + n: self._mark(n, self.doubted) for n in (*_FIXED, *_ORIGINS)},
         }
         return b"".join(b"%d\t%.6f\n" % (number, values[number]) for number in sorted(values))
+
+    def _mark(self, number: int, marked: Collection[int]) -> float:
+        if number not in marked:
+            return 0.0
+        why = self.why.get(number)
+        return 1.0 if why is None else _DOUBTS[why]
 
     @classmethod
     def from_text(cls, content: bytes) -> Known | None:
@@ -601,6 +631,8 @@ class Known:
         def marked(place: int) -> frozenset[int]:
             return frozenset(n for n in (*_ORIGINS, *_FIXED) if found.get(place + n))
 
+        whys = {value: doubt for doubt, value in _DOUBTS.items()}
+        marks = {n: found.get(p + n) for p in (_UNCLEAR, _DOUBTED) for n in marked(p)}
         return cls(
             ZeroPoints.read(content),
             last_system=round(found[_LAST_SYSTEM]),
@@ -618,6 +650,7 @@ class Known:
                 for system in _SYSTEMS
                 for x, y, z in [numbers_of(system)[:3]]
             },
+            why={n: whys[value] for n, value in marks.items() if value in whys},
         )
 
 
@@ -715,9 +748,12 @@ class ZeroPointMemory:
         with self._lock:
             return self._known
 
-    def recall(self, known: Known | None, *, is_first_time: bool = False) -> None:
+    def recall(
+        self, known: Known | None, *, is_first_time: bool = False, doubt: Doubt | None = None
+    ) -> None:
         """LinuxCNC beginnt neu. ``known`` stammt vom letzten Mal, ``None``: Es gibt keine Notiz.
-        ``is_first_time``: Auch LinuxCNC hat hier noch nichts aufgeschrieben.
+        ``is_first_time``: Auch LinuxCNC hat hier noch nichts aufgeschrieben. ``doubt``: Deshalb ist
+        keine Stelle mehr sicher.
 
         SAFETY: Whatever is different then is not his doing. When it is ended in the middle of a
         program, LinuxCNC writes down what it has read ahead.
@@ -725,6 +761,8 @@ class ZeroPointMemory:
         with self._lock:
             known = self._known or known
             self._known = known and known.after_a_restart()
+            if self._known is not None and doubt is not None:
+                self._known = self._known.in_doubt(doubt)
             self._doing = self._set_aside = self._followed = self._told = None
             self._begins_with = Known.at_first if is_first_time else Known.forgotten
 

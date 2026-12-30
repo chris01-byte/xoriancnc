@@ -28,6 +28,10 @@ export const baseStatus: StatusFields = {
     shifted: false,
   },
   active_wcs: 'g54',
+  origins: {
+    history_checksum: 'e'.repeat(64),
+    systems: [{ wcs: 'g54', zero: { x: 10, y: 20, z: -30, rotation_deg: 0 }, program: null }],
+  },
   tool: {
     number: 1,
     length_offset_active: false,

@@ -21,6 +21,7 @@ from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
+from core.zero_history import Cause, Change, Record
 from core.zero_points import FIXED_PLACES, LastingShift, SystemUse, ZeroPoints, origin_number
 from tests import mesa_profiles
 from tests.fakes import (
@@ -300,6 +301,23 @@ def test_a_check_is_possible_whenever_a_start_is(
     assert shop.previews.jobs == []
 
 
+def test_the_dialog_says_which_tool_was_in_the_spindle_before_the_restart(shop: Shop) -> None:
+    """LinuxCNC beginnt mit einer leeren. Hat jemand nachgesehen, ist das von vorhin erledigt."""
+    shop.control.tools = ToolsInUse((ToolData(3, 45.0, 6.0),))
+    shop.control.notes.change(tool_in_spindle=3)
+    shop.previews.summary = replace(FITS, uncompensated=(UsedTool(0, 1),))
+    shop.load()
+
+    def says() -> str:
+        findings = shop.check()["data"]["findings"]  # type: ignore[index]
+        return " ".join(one["message"] for one in findings if one["code"] == "tool_length_unused")
+
+    shop.control.tool_told = False
+    assert "Zuletzt steckte T3." in says()
+    shop.control.tool_told = True
+    assert says().startswith("Laut Steuerung ist kein Werkzeug in der Spindel.")
+
+
 def test_a_check_uses_the_tools_linuxcnc_has(tmp_path: Path) -> None:
     """# SAFETY: Nicht die einer Tabelle, die erst unterwegs ist oder abgelehnt wird."""
     shop = Shop(tmp_path)
@@ -365,7 +383,9 @@ def test_a_program_loaded_meanwhile_is_not_the_checked_one(shop: Shop) -> None:
 def test_a_command_during_the_check_makes_it_worthless(shop: Shop) -> None:
     """# SAFETY: Auch der Nullpunkt kann sich ändern, während die Vorschau noch rechnet."""
     shop.load()
-    shop.previews.meanwhile = lambda: execute(shop.service, "wcs.zero_axis", {"axis": "z"})
+    shop.previews.meanwhile = lambda: execute(
+        shop.service, "wcs.zero_axis", {"axis": "z", "wcs": "g54"}
+    )
     checked = shop.check()
     shop.previews.meanwhile = None
 
@@ -396,7 +416,7 @@ def test_a_checked_program_starts_with_the_revision_of_its_check(shop: Shop) -> 
     [
         ("mdi.execute", {"line": "G0 X1"}),
         ("wcs.set_active", {"wcs": "g55"}),
-        ("wcs.zero_axis", {"axis": "z"}),
+        ("wcs.zero_axis", {"axis": "z", "wcs": "g54"}),
         ("axis.home", {"axis": "all"}),
         ("program.load", {"name": "part.ngc"}),
         ("machine.disable", {}),
@@ -423,7 +443,7 @@ def test_an_old_finding_no_longer_counts(shop: Shop, summary: Summary) -> None:
     shop.load()
     shop.previews.summary = summary
     checked = shop.check()
-    shop.run("wcs.zero_axis", {"axis": "x"})
+    shop.run("wcs.zero_axis", {"axis": "x", "wcs": "g54"})
     shop.control.activity = "idle"
 
     assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
@@ -605,7 +625,12 @@ class Zeros:
     def zeroes(self, *axes: str) -> None:
         """Drücke „auf 0 setzen“."""
         for axis in axes:
-            assert self.shop.run("wcs.zero_axis", {"axis": axis})["status"] == "accepted"
+            assert self.shop.run("wcs.zero_axis", self.here(axis))["status"] == "accepted"
+
+    def here(self, axis: str) -> dict[str, object]:
+        """Nenne die Achse und das System, das gilt. So tut es die Oberfläche, wenn er nur dieses
+        benutzt."""
+        return {"axis": axis, "wcs": self.control.active_wcs}
 
     def chooses(self, wcs: str) -> None:
         """Drücke den Knopf für ein Nullpunktsystem."""
@@ -983,7 +1008,9 @@ def test_two_devices_never_set_something_at_the_same_moment(zeros: Zeros) -> Non
     control.silent = {"wcs.zero_axis"}
 
     async def both() -> list[dict[str, object]]:
-        first = asyncio.create_task(execute(service, "wcs.zero_axis", {"axis": "x"}, client="a"))
+        first = asyncio.create_task(
+            execute(service, "wcs.zero_axis", {"axis": "x", "wcs": "g54"}, client="a")
+        )
         await asyncio.sleep(0)
         others = [
             await execute(service, "mdi.execute", {"line": "G52 X60"}, client="b"),
@@ -1109,7 +1136,7 @@ def test_all_three_axes_zeroed_in_a_system_choose_it(zeros: Zeros) -> None:
     zeros.runs()
     zeros.control.active_wcs = "g54"
     for axis, asks in (("z", ["wcs_changed"]), ("x", ["wcs_changed"]), ("y", [])):
-        zeros.shop.run("wcs.zero_axis", {"axis": axis})
+        zeros.shop.run("wcs.zero_axis", zeros.here(axis))
         assert zeros.asks() == asks
 
 
@@ -1183,7 +1210,7 @@ def test_two_vices_zeroed_by_hand_are_no_question(zeros: Zeros) -> None:
     for place in (1.0, 2.0, 3.0):
         for wcs in ("g54", "g55"):
             zeros.shop.run("wcs.set_active", {"wcs": wcs})
-            zeros.shop.run("wcs.zero_axis", {"axis": "x"})
+            zeros.shop.run("wcs.zero_axis", zeros.here("x"))
             zeros.control.origin["x"] = place
         zeros.runs()
         zeros.control.active_wcs = "g54"
@@ -1209,7 +1236,8 @@ def test_the_dialog_names_the_zero_point_that_the_program_chooses(zeros: Zeros) 
     """Es zeigte G54, auch wenn alles in G55 läuft."""
     zeros.control.parameters = b"5220\t1.0\n5241\t7.0\n5243\t-9.5\n5250\t30.0\n"
     moment = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
-    zeros.control.changed_at["g55"] = moment
+    change = Change(1, moment, Cause("program", "part.ngc"), "g55", (0.0,) * 4, (1.0,) * 4)
+    zeros.control.zero_history.recall(Record((change,), next_id=2))
     zeros.loads(way_in(2), chooses=2)
     zeros.asks()
     data = zeros.shop.check()["data"]
@@ -1219,6 +1247,7 @@ def test_the_dialog_names_the_zero_point_that_the_program_chooses(zeros: Zeros) 
         "position": {"x": 7.0, "y": 0.0, "z": -9.5},
         "rotation_deg": 30.0,
         "changed_at": "2026-12-26T12:00:00.000Z",
+        "changed_by": {"kind": "program", "detail": "part.ngc"},
     }
     zeros.loads()
     zeros.asks()
@@ -1236,7 +1265,7 @@ def test_the_dialog_shows_the_zero_point_in_which_the_program_cuts(zeros: Zeros)
     assert isinstance(data, dict)
     assert data["origin"]["wcs"] == "g55"
     # Und genullt hat er G54. Woran der Dialog zweifelt, zeigt seine Zeile.
-    zeros.shop.run("wcs.zero_axis", {"axis": "x"})
+    zeros.shop.run("wcs.zero_axis", zeros.here("x"))
     (finding,) = zeros.shop.check()["data"]["findings"]  # type: ignore[index]
     assert (finding["code"], finding["line"]) == ("wcs_changed", 5)
     assert "Das Programm arbeitet in G55" in finding["message"]

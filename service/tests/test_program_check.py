@@ -387,7 +387,13 @@ def test_working_with_an_unknown_tool_must_be_confirmed(profile: MachineProfile)
     (finding,) = _find(profile, preview, TOOLS)
 
     assert (finding.code, finding.line, finding.severity) == ("tool_length_unused", 1, "confirm")
-    assert "kein Werkzeug in der Spindel" in finding.message and "M61 Q3" in finding.message
+    assert finding.message.startswith("Laut Steuerung ist kein Werkzeug in der Spindel.")
+    assert "unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt" in finding.message
+    # Nach einem Neustart sagt der Dialog, was der Service noch weiß.
+    for last_tool, says in ((3, "Zuletzt steckte T3."), (0, "Zuletzt war sie leer.")):
+        (finding,) = _find(profile, preview, TOOLS, last_tool=last_tool)
+        begins = f"Nach einem Neustart hält die Steuerung die Spindel für leer. {says}"
+        assert finding.message.startswith(begins)
     # Wer nirgends eine Länge einträgt, setzt Z immer mit dem Werkzeug, das steckt.
     assert _find(profile, preview, {7: TOOLS[7]}) == ()
     assert _find(profile, preview, {}) == ()
@@ -912,10 +918,9 @@ def test_after_an_aborted_change_the_tool_in_the_spindle_must_be_confirmed(
     if aborted is not None and found:
         (finding,) = findings
         believed = "noch T5?" if aborted.in_spindle else "Spindel wirklich noch leer?"
-        wanted = aborted.wanted[0]
-        # SAFETY: M61 allein lässt die alte Länge gelten.
-        both = f"M61 Q{wanted} und dann {f'G43 H{wanted}' if wanted else 'G49'}"
-        assert believed in finding.message and both in finding.message
+        # SAFETY: Dort gelten Nummer und Länge zusammen. „M61“ allein lässt die alte Länge gelten.
+        advice = "unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt, und neu prüfen."
+        assert believed in finding.message and finding.message.endswith(advice)
         assert ("Steckt schon T7," in finding.message) is (aborted.wanted == (7,))
         assert ("Steckt nichts mehr," in finding.message) is (aborted.wanted == (0,))
         assert finding.severity == "confirm"
@@ -927,10 +932,7 @@ def test_after_several_aborted_changes_the_question_names_every_tool(
     summary = Summary(INSIDE, tools=(UsedTool(5, 9),), first_tool=5)
     (finding,) = _find(profile, summary, {5: TOOLS[5]}, aborted=AbortedChange((3, 0, 7), 5))
 
-    assert (
-        "Steckt schon T3 oder nichts mehr oder schon T7, in MDI M61 Q3 und dann G43 H3 oder "
-        "M61 Q0 und dann G49 oder M61 Q7 und dann G43 H7 eingeben" in finding.message
-    )
+    assert "Steckt schon T3 oder nichts mehr oder schon T7, unter" in finding.message
 
 
 def test_without_a_preview_nobody_knows_with_which_tool_a_program_begins(

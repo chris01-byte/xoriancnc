@@ -11,7 +11,7 @@ because of it, it does not start. What somebody means by a shift, no sentence co
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -21,6 +21,7 @@ from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
     SYSTEM,
+    Doubt,
     Known,
     SystemUse,
     ZeroPoints,
@@ -35,6 +36,16 @@ _SYSTEMS: Final = range(1, len(COORDINATE_SYSTEMS) + 1)
 _SAME: Final = 0.001
 _NO_NOTE: Final = "die Notiz dazu fehlt, etwa nach einem Update"
 _BY_WHOM: Final = "Das war ein Programm oder eine Zeile in MDI (G10)."
+_HAPPENED: Final[Mapping[Doubt, str]] = {
+    "power": (
+        "Der Rechner ist ausgegangen, ohne dass die Steuerung beendet war. Die letzte Änderung "
+        "kann fehlen."
+    ),
+    "axes": (
+        "Im Profil ist an einer Achse geändert, wovon Maschinenkoordinaten abhängen: Verfahrweg, "
+        "Referenzfahrt oder Antrieb."
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -279,12 +290,15 @@ def _set_anew(what: str, systems: Iterable[int], scene: Scene) -> str:
 def _moved_place(fixed: int, now: ZeroPoints, known: Known) -> str:
     """Sage, dass eine feste Stelle woanders liegt, als er sie kennt."""
     places = FIXED_PLACES[fixed]
-    says = f"Ob die Stelle stimmt, an die G{fixed} fährt, ist unklar."
+    by = f"Das war ein Programm oder eine Zeile in MDI mit G{fixed}.1."
+    says = f"Ob die Stelle stimmt, an die G{fixed} fährt, ist unklar. {by}"
     if differences := _differences(_values(now, places), _values(known.points, places)):
-        says = f"Die Stelle, an die G{fixed} fährt, ist verstellt: {differences}."
+        says = f"Die Stelle, an die G{fixed} fährt, ist verstellt: {differences}. {by}"
+    elif happened := _what_happened(known, places):
+        says = f"{happened} Stimmt die Stelle noch, an die G{fixed} fährt?"
     return (
-        f"{says} Das war ein Programm oder eine Zeile in MDI mit G{fixed}.1. Stimmt sie nicht, an "
-        f"die richtige fahren, in MDI G{fixed}.1 eingeben und neu prüfen."
+        f"{says} Stimmt sie nicht, an die richtige fahren, in MDI G{fixed}.1 eingeben und neu "
+        "prüfen."
     )
 
 
@@ -318,7 +332,10 @@ def _moved_origin(system: int, scene: Scene) -> str:
             "wurde. Seither stand in einem Startdialog etwas anderes, oder in MDI ist eine Zeile "
             "mit G10 eingegeben worden."
         )
-    if unclear:
+    happened = _what_happened(known, [numbers[axis] for axis in sorted(unclear)])
+    if happened:
+        texts.append(f"{happened} Stimmt der Nullpunkt {name} in {_named(sorted(unclear))} noch?")
+    elif unclear:
         texts.append(
             f"Ob der Nullpunkt {name} in {_named(sorted(unclear))} stimmt, ist unklar: Beim "
             "Nullen galt eine Verschiebung (G52, G92), eine Drehung aus einem Programm oder die "
@@ -331,6 +348,13 @@ def _moved_origin(system: int, scene: Scene) -> str:
     advice = f"Stimmt er nicht, {_set_anew(what, [system], scene)} und neu prüfen."
     passes = only_passing_by([use for use in scene.uses if use.system == system])
     return " ".join(filter(None, (*texts, passes, advice)))
+
+
+def _what_happened(known: Known, numbers: Sequence[int]) -> str:
+    """Nenne den Anlass, wenn es für alles davon derselbe ist."""
+    whys = {known.why.get(number) for number in numbers}
+    why = whys.pop() if len(whys) == 1 else None
+    return "" if why is None else _HAPPENED[why]
 
 
 def _named(axes: Sequence[int]) -> str:

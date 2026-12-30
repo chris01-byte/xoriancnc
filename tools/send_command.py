@@ -32,6 +32,16 @@ from core.state_machine import COORDINATE_SYSTEMS  # noqa: E402
 
 # SAFETY: Not an option. The key that operates the machine goes to nobody but this computer.
 SERVICE = "ws://127.0.0.1:8400/ws"
+_WITHOUT_PARAMETERS = frozenset(
+    {
+        "machine.enable",
+        "machine.disable",
+        "program.stop",
+        "control.restart",
+        "wcs.history.get",
+        "position.measure_from_here",
+    }
+)
 
 
 async def send(url: str, key: str, command: dict[str, object]) -> int:
@@ -138,6 +148,14 @@ def _parser() -> argparse.ArgumentParser:
 
     wcs_zero = _action_parser(subparsers, "wcs.zero_axis")
     wcs_zero.add_argument("axis", choices=("x", "y", "z"))
+    wcs_zero.add_argument("wcs", choices=COORDINATE_SYSTEMS)
+    wcs_zero.add_argument("position_mm", type=_finite_float, nargs="?", default=0.0)
+
+    take_back = _action_parser(subparsers, "wcs.take_back")
+    take_back.add_argument("change", type=int)
+
+    _action_parser(subparsers, "wcs.history.get")
+    _action_parser(subparsers, "position.measure_from_here")
 
     mdi = _action_parser(subparsers, "mdi.execute")
     mdi.add_argument("line")
@@ -158,7 +176,7 @@ def _action_parser(
 def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
     action = arguments.action
     params: dict[str, object]
-    if action in {"machine.enable", "machine.disable", "program.stop", "control.restart"}:
+    if action in _WITHOUT_PARAMETERS:
         params = {}
     elif action == "axis.home":
         params = {"axis": arguments.axis}
@@ -174,7 +192,13 @@ def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
     elif action == "wcs.set_active":
         params = {"wcs": arguments.wcs}
     elif action == "wcs.zero_axis":
-        params = {"axis": arguments.axis}
+        params = {
+            "axis": arguments.axis,
+            "wcs": arguments.wcs,
+            "position_mm": arguments.position_mm,
+        }
+    elif action == "wcs.take_back":
+        params = {"change": arguments.change}
     elif action == "mdi.execute":
         params = {"line": arguments.line}
     elif action == "override.set":
@@ -189,6 +213,13 @@ def _command_from_arguments(arguments: argparse.Namespace) -> dict[str, object]:
         "action": action,
         "params": params,
     }
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise argparse.ArgumentTypeError("must be a finite value")
+    return number
 
 
 def _positive_float(value: str) -> float:

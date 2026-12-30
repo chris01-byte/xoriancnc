@@ -243,6 +243,14 @@ class ProbeProfile:
 
 
 @dataclass(frozen=True)
+class MachineIdentity:
+    """Daran ist eine Maschine zu erkennen, gleich welches Profil sie beschreibt (ADR-0030)."""
+
+    name: str
+    is_simulated: bool
+
+
+@dataclass(frozen=True)
 class MachineProfile:
     """Ein geprüftes Maschinenprofil."""
 
@@ -260,6 +268,13 @@ class MachineProfile:
     warnings: tuple[ProfileWarning, ...] = ()
     obstacle: str | None = None
     """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
+    stands_for: MachineIdentity | None = None
+    """Für diese Maschine stehen die Platzhalter, soweit bekannt."""
+
+    @property
+    def identity(self) -> MachineIdentity:
+        """Nenne die Maschine, zu der Nullpunkte und Werkzeuge gehören."""
+        return self.stands_for or MachineIdentity(self.machine_name, not self.has_card)
 
     @property
     def has_card(self) -> bool:

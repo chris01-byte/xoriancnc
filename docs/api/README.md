@@ -17,6 +17,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
 | `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
+| `zero.schema.json`    | Nullpunkte und ihr Verlauf (ADR-0030) |
 | `program.schema.json` | HTTP-Programmablage, Fehlerantworten und Ergebnis der Startprüfung |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
@@ -295,8 +296,27 @@ laden Clients die Tabelle neu, auch nach einem Profilwechsel. Eine neue Tabelle 
 `preview_revision`. Gespeichert wird eine Tabelle erst, wenn LinuxCNC sie
 geladen hat. Sonst bleibt überall die alte. `status.tool` enthält zusätzlich die
 wirksame Längenkorrektur in `length_offset_mm`. Solange `status.position.shifted` gilt, ist in
-`position.work` eine Verschiebung eingerechnet (`G52`, `G92`), und die Z-Position taugt nicht als
-Werkzeuglänge.
+`position.work` eine Verschiebung eingerechnet (`G52`, `G92`).
+
+SAFETY: `tool.table.update` ersetzt die ganze Tabelle. In `based_on` steht deshalb die Prüfsumme der
+Tabelle, die der Bediener vor sich hatte. Hat sich seither etwas geändert, an einem anderen Gerät oder
+weil ein Programm ein Werkzeug vermessen hat, kommt `table_outdated`, und nichts ändert sich (B-95).
+
+Rechnet LinuxCNC mit anderen Maßen als die Tabelle, etwa nach `G10 L1` in einem Programm, stehen sie in
+`deviations`. Der Service merkt sie sich, LinuxCNC beginnt also auch nach einem Neustart mit ihnen. Wer
+die Tabelle speichert, entscheidet: Danach gilt für beide, was in ihr steht.
+
+**Welches Werkzeug steckt.** LinuxCNC beginnt nach jedem Start mit einer leeren Spindel. Solange das
+niemand bestätigt hat, ist `status.tool.confirmed` `false`, und `last_number` nennt das Werkzeug, das
+zuletzt steckte. `tool.set_in_spindle` sagt LinuxCNC, was jemand nachgesehen hat, mit der Länge, mit der
+LinuxCNC rechnet. Nichts bewegt sich dabei. Dasselbe gilt nach einem abgebrochenen Werkzeugwechsel.
+
+**Länge aus der Z-Position.** `tool.length_reference.set` merkt sich die jetzige Höhe als Bezugshöhe. Die
+leere Spindel oder ein Werkzeug bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem
+Tisch. `tool` nennt, womit. Danach nennt `tool.length_from_position` die Länge jedes Werkzeugs, das denselben
+Punkt berührt. Gespeichert wird sie damit noch nicht. Gerechnet wird in Maschinenkoordinaten: Welches
+Nullpunktsystem, welche Verschiebung und welche Längenkorrektur gelten, ist gleich (B-41, B-118). Ob es eine
+Bezugshöhe gibt, steht im Statusfeld `length_reference`.
 
 Bei `Tn M6`, im Programm wie in einer MDI-Zeile, schaltet LinuxCNC die Spindel aus, fährt Z ganz
 nach oben und wartet (ADR-0027). `activity` wird `tool_change`, und in `pending` steht ein
@@ -318,6 +338,30 @@ eingesetzten Werkzeugs in `tool`. Danach laufen Spindel und Achsen sofort an.
 | `wrong_tool` | Eingesetzt ist ein anderes Werkzeug als das verlangte |
 
 `program.stop` bleibt während des Wartens der sichere Abbruchweg.
+
+## Nullpunkte und ihr Verlauf
+
+`wcs.zero_axis` legt den Nullpunkt so, dass eine Achse an ihrer jetzigen Stelle `position_mm` hat, ohne Angabe 0. Es
+nennt immer das Nullpunktsystem. Gilt ein anderes, wählt der Service es zuerst. Welche jemand benutzt, steht im
+Statusfeld `origins.systems`: das geltende und jedes, in dem etwas anderes als 0 steht. **Sind es mehrere, fragt die UI
+vor jedem Nullen, welches gemeint ist, ohne Vorgabe.** Nach jedem Programm gilt G54, und wer nur bestätigt, verstellt es
+leicht aus Versehen (B-176).
+
+`wcs.history.get` liefert die letzten 50 Änderungen an Nullpunktsystemen und an den festen Stellen von `G28` und `G30`:
+wann, wodurch, davor und danach. Neu zu holen ist er, sobald sich `origins.history_checksum` ändert. Steht in `problem`
+etwas, kann der Service gerade nichts festhalten, etwa weil der Arbeitsspeicher voll ist.
+
+`wcs.take_back` nimmt eine davon zurück. Es geht nur, solange noch gilt, was sie gesetzt hat, sonst kommt
+`not_available`. Welche das sind, sagt `can_be_taken_back`. Ob der nächste Start danach fragt, entscheidet die
+Startprüfung wie immer: Liegt wieder alles, wo der Bediener es kennt, fragt sie nicht.
+
+Nach zwei Anlässen fragt sie in jedem Nullpunktsystem einmal, ob es noch stimmt (`origin_changed`): wenn der Rechner
+ausging, ohne dass die Steuerung beendet war, und wenn im Profil Verfahrweg, Referenzfahrt oder Antrieb einer Achse
+anders sind als zuletzt.
+
+Eine Strecke misst `position.measure_from_here`: Ab dann nennt `position.measured`, wie weit jede Achse von dieser Stelle
+weg ist. Nullpunkte und eine Startprüfung bleiben, wie sie sind. Bisher nahmen viele dafür `G92 X0`, und danach fragte
+der Startdialog.
 
 ## Profil 2, Mesa-Karten und Diagnose
 
@@ -375,6 +419,10 @@ Maschinenprofile werden unter `/api/v1/profiles` als TOML verwaltet.
 gegen das vollständige Profilschema und liefert jeden Fehler mit `path`,
 `expected`, `found` und `message`. Ist keiner da, nennt es die Warnungen: Erlaubtes mit Folgen,
 die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine `id`.
+
+In `machine` steht, welche Maschine das Profil beschreibt und was an ihr schon eingerichtet ist: Anzahl der Werkzeuge
+und die Nullpunktsysteme mit einem Nullpunkt. Beides gilt nach dem Aktivieren weiter, denn es gehört zur Maschine und
+nicht zum Profil (ADR-0030). Heißt sie anders als die bisherige und hat noch nichts, ist das die Warnung `new_machine`.
 
 `POST /activate` erwartet `profile_activation_request`: in `content` den Text, den der Bediener geprüft
 hat, und in `confirmed` die `id` aller Warnungen, die er dazu bestätigt hat. Fehlt eine, lehnt der Service

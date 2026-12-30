@@ -16,6 +16,7 @@ from core.custom_hal import CUSTOM_HAL_FILE
 from core.machine import release_chain
 from core.machine.release_chain import NAND, Timing
 from core.mesa_hal import FEED_GATES, MesaHal, feed_wiring_lines, number_text
+from core.tool_data import ToolData
 from core.tool_table import ToolTableSnapshot
 
 # LinuxCNC wechselt vor dem Start in den Ordner der INI. Der Name darf kein Leerzeichen enthalten,
@@ -71,8 +72,10 @@ def generate_machine_configuration(
     runtime_directory: Path,
     tool_table: ToolTableSnapshot | None = None,
     custom_hal: Sequence[str] = (),
+    deviating_tools: Sequence[ToolData] = (),
 ) -> GeneratedConfiguration:
-    """Erzeuge alle Dateien, mit denen LinuxCNC startet."""
+    """Erzeuge alle Dateien, mit denen LinuxCNC startet. ``deviating_tools`` sind Werkzeuge, mit
+    denen es zuletzt anders rechnete, als sie in der Tabelle stehen."""
     directory = runtime_directory.expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
     generated = GeneratedConfiguration(
@@ -94,7 +97,9 @@ def generate_machine_configuration(
     files = {generated.hal_path: hal}
     if custom_hal:
         files[directory / CUSTOM_HAL_FILE.name] = list(custom_hal)
-    table = tool_table.as_linuxcnc_file() if tool_table is not None else _render_tool_table()
+    table = _render_tool_table()
+    if tool_table is not None:
+        table = tool_table.as_linuxcnc_file(deviating_tools)
     generated.ini_path.write_bytes(
         _render_ini(profile, [path.name for path in files], [*timing.ini_lines(), *notes]).encode()
     )

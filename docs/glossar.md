@@ -24,6 +24,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bekannter Nullpunkt      | `known`             | Dorthin hat der Bediener die Null selbst gelegt, oder er hat sie im Startdialog bestätigt. Führt ein anderer Stand das Programm woandershin, fragt die Startprüfung (ADR-0026). |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
+| Bezugshöhe               | `length_reference`  | Die gemerkte Höhe, in der die leere Spindel oder ein Werkzeug bekannter Länge einen festen Punkt berührt. Dagegen rechnet der Service jede andere Werkzeuglänge (ADR-0030). |
+| Daten der Maschine       | `machine_data`      | Nullpunkte, ihr Verlauf, Werkzeuge, Bezugshöhe und welches Werkzeug steckt. Sie gehören zum Namen der Maschine, nicht zum Profil (ADR-0030). |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
 | Eigene HAL-Zeilen        | `custom_hal`        | Zusätzliche Verdrahtung aus `/etc/xoriancnc/custom.hal`. Nur root kann sie ändern (ADR-0028). |
@@ -57,6 +59,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
 | Lebenszeichen des Service | `lifesign`         | Meldung des Service an systemd, dass seine Ereignisschleife läuft. Bleibt sie 10 s aus, beendet systemd ihn (ADR-0023). |
 | Maschinennull            | `machine_zero`      | Punkt, an dem alle Maschinenkoordinaten 0 sind. Bei Z liegt er oben (ADR-0027). |
+| Maschine                 | `machine`           | Zu erkennen an ihrem Namen im Profil und daran, ob es der Simulator ist. Zwei Profile mit demselben Namen sind zwei Stände derselben Maschine (ADR-0030). |
 | Maschinenprofil / Profil | `profile`           | TOML-Beschreibung einer Maschine (ADR-0003). |
 | Maschinenprozess         | `machine_process`   | Eigener Prozess, der LinuxCNC überwacht und das Lebenszeichen gibt (ADR-0023). |
 | Meldung                  | `message`           | Ereignis, das der Bediener lesen soll, mit Nummer, Zeit, Schwere und Herkunft. Die letzten 50 bekommt jeder, der sich verbindet (ADR-0034). |
@@ -99,6 +102,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
 | Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
 | Tastenreihe              | `softkeys`          | Acht feste Plätze rechts am Rand für das, was sich in einer Ansicht tun lässt. Oben hält an, unten setzt in Gang (ADR-0035). |
+| Strecke                  | `measured`          | Weg je Achse, seit jemand „Ab hier messen“ gedrückt hat. Nullpunkte ändert das nicht (ADR-0030). |
+| Verlauf der Nullpunkte   | `zero_history`      | Die letzten 50 Änderungen: wann, wodurch, davor und danach (ADR-0030). |
 | Versätze                 | `offsets`           | Nullpunktsystem, `G92` und Werkzeuglänge zusammen: alles zwischen Programm- und Maschinenkoordinaten. |
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |
 | Umrichtertemperatur       | `temp_c`            | Vom Spindelumrichter gemessene Temperatur in °C. |

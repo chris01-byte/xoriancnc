@@ -5,6 +5,9 @@ WebSocket-Verbindungen zu trennen ([ADR-0023](ADR-0023-maschinenprozess-als-disp
 
 **Datum:** 2026-07-11
 
+**Beziehungen:** Wem Nullpunkte und Werkzeuge gehören, regelt seit 2026-12-30
+[ADR-0030](ADR-0030-daten-gehoeren-zur-maschine.md)
+
 ## Kontext
 
 Der Einrichtungsassistent aus ADR-0007 benötigt dauerhafte Zwischenstände
@@ -44,14 +47,14 @@ nicht überschrieben.
 Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
 genau die Werte, die er ändern wollte (B-245).
 
-**Gilt schon ein Profil, entscheidet immer ein Mensch, ob es noch gilt** (seit 2026-12-30). Ist an der Datei vom
-Start etwas anders als zuletzt, bleibt die Steuerung aus, bis jemand ein Profil aktiviert, auch das bisherige. Der
-Service sagt den Grund und legt den Inhalt der Datei als Entwurf daneben. Steht dasselbe schon in einem Profil, nennt
-er dieses: Unter einem neuen Namen fehlten dessen Werkzeuge und Nullpunkte. Vorher zählte sie einfach nicht mehr, und eine Meldung wies darauf hin. Dreimal war die Regel dafür falsch: Sie
-ging verloren oder kam zu Unrecht (B-258), wer irgendein anderes Profil aktivierte, bekam sie nie mehr zu sehen
-(B-264), und wer beim Start den Simulator nannte, um gefahrlos zu probieren, bewegte still die echte Maschine
-(B-263). Eine Maschine, die nach einer Änderung einmal nicht startet, ist lästig. Eine, die mit anderen Werten
-fährt, als jemand glaubt, ist gefährlich.
+**Gilt schon ein Profil, entscheidet immer ein Mensch, ob es noch gilt** (seit 2026-12-30). Ist an der Datei vom Start
+etwas anders als zuletzt, bleibt die Steuerung aus, bis jemand ein Profil aktiviert, auch das bisherige. Der Service
+sagt den Grund und legt den Inhalt der Datei als Entwurf daneben. Steht dasselbe schon in einem Profil, nennt er dieses.
+Vorher zählte sie einfach nicht mehr, und eine Meldung wies darauf hin. Dreimal war die Regel dafür falsch: Sie ging
+verloren oder kam zu Unrecht (B-258), wer irgendein anderes Profil aktivierte, bekam sie nie mehr zu sehen (B-264), und
+wer beim Start den Simulator nannte, um gefahrlos zu probieren, bewegte still die echte Maschine (B-263). Eine Maschine,
+die nach einer Änderung einmal nicht startet, ist lästig. Eine, die mit anderen Werten fährt, als jemand glaubt, ist
+gefährlich.
 
 | Was beim Start auffällt | Was geschieht |
 |---|---|

@@ -46,6 +46,7 @@ RejectionReason = Literal[
     "invalid_params",
     "not_found",
     "wrong_tool",
+    "table_outdated",
     "not_available",
     "control_starting",
     "control_failed",
@@ -142,6 +143,8 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "jog.increment": CommandRule(_IDLE, requires_homed=True),
     "wcs.set_active": CommandRule(_IDLE, requires_homed=True),
     "wcs.zero_axis": CommandRule(_IDLE, requires_homed=True),
+    "wcs.take_back": CommandRule(_IDLE, requires_homed=True),
+    "position.measure_from_here": CommandRule(_IDLE, requires_homed=True),
     "mdi.execute": CommandRule(_IDLE, requires_homed=True),
     # Ein Override bewegt nichts von selbst und muss während eines Programms wirken.
     "override.set": CommandRule(_POWERED),
@@ -154,6 +157,10 @@ COMMAND_RULES: dict[str, CommandRule] = {
     # SAFETY: Only while LinuxCNC really waits for a tool.
     "tool_change.confirm": CommandRule(frozenset({"tool_change"})),
     "tool.table.update": CommandRule(_NOTHING_MOVES),
+    "tool.set_in_spindle": CommandRule(_IDLE, requires_homed=True),
+    # SAFETY: Both read where Z is. Before homing its numbers say nothing.
+    "tool.length_reference.set": CommandRule(_IDLE, requires_homed=True),
+    "tool.length_from_position": CommandRule(_IDLE, requires_homed=True),
 }
 
 # SAFETY: Everything else can change where the axes are, the zero point, the tool or the program. A
@@ -167,6 +174,14 @@ KEEPS_THE_CHECK_VALID = frozenset(
         "program.pause",
         "program.resume",
         "tool_change.confirm",
+    }
+)
+# Diese beantwortet der Service allein. An der Maschine ändern sie nichts, eine Prüfung gilt weiter.
+ANSWERED_BY_THE_SERVICE = frozenset(
+    {
+        "position.measure_from_here",
+        "tool.length_reference.set",
+        "tool.length_from_position",
     }
 )
 

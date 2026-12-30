@@ -14,7 +14,8 @@ import pytest
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import MachineProfile
+from config.profile import MachineIdentity, MachineProfile
+from core.machine_data import MachineFacts, facts_about, is_another_machine
 from core.operation_log import LOGGER_NAME
 from core.profile_manager import (
     MAX_PROFILE_BYTES,
@@ -144,6 +145,80 @@ def test_a_draft_never_undoes_an_activation(
         ("entwurf", False, True),
         ("neu", True, False),
     }
+
+
+# ---- Wessen Nullpunkte und Werkzeuge danach gelten (ADR-0030) -----------------------------------
+
+
+def test_the_check_says_whose_data_apply(repository_root: Path, tmp_path: Path) -> None:
+    """Nach einer Kopie des Profils war die Werkzeugtabelle leer, und niemand sagte es (B-30)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    has_tools = MachineFacts("Simulator", is_simulated=True, tools=17, systems=("g54", "g55"))
+    activator.in_force = activator.already_there["Simulator"] = has_tools
+    manager.put("kopie", manager.read("sim"))
+    document = manager.validate("kopie").as_document()
+    ApiSchemaValidator().validate_profile_validation(document)
+    assert document["machine"] == {
+        "name": "Simulator",
+        "new": False,
+        "tools": 17,
+        "systems": ["g54", "g55"],
+    }
+    assert document["warnings"] == []
+    # Mit einem Fehler darin beschreibt es noch keine.
+    manager.put("kopie", "[machine]")
+    document = manager.validate("kopie").as_document()
+    ApiSchemaValidator().validate_profile_validation(document)
+    assert document["machine"] is None
+
+
+def test_another_machine_begins_from_zero_only_after_a_confirmation(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Wer nur den Namen der Maschine berichtigt, stünde mit Nullpunkten auf 0 und ohne
+    ein Werkzeug da."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    activator.in_force = MachineFacts("Simulator", is_simulated=True, systems=("g54",))
+    text = manager.read("sim").replace('name = "Simulator"', 'name = "Simulatro"')
+    manager.put("neu", text)
+    (warning,) = manager.validate("neu").warnings
+    assert (warning.code, warning.path) == ("new_machine", "machine.name")
+    assert warning.message == (
+        "Für die Maschine „Simulatro“ gibt es noch keine Nullpunkte und keine Werkzeuge. Bisher "
+        "gilt „Simulator“. Soll es dieselbe bleiben, im Entwurf wieder diesen Namen eintragen."
+    )
+    answer = manager.activate("neu", text)
+    assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
+    assert warning.message in str(answer.message)
+    assert manager.activate("neu", text, [warning.id]).status == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("new", "in_force"),
+    [
+        # Sie war schon einmal da.
+        (MachineFacts("B", False, tools=1), MachineFacts("A", False, tools=1)),
+        # Bisher hat niemand etwas eingerichtet.
+        (MachineFacts("B", False), MachineFacts("A", False)),
+        # Nach dem Simulator kommt die erste echte. Dass dort noch nichts ist, weiß er.
+        (MachineFacts("B", False), MachineFacts("A", True, tools=1)),
+    ],
+)
+def test_nobody_confirms_what_loses_nothing(new: MachineFacts, in_force: MachineFacts) -> None:
+    assert is_another_machine(new, in_force) is None
+
+
+def test_a_table_that_cannot_be_read_counts_as_something(tmp_path: Path) -> None:
+    """# SAFETY: Dort liegen vielleicht Werkzeuge. Ohne die Warnung schiene es keine zu geben."""
+    machine = MachineIdentity("A", is_simulated=False)
+    assert facts_about(machine, tmp_path) == MachineFacts("A", False)
+    (tmp_path / "xoriancnc.tools.json").write_text("{", encoding="utf-8")
+    (tmp_path / "xoriancnc.var").write_text("5243\t-3.000000\n5220\t1.000000\n", encoding="utf-8")
+    facts = facts_about(machine, tmp_path)
+    assert (facts.tools, facts.systems, facts.is_new) == (None, ("g55",), False)
+    assert is_another_machine(MachineFacts("B", False), facts) is not None
 
 
 @pytest.mark.parametrize("activity", get_args(Activity))
@@ -534,9 +609,17 @@ class _Activator:
         self.activating: str | None = None
         self.uses_a_card = False
         self.activated: str | None = None
+        self.in_force = MachineFacts("Simulator", is_simulated=True)
+        self.already_there: dict[str, MachineFacts] = {}
+        """Was an Maschinen schon eingerichtet ist, nach ihrem Namen."""
 
     def refusal(self) -> None:
         """Die Maschine ist aus."""
+
+    def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
+        name = profile.machine_name
+        new = self.already_there.get(name, MachineFacts(name, not profile.has_card))
+        return new, self.in_force
 
     def activate_profile(
         self,

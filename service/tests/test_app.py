@@ -24,6 +24,9 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
+from config.profile import MachineIdentity, MachineProfile, load_profile
+from core.configuration import default_runtime_directory
+from core.machine_data import MachineFacts, folder_of
 from core.profile_manager import (
     ProfileActivationResult,
     ProfileManager,
@@ -368,8 +371,19 @@ _BROKEN: Mapping[str, tuple[Callable[[Path], object], str]] = {
         lambda home: _instead(home / _TOOLS, lambda path: path.write_text(_NEWER_TOOLS)),
         "Werkzeugdaten enthalten unbekannte oder fehlende Felder.",
     ),
+    # So lagen sie vor LP-10. Ohne ein Wort begänne die Maschine ohne ein Werkzeug.
+    "old tools cut off": (
+        lambda home: _instead(home / _OLD_TOOLS, lambda path: path.write_text('{"revision": 3')),
+        "Die Werkzeugtabelle lässt sich nicht lesen. Der Inhalt ist beschädigt. Bitte /",
+    ),
+    "old tools unreadable": (
+        lambda home: _instead(home / _OLD_TOOLS, Path.mkdir),
+        "Nullpunkte und Werkzeuge ließen sich nicht in den neuen Ordner übernehmen.",
+    ),
 }
-_TOOLS = ".xoriancnc/runtime/sim/xoriancnc.tools.json"
+_MACHINE = folder_of(MachineIdentity("Simulator", is_simulated=True), Path(".xoriancnc"))
+_TOOLS = _MACHINE / "xoriancnc.tools.json"
+_OLD_TOOLS = Path(".xoriancnc/runtime/sim/xoriancnc.tools.json")
 _NEWER_TOOLS = json.dumps({"revision": 3, "tools": [{"tool": 1, "holder": "ER20"}]})
 
 
@@ -560,6 +574,10 @@ class _Accepts:
 
     def refusal(self) -> None:
         """Die Maschine ist aus."""
+
+    def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
+        """An keiner ist etwas eingerichtet."""
+        return (MachineFacts(profile.machine_name, not profile.has_card),) * 2
 
     def activate_profile(self, *order: Any) -> ProfileActivationResult:
         assert self.answer is not None
@@ -1480,3 +1498,41 @@ def test_other_accounts_see_nothing_of_the_service(
     assert f"Warnung: {warning.message}\n" in capsys.readouterr().out
     modes = {stat.S_IMODE(path.lstat().st_mode) for path in (run, *run.rglob("*"))}
     assert modes and not [mode for mode in modes if mode & 0o077 and mode != 0o777]
+
+
+def test_as_long_as_somebody_has_to_decide_the_data_are_those_of_the_machine(home: Path) -> None:
+    """Für die Steuerung springt das Profil vom Simulator ein. „Werkzeuge“ zeigte sonst dessen
+    Tabelle."""
+    first = home / "mine.toml"
+    first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    real = app._active_profile(store, first)
+    assert (real.obstacle, real.identity.is_simulated) == (None, False)
+    other = mesa_profiles.load(home, axes__x__travel_max_mm=250).source_path
+    first.write_text(other.read_text(encoding="utf-8"), encoding="utf-8")
+    placeholder = app._active_profile(store, first)
+    assert placeholder.obstacle is not None and not placeholder.has_card
+    assert placeholder.identity == real.identity
+    # Lässt sich nicht einmal das lesen, zeigt sie lieber nichts als die falschen.
+    store.path_for("mine").write_text("{", encoding="utf-8")
+    unknown = app._active_profile(store, first).identity
+    assert unknown not in (real.identity, load_profile(app._default_profile_path()).identity)
+
+
+@pytest.mark.parametrize("before_the_first_start", [True, False])
+def test_the_check_before_an_update_reads_the_tools_of_the_machine(
+    home: Path, capsys: pytest.CaptureFixture[str], before_the_first_start: bool
+) -> None:
+    """Es sagte „passt“, und danach startete die Steuerung nicht."""
+    first = home / "mine.toml"
+    first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    assert main(["--check", "--profile", str(first)]) == 0
+    profile = load_profile(first)
+    folder = folder_of(profile.identity, home / ".xoriancnc")
+    if before_the_first_start:
+        folder = default_runtime_directory(profile)
+    folder.mkdir(parents=True)
+    (folder / "xoriancnc.tools.json").write_text("{", encoding="utf-8")
+    assert main(["--check", "--profile", str(first)]) == 2
+    assert str(folder / "xoriancnc.tools.json") in capsys.readouterr().err
+    assert [path.name for path in folder.iterdir()] == ["xoriancnc.tools.json"]

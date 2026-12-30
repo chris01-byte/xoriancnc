@@ -26,6 +26,9 @@ ausprobieren.
 | [`jog.increment`](#jogincrement) | `idle` | ja | nein | verfällt |
 | [`wcs.set_active`](#wcsset_active) | `idle` | ja | nein | verfällt |
 | [`wcs.zero_axis`](#wcszero_axis) | `idle` | ja | nein | verfällt |
+| [`wcs.history.get`](#wcshistoryget) | immer | nein | nein | gilt weiter |
+| [`wcs.take_back`](#wcstake_back) | `idle` | ja | nein | verfällt |
+| [`position.measure_from_here`](#positionmeasure_from_here) | `idle` | ja | nein | gilt weiter |
 | [`mdi.execute`](#mdiexecute) | `idle` | ja | nein | verfällt |
 | [`override.set`](#overrideset) | immer, wenn die Maschine eingeschaltet ist | nein | nein | gilt weiter |
 | [`program.load`](#programload) | `estop`, `idle`, `off` | nein | nein | verfällt |
@@ -37,6 +40,9 @@ ausprobieren.
 | [`program.set_single_block`](#programset_single_block) | `idle`, `program_paused` | nein | nein | gilt weiter |
 | [`tool.table.get`](#tooltableget) | immer | nein | nein | gilt weiter |
 | [`tool.table.update`](#tooltableupdate) | `estop`, `idle`, `off` | nein | nein | verfällt |
+| [`tool.set_in_spindle`](#toolset_in_spindle) | `idle` | ja | nein | verfällt |
+| [`tool.length_reference.set`](#toollength_referenceset) | `idle` | ja | nein | gilt weiter |
+| [`tool.length_from_position`](#toollength_from_position) | `idle` | ja | nein | gilt weiter |
 | [`tool_change.confirm`](#tool_changeconfirm) | `tool_change` | nein | nein | gilt weiter |
 | [`probe.edge`](#probeedge) | nie, gesperrt | – | – | – |
 | [`probe.corner`](#probecorner) | nie, gesperrt | – | – | – |
@@ -191,16 +197,72 @@ Angenommen heißt: Es gilt.
 
 ## `wcs.zero_axis`
 
-Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel.
+Die Achse bekommt an ihrer jetzigen Lage im genannten Koordinatensystem den genannten Wert, meist 0. Gilt ein anderes, wählt er dieses zuerst. Keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel.
 
 Angenommen heißt: Der Nullpunkt gilt.
+
+Legt den Nullpunkt so, dass die Achse hier einen bestimmten Wert hat. Vorher nimmt der Service die Verschiebung dieser Achse zurück (G52, G92), denn Programme starten nur ohne (ADR-0037). Er lehnt ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `axis` | `"x"`, `"y"`, `"z"` | ja | Achse. |
+| `wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | In diesem Nullpunktsystem. Gilt ein anderes, wird es zuerst gewählt. Nach jedem Programm gilt G54: Wer nur die Achse nennte, verstellte es leicht aus Versehen (B-176). |
+| `position_mm` | Zahl von -10000 bis 10000 | nein | Diesen Wert hat die Achse danach an der jetzigen Stelle. Ohne Angabe 0. An einer Kante ist es etwa -3 mit einem Fräser von 6 mm. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "wcs.zero_axis", "params": {"axis": "x"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "wcs.zero_axis", "params": {"axis": "x", "wcs": "g54", "position_mm": 0}}
+```
+
+## `wcs.history.get`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "wcs.history.get", "params": {}}
+```
+
+Die Antwort trägt in `data`:
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `changes` | Liste | Die letzten Änderungen, die neueste zuerst. |
+| `changes[].id` | ganze Zahl ab 1 | Damit nimmt wcs.take_back sie zurück. |
+| `changes[].at` | Text |  |
+| `changes[].cause` | Abschnitt | Wodurch sich ein Nullpunkt geändert hat. |
+| `changes[].cause.kind` | `"button"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
+| `changes[].cause.detail` | Text oder `null` | Die Zeile in MDI oder der Name des Programms, sonst null. |
+| `changes[].place` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"`, `"g28"`, `"g30"` | Das Nullpunktsystem oder die feste Stelle. |
+| `changes[].before` | Abschnitt | Lage einer Stelle. Eine feste Stelle (G28, G30) hat keine Drehung. |
+| `changes[].before.x, y, z` | Zahl |  |
+| `changes[].before.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
+| `changes[].after` | Abschnitt | Lage einer Stelle. Eine feste Stelle (G28, G30) hat keine Drehung. |
+| `changes[].after.x, y, z` | Zahl |  |
+| `changes[].after.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
+| `changes[].can_be_taken_back` | `true`, `false` | true, solange noch gilt, was sie gesetzt hat, und die Achsen im Profil dieselben sind. |
+| `problem` | Text oder `null` | Warum sich Nullpunkte gerade nicht festhalten lassen, etwa weil der Arbeitsspeicher voll ist. Dann fehlt hier vielleicht etwas. |
+
+## `wcs.take_back`
+
+An einer Stelle gelten wieder die Werte von vor einer Änderung, keine Bewegung. Welche das sind, sagt der Service aus seinem Verlauf (ADR-0030). Er lehnt mit `not_available` ab, sobald dort nicht mehr gilt, was die Änderung gesetzt hat, oder die Achsen im Profil andere sind.
+
+Angenommen heißt: Sie gelten.
+
+Nimmt eine Änderung aus dem Verlauf zurück (ADR-0030). An ihrer Stelle gelten danach wieder die Werte von davor. Geht nur, solange noch gilt, was sie gesetzt hat.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `change` | ganze Zahl ab 1 | ja | id aus wcs.history.get. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "wcs.take_back", "params": {"change": 17}}
+```
+
+## `position.measure_from_here`
+
+Die jetzige Stelle merken. Danach nennt `position.measured` den Weg von dort. Ohne Referenz einer Achse ist sie vergessen.
+
+Angenommen heißt: Sie ist gemerkt.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "position.measure_from_here", "params": {}}
 ```
 
 ## `mdi.execute`
@@ -281,7 +343,10 @@ Die Antwort trägt in `data`:
 | `origin.position` | Abschnitt | Lage in Maschinenkoordinaten. Eine Verschiebung durch G52 oder G92 zählt nicht mit: Mit einer von vorher fährt kein Programm. |
 | `origin.position.x, y, z` | Zahl | Wert der Achse in mm. |
 | `origin.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
-| `origin.changed_at` | Text oder `null` | Letzte Änderung dieses Nullpunkts; null, wenn sie vor dem Start der Steuerung lag. |
+| `origin.changed_at` | Text oder `null` | Letzte Änderung dieses Nullpunkts, soweit sie im Verlauf steht, sonst null. |
+| `origin.changed_by` | Abschnitt oder `null` | Wodurch er sich da geändert hat; null, wenn es nicht im Verlauf steht. |
+| `origin.changed_by.kind` | `"button"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
+| `origin.changed_by.detail` | Text oder `null` | Die Zeile in MDI oder der Name des Programms, sonst null. |
 | `tool_changes` | ganze Zahl ab 0 oder `null` | So oft wartet das Programm darauf, dass jemand das Werkzeug wechselt; null ohne Vorschau. Steckt es schon in der Spindel, wartet es nicht. |
 | `estimated_seconds` | Zahl ab 0 oder `null` | Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau. |
 
@@ -362,6 +427,7 @@ Die Antwort trägt in `data`:
 | Feld | Werte | Bedeutung |
 |---|---|---|
 | `revision` | ganze Zahl ab 0 | Steigt mit jedem Speichern um 1. |
+| `checksum` | Text | SHA-256 der Tabelle samt deviations. Dieselbe steht im Statusfeld tool_table_checksum, und tool.table.update nennt sie als based_on. |
 | `tools` | Liste | Werkzeuge der Tabelle. |
 | `tools[].tool` | ganze Zahl von 1 bis 9999 | Nummer, wie im Programm hinter T. |
 | `tools[].pocket` | ganze Zahl von 1 bis 9999 | Platz im Magazin. Jeder darf nur einmal vorkommen. |
@@ -369,10 +435,16 @@ Die Antwort trägt in `data`:
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | Freier Text. |
+| `deviations` | Liste | Mit diesen Werkzeugen rechnet LinuxCNC anders als diese Tabelle, etwa nach G10 L1 in einem Programm. Auch solche, die hier gar nicht stehen. Speichern macht beide gleich. |
+| `deviations[].tool` | ganze Zahl ab 1 | Nummer des Werkzeugs. |
+| `deviations[].length_mm` | Zahl | Länge. |
+| `deviations[].diameter_mm` | Zahl | Durchmesser. |
+| `deviations[].x_mm` | Zahl | Versatz in X. In der Tabelle ist er immer 0. |
+| `deviations[].y_mm` | Zahl | Versatz in Y. In der Tabelle ist er immer 0. |
 
 ## `tool.table.update`
 
-Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat.
+Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte.
 
 Angenommen heißt: LinuxCNC rechnet mit ihr.
 
@@ -387,9 +459,10 @@ Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht.
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | ja | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | ja | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | ja | Freier Text. |
+| `based_on` | Text | ja | checksum der Tabelle, die der Bediener vor sich hatte. Hat inzwischen ein anderes Gerät oder ein Programm etwas geändert, lehnt der Service mit table_outdated ab: Sonst ginge das still verloren. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "tool.table.update", "params": {"tools": [{"tool": 1, "pocket": 1, "type": "end_mill", "length_mm": 45.2, "diameter_mm": 6.0, "comment": "Schaftfräser"}]}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "tool.table.update", "params": {"tools": [{"tool": 1, "pocket": 1, "type": "end_mill", "length_mm": 45.2, "diameter_mm": 6.0, "comment": "Schaftfräser"}], "based_on": "0f3c5a7e9b1d2f4a6c8e0b2d4f6a8c0e1d3b5f7a9c2e4d6f8b0a1c3e5d7f9b2a"}}
 ```
 
 Die Antwort trägt in `data`:
@@ -397,6 +470,7 @@ Die Antwort trägt in `data`:
 | Feld | Werte | Bedeutung |
 |---|---|---|
 | `revision` | ganze Zahl ab 0 | Steigt mit jedem Speichern um 1. |
+| `checksum` | Text | SHA-256 der Tabelle samt deviations. Dieselbe steht im Statusfeld tool_table_checksum, und tool.table.update nennt sie als based_on. |
 | `tools` | Liste | Werkzeuge der Tabelle. |
 | `tools[].tool` | ganze Zahl von 1 bis 9999 | Nummer, wie im Programm hinter T. |
 | `tools[].pocket` | ganze Zahl von 1 bis 9999 | Platz im Magazin. Jeder darf nur einmal vorkommen. |
@@ -404,6 +478,63 @@ Die Antwort trägt in `data`:
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | Freier Text. |
+| `deviations` | Liste | Mit diesen Werkzeugen rechnet LinuxCNC anders als diese Tabelle, etwa nach G10 L1 in einem Programm. Auch solche, die hier gar nicht stehen. Speichern macht beide gleich. |
+| `deviations[].tool` | ganze Zahl ab 1 | Nummer des Werkzeugs. |
+| `deviations[].length_mm` | Zahl | Länge. |
+| `deviations[].diameter_mm` | Zahl | Durchmesser. |
+| `deviations[].x_mm` | Zahl | Versatz in X. In der Tabelle ist er immer 0. |
+| `deviations[].y_mm` | Zahl | Versatz in Y. In der Tabelle ist er immer 0. |
+
+## `tool.set_in_spindle`
+
+LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr.
+
+Angenommen heißt: Beides gilt.
+
+Jemand hat nachgesehen, welches Werkzeug steckt. LinuxCNC rechnet danach mit ihm und mit seiner Länge aus der Tabelle, bei 0 ohne Länge.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `tool` | ganze Zahl von 0 bis 9999 | ja | Nummer des Werkzeugs, 0 = die Spindel ist leer. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "tool.set_in_spindle", "params": {"tool": 3}}
+```
+
+## `tool.length_reference.set`
+
+Die jetzige Höhe merken. Dagegen rechnet der Service Werkzeuglängen (ADR-0030). Mit `wrong_tool` lehnt er ab, solange nicht feststeht, was in der Spindel steckt, oder der Bediener etwas anderes nennt.
+
+Angenommen heißt: Sie ist gemerkt.
+
+Merkt sich die jetzige Höhe als Bezug für Werkzeuglängen. Die leere Spindelnase oder ein Werkzeug mit bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem Tisch.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `tool` | ganze Zahl von 0 bis 9999 | ja | Was laut Bediener steckt, 0 = nichts. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "tool.length_reference.set", "params": {"tool": 0}}
+```
+
+## `tool.length_from_position`
+
+Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. Geändert wird nichts. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt oder die Länge keine sein kann.
+
+Angenommen heißt: Die Antwort nennt sie.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "tool.length_from_position", "params": {}}
+```
+
+Die Antwort trägt in `data`:
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `length_mm` | Zahl über 0, höchstens 1000 | So lang ist das Werkzeug, das jetzt denselben Punkt berührt wie beim Merken der Bezugshöhe. |
+| `reference` | Abschnitt | Die gemerkte Höhe, gegen die der Service Werkzeuglängen aus der Z-Position rechnet (ADR-0030). |
+| `reference.tool` | ganze Zahl ab 0 | Damit ist sie gesetzt, 0 = mit der leeren Spindel. |
+| `reference.set_at` | Text |  |
 
 ## `tool_change.confirm`
 

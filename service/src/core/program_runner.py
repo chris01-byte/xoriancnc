@@ -11,12 +11,12 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from typing import Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.errors import CommandRejectedError
 from core.machine.control import Answer
+from core.machine_notes import MachineNotes
 from core.preview.job import (
     Dynamics,
     OtherStart,
@@ -54,6 +54,7 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
+from core.zero_history import Cause, ZeroHistory
 from core.zero_points import (
     Confirmed,
     Known,
@@ -110,6 +111,8 @@ class MachineBasis:
     """Alle Nullpunkte, die jetzt gelten."""
     finished_command: object
     """Kennung der MDI-Zeile oder des Programms, das zuletzt bis zu seinem Ende gelaufen ist."""
+    tool_told: bool
+    """Seit dem Start der Steuerung steht fest, was in der Spindel steckt."""
     ini: bytes
 
     @property
@@ -140,8 +143,13 @@ class ProgramMachine(Protocol):
     def zero_points(self) -> ZeroPointMemory:
         """Nenne das Gedächtnis für die Nullpunkte, die der Bediener kennt."""
 
-    def origin_changed_at(self, wcs: str) -> datetime | None:
-        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
+    @property
+    def zero_history(self) -> ZeroHistory:
+        """Nenne den Verlauf der Nullpunkte."""
+
+    @property
+    def notes(self) -> MachineNotes:
+        """Nenne, was sich der Service sonst zur Maschine merkt."""
 
 
 @dataclass(frozen=True)
@@ -153,6 +161,8 @@ class _Checked:
     route: Route | None
     confirmed: Confirmed
     """Das bestätigt der Bediener, wenn er so startet."""
+    cuts_in: tuple[str, ...] = ()
+    """In diesen Nullpunktsystemen fräst es, soweit das feststeht."""
 
 
 @dataclass
@@ -305,6 +315,7 @@ class ProgramRunner:
                     about_zero_points=tuple(about_zero_points),
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
+                    last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
                     spindle=self._profile.spindle,
@@ -339,7 +350,10 @@ class ProgramRunner:
         else:
             lasting = result.lasting_shift
         confirmed = Confirmed(learned.after_shift(lasting), until_then.after_shift(lasting))
-        self._checks[check.check_id] = _Checked(check, job, route, confirmed)
+        cuts_in = tuple(
+            COORDINATE_SYSTEMS[use.system - 1] for use in uses if use.cuts and not is_guess
+        )
+        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
@@ -421,7 +435,7 @@ class ProgramRunner:
             wcs=wcs,
             position=dict(zip(AXES, position, strict=True)),
             rotation_deg=rotation,
-            changed_at=self._machine.origin_changed_at(wcs),
+            last_change=self._machine.zero_history.last_at(wcs),
         )
 
     async def _route_of(self, preview: Preview, job: PreviewJob) -> Route:
@@ -456,16 +470,20 @@ class ProgramRunner:
         }
         # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
         # changes then is not the doing of the operator.
-        zero_points = self._machine.zero_points
+        zero_points, history = self._machine.zero_points, self._machine.zero_history
+        name = checked.check.program
         zero_points.program_begins(checked.confirmed)
+        history.begins(Cause("program", name))
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
             if not error.begun:
                 zero_points.refused()
+                history.refused()
             raise
         self._checks.clear()
         zero_points.accepted(answer.id)
+        self._machine.notes.remember_program(name, checked.cuts_in)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()

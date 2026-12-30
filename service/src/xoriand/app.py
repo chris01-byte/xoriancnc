@@ -31,11 +31,17 @@ from api.access_key import (
 from api.network_access import DEFAULT_CONFIGURATION, load_network_access
 from api.schemas import ApiSchemaValidator
 from api.status_stream import LOCAL_URL, StatusWebSocketServer
-from config.profile import MachineProfile, ProfileValidationError, load_profile
+from config.profile import (
+    MachineIdentity,
+    MachineProfile,
+    ProfileValidationError,
+    load_profile,
+)
 from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
-from core.errors import SimulatorRuntimeError
+from core.errors import SimulatorRuntimeError, plain_reason
 from core.events import new_event
+from core.machine_data import MachineFacts, facts_about, folder_of, take_over
 from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
 from core.preview.service import PreviewService
 from core.profile_manager import (
@@ -61,6 +67,7 @@ _Result = TypeVar("_Result")
 
 # So heißt der Platzhalter, solange niemand weiß, welches Profil gilt.
 _UNKNOWN_PROFILE = "unbekannt"
+_UNKNOWN_MACHINE = MachineIdentity("", is_simulated=False)
 
 # So heißt der eingerichtete Dienst (deploy/systemd), und hier steht, zu welchem dieser Prozess
 # gehört.
@@ -196,7 +203,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--runtime-directory",
         type=Path,
         help="Directory for the runtime files, with one folder for each profile (default: "
-        "~/.xoriancnc/runtime). With --generate-only the files go there directly.",
+        "~/.xoriancnc/runtime). Zero points and tools go into one folder for each machine below "
+        "machines/ there (default: ~/.xoriancnc/machines). With --generate-only the files go there "
+        "directly.",
     )
     parser.add_argument(
         "--ui-directory",
@@ -284,11 +293,12 @@ def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
     SAFETY: Without the service the machine has no screen that says what is wrong, and nobody could
     choose another profile. The placeholder moves nothing, its control never starts.
     """
-    name, question = _UNKNOWN_PROFILE, None
+    name, question, machine = _UNKNOWN_PROFILE, None, _UNKNOWN_MACHINE
     try:
         name = store.initialize(first)
         question = store.open_question()
         profile = load_profile(store.path_for(name))
+        machine = profile.identity
         if question is None:
             return profile
         if store.asks_only_by_hand:
@@ -324,6 +334,7 @@ def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
         runtime_name=name,
         source_path=store.root / f"{name}.toml",
         obstacle=obstacle if question is None else f"{obstacle}\n{question}",
+        stands_for=machine,
     )
 
 
@@ -344,7 +355,7 @@ def _check(first_profile: Path | None) -> None:
     if active is None:
         profile_name_of(path)  # Lieber jetzt ablehnen, als später ohne Profil dastehen.
     profile = load_profile(path if active is None else store.path_for(active))
-    tools = ToolTableStore(default_runtime_directory(profile))
+    tools = ToolTableStore(_data_directory_to_read(profile))
     with tempfile.TemporaryDirectory() as directory:
         SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
     print(f"Das Profil „{profile.runtime_name}“ passt zu dieser Fassung.")
@@ -360,11 +371,22 @@ def _check(first_profile: Path | None) -> None:
         _print_warnings(profile)
 
 
+def _data_directory_to_read(profile: MachineProfile) -> Path:
+    """Nenne, wo die Daten dieser Maschine liegen. Vor dem ersten Start dieser Fassung ist das noch
+    der Ordner des Profils."""
+    folder = folder_of(profile.identity, _data_root())
+    return folder if folder.exists() else default_runtime_directory(profile)
+
+
+def _data_root() -> Path:
+    return Path.home() / ".xoriancnc"
+
+
 def _generate_only(profile_path: Path, runtime_directory: Path | None = None) -> None:
     """Erzeuge überprüfbare Dateien, ohne LinuxCNC oder Mesa zu starten."""
     profile = load_profile(profile_path)
     selected_runtime_directory = runtime_directory or default_runtime_directory(profile)
-    tool_table_store = ToolTableStore(selected_runtime_directory)
+    tool_table_store = ToolTableStore(runtime_directory or _data_directory_to_read(profile))
     generated = SimulatorRuntime(
         profile,
         runtime_directory=selected_runtime_directory,
@@ -738,12 +760,34 @@ class RuntimeSupervisor:
                 record("state", "info", f"{name}: {before} → {value}", before=before, after=value)
         self._observed.update(observed)
 
+    def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
+        """Nenne die Maschine, die das Profil beschreibt, und die, die gerade gilt."""
+        now = self._session.profile
+        return self._facts_about(profile), self._facts_about(now)
+
+    def _facts_about(self, profile: MachineProfile) -> MachineFacts:
+        folder = self._data_directory_for(profile)
+        if not folder.exists():  # Dann liegt vielleicht noch etwas, wo es vor LP-10 lag.
+            folder = self._runtime_directory_for(profile)
+        return facts_about(profile.identity, folder)
+
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)
-        tool_table_store = ToolTableStore(runtime_directory)
+        data_directory = self._data_directory_for(profile)
+        if profile.obstacle is None:
+            try:
+                take_over(data_directory, [runtime_directory], self._configured_runtime_directory)
+            except OSError as error:
+                # SAFETY: Only the control stays off. Without its zero points and tools the machine
+                # would look as if nobody had ever set one.
+                text = "Nullpunkte und Werkzeuge ließen sich nicht in den neuen Ordner übernehmen."
+                where = f" ({error.filename})" if error.filename else ""
+                profile = replace(profile, obstacle=f"{text} {plain_reason(error)}{where}")
+        tool_table_store = ToolTableStore(data_directory)
         runtime = SimulatorRuntime(
             profile,
             runtime_directory=runtime_directory,
+            data_directory=data_directory,
             tool_table_store=tool_table_store,
         )
         commands = MachineCommandService(
@@ -759,9 +803,13 @@ class RuntimeSupervisor:
         configured = self._configured_runtime_directory
         if configured is None:
             return default_runtime_directory(profile)
-        # SAFETY: One folder for each. After a restart the new profile used the one of the profile
-        # before, with its zero points and its tools (B-231).
         return configured / profile.runtime_name
+
+    def _data_directory_for(self, profile: MachineProfile) -> Path:
+        # SAFETY: One folder for each machine, whatever the profile is called. With one for each
+        # profile a copy with another speed began without zero points and tools (B-30), with one for
+        # all it had those of another machine (B-231).
+        return folder_of(profile.identity, self._configured_runtime_directory or _data_root())
 
 
 async def _in_own_thread(work: Callable[[], _Result]) -> _Result:

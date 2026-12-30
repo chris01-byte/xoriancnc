@@ -6,7 +6,7 @@ import asyncio
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -16,11 +16,15 @@ from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.run_copy import RunCopy
 from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS, Activity
+from core.zero_history import Cause
+from core.zero_points import Known, ZeroPoints, numbers_of
+from core.zero_questions import leftovers
 from tests import mesa_profiles
 from tests.fakes import (
     FakeMachineControl,
     command_service,
     execute,
+    let_him_know,
     process_event,
     start_params,
     start_program,
@@ -186,9 +190,16 @@ def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile
         (
             "idle",
             "wcs.zero_axis",
-            {"axis": "z"},
+            {"axis": "z", "wcs": "g54"},
             "wcs.zero_axis",
-            {"axis": "z"},
+            {"axis": "z", "wcs": "g54", "position_mm": 0.0},
+        ),
+        (
+            "idle",
+            "wcs.zero_axis",
+            {"axis": "x", "wcs": "g55", "position_mm": -3},
+            "wcs.zero_axis",
+            {"axis": "x", "wcs": "g55", "position_mm": -3},
         ),
         ("idle", "mdi.execute", {"line": "G0 X20"}, "mdi.execute", {"line": "G0 X20"}),
         (
@@ -235,7 +246,8 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "jog.stop": {"axis": "x"},
     "jog.increment": STEP,
     "wcs.set_active": {"wcs": "g54"},
-    "wcs.zero_axis": {"axis": "x"},
+    "wcs.zero_axis": {"axis": "x", "wcs": "g54"},
+    "wcs.take_back": {"change": 1},
     "mdi.execute": {"line": "G0 X20"},
     "override.set": {"target": "feed", "value": 90.0},
     "program.load": {"name": "part.ngc"},
@@ -243,6 +255,8 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "program.start": {"check_id": "x", "mode": "normal", "confirmed": []},
     "tool_change.confirm": {"event_id": "x", "tool": 1},
     "tool.table.update": {"tools": []},
+    "tool.set_in_spindle": {"tool": 0},
+    "tool.length_reference.set": {"tool": 0},
 }
 NEEDS_THE_MACHINE = sorted(
     set(COMMAND_RULES)
@@ -263,11 +277,18 @@ def test_a_forbidden_command_is_refused_before_it_is_sent(
     assert control.requests == []
 
 
-# Für zwei der Übrigen siehe test_tool_table.py. program.check erreicht die Maschine nie.
-@pytest.mark.parametrize(
-    "action",
-    sorted(set(COMMAND_RULES) - {"tool_change.confirm", "tool.table.update", "program.check"}),
-)
+# Diese vier prüft test_tool_table.py. Die letzten beiden erreichen den Maschinenprozess nie, ebenso
+# wenig wie program.check.
+OF_TOOLS = {
+    "tool_change.confirm",
+    "tool.table.update",
+    "tool.length_reference.set",
+    "tool.length_from_position",
+}
+OF_THE_SERVICE = {"position.measure_from_here", "program.check"}
+
+
+@pytest.mark.parametrize("action", sorted(set(COMMAND_RULES) - OF_TOOLS - OF_THE_SERVICE))
 def test_a_refusal_of_the_machine_process_reaches_the_operator(
     profile: MachineProfile, tmp_path: Path, action: str
 ) -> None:
@@ -284,6 +305,11 @@ def test_a_refusal_of_the_machine_process_reaches_the_operator(
     params = EXAMPLES.get(action)
     if action == "program.start":
         params = start_params(asyncio.run(execute(service, "program.check")))
+    # Eine Änderung, die sich zurücknehmen lässt, gibt es auch.
+    control.basis()
+    control.zero_history.begins(Cause("button"))
+    control.origin["x"] = 11.0
+    control.basis()
     control.activity = activity  # type: ignore[assignment]
     refusal = Answer("not_executed", "LinuxCNC meldet: Probe")
     for name in (action, "program.stop" if action == "probe.abort" else action):
@@ -367,7 +393,7 @@ def test_an_answer_that_never_comes_is_no_success(
         ("jog.stop", {"axis": "bad"}),
         ("jog.increment", {**STEP, "distance_mm": -1}),
         ("wcs.set_active", {"wcs": "g60"}),
-        ("wcs.zero_axis", {"axis": "bad"}),
+        ("wcs.zero_axis", {"axis": "bad", "wcs": "g54", "position_mm": 0.0}),
         ("mdi.execute", {"line": ""}),
         ("override.set", {"target": "rapid", "value": 101}),
         ("program.load", {}),
@@ -1039,3 +1065,199 @@ def _program(service: MachineCommandService) -> dict[str, object]:
     program = service.snapshot()["program"]
     assert isinstance(program, dict)
     return program
+
+
+# ---- Verlauf der Nullpunkte (ADR-0030) ----------------------------------------------------------
+
+
+class Bench:
+    """Der Bediener an einer Maschine, deren Nullpunkte sich ändern."""
+
+    def __init__(self, profile: MachineProfile) -> None:
+        self.control = FakeMachineControl()
+        self.service = command_service(self.control, profile)
+        self.looks()
+
+    def run(self, action: str, **params: object) -> dict[str, object]:
+        response = asyncio.run(execute(self.service, action, params))
+        self.looks()
+        return response
+
+    def looks(self) -> ZeroPoints:
+        """Der Service sieht alle Zehntelsekunden in Status und Parameterdatei."""
+        return self.control.basis().zero
+
+    def zeroes_x(self, at: float) -> None:
+        """Danach liegt die Null in X hier, in Maschinenkoordinaten."""
+        assert self.run("wcs.zero_axis", axis="x", wcs="g54")["status"] == "accepted"
+        self.control.origin["x"] = at
+        self.looks()
+
+    @property
+    def changes(self) -> list[dict[str, Any]]:
+        history = cast(dict[str, Any], self.run("wcs.history.get")["data"])
+        ApiSchemaValidator().validate_zero_history(history)
+        return cast(list[dict[str, Any]], history["changes"])
+
+
+@pytest.fixture
+def bench(profile: MachineProfile) -> Bench:
+    return Bench(profile)
+
+
+def test_a_distance_is_measured_without_touching_a_zero_point(bench: Bench) -> None:
+    """Wer dafür „G92 X0“ in MDI schrieb, hatte danach eine Verschiebung, mit der nichts startet."""
+
+    def measured() -> object:
+        status = bench.service.snapshot()
+        validate_snapshot(status)
+        return cast(dict[str, Any], status["position"])["measured"]
+
+    assert measured() is None
+    bench.control.positions.update(x=12.0, y=-3.0, z=-50.0)
+    assert bench.run("position.measure_from_here")["status"] == "accepted"
+    assert measured() == {"x": 0.0, "y": 0.0, "z": 0.0}
+    bench.control.positions.update(x=62.5, z=-51.0)
+    # Weder ein anderer Nullpunkt noch eine Werkzeuglänge macht die Strecke länger.
+    bench.control.origin["x"], bench.control.tool_length_mm = 40.0, 30.0
+    assert measured() == {"x": 50.5, "y": 0.0, "z": -1.0}
+    assert bench.control.requests == [], "LinuxCNC erfährt davon nichts"
+    # Von hier aus neu.
+    bench.run("position.measure_from_here")
+    assert measured() == {"x": 0.0, "y": 0.0, "z": 0.0}
+
+
+def test_after_the_next_homing_a_distance_would_be_wrong(bench: Bench) -> None:
+    """# SAFETY: Der Referenzschalter trifft nicht jedes Mal auf dasselbe Hundertstel, und
+    ausgeschaltet lässt sich jede Achse von Hand verschieben."""
+    bench.run("position.measure_from_here")
+    bench.control.homed["y"] = False
+    assert cast(dict[str, Any], bench.service.snapshot()["position"])["measured"] is None
+    bench.service.drain_events()
+    bench.control.homed["y"] = True
+    assert cast(dict[str, Any], bench.service.snapshot()["position"])["measured"] is None
+
+
+def test_the_history_says_who_has_moved_a_zero_point(bench: Bench) -> None:
+    bench.zeroes_x(30.0)
+    bench.run("mdi.execute", line="G10 L2 P1 X31")
+    bench.control.origin["x"] = 31.0
+    # Welches System gilt, ist keine Änderung.
+    bench.run("wcs.set_active", wcs="g54")
+    typed, button = bench.changes
+    assert (typed["cause"], button["cause"]) == (
+        {"kind": "mdi", "detail": "G10 L2 P1 X31"},
+        {"kind": "button", "detail": None},
+    )
+    assert (button["place"], button["before"]["x"], button["after"]["x"]) == ("g54", 10.0, 30.0)
+    assert (typed["can_be_taken_back"], button["can_be_taken_back"]) == (True, False)
+
+
+def test_an_accident_is_taken_back(bench: Bench) -> None:
+    """Aus Versehen X statt Y genullt. Der alte Nullpunkt stand sonst nirgends mehr."""
+    bench.zeroes_x(30.0)
+    (accident,) = bench.changes
+    assert bench.run("wcs.take_back", change=accident["id"])["status"] == "accepted"
+    assert bench.control.requests[-1] == (
+        "wcs.take_back",
+        {"place": "g54", "values": {"x": 10.0, "y": 20.0, "z": -60.0, "rotation_deg": 0.0}},
+    )
+    assert bench.control.origin["x"] == 10.0
+    again, first = bench.changes
+    assert again["cause"] == {"kind": "taken_back", "detail": None}
+    assert (again["before"]["x"], again["after"]["x"]) == (30.0, 10.0)
+    # Auch das lässt sich zurücknehmen, das Versehen dagegen nicht noch einmal.
+    assert (again["can_be_taken_back"], first["can_be_taken_back"]) == (True, False)
+
+
+def test_only_the_last_change_of_a_zero_point_goes_back(bench: Bench) -> None:
+    """# SAFETY: Er hat seither neu genullt. Das wäre sonst weg."""
+    bench.zeroes_x(30.0)
+    bench.zeroes_x(40.0)
+    second, first = bench.changes
+    before = len(bench.control.requests)
+    refused = bench.run("wcs.take_back", change=first["id"])
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
+    assert str(refused["message"]).startswith("Zurücknehmen geht nur, solange noch gilt")
+    refused = bench.run("wcs.take_back", change=999)
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_found")
+    assert len(bench.control.requests) == before
+    # Der Reihe nach geht es.
+    for change in (second, first):
+        assert bench.run("wcs.take_back", change=change["id"])["status"] == "accepted"
+    assert bench.control.origin["x"] == 10.0
+
+
+def test_with_other_axes_nothing_goes_back(bench: Bench) -> None:
+    """# SAFETY: Dieselben Zahlen meinen dann eine andere Stelle an der Maschine."""
+    bench.zeroes_x(30.0)
+    (change,) = bench.changes
+    bench.control.zero_history.recall(bench.control.zero_history.record, has_other_axes=True)
+    refused = bench.run("wcs.take_back", change=change["id"])
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
+    assert str(refused["message"]).startswith("Seit dieser Änderung sind im Profil Achsen geändert")
+
+
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_change_that_could_not_go_back_is_none(bench: Bench, begun: bool) -> None:
+    """Was sich danach ändert, war nicht das Zurücknehmen, wenn es gar nicht begann."""
+    bench.zeroes_x(30.0)
+    (change,) = bench.changes
+    bench.control.answers["wcs.take_back"] = Answer("busy", begun=begun)
+    assert bench.run("wcs.take_back", change=change["id"])["status"] == "rejected"
+    bench.control.origin["x"] = 50.0
+    bench.looks()
+    kinds = [change["cause"]["kind"] for change in bench.changes]
+    assert kinds == (["taken_back", "button"] if begun else ["button"])
+
+
+def test_what_goes_back_is_no_news_to_him(bench: Bench) -> None:
+    """Ein Programm verstellt G54 und wird gestoppt. Nimmt er das zurück, liegt wieder alles, wo er
+    es kennt, und der nächste Start fragt nicht."""
+    known = Known(bench.looks())
+    let_him_know(bench.control.zero_points, known)
+    bench.control.zero_history.begins(Cause("program", "part.ngc"))
+    bench.control.origin["z"] = -64.0
+    bench.looks()
+    (change,) = bench.changes
+    assert bench.run("wcs.take_back", change=change["id"])["status"] == "accepted"
+    now = bench.looks()
+    assert bench.control.zero_points.look(now) == known
+    assert leftovers(now, known) == ()
+
+
+def test_the_status_names_the_systems_in_use(bench: Bench) -> None:
+    """# SAFETY: Sind es mehrere, fragt die Oberfläche vor jedem Nullen, welches gemeint ist. Wer
+    G55 zu wählen vergaß, verstellte sonst G54 (B-176)."""
+
+    def origins() -> dict[str, Any]:
+        snapshot = bench.service.snapshot()
+        validate_snapshot(snapshot)
+        return cast(dict[str, Any], snapshot["origins"])
+
+    zeros = numbers_of(2)
+    bench.control.parameters = b"%d\t5.000000\n" % zeros[0]
+    bench.control.notes.remember_program("deckel.ngc", ["g54"])
+    bench.looks()
+    first = origins()
+    g54 = {"x": 10.0, "y": 20.0, "z": -60.0, "rotation_deg": 0.0}
+    assert first["systems"] == [
+        {"wcs": "g54", "zero": g54, "program": "deckel.ngc"},
+        {"wcs": "g55", "zero": {**dict.fromkeys(g54, 0.0), "x": 5.0}, "program": None},
+    ]
+    assert first["history_checksum"] == origins()["history_checksum"]
+    bench.zeroes_x(30.0)
+    assert origins()["history_checksum"] != first["history_checksum"]
+    # Auch ein leeres steht dabei, solange es gilt.
+    bench.control.active_wcs, bench.control.origin = "g59.3", dict.fromkeys("xyz", 0.0)
+    bench.looks()
+    assert [system["wcs"] for system in origins()["systems"]] == ["g54", "g55", "g59.3"]
+    bench.control.fail()
+    assert origins() == {"history_checksum": None, "systems": []}
+
+
+def test_the_history_says_when_nothing_can_be_kept(bench: Bench) -> None:
+    """Ist der Arbeitsspeicher voll, fehlt vielleicht etwas."""
+    bench.control.zero_problem = "Der Arbeitsspeicher ist voll."
+    history = bench.run("wcs.history.get")["data"]
+    assert isinstance(history, dict) and history["problem"] == "Der Arbeitsspeicher ist voll."

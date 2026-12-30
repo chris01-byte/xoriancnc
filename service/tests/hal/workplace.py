@@ -54,7 +54,15 @@ class Workplace:
         return self._loop.run_until_complete(coroutine)
 
     async def execute(self, action: str, **params: object) -> dict[str, Any]:
-        """Schicke ein Kommando ab und liefere die Antwort."""
+        """Schicke ein Kommando ab und liefere die Antwort.
+
+        Wie die Oberfläche nennt er beim Nullen das System, das gerade gilt, und beim Speichern der
+        Werkzeugtabelle den Stand, den er vor sich hat.
+        """
+        if action == "wcs.zero_axis":
+            params = {"wcs": self.rig.machine["active_wcs"], **params}
+        elif action == "tool.table.update":
+            params = {"based_on": self.service.snapshot()["tool_table_checksum"], **params}
         self._commands += 1
         command = {
             "v": 1,

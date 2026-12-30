@@ -12,7 +12,6 @@ import shutil
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
-from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -42,6 +41,8 @@ from core.machine.control import (
 )
 from core.machine.offsets import Offsets
 from core.machine.run_directory import create_run_directory
+from core.machine_data import measured_with
+from core.machine_notes import MachineNotes
 from core.modbus import (
     NOT_MEASURED,
     ModbusRegisterSource,
@@ -59,6 +60,7 @@ from core.state_machine import AXES, Activity, AxisName, ControlState, MachineSt
 from core.status_fields import add_field, spindle_field, tool_field
 from core.tool_data import AbortedChange, ToolsInUse
 from core.tool_table import ToolTableError, ToolTableSnapshot, ToolTableStore
+from core.zero_history import ZeroHistory
 from core.zero_points import ZeroPointMemory, ZeroPoints
 
 _LOGGER = logging.getLogger("xoriand.runtime")
@@ -90,6 +92,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "revision": 0,
     "finished_command": None,
     "aborted_change": None,
+    "tool_told": False,
     "run_interrupted": False,
 }
 
@@ -106,20 +109,24 @@ class SimulatorRuntime:
         self,
         profile: MachineProfile,
         runtime_directory: Path | None = None,
+        data_directory: Path | None = None,
         executable: str = "linuxcnc",
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         tool_table_store: ToolTableStore | None = None,
         telemetry_source: ModbusRegisterSource | None = None,
         custom_hal: Sequence[str] = (),
     ) -> None:
+        """``runtime_directory`` ist für die Laufordner, ``data_directory`` für alles, was an der
+        Maschine eingerichtet ist (ADR-0030). Ohne Angabe ist es derselbe."""
         if startup_timeout_seconds <= 0:
             message = "startup_timeout_seconds must be greater than zero."
             raise ValueError(message)
         self._profile = profile
         self._runtime_directory = runtime_directory or default_runtime_directory(profile)
         self._parameters = ParameterFile(
-            self._runtime_directory / PARAMETER_FILE_NAME,
+            (data_directory or self._runtime_directory) / PARAMETER_FILE_NAME,
             in_force=self._in_force,
+            measured_with=measured_with(profile),
         )
         self._executable = executable
         self._custom_hal = custom_hal
@@ -168,6 +175,7 @@ class SimulatorRuntime:
             create_run_directory(self._runtime_directory),
             self._tool_table_snapshot,
             [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
+            self._parameters.stored_notes().tool_deviations,
         )
         return self._generated
 
@@ -256,6 +264,11 @@ class SimulatorRuntime:
         """
         reported = self._control.tools if self._control is not None else None
         return reported or ToolsInUse(self._tool_table_snapshot.as_tool_data())
+
+    @property
+    def tools_in_linuxcnc(self) -> ToolsInUse | None:
+        """Nenne die Werkzeuge, die LinuxCNC gemeldet hat, ``None``, solange es keines tat."""
+        return self._control.tools if self._control is not None else None
 
     def write_tool_file(self, content: bytes) -> bytes:
         """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt.
@@ -471,9 +484,20 @@ class SimulatorRuntime:
         """Nenne das Gedächtnis für die Nullpunkte, die der Bediener kennt."""
         return self._parameters.zero_points
 
-    def origin_changed_at(self, wcs: str) -> datetime | None:
-        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start."""
-        return self._parameters.origin_changed_at(wcs)
+    @property
+    def zero_history(self) -> ZeroHistory:
+        """Nenne den Verlauf der Nullpunkte."""
+        return self._parameters.history
+
+    @property
+    def zero_problem(self) -> str | None:
+        """Sage, warum sich Nullpunkte gerade nicht festhalten lassen."""
+        return self._parameters.problem
+
+    @property
+    def notes(self) -> MachineNotes:
+        """Nenne, was sich der Service sonst zur Maschine merkt."""
+        return self._parameters.notes
 
     @property
     def machine(self) -> Mapping[str, object] | None:
@@ -519,6 +543,7 @@ class SimulatorRuntime:
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),
             finished_command=machine["finished_command"],
+            tool_told=cast(bool, machine["tool_told"]),
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
         )
 

@@ -121,7 +121,7 @@ def test_the_wiki_names_only_commands_that_exist() -> None:
 def test_every_example_command_fits_the_contract() -> None:
     page = (WIKI / "referenz/kommandos.md").read_text("utf-8")
     examples = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", page)]
-    assert len(examples) == 29
+    assert len(examples) == 35
     for example in examples:
         ApiSchemaValidator().validate_command_request(example)
 

@@ -6,6 +6,15 @@ import os
 from pathlib import Path
 
 
+def sync_file(path: Path) -> None:
+    """Warte, bis der Inhalt dieser Datei auf der Platte ist."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def sync_directory(directory: Path) -> None:
     """Sichere, welche Dateien in diesem Ordner stehen und wie sie heißen.
 

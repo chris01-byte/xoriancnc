@@ -221,7 +221,7 @@ export function SetupView({
           confirmLabel={de.setup.zeroConfirm}
           onCancel={() => setAxisToZero(null)}
           onConfirm={() => {
-            send('wcs.zero_axis', { axis: axisToZero });
+            send('wcs.zero_axis', { axis: axisToZero, wcs: activeWcs });
             setAxisToZero(null);
           }}
           text={interpolate(de.setup.zeroText, {

@@ -66,9 +66,25 @@
         "name": { "$ref": "#/$defs/profile_name" },
         "valid": { "type": "boolean" },
         "errors": { "type": "array", "items": { "$ref": "#/$defs/validation_error" } },
-        "warnings": { "type": "array", "items": { "$ref": "#/$defs/profile_warning" }, "description": "Leer, solange es Fehler gibt." }
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/profile_warning" }, "description": "Leer, solange es Fehler gibt." },
+        "machine": {
+          "description": "Diese Maschine beschreibt das Profil. Ihre Nullpunkte und Werkzeuge gelten nach dem Aktivieren (ADR-0030). null, solange es Fehler gibt.",
+          "anyOf": [{ "$ref": "#/$defs/machine_facts" }, { "type": "null" }]
+        }
       },
-      "required": ["v", "name", "valid", "errors", "warnings"],
+      "required": ["v", "name", "valid", "errors", "warnings", "machine"],
+      "additionalProperties": false
+    },
+    "machine_facts": {
+      "type": "object",
+      "description": "Was an einer Maschine schon eingerichtet ist.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "machine.name aus dem Profil. Zwei Profile mit demselben Namen sind dieselbe Maschine." },
+        "new": { "type": "boolean", "description": "true: Noch hat niemand etwas eingerichtet. Alles beginnt bei 0." },
+        "tools": { "type": ["integer", "null"], "minimum": 0, "description": "Anzahl der Werkzeuge in ihrer Tabelle, null, wenn die nicht zu lesen ist." },
+        "systems": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/wcs" }, "uniqueItems": true, "description": "Nullpunktsysteme, in denen ein Nullpunkt liegt." }
+      },
+      "required": ["name", "new", "tools", "systems"],
       "additionalProperties": false
     },
     "profile_activation_request": {

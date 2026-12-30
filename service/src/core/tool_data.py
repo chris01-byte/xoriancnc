@@ -12,6 +12,9 @@ from typing import Any, Final
 
 _SAME_MM: Final = 1e-6
 _SAME_LENGTH_MM: Final = 0.001
+# SAFETY: The buttons there tell LinuxCNC number and length together. In MDI these are two lines,
+# and with „M61 Q3“ alone the next move went 20 mm too deep.
+SAY_WHAT_IS_IN_IT: Final = "unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt"
 
 
 @dataclass(frozen=True)
@@ -41,13 +44,35 @@ class ToolData:
             abs(mine - theirs[name]) <= _SAME_MM for name, mine in self.measures.items()
         )
 
+    def differs_from(self, other: ToolData) -> bool:
+        """Melde, ob ein Fräser damit anders führe. Dezimalen nach dem Mikrometer zählen nicht."""
+        theirs = other.measures
+        return any(
+            abs(mine - theirs[name]) > _SAME_LENGTH_MM for name, mine in self.measures.items()
+        )
 
-def naming_lines(tool: int) -> str:
-    """Nenne die beiden MDI-Zeilen, die LinuxCNC sagen, welches Werkzeug wirklich steckt.
+    def as_measures(self) -> dict[str, object]:
+        """Liefere die Form aus ``tool.schema.json``."""
+        return {
+            "tool": self.number,
+            "length_mm": self.length_mm,
+            "diameter_mm": self.diameter_mm,
+            "x_mm": self.x_mm,
+            "y_mm": self.y_mm,
+        }
 
-    SAFETY: M61 alone keeps the old length. In the trial the next move went 20 mm too deep.
+
+def deviations(in_linuxcnc: Iterable[ToolData], stored: Iterable[ToolData]) -> tuple[ToolData, ...]:
+    """Nenne die Werkzeuge, mit denen LinuxCNC anders rechnet, als sie in der Tabelle stehen.
+
+    Das kommt von ``G10 L1``, ``L10`` oder ``L11``. Auch solche, die dort gar nicht stehen.
     """
-    return f"M61 Q{tool} und dann " + (f"G43 H{tool}" if tool else "G49")
+    known = {tool.number: tool for tool in stored}
+    return tuple(
+        tool
+        for tool in sorted(in_linuxcnc, key=lambda tool: tool.number)
+        if tool.number not in known or tool.differs_from(known[tool.number])
+    )
 
 
 @dataclass(frozen=True)

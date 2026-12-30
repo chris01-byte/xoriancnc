@@ -674,7 +674,7 @@ def test_zero_in_z_with_the_length_of_another_tool(workplace: Workplace, how: st
         workplace.type(line)
     if how == "button":
         refused = workplace.request("wcs.zero_axis", axis="z")
-        assert refused["reason"] == "not_executed" and "„G43 H7“" in refused["message"]
+        assert refused["reason"] == "not_executed" and "T7 in der Spindel" in refused["message"]
     else:
         workplace.type("G10 L20 P1 Z0")
         workplace.load(program)

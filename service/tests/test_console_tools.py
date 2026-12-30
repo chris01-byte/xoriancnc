@@ -111,6 +111,30 @@ def test_homing_from_the_console_can_name_the_axes_somebody_looked_at(
     }
 
 
+def test_whoever_zeroes_from_the_console_names_the_system(repository_root: Path) -> None:
+    """# SAFETY: Nach jedem Programm gilt G54. Ohne Angabe verstellte er leicht das falsche Teil."""
+    sender = _tool(repository_root, "send_command")
+
+    def command(*arguments: str) -> tuple[object, object]:
+        command = sender._command_from_arguments(sender._parser().parse_args(arguments))
+        ApiSchemaValidator().validate_command_request(command)
+        return command["action"], command["params"]
+
+    assert command("wcs.zero_axis", "x", "g55", "-3") == (
+        "wcs.zero_axis",
+        {"axis": "x", "wcs": "g55", "position_mm": -3.0},
+    )
+    assert command("wcs.zero_axis", "z", "g54")[1] == {
+        "axis": "z",
+        "wcs": "g54",
+        "position_mm": 0.0,
+    }
+    assert command("wcs.take_back", "17") == ("wcs.take_back", {"change": 17})
+    assert command("wcs.history.get") == ("wcs.history.get", {})
+    with pytest.raises(SystemExit):
+        sender._parser().parse_args(["wcs.zero_axis", "x"])
+
+
 @asynccontextmanager
 async def _service() -> AsyncIterator[str]:
     service = FakeService()

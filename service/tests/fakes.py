@@ -9,7 +9,6 @@ from array import array
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
-from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,6 +17,7 @@ from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.machine.offsets import Offsets
+from core.machine_notes import MachineNotes
 from core.modbus import SpindleTelemetry
 from core.preview.job import (
     DOCUMENT_FILE,
@@ -44,6 +44,7 @@ from core.state_machine import (
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
+from core.zero_history import PLACES, ZeroHistory
 from core.zero_points import (
     SHIFTS,
     Confirmed,
@@ -94,6 +95,7 @@ class FakeMachineControl:
         self.revision = 0
         self.origin = {"x": 10.0, "y": 20.0, "z": -60.0}
         self.tool_number = 0
+        self.tool_told = True
         self.tool_length_mm = self.tool_side_mm = 0.0
         """Der Versatz in Z und in X, mit dem LinuxCNC gerade rechnet."""
         self.parameters_version = 0
@@ -110,8 +112,9 @@ class FakeMachineControl:
             for number, place in zip(numbers_of(system), self.origin.values(), strict=False)
         )
         self._origins: dict[int, float] = {}
-        self.changed_at: dict[str, datetime] = {}
-        """Wann sich ein Nullpunkt zuletzt änderte."""
+        self.zero_history = ZeroHistory()
+        self.zero_problem: str | None = None
+        self.notes = MachineNotes()
         self.tools = ToolsInUse()
         """Womit LinuxCNC rechnet."""
         self.tool_file = b""
@@ -229,13 +232,16 @@ class FakeMachineControl:
                 "switched_at": self.spindle_switched_at,
             },
             "home_switches": {axis: limits["home"] for axis, limits in self.limits.items()},
-            "tool": {name: value for name, value in tool.items() if name != "doubtful_numbers"},
+            "tool": {
+                name: tool[name] for name in ("number", "length_offset_active", "length_offset_mm")
+            },
             "commanded_position": dict(self.positions),
             "tool_offset": {"x": self.tool_side_mm, "y": 0.0, "z": self.tool_length_mm},
             "offsets": self.offsets.as_document(),
             "tool_change": self.tool_change,
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
             "run_interrupted": self.run_interrupted,
+            "tool_told": self.tool_told,
             "revision": self.revision,
             "finished_command": self.finished_command,
         }
@@ -263,9 +269,6 @@ class FakeMachineControl:
             tool=(self.tool_side_mm, 0.0, self.tool_length_mm),
         )
 
-    def origin_changed_at(self, wcs: str) -> datetime | None:
-        return self.changed_at.get(wcs)
-
     def basis(self) -> MachineBasis:
         x, y, z = (self.positions[axis] for axis in ("x", "y", "z"))
         return MachineBasis(
@@ -287,6 +290,7 @@ class FakeMachineControl:
             parameters=self.parameters,
             zero=self._zero(),
             finished_command=self.finished_command,
+            tool_told=self.tool_told,
             ini=b"",
         )
 
@@ -295,7 +299,12 @@ class FakeMachineControl:
         stored = ZeroPoints.read(self.parameters)
         zero = ZeroPoints({**stored.values, **self._origins}).with_offsets(self.offsets)
         self._origins |= {number: zero[number] for number in numbers_of(zero.system)}
+        self.zero_history.follow(zero)
         return zero
+
+    @property
+    def tools_in_linuxcnc(self) -> ToolsInUse | None:
+        return self.tools if self.control_state == "connected" else None
 
     def write_tool_file(self, content: bytes) -> bytes:
         previous, self.tool_file = self.tool_file, content
@@ -337,6 +346,8 @@ class FakeMachineControl:
                 "length_offset_active": self.tool_length_mm != 0,
                 "length_offset_mm": self.tool_length_mm,
                 "doubtful_numbers": [],
+                "confirmed": self.tool_told,
+                "last_number": None,
             },
             "overrides": dict(self.overrides),
             "spindle": spindle_field(
@@ -425,8 +436,17 @@ class FakeMachineControl:
             self.overrides[str(params["target"])] = float(str(params["value"]))
         elif name == "tool.table.update":
             self.tools = ToolsInUse(tools_from(cast(list[dict[str, Any]], params["tools"])))
-        elif name == "wcs.set_active":
+        elif name in {"wcs.set_active", "wcs.zero_axis"}:
+            # Wohin sich die Null dabei verschiebt, sagt der Test über ``origin``.
             self.active_wcs = str(params["wcs"])
+        elif name == "tool.set_in_spindle":
+            self.tool_number, self.tool_told = cast(int, params["tool"]), True
+            self.tool_length_mm = cast(float, params["length_mm"])
+        elif name == "wcs.take_back":
+            place, values = str(params["place"]), cast(Mapping[str, float], params["values"])
+            self._origins |= zip(PLACES[place], values.values(), strict=True)
+            if place == self.active_wcs:
+                self.origin = {axis: values[axis] for axis in ("x", "y", "z")}
         elif name == "program.load":
             self.program.update(state="loaded", **params, line=None, travelled_mm=0.0)
         elif name == "program.set_single_block":
@@ -641,7 +661,12 @@ async def execute(
     client: str = "ui",
     arrived_at: float | None = None,
 ) -> dict[str, object]:
-    """Führe ein Kommando so aus, wie es über die Verbindung käme, mit Prüfung beider Seiten."""
+    """Führe ein Kommando so aus, wie es über die Verbindung käme, mit Prüfung beider Seiten.
+
+    Wie die Oberfläche nennt es beim Speichern der Werkzeugtabelle den Stand, den sie gerade zeigt.
+    """
+    if action == "tool.table.update":
+        params = {"based_on": service.snapshot()["tool_table_checksum"], **(params or {})}
     command = {
         "v": 1,
         "type": "command",

@@ -48,16 +48,17 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
-from core.texts import decimal_text
+from core.texts import code_number, decimal_text
 from core.tool_data import (
+    SAY_WHAT_IS_IN_IT,
     AbortedChange,
     ToolData,
     ToolsInUse,
-    naming_lines,
     tools_from,
     wrong_axes,
 )
 from core.unsafe_code import first_unsafe_line
+from core.zero_points import fixed_place_number
 
 # SAFETY: A command that waited while this process was stuck is no longer what the operator wants.
 COMMAND_EXPIRES_AFTER_SECONDS = 0.5
@@ -106,7 +107,7 @@ _WORKS_WITHOUT_POWER = frozenset(
     }
 )
 # Hier hat LinuxCNC vielleicht schon getan, was ein Stopp unterbricht.
-_SETS_THE_ZERO_POINT = frozenset({"wcs.zero_axis", "wcs.set_active"})
+_SETS_THE_ZERO_POINT = frozenset({"wcs.zero_axis", "wcs.set_active", "wcs.take_back"})
 # Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
 _BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
 
@@ -308,8 +309,7 @@ class Operations:
             "tool_change_aborted",
             "warning",
             f"{change} wurde abgebrochen. LinuxCNC rechnet weiter mit {goes_on}. Bitte nachsehen "
-            f"und in MDI nennen, was wirklich steckt: {naming_lines(in_spindle)} oder "
-            f"{naming_lines(wanted)}.",
+            f"und {SAY_WHAT_IS_IN_IT}.",
         )
 
     def _watch_range(self) -> None:
@@ -445,6 +445,7 @@ class Operations:
             },
             "tool_change": self._tool_change.document(),
             "aborted_change": aborted.as_document() if aborted is not None else None,
+            "tool_told": self._tool_change.is_told,
             "run_interrupted": self._run_interrupted,
         }
 
@@ -554,7 +555,9 @@ class Operations:
             case "wcs.set_active":
                 return self._select_wcs(params["wcs"])
             case "wcs.zero_axis":
-                return self._zero_axis(params["axis"])
+                return self._zero_axis(params["axis"], params["wcs"], params["position_mm"])
+            case "wcs.take_back":
+                return self._restore(params["place"], params["values"])
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
@@ -567,6 +570,8 @@ class Operations:
                 return self._resume_program()
             case "tool.table.update":
                 return self._load_tool_table(tools_from(params["tools"]))
+            case "tool.set_in_spindle":
+                return self._name_tool(params["tool"], params["length_mm"])
         raise ControlFailedError(f"Der Maschinenprozess kennt {name!r} nicht.")
 
     def _set_override(self, target: str, factor: float) -> None:
@@ -979,22 +984,63 @@ class Operations:
         if self._driver.stat.g5x_index != COORDINATE_SYSTEMS.index(wcs) + 1:
             raise OperationError(f"LinuxCNC hat {wcs.upper()} nicht übernommen.")
 
-    def _zero_axis(self, axis: AxisName) -> Steps:
-        stat, offsets, index = self._driver.stat, self._offsets, AXES.index(axis)
+    def _zero_axis(self, axis: AxisName, wcs: str, position_mm: float) -> Steps:
+        """Lege den Nullpunkt so, dass diese Achse hier ``position_mm`` hat.
+
+        SAFETY: In the system that somebody has named, not in the one that happens to be in force.
+        After every program that is G54 (B-176).
+        """
+        stat, index = self._driver.stat, AXES.index(axis)
         spindle, aborted = readings.tools_in_use(stat).spindle, self._tool_change.aborted
-        if wrong_axes(offsets.tool, spindle, aborted) & offsets.axes_together(index):
+        wrong = wrong_axes(self._offsets.tool, spindle, aborted)
+        if index not in wrong and self._offsets.wcs != wcs:
+            yield from self._select_wcs(wcs)
+        offsets = self._offsets
+        if wrong & {index, *offsets.axes_together(index)}:
             raise OperationError(_wrong_offset(axis, offsets.tool, spindle, aborted))
         if offsets.g92[index] != 0:
             # SAFETY: G10 L20 calculates with a shift by G52 or G92. No program starts with one
             # (ADR-0037), and once it is gone, the zero point would be off by just as much (B-129).
             yield from self._issue(f"G52 {axis.upper()}0")
             yield from self._driver.until_settled()
-        yield from self._issue(f"G10 L20 P{stat.g5x_index} {axis.upper()}0")
+        line = f"G10 L20 P{stat.g5x_index} {axis.upper()}{code_number(position_mm)}"
+        yield from self._issue_in_millimetres(line)
         yield from self._driver.until_settled()
         # Der Bediener startet gleich mit diesem Nullpunkt. Ein alter wäre gefährlich (B-27).
         place = Offsets.of(stat).work_position(readings.commanded_position(stat))
-        if abs(place[index]) > _TOLERANCE_MM:
+        if abs(place[index] - position_mm) > _TOLERANCE_MM or offsets.wcs != wcs:
             raise OperationError(f"Der Nullpunkt der Achse {axis.upper()} wurde nicht gesetzt.")
+
+    def _restore(self, place: str, values: Mapping[str, float]) -> Steps:
+        """Lass an dieser Stelle genau diese Werte gelten, in Maschinenkoordinaten."""
+        words = {name: code_number(value) for name, value in values.items()}
+        if place in COORDINATE_SYSTEMS:
+            system = COORDINATE_SYSTEMS.index(place) + 1
+            yield from self._issue_in_millimetres(
+                f"G10 L2 P{system} X{words['x']} Y{words['y']} Z{words['z']} "
+                f"R{words['rotation_deg']}"
+            )
+        else:
+            # G28.1 nähme die Stelle, an der die Maschine gerade steht. LinuxCNC führt sie in mm,
+            # gleich in welcher Einheit das Programm rechnet.
+            first = fixed_place_number(int(place.removeprefix("g")), 0)
+            yield from self._issue(
+                " ".join(f"#{first + index}={words[axis]}" for index, axis in enumerate(AXES))
+            )
+        yield from self._driver.until_settled()
+
+    def _issue_in_millimetres(self, line: str) -> Steps:
+        """Gib eine Zeile mit Maßen in mm ein, auch wenn gerade Zoll gelten.
+
+        SAFETY: After a typed G20 the „X-3“ of the operator would be 76 mm. And his own next line
+        still counts in inches.
+        """
+        if not self._aligned:
+            yield from self._align_interpreter()
+        in_inches = "G20" in modes_of(self._driver.stat).split()
+        yield from self._enter(f"G21 {line}")
+        if in_inches:
+            yield from self._enter("G20")
 
     def _issue(self, line: str) -> Steps:
         """Gib eine G-Code-Zeile ein. Lehnt LinuxCNC sie ab, scheitert der Vorgang damit."""
@@ -1144,6 +1190,28 @@ class Operations:
         if not readings.tools_in_use(driver.stat).holds(tools):
             driver.raise_on_error()
             raise OperationError("LinuxCNC hat die Werkzeugtabelle nicht übernommen.")
+
+    def _name_tool(self, tool: int, length_mm: float) -> Steps:
+        """Sag LinuxCNC, welches Werkzeug steckt und wie lang es ist.
+
+        SAFETY: Both in one line. After „M61 Q3“ alone the length of the tool before stays in force,
+        and the next move went 20 mm too deep.
+        """
+        is_new = readings.tool_in_spindle(self._driver.stat) != tool
+        yield from self._issue(f"M61 Q{tool} " + (f"G43 H{tool}" if tool else "G49"))
+        yield from self._driver.until_settled()
+        stat = self._driver.stat
+        offset = Offsets.of(stat).tool
+        if readings.tool_in_spindle(stat) != tool or abs(offset[2] - length_mm) > _TOLERANCE_MM:
+            raise OperationError(
+                f"LinuxCNC hat {f'T{tool}' if tool else 'die leere Spindel'} nicht übernommen."
+            )
+        self._tool_change.settle()
+        # SAFETY: Whoever puts in T2 by hand, and „M3“ turned it as fast as T1 (B-289).
+        turns = readings.spindle_is_switched_on(stat)
+        yield from self._leave_no_foreign_speed(
+            is_new_tool=is_new and not turns and self._resting_speed == 0.0
+        )
 
     # ---- Ein Vorgang von Anfang bis Ende -----------------------------------------------------
 
@@ -1425,25 +1493,17 @@ def _wrong_offset(
             f"Es gilt ein Versatz zur Seite: {places} (G43.1 oder G43.2). In MDI „G49“ oder „G43“ "
             f"mit dem richtigen H eingeben, dann {axis.upper()} nullen."
         )
-    begin = f"Es gilt eine Länge von {_exact(offset[2])} mm"
+    says = "Es gilt keine Längenkorrektur"
+    if offset[2] != 0:
+        says = f"Es gilt eine Länge von {_exact(offset[2])} mm"
     if aborted is not None:
-        tools = dict.fromkeys((*aborted.wanted, aborted.in_spindle))
-        return (
-            f"{begin}, aber der letzte Werkzeugwechsel ist abgebrochen. In MDI nennen, was "
-            f"wirklich steckt: {' oder '.join(map(naming_lines, tools))}. Dann Z nullen."
-        )
-    if spindle is None:
-        return (
-            f"{begin}, aber laut Steuerung steckt kein Werkzeug. Steckt eines, in MDI seine Nummer "
-            f"nennen, zum Beispiel {naming_lines(1)}. Sonst „G49“ eingeben. Dann Z nullen."
-        )
-    tool = f"T{spindle.number}"
-    if offset[2] == 0:
-        begin = "Es gilt keine Längenkorrektur"
-    return (
-        f"{begin}, {tool} in der Spindel ist {_exact(spindle.length_mm)} mm lang. "
-        f"Steckt {tool}, in MDI „G43 H{spindle.number}“ eingeben, dann Z nullen."
-    )
+        says += ", aber der letzte Werkzeugwechsel ist abgebrochen."
+    elif spindle is None:
+        says += ", aber laut Steuerung steckt kein Werkzeug."
+    else:
+        length = _exact(spindle.length_mm)
+        says += f", aber T{spindle.number} in der Spindel ist {length} mm lang."
+    return f"{says} Bitte {SAY_WHAT_IS_IN_IT}. Dann Z nullen."
 
 
 def _exact(value: float) -> str:

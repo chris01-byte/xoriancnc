@@ -1377,7 +1377,7 @@ def test_a_step_that_linuxcnc_drops_is_reported() -> None:
         ("jog.increment", STEP),
         ("jog.start", JOG),
         ("mdi.execute", {"line": "G0 X10"}),
-        ("wcs.zero_axis", {"axis": "x"}),
+        ("wcs.zero_axis", {"axis": "x", "wcs": "g54", "position_mm": 0.0}),
         ("program.start", {}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
         ("tool.table.update", {"tools": []}),
@@ -1569,13 +1569,87 @@ def test_a_zeroed_axis_is_proven() -> None:
     bench = Bench().ready().homed()
     bench.machine.axes[0].position = 42.0
 
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.zeroes("x")["status"] == "accepted"
     assert bench.machine.g5x_offset[0] == 42.0
 
     bench.machine.axes[0].position = 60.0
     bench.machine.ignored = {"mdi"}
-    response = bench.request("wcs.zero_axis", axis="x")
+    response = bench.zeroes("x")
     assert response["message"] == "Der Nullpunkt der Achse X wurde nicht gesetzt."
+
+
+def test_an_axis_is_zeroed_in_the_system_that_somebody_has_named() -> None:
+    """# SAFETY: Nach jedem Programm gilt G54. Wer das Teil in G55 meint, verstellte sonst den
+    Nullpunkt des anderen (B-176)."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.axes[0].position = 42.0
+
+    assert bench.zeroes("x", "g55")["status"] == "accepted"
+    assert machine.interpreter.origins[1][0] == 0.0
+    assert (machine.g5x_index, machine.g5x_offset[0]) == (2, 42.0)
+    # Weiter geht es dort, wo er gerade ist.
+    assert bench.zeroes("y", "g55")["status"] == "accepted"
+    assert machine.g5x_index == 2
+
+
+@pytest.mark.parametrize("units", ["G20", "G21"])
+def test_the_axis_has_the_value_he_has_typed(units: str) -> None:
+    """An der linken Kante steht die Spindel um den halben Fräser daneben.
+
+    # SAFETY: Mit einem getippten G20 davor wären es 76 mm. Seine eigene nächste Zeile zählt weiter
+    in Zoll."""
+    bench = Bench().ready().homed()
+    machine = bench.machine
+    machine.axes[0].position = 42.0
+    assert bench.request("mdi.execute", line=units)["status"] == "accepted"
+    bench.run_for(1.0)
+
+    assert bench.zeroes("x", position_mm=-3.0)["status"] == "accepted"
+    assert machine.g5x_offset[0] == 45.0
+    assert machine.interpreter.modes[5] == {"G20": 200, "G21": 210}[units]
+    # Kommt etwas anderes heraus, war es nichts.
+    machine.ignored = {"mdi"}
+    refused = bench.zeroes("x", position_mm=0.0)
+    assert refused["message"] == "Der Nullpunkt der Achse X wurde nicht gesetzt."
+
+
+def test_a_refused_axis_leaves_the_chosen_system_alone() -> None:
+    """Es gilt die Länge eines anderen Werkzeugs. Danach stünde er sonst unbemerkt in G55."""
+    bench = Bench().ready().homed()
+    bench.machine.tool_table = (ToolEntry(1, 30.0),)
+    bench.machine.tool_in_spindle = 1
+    bench.machine.tool_offset = (0.0, 0.0, 20.0, *(0.0,) * 6)
+    assert bench.zeroes("z", "g55")["status"] == "rejected"
+    assert bench.machine.g5x_index == 1
+
+
+@pytest.mark.parametrize("units", ["G20", "G21"])
+def test_a_zero_point_goes_back_to_exactly_what_it_was(units: str) -> None:
+    bench = Bench().ready().homed()
+    assert bench.request("mdi.execute", line=units)["status"] == "accepted"
+    bench.run_for(1.0)
+    values = {"x": 12.345678, "y": -0.0000001, "z": -31.5, "rotation_deg": 0.0}
+    for system, wcs in ((1, "g54"), (2, "g55")):
+        answer = bench.request("wcs.take_back", place=wcs, values=values)
+        assert answer["status"] == "accepted"
+        # LinuxCNC läse „1e-07“ als zwei Wörter und lehnte die ganze Zeile ab.
+        assert bench.machine.interpreter.origins[system][:3] == [12.345678, 0.0, -31.5]
+    assert bench.machine.g5x_index == 1
+    assert bench.machine.interpreter.modes[5] == {"G20": 200, "G21": 210}[units]
+
+
+def test_a_fixed_place_goes_back_without_driving_there() -> None:
+    """„G28.1“ nähme die Stelle, an der die Maschine gerade steht."""
+    bench = Bench().ready().homed()
+    values = {"x": 1.0, "y": 2.0, "z": -3.5}
+    for place in ("g28", "g30"):
+        answer = bench.request("wcs.take_back", place=place, values=values)
+        assert answer["status"] == "accepted"
+    assert bench.machine.parameters == {
+        **{5161: 1.0, 5162: 2.0, 5163: -3.5},
+        **{5181: 1.0, 5182: 2.0, 5183: -3.5},
+    }
 
 
 def test_zeroing_takes_back_what_shifts_this_axis() -> None:
@@ -1586,11 +1660,11 @@ def test_zeroing_takes_back_what_shifts_this_axis() -> None:
     machine.axes[0].position = 42.0
     machine.interpreter.g92 = machine.g92_offset = (60.0, 7.0, 0.0, *(0.0,) * 6)
 
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.zeroes("x")["status"] == "accepted"
     assert (machine.g5x_offset[0], tuple(machine.g92_offset[:3])) == (42.0, (0.0, 7.0, 0.0))
 
     # Ohne Verschiebung dieser Achse bleibt es bei einer Zeile.
-    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    assert bench.zeroes("z")["status"] == "accepted"
     assert machine.g92_offset[1] == 7.0
 
 
@@ -1600,12 +1674,16 @@ def test_zeroing_takes_back_what_shifts_this_axis() -> None:
         (30.0, (3, 30.0), None),
         (0.0, (3, 30.0), None),
         (0.0, None, None),
-        (50.0, (3, 30.0), "Es gilt eine Länge von 50 mm, T3 in der Spindel ist 30 mm lang."),
-        (30.01, (3, 30.0), "Es gilt eine Länge von 30,01 mm, T3 in der Spindel ist 30 mm lang."),
+        (50.0, (3, 30.0), "Es gilt eine Länge von 50 mm, aber T3 in der Spindel ist 30 mm lang."),
+        (
+            30.01,
+            (3, 30.0),
+            "Es gilt eine Länge von 30,01 mm, aber T3 in der Spindel ist 30 mm lang.",
+        ),
         (50.0, None, "Es gilt eine Länge von 50 mm, aber laut Steuerung steckt kein Werkzeug."),
         # Gemessen gegen ein längeres Bezugswerkzeug. Vergisst er hier G43, fährt es zu tief.
         (-20.0, (3, -20.0), None),
-        (0.0, (3, -20.0), "Es gilt keine Längenkorrektur, T3 in der Spindel ist -20 mm lang."),
+        (0.0, (3, -20.0), "Es gilt keine Längenkorrektur, aber T3 in der Spindel ist -20 mm lang."),
     ],
 )
 def test_zero_in_z_needs_the_length_of_the_tool_in_the_spindle(
@@ -1621,20 +1699,19 @@ def test_zero_in_z_needs_the_length_of_the_tool_in_the_spindle(
         machine.tool_in_spindle = tool[0]
     machine.axes[2].position = -40.0
 
-    response = bench.request("wcs.zero_axis", axis="z")
+    response = bench.zeroes("z")
 
     if words is None:
         assert response["status"] == "accepted"
         assert machine.g5x_offset[2] == -40.0 - offset
         return
     assert (response["status"], response["reason"]) == ("rejected", "not_executed")
-    # Ohne Werkzeug: Nach einem Neustart steckt meist doch eines.
-    for advice in ["„G43 H3“"] if tool is not None else ["M61 Q1 und dann G43 H1", "„G49“"]:
-        assert advice in str(response["message"])
     assert str(response["message"]).startswith(words)
+    advice = "Bitte unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt. Dann Z nullen."
+    assert str(response["message"]).endswith(advice)
     assert machine.g5x_offset[2] == 0.0
     # Für X und Y zählt sie nicht.
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.zeroes("x")["status"] == "accepted"
 
 
 def test_nobody_zeroes_with_an_offset_to_the_side() -> None:
@@ -1644,15 +1721,15 @@ def test_nobody_zeroes_with_an_offset_to_the_side() -> None:
     machine = bench.machine
     machine.interpreter.tool_offset = machine.tool_offset = (5.0, 0.0, 0.0, *(0.0,) * 6)
 
-    refused = bench.request("wcs.zero_axis", axis="x")
+    refused = bench.zeroes("x")
 
     assert (refused["status"], machine.g5x_offset[0]) == ("rejected", 0.0)
     assert "Versatz zur Seite: X 5 mm, Y 0 mm (G43.1 oder G43.2)" in str(refused["message"])
     assert "„G49“ oder „G43“ mit dem richtigen H eingeben, dann X nullen" in str(refused["message"])
-    assert bench.request("wcs.zero_axis", axis="y")["status"] == "accepted"
+    assert bench.zeroes("y")["status"] == "accepted"
     machine.interpreter.rotation = machine.rotation_xy = 30.0
     bench.run_for(0.1)
-    assert "Versatz zur Seite" in str(bench.request("wcs.zero_axis", axis="y")["message"])
+    assert "Versatz zur Seite" in str(bench.zeroes("y")["message"])
 
 
 def test_a_selected_coordinate_system_is_proven() -> None:
@@ -2705,9 +2782,8 @@ def test_after_an_aborted_change_nobody_knows_which_tool_is_in(
     assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
     (message,) = bench.events("tool_change_aborted")
     assert "T6 wurde abgebrochen" in str(message) and goes_on in str(message)
-    # SAFETY: M61 allein lässt die alte Länge gelten.
-    old = f"M61 Q{in_spindle} und dann {f'G43 H{in_spindle}' if in_spindle else 'G49'}"
-    assert f"was wirklich steckt: {old} oder M61 Q6 und dann G43 H6." in str(message)
+    # SAFETY: Dort gelten Nummer und Länge zusammen. „M61“ allein lässt die alte Länge gelten.
+    assert "unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt." in str(message)
 
 
 @pytest.mark.parametrize("in_spindle", [0, 5])
@@ -2734,21 +2810,21 @@ def test_nobody_zeroes_z_with_the_length_of_a_tool_that_may_be_out() -> None:
     machine.tool_table = (ToolEntry(5, 50.0), ToolEntry(6, 30.0))
     machine.axes[2].position = -40.0
     # Ohne Länge nullt er so, wie auch sein Programm rechnet.
-    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    assert bench.zeroes("z")["status"] == "accepted"
     before = machine.g5x_offset[2]
     machine.interpreter.tool_offset = machine.tool_offset = (0.0, 0.0, 50.0, *(0.0,) * 6)
 
-    refused = bench.request("wcs.zero_axis", axis="z")
+    refused = bench.zeroes("z")
 
     assert (refused["status"], machine.g5x_offset[2]) == ("rejected", before)
     told = str(refused["message"])
     assert "abgebrochen" in told and "Länge von 50 mm" in told
-    assert "M61 Q6 und dann G43 H6 oder M61 Q5 und dann G43 H5" in told
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert "Bitte unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt." in told
+    assert bench.zeroes("x")["status"] == "accepted"
     # Nennt er, was steckt, geht es.
     bench.request("mdi.execute", line="M61 Q5")
     bench.run_for(1.0)
-    assert bench.request("wcs.zero_axis", axis="z")["status"] == "accepted"
+    assert bench.zeroes("z")["status"] == "accepted"
 
 
 def test_a_typed_change_can_be_aborted_as_well() -> None:
@@ -2793,6 +2869,76 @@ def test_naming_the_tool_ends_the_doubt() -> None:
     bench.run_for(0.2)
 
     assert _doubts(bench)[-1] is None
+
+
+def _with_tools(*tools: tuple[int, float]) -> Bench:
+    bench = Bench().ready().homed()
+    bench.machine.tool_table = tuple(ToolEntry(*tool) for tool in ((0, 0.0), *tools))
+    return bench
+
+
+def _told(bench: Bench) -> object:
+    machine = bench.status["machine"]
+    assert isinstance(machine, dict)
+    return machine["tool_told"]
+
+
+def test_a_tool_is_named_with_its_length() -> None:
+    """# SAFETY: Von Hand waren das zwei Zeilen. Wer nach „M61 Q5“ das „G43 H5“ vergaß, fuhr mit der
+    Länge des vorigen Werkzeugs."""
+    bench = _with_tools((3, 45.0), (5, 60.0))
+    assert _told(bench) is False, "LinuxCNC beginnt mit einer leeren Spindel, und das sagt nichts"
+
+    assert bench.request("tool.set_in_spindle", tool=5, length_mm=60.0)["status"] == "accepted"
+    assert (bench.machine.tool_in_spindle, bench.machine.tool_offset[2]) == (5, 60.0)
+    assert _told(bench) is True
+    assert bench.request("tool.set_in_spindle", tool=0, length_mm=0.0)["status"] == "accepted"
+    assert (bench.machine.tool_in_spindle, bench.machine.tool_offset[2]) == (0, 0.0)
+
+
+def test_who_says_that_the_spindle_is_empty_has_looked_as_well() -> None:
+    """Nach dem Start ändert sich dabei nichts. Trotzdem steht es danach fest."""
+    bench = _with_tools()
+    assert bench.request("tool.set_in_spindle", tool=0, length_mm=0.0)["status"] == "accepted"
+    assert _told(bench) is True
+
+
+@pytest.mark.parametrize("length_mm", [45.0, 59.99])
+def test_a_tool_with_another_length_is_not_accepted(length_mm: float) -> None:
+    """# SAFETY: Der Service nennt, womit er rechnet. LinuxCNC hat inzwischen andere Werkzeuge."""
+    bench = _with_tools((5, 60.0))
+    answer = bench.request("tool.set_in_spindle", tool=5, length_mm=length_mm)
+    assert answer["status"] == "rejected"
+    assert answer["message"] == "LinuxCNC hat T5 nicht übernommen."
+    assert _told(bench) is False
+
+
+def test_naming_a_tool_ends_the_doubt_after_an_aborted_change() -> None:
+    bench = _with_tools((5, 60.0), (6, 70.0))
+    bench.machine.requested_tool = 6
+    bench.run_for(0.1)
+    bench.request("program.stop")
+    bench.machine.requested_tool = None
+    bench.run_for(1.0)
+    machine = bench.status["machine"]
+    assert isinstance(machine, dict) and machine["aborted_change"] is not None
+    assert bench.request("tool.set_in_spindle", tool=6, length_mm=70.0)["status"] == "accepted"
+    machine = bench.status["machine"]
+    assert isinstance(machine, dict) and machine["aborted_change"] is None
+
+
+@pytest.mark.parametrize(("tool", "speed"), [(5, 12000.0), (6, 0.0)])
+def test_a_new_tool_needs_a_speed_of_its_own(tool: int, speed: float) -> None:
+    """# SAFETY: „M3“ drehte es sonst so schnell wie das vorige (B-289). Ist es dasselbe wie vorher,
+    hat nur jemand nachgesehen."""
+    bench = _with_tools((5, 60.0), (6, 70.0))
+    bench.request("tool.set_in_spindle", tool=5, length_mm=60.0)
+    bench.request("mdi.execute", line="S12000")
+    bench.run_for(1.0)
+    length = {5: 60.0, 6: 70.0}[tool]
+    assert bench.request("tool.set_in_spindle", tool=tool, length_mm=length)["status"] == "accepted"
+    bench.run_for(1.0)
+    assert bench.machine.speed_word == speed
 
 
 @pytest.mark.parametrize("line", ["G0 X1 (M61 Q5)", "/M61 Q5", " / M61 Q5", "#<m61>=5"])
@@ -3095,7 +3241,7 @@ def test_a_refusal_says_whether_anything_has_begun() -> None:
 
     # Ein Stopp überholt, was noch wartet, und beendet, was schon läuft.
     bench.run_until("idle")
-    zeroing = bench.send("wcs.zero_axis", axis="x")
+    zeroing = bench.send("wcs.zero_axis", axis="x", wcs="g54", position_mm=0.0)
     bench.run_for(TICK_SECONDS)
     stop = bench.send("program.stop")
     dropped = bench.answer(zeroing)
@@ -3115,7 +3261,7 @@ def test_only_a_line_that_ran_to_its_end_is_named() -> None:
     assert _finished(bench) == first
 
     # Ein Knopf ist mit seiner Antwort fertig und keine Zeile.
-    assert bench.request("wcs.zero_axis", axis="x")["status"] == "accepted"
+    assert bench.zeroes("x")["status"] == "accepted"
     stopped = bench.send("mdi.execute", line="G0 X300")
     assert bench.answer(stopped)["status"] == "accepted"
     _stop(bench)
@@ -3439,7 +3585,7 @@ def _tool_change(bench: Bench) -> object:
         ),
         ("mdi.execute", {"line": "G0 X1"}),
         ("wcs.set_active", {"wcs": "g55"}),
-        ("wcs.zero_axis", {"axis": "z"}),
+        ("wcs.zero_axis", {"axis": "z", "wcs": "g54", "position_mm": 0.0}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
         ("program.stop", {}),
         ("tool.table.update", {"tools": []}),
@@ -3477,7 +3623,7 @@ def test_a_start_check_survives_what_moves_nothing() -> None:
 def test_a_stop_while_zeroing_admits_that_the_outcome_is_open() -> None:
     """Der neue Wert galt schon, und die Antwort hieß trotzdem nur „abgelehnt“."""
     bench = Bench().ready().homed()
-    zeroing = bench.send("wcs.zero_axis", axis="z")
+    zeroing = bench.send("wcs.zero_axis", axis="z", wcs="g54", position_mm=0.0)
     bench.run_for(0.04)
     _stop(bench)
 
@@ -3492,7 +3638,7 @@ def test_a_change_right_before_the_start_counts() -> None:
     bench = Bench().ready().homed().loaded(PART)
     checked = bench.revision
 
-    bench.send("wcs.zero_axis", axis="z")
+    bench.send("wcs.zero_axis", axis="z", wcs="g54", position_mm=0.0)
     start = bench.send("program.start", revision=checked)
 
     assert bench.answer(start)["status"] == "rejected"

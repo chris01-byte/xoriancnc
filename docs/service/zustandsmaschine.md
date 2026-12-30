@@ -49,6 +49,8 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `jog.increment` | `idle` | ja | nein |
 | `wcs.set_active` | `idle` | ja | nein |
 | `wcs.zero_axis` | `idle` | ja | nein |
+| `wcs.take_back` | `idle` | ja | nein |
+| `position.measure_from_here` | `idle` | ja | nein |
 | `mdi.execute` | `idle` | ja | nein |
 | `override.set` | eingeschaltet | nein | nein |
 | `program.load` | `idle`, `off`, `estop` | nein | nein |
@@ -59,6 +61,9 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `program.resume` | `program_paused` | nein | nein |
 | `tool_change.confirm` | `tool_change` | nein | nein |
 | `tool.table.update` | `idle`, `off`, `estop` | nein | nein |
+| `tool.set_in_spindle` | `idle` | ja | nein |
+| `tool.length_reference.set` | `idle` | ja | nein |
+| `tool.length_from_position` | `idle` | ja | nein |
 
 `machine.enable` hat bei eingeschalteter Maschine keine Wirkung, die Oberfläche bietet es dann
 nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbindung. Solange ein
@@ -108,7 +113,8 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
 | `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available` | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active` | Koordinatensystem wählen, keine Bewegung | Es gilt |
-| `wcs.zero_axis` | Die jetzige Lage der Achse wird im gewählten Koordinatensystem zu 0, keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
+| `wcs.zero_axis` | Die Achse bekommt an ihrer jetzigen Lage im genannten Koordinatensystem den genannten Wert, meist 0. Gilt ein anderes, wählt er dieses zuerst. Keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
+| `wcs.take_back` | An einer Stelle gelten wieder die Werte von vor einer Änderung, keine Bewegung. Welche das sind, sagt der Service aus seinem Verlauf (ADR-0030). Er lehnt mit `not_available` ab, sobald dort nicht mehr gilt, was die Änderung gesetzt hat, oder die Achsen im Profil andere sind | Sie gelten |
 | `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
@@ -117,7 +123,11 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
 | `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
 | `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
-| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat | LinuxCNC rechnet mit ihr |
+| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte | LinuxCNC rechnet mit ihr |
+| `tool.set_in_spindle` | LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr | Beides gilt |
+| `position.measure_from_here` | Die jetzige Stelle merken. Danach nennt `position.measured` den Weg von dort. Ohne Referenz einer Achse ist sie vergessen | Sie ist gemerkt |
+| `tool.length_reference.set` | Die jetzige Höhe merken. Dagegen rechnet der Service Werkzeuglängen (ADR-0030). Mit `wrong_tool` lehnt er ab, solange nicht feststeht, was in der Spindel steckt, oder der Bediener etwas anderes nennt | Sie ist gemerkt |
+| `tool.length_from_position` | Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. Geändert wird nichts. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt oder die Länge keine sein kann | Die Antwort nennt sie |
 | `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten. Gab es noch keines oder steht nicht fest, welches gilt, sieht der Service auch in der Datei aus `--profile` neu nach | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 
@@ -139,7 +149,7 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 
 | Verfällt mit | Verfällt nicht mit |
 |---|---|
-| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
+| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `wcs.take_back`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update`, `tool.set_in_spindle` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit

@@ -643,7 +643,8 @@ def test_what_has_begun_ends_even_without_a_listener(tmp_path: Path) -> None:
 
     async def scenario() -> None:
         async with _connected(service) as websocket:
-            await _send(websocket, "table", "tool.table.update", tools=[_TOOL])
+            seen = store.snapshot().checksum
+            await _send(websocket, "table", "tool.table.update", tools=[_TOOL], based_on=seen)
             while not service.control.open:
                 await asyncio.sleep(0.01)
             await websocket.close()

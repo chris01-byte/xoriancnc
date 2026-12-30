@@ -23,6 +23,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY / "service" / "src"))
 
 from core.state_machine import (  # noqa: E402
+    ANSWERED_BY_THE_SERVICE,
     COMMAND_RULES,
     KEEPS_THE_CHECK_VALID,
     STOPPING_ACTIONS,
@@ -58,7 +59,8 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "jog.stop": {"axis": "x"},
     "jog.increment": {"axis": "z", "direction": "minus", "distance_mm": 0.1, "velocity_mm_min": 60},
     "wcs.set_active": {"wcs": "g54"},
-    "wcs.zero_axis": {"axis": "x"},
+    "wcs.zero_axis": {"axis": "x", "wcs": "g54", "position_mm": 0},
+    "wcs.take_back": {"change": 17},
     "mdi.execute": {"line": "G0 X10 Y20"},
     "override.set": {"target": "feed", "value": 80},
     "program.load": {"name": "nut.ngc"},
@@ -74,8 +76,11 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
                 "diameter_mm": 6.0,
                 "comment": "Schaftfräser",
             }
-        ]
+        ],
+        "based_on": "0f3c5a7e9b1d2f4a6c8e0b2d4f6a8c0e1d3b5f7a9c2e4d6f8b0a1c3e5d7f9b2a",
     },
+    "tool.set_in_spindle": {"tool": 3},
+    "tool.length_reference.set": {"tool": 0},
     "tool_change.confirm": {"event_id": "<aus pending>", "tool": 1},
     "probe.edge": {"axis": "x", "direction": "plus", "wcs": "g54"},
     "probe.corner": {"x_direction": "plus", "y_direction": "plus", "wcs": "g54"},
@@ -88,6 +93,8 @@ ANSWERS: Mapping[str, tuple[str, str]] = {
     "program.check": ("program.schema.json", "program_check"),
     "tool.table.get": ("tool.schema.json", "tool_table"),
     "tool.table.update": ("tool.schema.json", "tool_table"),
+    "tool.length_from_position": ("tool.schema.json", "length_from_position"),
+    "wcs.history.get": ("zero.schema.json", "zero_history"),
 }
 
 
@@ -220,12 +227,13 @@ def _rule(action: str) -> tuple[str, str, str, str]:
     special = {
         "control.restart": "`failed`",
         "tool.table.get": "immer",
+        "wcs.history.get": "immer",
     }
     rule = COMMAND_RULES.get(action)
     if check_availability(action, {}) is not None:
         return "nie, gesperrt", NOTHING, NOTHING, NOTHING
     if rule is None:
-        keeps = "gilt weiter" if action == "tool.table.get" else "verfällt"
+        keeps = "gilt weiter" if action.endswith(".get") else "verfällt"
         return special[action], "nein", "nein", keeps
     if action in STOPPING_ACTIONS or action == "machine.enable":
         allowed = "immer, solange die Steuerung bereit ist"
@@ -233,7 +241,8 @@ def _rule(action: str) -> tuple[str, str, str, str]:
         allowed = "immer, wenn die Maschine eingeschaltet ist"
     else:
         allowed = ", ".join(f"`{name}`" for name in sorted(rule.allowed))
-    keeps = "gilt weiter" if action in KEEPS_THE_CHECK_VALID else "verfällt"
+    keeps_it = KEEPS_THE_CHECK_VALID | ANSWERED_BY_THE_SERVICE
+    keeps = "gilt weiter" if action in keeps_it else "verfällt"
     if action == "program.check":
         keeps = "gilt neu"
     return (

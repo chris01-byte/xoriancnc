@@ -30,6 +30,7 @@ from config.profile import (
 from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
+from core.machine_data import MachineFacts, is_another_machine
 
 _Result = TypeVar("_Result")
 
@@ -90,6 +91,8 @@ class ProfileValidationResult:
     name: str
     errors: tuple[ProfileIssue, ...] = ()
     warnings: tuple[ProfileWarning, ...] = ()
+    machine: MachineFacts | None = None
+    """Deren Nullpunkte und Werkzeuge danach gelten."""
 
     @property
     def valid(self) -> bool:
@@ -115,6 +118,7 @@ class ProfileValidationResult:
                 {"id": warning.id, "path": warning.path, "message": warning.message}
                 for warning in self.warnings
             ],
+            "machine": None if self.machine is None else self.machine.as_document(),
         }
 
 
@@ -150,6 +154,9 @@ class ProfileActivator(Protocol):
 
     def refusal(self) -> tuple[str, str] | None:
         """Sage mit Grund und Meldung, warum gerade kein Wechsel geht. Wartet auf nichts."""
+
+    def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
+        """Nenne die Maschine, die das Profil beschreibt, und die, die gerade gilt."""
 
     def activate_profile(
         self,
@@ -793,7 +800,16 @@ class ProfileManager:
             profile = load_profile(path)
         except ProfileValidationError as error:
             return ProfileValidationResult(name, errors=error.issues)
-        return ProfileValidationResult(name, warnings=profile.warnings)
+        machine, warnings = self._what_follows(profile)
+        return ProfileValidationResult(name, warnings=warnings, machine=machine)
+
+    def _what_follows(
+        self, profile: MachineProfile
+    ) -> tuple[MachineFacts, tuple[ProfileWarning, ...]]:
+        """Nenne die Maschine, deren Daten danach gelten, und was zu bestätigen ist."""
+        machine, in_force = self._activator.machines(profile)
+        other = is_another_machine(machine, in_force)
+        return machine, (*(() if other is None else (other,)), *profile.warnings)
 
     def activate(
         self, name: str, content: str, confirmed: Collection[str] = ()
@@ -851,7 +867,8 @@ class ProfileManager:
             )
         # SAFETY: Checked here and not only on the screen. Whoever has read the warnings of an
         # earlier draft has not seen the ones of this file.
-        unseen = [warning for warning in profile.warnings if warning.id not in confirmed]
+        _, warnings = self._what_follows(profile)
+        unseen = [warning for warning in warnings if warning.id not in confirmed]
         if unseen:
             return ProfileActivationResult(
                 name=name,

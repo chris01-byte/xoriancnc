@@ -20,7 +20,7 @@ Pflicht: ja. Name der Maschine.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `name` | Text bis 64 Zeichen | ja | Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen. |
+| `name` | Text bis 64 Zeichen | ja | Daran erkennt der Service die Maschine: Nullpunkte und Werkzeuge gehören zu diesem Namen. Zwei Profile mit demselben Namen sind dieselbe Maschine. Nur druckbare Zeichen, auch kein geschütztes Leerzeichen. |
 
 ## `[controller]`
 

@@ -1,0 +1,108 @@
+"""Was sich der Service außer den Nullpunkten zu einer Maschine merkt (ADR-0030)."""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, astuple, dataclass, field, replace
+from typing import Any
+
+from core.tool_data import ToolData
+
+
+@dataclass(frozen=True)
+class LengthReference:
+    """Gemerkte Höhe, gegen die der Service Werkzeuglängen rechnet."""
+
+    height_mm: float
+    """Maschinenkoordinate in Z, bei der die leere Spindelnase den festen Punkt berührt."""
+    tool: int
+    """Damit ist sie gesetzt, 0 für die leere Spindel."""
+    set_at: str
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.height_mm) or self.tool < 0:
+            raise ValueError("no such height")
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``tool.schema.json``."""
+        return {"tool": self.tool, "set_at": self.set_at}
+
+
+@dataclass(frozen=True)
+class Notes:
+    """Ein Stand davon. Was fehlt, weiß niemand."""
+
+    measured_with: str | None = None
+    """Mit diesen Achswerten sind die Nullpunkte gemessen, siehe ``machine_data.measured_with``."""
+    last_programs: Mapping[str, str] = field(default_factory=dict)
+    """Je Nullpunktsystem das Programm, das darin zuletzt gefräst hat."""
+    tool_in_spindle: int | None = None
+    """Dieses steckte zuletzt, 0 für keines. ``None``: Das weiß niemand."""
+    tool_deviations: tuple[ToolData, ...] = ()
+    """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
+    length_reference: LengthReference | None = None
+
+    def as_text(self) -> bytes:
+        """Schreibe es auf."""
+        document = {
+            **asdict(self),
+            "tool_deviations": [astuple(tool) for tool in self.tool_deviations],
+        }
+        return (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
+
+    @classmethod
+    def from_text(cls, content: bytes) -> Notes | None:
+        """Lies es wieder, ``None``, wenn es beschädigt ist."""
+        try:
+            document = json.loads(content)
+            return cls._from_document(document) if isinstance(document, Mapping) else None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+
+    @classmethod
+    def _from_document(cls, document: Mapping[str, Any]) -> Notes:
+        measured_with, programs = document.get("measured_with"), document.get("last_programs", {})
+        tool, reference = document.get("tool_in_spindle"), document.get("length_reference")
+        return cls(
+            measured_with if isinstance(measured_with, str) else None,
+            {str(wcs): str(name) for wcs, name in programs.items()},
+            tool if isinstance(tool, int) and tool >= 0 else None,
+            tuple(
+                ToolData(int(number), *map(float, measures))
+                for number, *measures in document.get("tool_deviations", ())
+            ),
+            None if reference is None else LengthReference(**reference),
+        )
+
+
+class MachineNotes:
+    """Hält den jetzigen Stand. Auf die Platte bringt ihn ``core.parameter_file``."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._notes = Notes()
+
+    @property
+    def now(self) -> Notes:
+        """Nenne den jetzigen Stand."""
+        with self._lock:
+            return self._notes
+
+    def recall(self, notes: Notes) -> None:
+        """Beginne mit dem vom letzten Mal."""
+        with self._lock:
+            self._notes = notes
+
+    def change(self, **values: Any) -> None:
+        """Halte etwas Neues fest."""
+        with self._lock:
+            self._notes = replace(self._notes, **values)
+
+    def remember_program(self, name: str, systems: Iterable[str]) -> None:
+        """Dieses Programm fräst jetzt in diesen Nullpunktsystemen."""
+        with self._lock:
+            programs = {**self._notes.last_programs, **dict.fromkeys(systems, name)}
+            self._notes = replace(self._notes, last_programs=programs)

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -71,6 +72,75 @@ def test_starts_after_everything_was_killed(
     crashed.runtime.stop()
 
 
+@pytest.mark.parametrize("what_is_gone", ["the control", "the computer"])
+def test_a_zero_point_and_its_history_survive(
+    repository_root: Path, tmp_path: Path, what_is_gone: str
+) -> None:
+    """P09. # SAFETY: Fällt der Strom aus, kann die letzte Änderung fehlen. Dann fragt der nächste
+    Start danach, und sonst nicht (B-29)."""
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.type("G53 G0 X30 Y20 Z-20")
+        for axis in "xyz":
+            workplace.accept("wcs.zero_axis", axis=axis)
+        zeroed = rig.runtime.basis().zero
+        time.sleep(0.5)
+        kill_everything(rig)
+        rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
+        parameters = rig.runtime._parameters
+        if what_is_gone == "the computer":
+            # Mit dem Strom ist auch der Arbeitsspeicher weg, und niemand räumt mehr auf.
+            parameters._stopping.set()
+            parameters._threads.clear()
+            shutil.rmtree(parameters._directory)
+
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        now = rig.runtime.basis().zero
+        assert all(abs(now[number] - zeroed[number]) < 2e-6 for number in now.values)
+        changes = workplace.accept("wcs.history.get")["data"]["changes"]
+        assert [change["cause"]["kind"] for change in changes] == ["button"] * 3
+        workplace.type("G53 G0 Z0")
+        workplace.load("G21 G90\nG0 Z5\nG0 X10\nG1 Z-2 F1200\nG0 Z20\nM2\n")
+        findings = workplace.check()["findings"]
+        if what_is_gone == "the control":
+            assert findings == []
+        else:
+            (finding,) = findings
+            assert finding["code"] == "origin_changed"
+            assert finding["message"].startswith("Der Rechner ist ausgegangen, ohne dass")
+
+
+def test_the_next_start_goes_on_with_the_same_tools(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Ein Programm hat T2 vermessen, in der Werkzeugtabelle steht noch die alte Länge.
+    Nach dem Neustart rechnete LinuxCNC ohne ein Wort wieder mit ihr. Und die Spindel hält es immer
+    für leer, auch wenn T2 noch steckt."""
+    tool = {"tool": 2, "pocket": 2, "type": "drill", "diameter_mm": 6.0, "comment": ""}
+    with (
+        Rig(repository_root, tmp_path, tools=[{**tool, "length_mm": 35.0}]) as rig,
+        Workplace(rig) as workplace,
+    ):
+        rig.make_ready()
+        workplace.accept("tool.set_in_spindle", tool=2)
+        text = "G21 G90\nG10 L1 P2 X0.5 Z41.25\nG0 X1\nM2\n"
+        assert workplace.run_to_the_end(text, "tool_table_changed") == "finished"
+        workplace.service.drain_events()
+
+    with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
+        (in_force,) = rig.runtime.tools.tools
+        assert (in_force.length_mm, in_force.x_mm) == pytest.approx((41.25, 0.5))
+        status = workplace.service.snapshot()["tool"]
+        assert isinstance(status, dict)
+        assert (status["number"], status["confirmed"], status["last_number"]) == (0, False, 2)
+        deviations = workplace.accept("tool.table.get")["data"]["deviations"]
+        assert [one["length_mm"] for one in deviations] == [41.25]
+        rig.make_ready()
+        workplace.load("G21 G90\nG0 Z-5\nG1 X10 F600\nM2\n")
+        (finding,) = workplace.check()["findings"]
+        assert finding["code"] == "tool_length_unused"
+        assert "Zuletzt steckte T2." in finding["message"]
+
+
 def test_a_zero_point_needs_no_disk_and_survives_a_crash(
     repository_root: Path, tmp_path: Path
 ) -> None:
@@ -78,7 +148,7 @@ def test_a_zero_point_needs_no_disk_and_survives_a_crash(
     with Rig(repository_root, tmp_path) as rig:
         rig.make_ready()
         rig.move("G53 G0 X30")
-        rig.accept("wcs.zero_axis", axis="x")
+        rig.accept("wcs.zero_axis", axis="x", wcs="g54", position_mm=0.0)
 
         folder = str(rig.ini.parent / "parameters")
         kind = subprocess.run(["stat", "-f", "-c", "%T", folder], capture_output=True, text=True)

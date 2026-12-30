@@ -31,6 +31,9 @@
             "jog.increment",
             "wcs.set_active",
             "wcs.zero_axis",
+            "wcs.history.get",
+            "wcs.take_back",
+            "position.measure_from_here",
             "mdi.execute",
             "override.set",
             "program.load",
@@ -42,6 +45,9 @@
             "program.set_single_block",
             "tool.table.get",
             "tool.table.update",
+            "tool.set_in_spindle",
+            "tool.length_reference.set",
+            "tool.length_from_position",
             "tool_change.confirm",
             "probe.edge",
             "probe.corner",
@@ -111,6 +117,18 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.zero_axis" } } }
         },
         {
+          "if": { "properties": { "action": { "const": "wcs.history.get" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "position.measure_from_here" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "wcs.take_back" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.take_back" } } }
+        },
+        {
           "if": { "properties": { "action": { "const": "mdi.execute" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.mdi.execute" } } }
         },
@@ -153,6 +171,18 @@
         {
           "if": { "properties": { "action": { "const": "tool.table.update" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.set_in_spindle" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.set_in_spindle" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.length_reference.set" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.length_reference.set" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.length_from_position" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
           "if": { "properties": { "action": { "const": "tool_change.confirm" } }, "required": ["action"] },
@@ -215,7 +245,7 @@
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei program.check program.schema.json#/$defs/program_check."
+          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history."
         }
       },
       "required": ["v", "type", "id", "status"],
@@ -309,8 +339,22 @@
     },
     "params.wcs.zero_axis": {
       "type": "object",
-      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
-      "required": ["axis"],
+      "description": "Legt den Nullpunkt so, dass die Achse hier einen bestimmten Wert hat. Vorher nimmt der Service die Verschiebung dieser Achse zurück (G52, G92), denn Programme starten nur ohne (ADR-0037). Er lehnt ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "In diesem Nullpunktsystem. Gilt ein anderes, wird es zuerst gewählt. Nach jedem Programm gilt G54: Wer nur die Achse nennte, verstellte es leicht aus Versehen (B-176)." },
+        "position_mm": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Diesen Wert hat die Achse danach an der jetzigen Stelle. Ohne Angabe 0. An einer Kante ist es etwa -3 mit einem Fräser von 6 mm." }
+      },
+      "required": ["axis", "wcs"],
+      "additionalProperties": false
+    },
+    "params.wcs.take_back": {
+      "type": "object",
+      "description": "Nimmt eine Änderung aus dem Verlauf zurück (ADR-0030). An ihrer Stelle gelten danach wieder die Werte von davor. Geht nur, solange noch gilt, was sie gesetzt hat.",
+      "properties": {
+        "change": { "type": "integer", "minimum": 1, "description": "id aus wcs.history.get." }
+      },
+      "required": ["change"],
       "additionalProperties": false
     },
     "params.mdi.execute": {
@@ -376,9 +420,31 @@
       "type": "object",
       "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht.",
       "properties": {
-        "tools": { "$ref": "tool.schema.json#/$defs/tools" }
+        "tools": { "$ref": "tool.schema.json#/$defs/tools" },
+        "based_on": {
+          "$ref": "tool.schema.json#/$defs/table_checksum",
+          "description": "checksum der Tabelle, die der Bediener vor sich hatte. Hat inzwischen ein anderes Gerät oder ein Programm etwas geändert, lehnt der Service mit table_outdated ab: Sonst ginge das still verloren."
+        }
       },
-      "required": ["tools"],
+      "required": ["tools", "based_on"],
+      "additionalProperties": false
+    },
+    "params.tool.set_in_spindle": {
+      "type": "object",
+      "description": "Jemand hat nachgesehen, welches Werkzeug steckt. LinuxCNC rechnet danach mit ihm und mit seiner Länge aus der Tabelle, bei 0 ohne Länge.",
+      "properties": {
+        "tool": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Nummer des Werkzeugs, 0 = die Spindel ist leer." }
+      },
+      "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.tool.length_reference.set": {
+      "type": "object",
+      "description": "Merkt sich die jetzige Höhe als Bezug für Werkzeuglängen. Die leere Spindelnase oder ein Werkzeug mit bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem Tisch.",
+      "properties": {
+        "tool": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Was laut Bediener steckt, 0 = nichts. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab." }
+      },
+      "required": ["tool"],
       "additionalProperties": false
     },
     "params.tool_change.confirm": {

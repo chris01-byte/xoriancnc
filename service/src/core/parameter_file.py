@@ -13,8 +13,9 @@ SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte.
 Datei von LinuxCNC liegt deshalb eine zweite mit dem, was laut Maschinenprozess gilt. Sie folgt
 jeder Änderung sofort, und nur sie kommt auf die Platte und in den nächsten Lauf.
 
-Daneben liegt, was davon der Bediener kennt, siehe :mod:`core.zero_points`. Verlauf, Rücknahme und
-Rückfrage nach einem Absturz kommen mit LP-10.
+Daneben liegt, was davon der Bediener kennt, siehe :mod:`core.zero_points`, und was sich der Service
+sonst zur Maschine merkt (:mod:`core.machine_notes`). Alles davon kommt auf demselben Weg auf die
+Platte.
 """
 
 from __future__ import annotations
@@ -29,15 +30,18 @@ import tempfile
 import threading
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from core.durable import sync_directory
 from core.errors import SimulatorRuntimeError
 from core.machine.offsets import Offsets
+from core.machine_notes import MachineNotes, Notes
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
-from core.zero_points import Known, ZeroPointMemory, ZeroPoints
+from core.zero_history import Record, ZeroHistory
+from core.zero_points import Doubt, Known, ZeroPointMemory, ZeroPoints
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 # Liegt unter Linux immer im Speicher. LinuxCNC selbst braucht es auch.
@@ -79,6 +83,22 @@ class StoredParametersError(SimulatorRuntimeError):
         )
 
 
+@dataclass
+class _Kept:
+    """Etwas, das neben den Nullpunkten auf die Platte kommt, sobald es sich ändert."""
+
+    path: Path
+    current: Callable[[], Any]
+    """``None``: Noch gibt es nichts."""
+    saved: Any = None
+
+    def save(self) -> None:
+        now = self.current()
+        if now is not None and now != self.saved:
+            _write(self.path, now.as_text())
+            self.saved = now
+
+
 class ParameterFile:
     """Hält die Datei, die LinuxCNC benutzt, und sichert jede Änderung nach ``stored``."""
 
@@ -87,11 +107,14 @@ class ParameterFile:
         stored: Path,
         memory: Path = _MEMORY,
         in_force: Callable[[], tuple[Offsets | None, object]] = lambda: (None, None),
+        measured_with: str | None = None,
     ) -> None:
         """``in_force`` nennt, was gilt, auch noch nach dem Ende von LinuxCNC, und aus demselben
-        Status die letzte MDI-Zeile, die bis zu ihrem Ende gelaufen ist."""
+        Status die letzte MDI-Zeile, die bis zu ihrem Ende gelaufen ist. ``measured_with``
+        kennzeichnet die Achsen, siehe ``machine_data.measured_with``."""
         self._stored = stored
         self._in_force = in_force
+        self._measured_with = measured_with
         owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
         self._directory = memory / f"xoriancnc-{os.getuid()}-{owner}"
         self._run_directory = self._directory
@@ -105,15 +128,23 @@ class ParameterFile:
         self._stopping = threading.Event()
         self._threads: list[threading.Thread] = []
         self._faults = FaultLog(_LOGGER)
-        # Diese drei liest auch der übrige Service.
+        # Diese beiden liest auch der übrige Service.
         self._watching = threading.Lock()
         self._parameters: dict[int, bytes] | None = None
-        self._changed_at: dict[str, datetime] = {}
         self._version = 0
         self.zero_points = ZeroPointMemory()
         """Was der Bediener kennt. Bei jedem Blick in die Datei folgt es ihr."""
-        self._known_store = stored.with_suffix(".known")
-        self._saved_known: Known | None = None
+        self.history = ZeroHistory()
+        """Was sich wann wodurch geändert hat. Auch er folgt ihr."""
+        self.problem: str | None = None
+        """Warum sich gerade nichts festhalten lässt."""
+        self.notes = MachineNotes()
+        self._known = _Kept(stored.with_suffix(".known"), lambda: self.zero_points.known)
+        self._notes = _Kept(stored.with_suffix(".notes"), lambda: self.notes.now)
+        self._history = _Kept(stored.with_suffix(".history"), lambda: self.history.record)
+        # Steht nur da, solange die Steuerung läuft. Ist er beim nächsten Start noch da, ging der
+        # Rechner einfach aus.
+        self._left_open = stored.with_suffix(".open")
 
     @property
     def path(self) -> Path:
@@ -148,18 +179,16 @@ class ParameterFile:
             return content
         return b""
 
-    def origin_changed_at(self, wcs: str) -> datetime | None:
-        """Sage, wann sich dieser Nullpunkt zuletzt änderte, ``None``, wenn vor dem Start.
-
-        Eine Verschiebung zählt nicht. Mit ihr startet kein Programm.
-        """
-        with self._watching:
-            return self._changed_at.get(wcs)
+    def stored_notes(self) -> Notes:
+        """Lies die Notizen vom letzten Mal, schon bevor ``open`` sie braucht."""
+        with suppress(OSError):
+            return Notes.from_text(self._notes.path.read_bytes()) or Notes()
+        return Notes()
 
     def open(self, link: Path) -> None:
         """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
         with self._lock:
-            self._recall_what_is_known()
+            self._recall()
             try:
                 self._fill_memory()
             except OSError as error:
@@ -170,6 +199,7 @@ class ParameterFile:
                     error,
                 )
                 self._directory = self._run_directory = self._stored.parent
+            self._leave_a_mark()
             link.unlink(missing_ok=True)
             link.symlink_to(self._run_directory, target_is_directory=True)
             self.read()
@@ -192,8 +222,10 @@ class ParameterFile:
                 thread.join()
             self._threads.clear()
             followed, saved = self._follow(), self._save(last=True)
-            if followed and saved and self._has_copy:
-                shutil.rmtree(self._directory, ignore_errors=True)
+            if followed and saved:
+                self._left_open.unlink(missing_ok=True)
+                if self._has_copy:
+                    shutil.rmtree(self._directory, ignore_errors=True)
 
     def _fill_memory(self) -> None:
         self._stored.parent.mkdir(parents=True, exist_ok=True)
@@ -255,49 +287,82 @@ class ParameterFile:
             pass  # LinuxCNC hat noch keine geschrieben.
         except (OSError, ParametersLostError) as error:
             self._faults.report("Die Nullpunkte ließen sich nicht festhalten", error)
+            self.problem = str(error)
             return False
+        self.problem = None
         return True
 
     def _save(self, *, last: bool = False) -> bool:
         """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
-        content, known = self._content, self.zero_points.known
+        content = self._content
         try:
             if content is not None and content != self._saved and (self._has_copy or last):
                 _write(self._stored, content)
                 self._saved = content
-            if known is not None and known != self._saved_known:
-                _write(self._known_store, known.as_text())
-                self._saved_known = known
+            for kept in (self._known, self._history, self._notes):
+                kept.save()
         except OSError as error:
             self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
             return False
         return True
 
-    def _recall_what_is_known(self) -> None:
+    def _recall(self) -> None:
+        """Beginne mit dem, was vom letzten Mal dasteht."""
         with suppress(OSError):
-            self._saved_known = Known.from_text(self._known_store.read_bytes())
+            self._known.saved = Known.from_text(self._known.path.read_bytes())
         # SAFETY: Zero points without a readable note are nobody's. Only where there are none yet,
         # there is nothing to forget.
         is_first_time = not self._stored.exists() and not self._valid.exists()
-        self.zero_points.recall(self._saved_known, is_first_time=is_first_time)
+        doubt = self._doubt()
+        self.zero_points.recall(self._known.saved, is_first_time=is_first_time, doubt=doubt)
+        with suppress(OSError):
+            self._history.saved = Record.from_text(self._history.path.read_bytes())
+        self.history.recall(self._history.saved, has_other_axes=doubt == "axes")
+
+    def _doubt(self) -> Doubt | None:
+        """Sage, warum jeder Nullpunkt noch einmal zu bestätigen ist, falls es einen Grund gibt."""
+        found = None
+        with suppress(OSError):
+            found = self._notes.path.read_bytes()
+        self._notes.saved = None if found is None else Notes.from_text(found)
+        notes = self._notes.saved or Notes()
+        self.notes.recall(notes)
+        self.notes.change(measured_with=self._measured_with)
+        # Ohne Notizen stammt alles aus einer Fassung, in der jedes Profil seine eigenen Daten
+        # hatte. Sie sind mit denselben Achsen gemessen.
+        if found is not None and notes.measured_with != self._measured_with:
+            # SAFETY: The fixed point lies at another height then, and every length measured against
+            # the old one would be off.
+            self.notes.change(length_reference=None)
+            return "axes"
+        # SAFETY: The copy in memory outlives a crash of the service. If it is gone as well, the
+        # computer went out, and what was set last may be missing.
+        if self._left_open.exists() and not self._is_usable(self._valid):
+            return "power"
+        return None
+
+    def _leave_a_mark(self) -> None:
+        """Vermerke auf der Platte, dass die Steuerung läuft."""
+        try:
+            self._left_open.touch()
+            sync_directory(self._left_open.parent)
+        except OSError as error:
+            self._faults.report("Dass die Steuerung läuft, ließ sich nicht vermerken", error)
 
     def _notice(self, content: bytes, finished: object) -> None:
-        """Merke dir, welcher Nullpunkt sich seit dem letzten Mal geändert hat."""
+        """Halte fest, was sich seit dem letzten Mal geändert hat."""
         parameters = _parameters_in(content)
         if _LAST_ALWAYS_WRITTEN not in parameters:
             raise ParametersLostError
-        self.zero_points.follow(ZeroPoints.read(content), finished)
+        now = ZeroPoints.read(content)
+        self.zero_points.follow(now, finished)
+        self.history.follow(now)
         # Welches System gilt, sagt schon der Status.
         parameters.pop(_ACTIVE_SYSTEM, None)
         with self._watching:
             before, self._parameters = self._parameters, parameters
-            if before is None or before == parameters:
-                return
-            self._version += 1
-            now = datetime.now(UTC)
-            for name, numbers in _ORIGINS.items():
-                if any(before.get(number) != parameters.get(number) for number in numbers):
-                    self._changed_at[name] = now
+            if before is not None and before != parameters:
+                self._version += 1
 
 
 def _corrected(content: bytes, offsets: Offsets | None) -> bytes:

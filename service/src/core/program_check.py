@@ -9,7 +9,6 @@ import re
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Final, Literal
 
 from config.profile import AxisProfile, SpindleProfile
@@ -28,8 +27,9 @@ from core.preview.job import (
 from core.preview.program_text import SpindleUse
 from core.preview.spindle_watch import MOST_PLACES
 from core.state_machine import AXES, AxisName
-from core.texts import decimal_text
-from core.tool_data import AbortedChange, ToolData, naming_lines
+from core.texts import decimal_text, timestamp
+from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData
+from core.zero_history import Change
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -234,7 +234,7 @@ class Origin:
     wcs: str
     position: Mapping[str, float]
     rotation_deg: float
-    changed_at: datetime | None
+    last_change: Change | None
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``program.schema.json``."""
@@ -242,7 +242,10 @@ class Origin:
             "wcs": self.wcs,
             "position": dict(self.position),
             "rotation_deg": self.rotation_deg,
-            "changed_at": None if self.changed_at is None else timestamp(self.changed_at),
+            "changed_at": None if self.last_change is None else timestamp(self.last_change.at),
+            "changed_by": None
+            if self.last_change is None
+            else self.last_change.cause.as_document(),
         }
 
 
@@ -257,6 +260,8 @@ class Situation:
     """So stehen die Werkzeuge in der Tabelle, die der Bediener sieht."""
     in_spindle: int = 0
     """Dieses Werkzeug steckt laut Steuerung, 0 für keines."""
+    last_tool: int | None = None
+    """Dieses steckte vor dem Neustart. Seither hat noch niemand gesagt, was jetzt steckt."""
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
@@ -364,7 +369,7 @@ def find_problems(
         findings.extend(_beyond_the_spindle(preview, situation))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
-        findings.extend(_lengths(preview, tools, situation.in_spindle))
+        findings.extend(_lengths(preview, tools, situation.in_spindle, situation.last_tool))
         if preview.tool_table_line is not None:
             findings.append(
                 Finding(
@@ -725,11 +730,10 @@ def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> I
         else "Ist die Spindel wirklich noch leer?"
     )
     others = " oder ".join(f"schon T{tool}" if tool else "nichts mehr" for tool in aborted.wanted)
-    lines = " oder ".join(naming_lines(tool) for tool in aborted.wanted)
     yield Finding(
         "tool_change_aborted",
         f"Der letzte Werkzeugwechsel wurde abgebrochen. {believed} LinuxCNC fragt nicht danach. "
-        f"Steckt {others}, in MDI {lines} eingeben und neu prüfen.",
+        f"Steckt {others}, {SAY_WHAT_IS_IN_IT}, und neu prüfen.",
     )
 
 
@@ -827,7 +831,9 @@ def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[Use
     return tuple(missing.values())
 
 
-def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -> Iterator[Finding]:
+def _lengths(
+    preview: Summary, tools: Mapping[int, ToolData], in_spindle: int, last_tool: int | None
+) -> Iterator[Finding]:
     """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
 
     Hat in der Tabelle nichts eine Länge und kommt kein G43 vor, stimmt es bei einem einzigen
@@ -897,12 +903,15 @@ def _lengths(preview: Summary, tools: Mapping[int, ToolData], in_spindle: int) -
         elif used.number == 0 and any(tool.length_mm for tool in tools.values()):
             # SAFETY: After every restart LinuxCNC believes in an empty spindle and G49, but the
             # zero point is still there. The same program went 50 mm deeper than the day before.
+            says = "Laut Steuerung ist kein Werkzeug in der Spindel."
+            if last_tool is not None:
+                was = f"Zuletzt steckte T{last_tool}." if last_tool else "Zuletzt war sie leer."
+                says = f"Nach einem Neustart hält die Steuerung die Spindel für leer. {was}"
             yield Finding(
                 "tool_length_unused",
-                "Laut Steuerung ist kein Werkzeug in der Spindel, so ist es nach jedem Neustart. "
-                f"Das Programm rechnet deshalb ohne Werkzeuglänge. {only_right_if} Sonst fährt es "
-                "um die ganze Länge zu tief. Steckt schon eines, etwa T3, in MDI "
-                f"{naming_lines(3)} eingeben und neu prüfen.",
+                f"{says} Das Programm rechnet deshalb ohne Werkzeuglänge. {only_right_if} Sonst "
+                f"fährt es um die ganze Länge zu tief. Steckt schon eines, {SAY_WHAT_IS_IN_IT}, "
+                "und neu prüfen.",
                 used.line,
             )
 
@@ -940,8 +949,3 @@ def seconds_of(preview: Summary | PreviewError, feed: float, rapid: float) -> fl
     seconds: Seconds = preview.seconds
     total = seconds.total(feed, rapid)
     return None if total is None else round(total, 1)
-
-
-def timestamp(moment: datetime) -> str:
-    """Schreibe einen Zeitpunkt so, wie ihn der Vertrag verlangt."""
-    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

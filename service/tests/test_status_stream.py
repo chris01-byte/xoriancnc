@@ -98,9 +98,8 @@ def test_the_first_message_is_complete_and_the_next_only_what_changed() -> None:
             assert first["data"]["invalid"] == []
             position = {"x": 101.0, "y": 100.0, "z": -50.0}
             still = {"x": 0.0, "y": 0.0, "z": 0.0}
-            assert change["data"] == {
-                "position": {"machine": position, "work": position, "dtg": still, "shifted": False}
-            }
+            moved = {"machine": position, "work": position, "dtg": still}
+            assert change["data"] == {"position": {**moved, "shifted": False, "measured": None}}
             # Auch ohne Neuigkeit kommt eine Nachricht. Nur daran sieht man, dass alles noch gilt.
             assert quiet["data"] == {}
             assert quiet["sent_at"] > change["sent_at"]

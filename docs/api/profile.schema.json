@@ -10,7 +10,7 @@
       "type": "object",
       "description": "Name der Maschine.",
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Frei wählbar, nur druckbare Zeichen, auch kein geschütztes Leerzeichen." }
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Daran erkennt der Service die Maschine: Nullpunkte und Werkzeuge gehören zu diesem Namen. Zwei Profile mit demselben Namen sind dieselbe Maschine. Nur druckbare Zeichen, auch kein geschütztes Leerzeichen." }
       },
       "required": ["name"],
       "additionalProperties": false

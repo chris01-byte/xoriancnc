@@ -146,10 +146,14 @@
             "changed_at": {
               "type": ["string", "null"],
               "format": "date-time",
-              "description": "Letzte Änderung dieses Nullpunkts; null, wenn sie vor dem Start der Steuerung lag."
+              "description": "Letzte Änderung dieses Nullpunkts, soweit sie im Verlauf steht, sonst null."
+            },
+            "changed_by": {
+              "description": "Wodurch er sich da geändert hat; null, wenn es nicht im Verlauf steht.",
+              "anyOf": [{ "$ref": "zero.schema.json#/$defs/zero_cause" }, { "type": "null" }]
             }
           },
-          "required": ["wcs", "position", "rotation_deg", "changed_at"],
+          "required": ["wcs", "position", "rotation_deg", "changed_at", "changed_by"],
           "additionalProperties": false
         },
         "tool_changes": {

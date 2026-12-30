@@ -135,6 +135,22 @@ export interface Position {
   z: number;
 }
 
+/** Lage einer Stelle in Maschinenkoordinaten. Eine feste Stelle (G28, G30) hat keine Drehung. */
+export interface ZeroValues extends Position {
+  rotation_deg?: number;
+}
+
+/** Die Nullpunktsysteme, die jemand benutzt, und woran ein neuer Verlauf zu erkennen ist. */
+export interface Origins {
+  history_checksum: string | null;
+  systems: {
+    wcs: Wcs;
+    zero: ZeroValues;
+    /** Dieses Programm hat hier zuletzt gefräst. */
+    program: string | null;
+  }[];
+}
+
 /** Alles, was der Status sagen kann. */
 export interface StatusFields {
   activity: Activity;
@@ -149,6 +165,7 @@ export interface StatusFields {
     shifted: boolean;
   };
   active_wcs: Wcs;
+  origins: Origins;
   tool: {
     number: number;
     length_offset_active: boolean;
@@ -288,6 +305,8 @@ export type CommandAction =
   | 'jog.increment'
   | 'wcs.set_active'
   | 'wcs.zero_axis'
+  | 'wcs.history.get'
+  | 'wcs.take_back'
   | 'mdi.execute'
   | 'override.set'
   | 'program.load'
@@ -569,6 +588,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   homed: isHomedFlags,
   position: isPositionGroup,
   active_wcs: (value) => isOneOf(value, wcsValues),
+  origins: isOrigins,
   tool: isTool,
   overrides: isOverrides,
   spindle: isSpindle,
@@ -582,7 +602,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   link: isLink,
   release: isRelease,
   pending: (value) => Array.isArray(value) && value.every(isPendingToolChange),
-  tool_table_checksum: (value) => value === null || typeof value === 'string',
+  tool_table_checksum: isTextOrNull,
   profile_activation: (value) => value === null || isActivation(value),
   unavailable_functions: isStringArray,
   access: isAccess,
@@ -637,6 +657,33 @@ function isPositionGroup(value: unknown): value is StatusFields['position'] {
     isPosition(value.dtg) &&
     typeof value.shifted === 'boolean'
   );
+}
+
+function isOrigins(value: unknown): value is Origins {
+  return (
+    isRecord(value) &&
+    isTextOrNull(value.history_checksum) &&
+    Array.isArray(value.systems) &&
+    value.systems.every(
+      (system) =>
+        isRecord(system) &&
+        isOneOf(system.wcs, wcsValues) &&
+        isZeroValues(system.zero) &&
+        isTextOrNull(system.program),
+    )
+  );
+}
+
+export function isZeroValues(value: unknown): value is ZeroValues {
+  return (
+    isPosition(value) &&
+    isRecord(value) &&
+    (value.rotation_deg === undefined || isNumber(value.rotation_deg))
+  );
+}
+
+export function isTextOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
 }
 
 function isPosition(value: unknown): value is Position {

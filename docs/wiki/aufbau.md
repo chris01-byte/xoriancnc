@@ -87,9 +87,14 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 |---|---|
 | `programs/` | hochgeladene Programme |
 | `profiles/` | eigene Maschinenprofile und Entwürfe |
-| `runtime/<Profil>/` | Nullpunkte (`xoriancnc.var`), welche davon der Bediener kennt (`xoriancnc.known`), und Werkzeugtabelle dieser Maschine, dazu unter `run/` je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe |
+| `machines/<Maschine>/` | was an einer Maschine eingerichtet ist: Nullpunkte (`xoriancnc.var`), ihr Verlauf (`xoriancnc.history`), welche davon der Bediener kennt (`xoriancnc.known`), Werkzeuge (`xoriancnc.tools.json`) und Notizen des Service (`xoriancnc.notes`). Der Ordner heißt nach ihrem Namen im Profil |
+| `runtime/<Profil>/run/` | je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe. Nichts davon muss man sichern |
 | `log/` | Protokoll, eine Datei je Monat |
 | `access/` | Zugangsschlüssel und Startseite |
+
+Zum Sichern genügt es, bei beendetem Service `machines/`, `profiles/` und `programs/` zu kopieren. In einer Fassung von
+vor dem 30.12.2026 lagen Nullpunkte und Werkzeuge unter `runtime/<Profil>/`. Der erste Start danach übernimmt sie und
+lässt die alten liegen. Danach zählen sie nicht mehr.
 
 Einstellungen, die nur root ändern darf, liegen unter `/etc/xoriancnc/`: Freigabe für das Netz und eigene
 HAL-Zeilen.

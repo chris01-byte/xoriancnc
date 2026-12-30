@@ -371,6 +371,10 @@ class Bench:
         """Schicke ein Kommando ab und warte auf die Antwort."""
         return self.answer(self.send(name, age=age, **params))
 
+    def zeroes(self, axis: str, wcs: str = "g54", position_mm: float = 0.0) -> dict[str, object]:
+        """Setze den Nullpunkt so, dass die Achse hier ``position_mm`` hat."""
+        return self.request("wcs.zero_axis", axis=axis, wcs=wcs, position_mm=position_mm)
+
     def hold_jog(self, seconds: float, axis: str = "x", owner: str = "a") -> None:
         """Erneuere einen Jog wie die Oberfläche alle 0,15 s."""
         end = self.clock.now + seconds

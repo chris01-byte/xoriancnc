@@ -8,6 +8,8 @@ entscheidet der Maschinenprozess (ADR-0025). Vorab gilt hier dieselbe Regel mit 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import math
 import re
@@ -27,6 +29,8 @@ from core.errors import CommandRejectedError
 from core.events import new_event, timestamp
 from core.linuxcnc_messages import in_german
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
+from core.machine.offsets import Vector
+from core.machine_notes import LengthReference
 from core.operation_log import FaultLog
 from core.parameter_file import ParametersLostError
 from core.preview.service import PreviewService
@@ -47,7 +51,8 @@ from core.state_machine import (
     check_control,
 )
 from core.status_fields import add_field
-from core.tool_data import ToolData, ToolsInUse, tool_documents
+from core.texts import decimal_text
+from core.tool_data import ToolData, ToolsInUse, deviations, tool_documents
 from core.tool_table import (
     StagedToolTable,
     ToolDefinition,
@@ -56,12 +61,15 @@ from core.tool_table import (
     ToolTableStore,
 )
 from core.typed_line import act_of, obstacle_to
+from core.zero_history import PLACES, Cause, by_axis
 from core.zero_points import Act, ZeroPoints, origin_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
 # Der Maschinenprozess hat für alles eine eigene, kürzere Frist. Diese hier ist nur ein Netz.
 _ANSWER_TIMEOUT_SECONDS = 10.0
+# Mehr nimmt auch die Werkzeugtabelle nicht an.
+_LONGEST_TOOL_MM = 1000.0
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -107,6 +115,14 @@ class MachineControl(ProgramMachine, Protocol):
     @property
     def tools(self) -> ToolsInUse:
         """Nenne die Werkzeuge, mit denen LinuxCNC rechnet."""
+
+    @property
+    def tools_in_linuxcnc(self) -> ToolsInUse | None:
+        """Nenne die Werkzeuge, die LinuxCNC gemeldet hat, ``None``, solange es keines tat."""
+
+    @property
+    def zero_problem(self) -> str | None:
+        """Sage, warum sich Nullpunkte gerade nicht festhalten lassen."""
 
     def write_tool_file(self, content: bytes) -> bytes:
         """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt."""
@@ -166,6 +182,8 @@ class MachineCommandService:
         self._running_program: str | None = None
         self._pending_tool_change: _PendingToolChange | None = None
         self._refused_tool_request: int | None = None
+        self._measured_from: Vector | None = None
+        """Von dieser Stelle aus misst gerade jemand eine Strecke, in Maschinenkoordinaten."""
         self._events: deque[dict[str, object]] = deque()
         self._faults = FaultLog(_LOGGER)
 
@@ -219,7 +237,10 @@ class MachineCommandService:
         # SAFETY: Locked functions are rejected before anything touches the machine.
         _raise_if(check_availability(action, params))
         if action == "tool.table.get":
-            return self._tool_table_snapshot().as_document()
+            return self._tool_table_document()
+        if action == "wcs.history.get":
+            changes = self._control.zero_history.as_document()
+            return {"changes": changes, "problem": self._control.zero_problem}
         if action == "program.check":
             return await self.programs.check(self._control.basis(), self._stored_tools())
         if action in STOPPING_ACTIONS:
@@ -258,11 +279,11 @@ class MachineCommandService:
             _raise_if(self._limit_reason(axis, direction, velocity, distance))
             await self._send(action, params, arrived_at)
         elif action == "wcs.set_active":
-            chosen = COORDINATE_SYSTEMS.index(str(params["wcs"])) + 1
-            await self._operator_sets(action, params, arrived_at, partial(_choosing, chosen))
+            await self._operator_sets(arrived_at, partial(_choosing, params))
         elif action == "wcs.zero_axis":
-            axis = AXES.index(_axis(params))
-            await self._operator_sets(action, params, arrived_at, partial(_zeroing, axis))
+            await self._operator_sets(arrived_at, partial(_zeroing, params))
+        elif action == "wcs.take_back":
+            await self._operator_sets(arrived_at, partial(self._taking_back, params))
         elif action == "mdi.execute":
             line = str(params["line"])
             loaded = self.programs.copy
@@ -274,7 +295,7 @@ class MachineCommandService:
             )
             if obstacle is not None:
                 raise CommandRejectedError("not_available", obstacle)
-            await self._operator_sets(action, params, arrived_at, partial(act_of, line))
+            await self._operator_sets(arrived_at, partial(_typing, line))
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
@@ -282,7 +303,15 @@ class MachineCommandService:
             async with self._alone():
                 await self.programs.start(params, arrived_at)
         elif action == "tool.table.update":
-            return await self._replace_tool_table(params.get("tools"), arrived_at)
+            return await self._replace_tool_table(params, arrived_at)
+        elif action == "tool.set_in_spindle":
+            await self._name_tool(_tool_number(params), arrived_at)
+        elif action == "position.measure_from_here":
+            self._measure_from_here()
+        elif action == "tool.length_reference.set":
+            self._set_length_reference(_tool_number(params))
+        elif action == "tool.length_from_position":
+            return self._length_from_position()
         elif action == "tool_change.confirm":
             await self._confirm_tool(_event_id(params), _tool_number(params), arrived_at)
         else:
@@ -290,11 +319,7 @@ class MachineCommandService:
         return None
 
     async def _operator_sets(
-        self,
-        action: str,
-        params: Mapping[str, object],
-        sent_at: float | None,
-        describe: Callable[[ZeroPoints], Act],
+        self, sent_at: float | None, plan: Callable[[ZeroPoints], _Setting]
     ) -> None:
         """Führe etwas aus, womit der Bediener Nullpunkte setzt, und halte fest, was er setzt.
 
@@ -303,21 +328,51 @@ class MachineCommandService:
         """
         async with self._alone():
             basis, memory = self._control.basis(), self._control.zero_points
-            _raise_if(check_command(action, basis.state))
-            act = describe(basis.zero)
-            memory.begins(act, basis.zero, basis.wrong_axes, basis.finished_command)
+            history = self._control.zero_history
+            setting = plan(basis.zero)
+            _raise_if(check_command(setting.name, basis.state))
+            memory.begins(setting.act, basis.zero, basis.wrong_axes, basis.finished_command)
+            history.begins(setting.cause)
             try:
-                answer = await self._send(action, params, sent_at)
+                answer = await self._send(setting.name, setting.params, sent_at)
             except CommandRejectedError as error:
                 if error.begun:
                     memory.failed()
                 else:
                     memory.refused()
+                    history.refused()
                 raise
-            if action == "mdi.execute":
+            if setting.act.is_typed:
                 memory.accepted(answer.id)
             else:
                 memory.done()
+
+    def _taking_back(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
+        """Er nimmt eine Änderung aus dem Verlauf zurück.
+
+        SAFETY: Only while everything it has set still holds. Otherwise a zero point that somebody
+        has set since then would be gone.
+        """
+        history = self._control.zero_history
+        change = history.find(cast(int, params["change"]))
+        if change is None:
+            text = "Diese Änderung steht nicht mehr im Verlauf."
+            raise CommandRejectedError("not_found", text)
+        if not history.can_be_taken_back(change, now):
+            text = (
+                "Zurücknehmen geht nur, solange noch gilt, was die Änderung gesetzt hat. Bitte im "
+                "Verlauf nachsehen, was danach kam."
+                if not change.still_holds(now)
+                else "Seit dieser Änderung sind im Profil Achsen geändert. Dieselben Zahlen meinen "
+                "jetzt eine andere Stelle. Bitte neu nullen."
+            )
+            raise CommandRejectedError("not_available", text)
+        # Was er kennt, ändert das nicht: Danach gilt entweder wieder genau das, oder der Vergleich
+        # findet einen Unterschied, und der nächste Start fragt.
+        nothing = Act(now.system)
+        values = by_axis(change.taken_back(now))
+        order = {"place": change.place, "values": values}
+        return _Setting("wcs.take_back", order, nothing, Cause("taken_back"))
 
     @asynccontextmanager
     async def _alone(self) -> AsyncIterator[None]:
@@ -390,7 +445,7 @@ class MachineCommandService:
         await self._send("axis.home", wanted, sent_at)
 
     async def _replace_tool_table(
-        self, tools: object, sent_at: float | None
+        self, params: Mapping[str, object], sent_at: float | None
     ) -> Mapping[str, object]:
         """Ersetze die Tabelle in LinuxCNC und auf der Platte, oder nirgends."""
         if self._replacing_tool_table.locked():
@@ -399,7 +454,11 @@ class MachineCommandService:
         async with self._replacing_tool_table:
             began_at = time.monotonic()
             store = self._required_tool_table_store()
-            candidate = _checked_tool_table(store, tools)
+            if params.get("based_on") != self._tool_table_checksum():
+                # SAFETY: Somebody at a second screen has corrected a length, or a program has
+                # measured one. The whole table replaces it, and he would not even see it (B-95).
+                raise CommandRejectedError("table_outdated")
+            candidate = _checked_tool_table(store, params.get("tools"))
             try:
                 # SAFETY: On the disk first, but not in force yet. If there is no room for the
                 # table, LinuxCNC never gets it.
@@ -411,7 +470,8 @@ class MachineCommandService:
                     await asyncio.to_thread(staged.discard)
             except ToolTableError as error:
                 raise CommandRejectedError("internal_error", str(error)) from error
-        return candidate.as_document()
+            self._observe_tools()
+        return self._tool_table_document()
 
     async def _put_tools_in_force(
         self, table: ToolTableSnapshot, staged: StagedToolTable, sent_at: float | None
@@ -444,6 +504,88 @@ class MachineCommandService:
 
     async def _load_tools(self, tools: Sequence[ToolData], sent_at: float | None) -> None:
         await self._send("tool.table.update", {"tools": tool_documents(tools)}, sent_at)
+
+    # ---- Strecke messen ----------------------------------------------------------------------
+
+    def _measure_from_here(self) -> None:
+        """Merke dir, wo die Achsen stehen. Kein Nullpunkt ändert sich, und kein Start fragt danach.
+
+        Wer dafür „G92 X0“ in MDI schrieb, hatte danach eine Verschiebung, mit der nichts startet.
+        """
+        basis = self._control.basis()
+        _raise_if(check_command("position.measure_from_here", basis.state))
+        self._measured_from = basis.start.position_mm
+
+    def _measured(self, position: Mapping[str, object]) -> dict[str, float] | None:
+        """Nenne den Weg seit der gemerkten Stelle."""
+        if self._measured_from is None or not self._control.read_state().all_homed:
+            return None
+        machine = cast(Mapping[AxisName, float], position["machine"])
+        return {
+            axis: machine[axis] - begin
+            for axis, begin in zip(AXES, self._measured_from, strict=True)
+        }
+
+    # ---- Werkzeug in der Spindel und seine Länge ---------------------------------------------
+
+    async def _name_tool(self, tool: int, sent_at: float | None) -> None:
+        """Jemand hat nachgesehen, was steckt. LinuxCNC rechnet danach mit Nummer und Länge."""
+        entry = next((one for one in self._control.tools.tools if one.number == tool), None)
+        if tool and entry is None:
+            text = f"T{tool} steht nicht in der Werkzeugtabelle. Bitte zuerst dort anlegen."
+            raise CommandRejectedError("not_found", text)
+        length_mm = 0.0 if entry is None else entry.length_mm
+        await self._send("tool.set_in_spindle", {"tool": tool, "length_mm": length_mm}, sent_at)
+
+    def _set_length_reference(self, tool: int) -> None:
+        """Merke dir die Höhe des festen Punkts, den die leere Spindel oder dieses Werkzeug berührt.
+
+        SAFETY: In machine coordinates. Whatever zero point, shift or length is in force, it counts
+        for nothing here (B-41, B-118). And only with what is known to be in the spindle: 45 mm of a
+        forgotten tool would be in every length measured afterwards.
+        """
+        basis = self._control.basis()
+        _raise_if(check_command("tool.length_reference.set", basis.state))
+        number = basis.start.tool
+        is_known = basis.tool_told and basis.aborted_change is None
+        if not is_known or number != tool:
+            says = f"Laut Steuerung steckt T{number}." if number else "Laut Steuerung ist sie leer."
+            if not is_known:
+                says = "Was in der Spindel steckt, weiß die Steuerung nicht sicher."
+            text = f"{says} Bitte zuerst unter „Werkzeuge“ angeben, was wirklich steckt."
+            raise CommandRejectedError("wrong_tool", text)
+        entry = basis.tools.get(tool)
+        length_mm = 0.0 if entry is None else entry.length_mm
+        if tool and length_mm == 0.0:
+            text = (
+                f"T{tool} hat in der Werkzeugtabelle keine Länge. Als Bezug taugt nur die leere "
+                "Spindel oder ein Werkzeug, dessen Länge stimmt."
+            )
+            raise CommandRejectedError("not_available", text)
+        height_mm = basis.start.position_mm[2] - length_mm
+        reference = LengthReference(height_mm, tool, timestamp())
+        self._control.notes.change(length_reference=reference)
+
+    def _length_from_position(self) -> Mapping[str, object]:
+        """Nenne die Länge des Werkzeugs, das jetzt denselben festen Punkt berührt."""
+        basis = self._control.basis()
+        _raise_if(check_command("tool.length_from_position", basis.state))
+        reference = self._control.notes.now.length_reference
+        if reference is None:
+            text = (
+                "Es gibt noch keine Bezugshöhe. Zuerst mit der leeren Spindel oder einem Werkzeug "
+                "bekannter Länge einen festen Punkt berühren und „Bezugshöhe merken“ drücken."
+            )
+            raise CommandRejectedError("not_available", text)
+        length_mm = round(basis.start.position_mm[2] - reference.height_mm, 4)
+        if not 0.0 < length_mm <= _LONGEST_TOOL_MM:
+            # SAFETY: A tool is never shorter than nothing. So it touches another spot.
+            text = (
+                f"Das ergäbe eine Länge von {decimal_text(length_mm)} mm. Berührt das Werkzeug "
+                "wirklich denselben Punkt wie beim Merken der Bezugshöhe?"
+            )
+            raise CommandRejectedError("not_available", text)
+        return {"length_mm": length_mm, "reference": reference.as_document()}
 
     async def _confirm_tool(self, event_id: str, tool: int, sent_at: float | None) -> None:
         pending = self._pending_tool_change
@@ -482,6 +624,7 @@ class MachineCommandService:
         try:
             self._observe_program()
             self._observe_tool_change()
+            self._observe_tools()
         except Exception as error:
             # Ein unlesbarer Status darf keine Meldung aufhalten, die schon vorliegt.
             self._faults.report("Der Programmlauf ließ sich nicht beobachten", error)
@@ -543,7 +686,11 @@ class MachineCommandService:
         machine, loaded = self._control.machine, self.programs.copy
         if machine is None:
             return
-        self.programs.observe(machine, self._control.read_state().activity)
+        now = self._control.read_state()
+        if not now.all_homed:
+            # SAFETY: After the next homing the same place has other coordinates.
+            self._measured_from = None
+        self.programs.observe(machine, now.activity)
         state = cast(Mapping[str, object], machine["program"])["state"]
         if loaded is not None and state == "active":
             self._running_program = loaded.name
@@ -577,6 +724,27 @@ class MachineCommandService:
         text = f"LinuxCNC wartet auf {_tool_name(number)}."
         self._events.append(new_event("message", "info", text))
 
+    def _observe_tools(self) -> None:
+        """Merke dir über den nächsten Neustart, was LinuxCNC dabei vergisst.
+
+        SAFETY: It begins with an empty spindle and with the tool table as stored here. A length
+        that a program had measured would be gone, and nobody would hear of it.
+        """
+        machine, found = self._control.machine, self._control.tools_in_linuxcnc
+        notes, now = self._control.notes, self._control.notes.now
+        if machine is None or found is None:
+            return
+        if self._tool_table_store is not None:
+            deviating = deviations(found.tools, self._tool_table_snapshot().as_tool_data())
+            if deviating != now.tool_deviations:
+                notes.change(tool_deviations=deviating)
+        if machine["tool_told"]:
+            # Nach einem abgebrochenen Wechsel weiß niemand, welches von beiden steckt.
+            number = cast(Mapping[str, int], machine["tool"])["number"]
+            known = number if machine["aborted_change"] is None else None
+            if known != now.tool_in_spindle:
+                notes.change(tool_in_spindle=known)
+
     def _pending(self, spindle: Mapping[str, object] | None) -> list[dict[str, object]]:
         """Nenne, worauf die Maschine wartet, bis jemand bestätigt."""
         pending, requested = self._pending_tool_change, self._control.tool_change
@@ -591,8 +759,31 @@ class MachineCommandService:
             return self._control.tools.tools
         return self._tool_table_snapshot().as_tool_data()
 
+    def _deviations(self) -> tuple[ToolData, ...]:
+        """Nenne die Werkzeuge, mit denen LinuxCNC gerade anders rechnet, als in der Tabelle steht,
+        ohne Steuerung die vom letzten Mal: Mit ihnen beginnt es wieder."""
+        found = self._control.tools_in_linuxcnc
+        if found is None:
+            return self._control.notes.now.tool_deviations
+        return deviations(found.tools, self._tool_table_snapshot().as_tool_data())
+
+    def _tool_table_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``tool.schema.json``."""
+        return {
+            **self._tool_table_snapshot().as_document(),
+            "checksum": self._tool_table_checksum(),
+            "deviations": [tool.as_measures() for tool in self._deviations()],
+        }
+
     def _tool_table_checksum(self) -> str | None:
-        return None if self._tool_table_store is None else self._tool_table_snapshot().checksum
+        """Kennzeichne, was der Bediener sieht, samt dem, was LinuxCNC anders hat."""
+        if self._tool_table_store is None:
+            return None
+        checksum, found = self._tool_table_snapshot().checksum, self._deviations()
+        if not found:
+            return checksum
+        differing = json.dumps([checksum, *(tool.as_measures() for tool in found)])
+        return hashlib.sha256(differing.encode("utf-8")).hexdigest()
 
     # ---- Status ------------------------------------------------------------------------------
 
@@ -603,6 +794,14 @@ class MachineCommandService:
         """
         snapshot = dict(self._control.snapshot())
         program = cast(Mapping[str, object], snapshot.get("program"))
+        notes = self._control.notes.now
+        if "position" in snapshot:
+            position = cast(Mapping[str, object], snapshot["position"])
+            snapshot["position"] = {**position, "measured": self._measured(position)}
+        if "tool" in snapshot:
+            tool = cast(Mapping[str, object], snapshot["tool"])
+            last = None if tool["confirmed"] else notes.tool_in_spindle
+            snapshot["tool"] = {**tool, "last_number": last}
         fields: Mapping[str, Callable[[], object]] = {
             "program": lambda: self.programs.status(
                 program,
@@ -613,7 +812,11 @@ class MachineCommandService:
             "pending": lambda: self._pending(
                 cast(Mapping[str, object] | None, snapshot.get("spindle"))
             ),
+            "origins": lambda: self._origins(cast(str | None, snapshot.get("active_wcs"))),
             "tool_table_checksum": self._tool_table_checksum,
+            "length_reference": lambda: (
+                None if notes.length_reference is None else notes.length_reference.as_document()
+            ),
             "unavailable_functions": lambda: list(UNAVAILABLE_FUNCTIONS),
             "axes": lambda: _axes_document(self._profile),
         }
@@ -622,6 +825,27 @@ class MachineCommandService:
         # Von einer Aktivierung weiß nur die Aufsicht über die Steuerung. Sie trägt sie ein.
         snapshot["profile_activation"] = None
         return snapshot
+
+    def _origins(self, active: str | None) -> dict[str, object]:
+        """Nenne die Nullpunktsysteme, die jemand benutzt, und woran ein neuer Verlauf zu erkennen
+        ist."""
+        record = self._control.zero_history.record
+        if record is None or record.now is None or self._control.control_state != "connected":
+            return {"history_checksum": None, "systems": []}
+        in_use = {COORDINATE_SYSTEMS[system - 1] for system in record.now.systems_in_use}
+        programs = self._control.notes.now.last_programs
+        return {
+            "history_checksum": record.checksum,
+            "systems": [
+                {
+                    "wcs": wcs,
+                    "zero": by_axis(tuple(record.now[number] for number in PLACES[wcs])),
+                    "program": programs.get(wcs),
+                }
+                for wcs in COORDINATE_SYSTEMS
+                if wcs in in_use or wcs == active
+            ],
+        }
 
     # ---- Handgriffe --------------------------------------------------------------------------
 
@@ -658,14 +882,43 @@ class MachineCommandService:
             raise CommandRejectedError("internal_error", str(error)) from error
 
 
-def _choosing(system: int, _: ZeroPoints) -> Act:
-    """Er wählt ein Nullpunktsystem, 1 ist G54."""
-    return Act(system, chooses_system=True)
+@dataclass(frozen=True)
+class _Setting:
+    """Etwas, womit der Bediener Nullpunkte setzt."""
+
+    name: str
+    """So heißt es für den Maschinenprozess."""
+    params: Mapping[str, object]
+    act: Act
+    cause: Cause = field(default_factory=lambda: Cause("button"))
 
 
-def _zeroing(axis: int, now: ZeroPoints) -> Act:
-    """Er legt die Null in dieser Achse dorthin, wo das Werkzeug steht, im System, das gilt."""
-    return Act(now.system, places=frozenset({origin_number(now.system, axis)}))
+def _choosing(params: Mapping[str, object], _: ZeroPoints) -> _Setting:
+    """Er wählt ein Nullpunktsystem."""
+    act = Act(_system(params), chooses_system=True)
+    return _Setting("wcs.set_active", params, act)
+
+
+def _zeroing(params: Mapping[str, object], now: ZeroPoints) -> _Setting:
+    """Er legt den Nullpunkt in einer Achse danach, wo das Werkzeug steht.
+
+    SAFETY: In the system he has named. After every program G54 is in force, and whoever means the
+    part in G55 would move the zero point of the other one (B-176).
+    """
+    system = _system(params)
+    place = origin_number(system, AXES.index(_axis(params)))
+    act = Act(system, chooses_system=system != now.system, places=frozenset({place}))
+    return _Setting("wcs.zero_axis", {"position_mm": 0.0, **params}, act)
+
+
+def _typing(line: str, now: ZeroPoints) -> _Setting:
+    """Er gibt eine Zeile in MDI ein."""
+    return _Setting("mdi.execute", {"line": line}, act_of(line, now), Cause("mdi", line))
+
+
+def _system(params: Mapping[str, object]) -> int:
+    """Nenne das Nullpunktsystem, 1 ist G54."""
+    return COORDINATE_SYSTEMS.index(str(params["wcs"])) + 1
 
 
 def _raise_if(reason: RejectionReason | None) -> None:
@@ -740,6 +993,10 @@ _REJECTION_MESSAGES: dict[RejectionReason, str] = {
     "invalid_params": "Die Kommando-Parameter sind ungültig.",
     "not_found": "Das Kommando ist nicht verfügbar.",
     "wrong_tool": "LinuxCNC wartet auf ein anderes Werkzeug.",
+    "table_outdated": (
+        "Die Werkzeugtabelle hat sich inzwischen geändert, an einem anderen Gerät oder durch ein "
+        "Programm. Bitte noch einmal ansehen und dann ändern."
+    ),
     "not_available": "Diese Funktion ist in dieser Version gesperrt.",
     "control_starting": "Die Steuerung startet noch.",
     "control_failed": (

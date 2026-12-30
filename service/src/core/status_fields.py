@@ -63,4 +63,9 @@ def tool_field(machine: Mapping[str, object]) -> dict[str, object]:
     # abgebrochenen. Ein laufendes Programm ist über den Zweifel hinaus (ADR-0027).
     is_running = cast(Mapping[str, object], machine["program"])["state"] == "active"
     doubtful = () if aborted is None or is_running else aborted["wanted"]
-    return {**cast(Mapping[str, object], machine["tool"]), "doubtful_numbers": list(doubtful)}
+    return {
+        **cast(Mapping[str, object], machine["tool"]),
+        "doubtful_numbers": list(doubtful),
+        "confirmed": machine["tool_told"],
+        "last_number": None,  # Das weiß erst der Kommandodienst.
+    }

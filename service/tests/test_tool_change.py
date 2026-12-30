@@ -419,7 +419,7 @@ def test_nobody_zeroes_z_with_the_length_of_the_tool_before(workplace: Workplace
 
     refused = workplace.request("wcs.zero_axis", axis="z")
     assert refused["status"] == "rejected"
-    assert "M61 Q1 und dann G43 H1 oder M61 Q3 und dann G43 H3" in refused["message"]
+    assert "Bitte unter „Werkzeuge“ angeben, was wirklich in der Spindel" in refused["message"]
     # In MDI geht alles. Dann fragt der Start.
     workplace.type("G10 L20 P1 Z0")
     assert codes(workplace.check()) == ["origin_changed"]

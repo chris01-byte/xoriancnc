@@ -17,6 +17,7 @@ from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, load_profile
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
+from core.machine_data import folder_of
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
 from core.profile_manager import (
@@ -45,25 +46,128 @@ _TOOL = {
 }
 
 
-def test_every_profile_has_its_own_folder(repository_root: Path, tmp_path: Path) -> None:
-    """# SAFETY: Darin liegen Nullpunkte und Werkzeuge. Mit „--runtime-directory“ nahm ein neues
-    Profil nach dem nächsten Start die des vorigen (B-231)."""
+def _supervisor(profile: MachineProfile, tmp_path: Path, directory: Path) -> RuntimeSupervisor:
+    return RuntimeSupervisor(
+        profile,
+        runtime_directory=directory,
+        program_store=ProgramStore(tmp_path / "programs"),
+        preview_service=PreviewService(),
+    )
+
+
+def _tools_of(supervisor: RuntimeSupervisor) -> list[object]:
+    async def ask() -> dict[str, object]:
+        command = {"id": "t", "action": "tool.table.get", "params": {}}
+        return await supervisor.execute(command, "test", 0.0)
+
+    table = asyncio.run(ask())["data"]
+    assert isinstance(table, dict)
+    return [tool["tool"] for tool in table["tools"]]
+
+
+def test_zero_points_and_tools_belong_to_the_machine(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Eine Kopie des Profils mit einer Änderung stand mit G54 auf 0 und ohne Werkzeug da
+    (B-30). Eine andere Maschine bekam dafür mit „--runtime-directory“ die des vorigen (B-231)."""
     mill = load_profile(repository_root / "profiles" / "sim.toml")
-    router = replace(mill, runtime_name="router")
+    copy = replace(mill, runtime_name="copy")
+    router = replace(copy, machine_name="Router")
+    directory = tmp_path / "runtime"
+    first = _supervisor(mill, tmp_path, directory)
+    first._session.commands._required_tool_table_store().replace([_TOOL])
 
-    def folders(directory: Path | None) -> set[Path]:
-        return {
-            RuntimeSupervisor(
-                started_with,
-                runtime_directory=directory,
-                program_store=ProgramStore(tmp_path / "programs"),
-                preview_service=PreviewService(),
-            )._runtime_directory_for(router)
-            for started_with in (mill, router)
-        }
+    assert _tools_of(_supervisor(copy, tmp_path, directory)) == [1]
+    assert _tools_of(_supervisor(router, tmp_path, directory)) == []
+    folders = {_folder(_supervisor(p, tmp_path, directory)) for p in (mill, copy, router)}
+    assert len(folders) == 2
+    # Die Laufordner bleiben beim Profil, und dort liegt sonst nichts.
+    assert first._runtime_directory_for(copy) == directory / "copy"
+    assert {folder.parent for folder in folders} == {directory / "machines"}
 
-    assert folders(tmp_path / "runs") == {tmp_path / "runs" / "router"}
-    assert folders(None) == {default_runtime_directory(router)}
+
+def _folder(supervisor: RuntimeSupervisor) -> Path:
+    return supervisor._session.runtime._parameters._stored.parent
+
+
+@pytest.mark.parametrize("is_configured", [True, False])
+def test_the_folders_are_below_the_home_directory(
+    repository_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    is_configured: bool,
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    mill = load_profile(repository_root / "profiles" / "sim.toml")
+    supervisor = RuntimeSupervisor(
+        mill,
+        runtime_directory=tmp_path / "elsewhere" if is_configured else None,
+        program_store=ProgramStore(tmp_path / "programs"),
+        preview_service=PreviewService(),
+    )
+    data = tmp_path / ("elsewhere" if is_configured else "home/.xoriancnc")
+    assert _folder(supervisor).parent == data / "machines"
+    if not is_configured:
+        assert supervisor._runtime_directory_for(mill) == default_runtime_directory(mill)
+
+
+def test_the_first_start_takes_over_what_lies_with_the_profile(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Vor LP-10 lag alles in einem Ordner je Profil."""
+    mill = load_profile(repository_root / "profiles" / "sim.toml")
+    directory = tmp_path / "runtime"
+    ToolTableStore(directory / mill.runtime_name).replace([_TOOL])
+    # Schon vor dem ersten Start sagt die Prüfung, was dann gilt.
+    router = _supervisor(
+        replace(mill, machine_name="Router", runtime_name="r"), tmp_path, directory
+    )
+    new, in_force = router.machines(mill)
+    assert (new.tools, in_force.tools, in_force.name) == (1, 0, "Router")
+
+    supervisor = _supervisor(mill, tmp_path, directory)
+    assert _tools_of(supervisor) == [1]
+    assert (directory / mill.runtime_name / "xoriancnc.tools.json").exists()
+    # Danach zählt nur noch der neue Ordner.
+    ToolTableStore(directory / mill.runtime_name).replace([])
+    assert _tools_of(_supervisor(mill, tmp_path, directory)) == [1]
+    assert supervisor.machines(mill)[0].tools == 1
+
+
+def test_without_its_data_the_control_does_not_start(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Sonst sähe es aus, als hätte noch nie jemand einen Nullpunkt gesetzt."""
+
+    def full(*_: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    mill = load_profile(repository_root / "profiles" / "sim.toml")
+    directory = tmp_path / "runtime"
+    ToolTableStore(directory / mill.runtime_name).replace([_TOOL])
+    monkeypatch.setattr("core.machine_data.shutil.copyfile", full)
+    obstacle = _supervisor(mill, tmp_path, directory)._session.profile.obstacle
+    assert obstacle is not None
+    assert obstacle.startswith("Nullpunkte und Werkzeuge ließen sich nicht in den neuen Ordner")
+    monkeypatch.undo()
+    assert _supervisor(mill, tmp_path, directory)._session.profile.obstacle is None
+
+
+def test_a_placeholder_shows_the_tools_of_its_machine_and_takes_nothing_over(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Ist offen, welches Profil gilt, springt das vom Simulator ein. Es übernähme sonst
+    die Nullpunkte der echten Maschine in den Simulator."""
+    real = mesa_profiles.load(tmp_path)
+    directory = tmp_path / "runtime"
+    ToolTableStore(directory / real.runtime_name).replace([_TOOL])
+    simulator = load_profile(repository_root / "profiles" / "sim.toml")
+    placeholder = replace(
+        simulator, runtime_name=real.runtime_name, obstacle="?", stands_for=real.identity
+    )
+    assert _tools_of(_supervisor(placeholder, tmp_path, directory)) == []
+    assert not (directory / "machines").exists()
+    assert _tools_of(_supervisor(real, tmp_path, directory)) == [1]
+    assert _tools_of(_supervisor(placeholder, tmp_path, directory)) == [1]
+    assert _tools_of(_supervisor(simulator, tmp_path, directory)) == []
 
 
 def test_a_restart_takes_what_has_been_corrected_meanwhile(
@@ -657,15 +761,16 @@ def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_run
     run(scenario)
 
 
-def test_nobody_keeps_the_tool_table_of_the_previous_profile(run) -> None:  # type: ignore[no-untyped-def]
-    """Ein zweites Gerät schriebe sonst die Werkzeuge des alten Profils ins neue."""
+def test_nobody_keeps_the_tool_table_of_the_previous_machine(run) -> None:  # type: ignore[no-untyped-def]
+    """Ein zweites Gerät schriebe sonst die Werkzeuge der alten in die neue."""
 
     async def scenario(plant: Plant) -> None:
         plant.add_profile("neu")
         await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
-        # Beide Tabellen sind die erste ihres Profils. Ihre Nummer allein verriete nichts.
+        # Beide Tabellen sind die erste ihrer Maschine. Ihre Nummer allein verriete nichts.
         plant.supervisor._session.commands._required_tool_table_store().replace([_TOOL])
-        ToolTableStore(plant.runtime / "neu").replace([{**_TOOL, "tool": 2}])
+        other = load_profile(plant.store.path_for("neu"))
+        ToolTableStore(folder_of(other.identity, plant.runtime)).replace([{**_TOOL, "tool": 2}])
         before = plant.status()
 
         fake_linuxcnc.play(plant.fake, "wait 0.2\nready\nserve")

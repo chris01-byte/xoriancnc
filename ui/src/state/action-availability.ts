@@ -71,6 +71,7 @@ const rules = {
   'jog.increment': { during: idle, needsReference: true },
   'wcs.set_active': { during: idle, needsReference: true },
   'wcs.zero_axis': { during: idle, needsReference: true },
+  'wcs.take_back': { during: idle, needsReference: true },
   'mdi.execute': { during: idle, needsReference: true },
   'override.set': { during: switchedOn },
   'program.load': { during: nothingMoves },

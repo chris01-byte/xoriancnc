@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -13,6 +14,7 @@ import pytest
 from core.machine.offsets import Offsets
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
 from core.typed_line import act_of
+from core.zero_history import Cause
 from core.zero_points import FIXED_PLACES, SYSTEM, Act, Known, ZeroPoints, origin_number
 from tests.fakes import let_him_know
 
@@ -365,7 +367,7 @@ def test_the_preview_calculates_with_the_zero_points_that_count(
     _linuxcnc_saves(link, _parameters(**_READ_AHEAD | {"p5221": 1.0}))
 
     assert file.read() == before
-    assert (file.version, file.origin_changed_at("g55")) == (version, None)
+    assert (file.version, file.history.last_at("g55")) == (version, None)
     file.close()
 
 
@@ -484,15 +486,15 @@ def test_the_time_of_a_new_zero_point_is_known(memory: Path, stored: Path, link:
     stored.write_text(_parameters(), encoding="utf-8")
     file = ParameterFile(stored, memory)
     file.open(link)
-    assert file.origin_changed_at("g54") is None
+    assert file.history.last_at("g54") is None
     before, version = datetime.now(UTC), file.version
 
     _linuxcnc_saves(link, _parameters(p5243=-12.5))
     file.read()  # So wartet eine Startprüfung nicht auf den nächsten Blick in die Datei.
 
-    changed = file.origin_changed_at("g55")
-    assert changed is not None and before <= changed <= datetime.now(UTC)
-    assert file.origin_changed_at("g54") is None
+    changed = file.history.last_at("g55")
+    assert changed is not None and before <= changed.at <= datetime.now(UTC)
+    assert file.history.last_at("g54") is None
     assert file.version == version + 1
     file.close()
 
@@ -509,7 +511,7 @@ def test_a_shift_moves_the_preview_and_no_zero_point(
     _linuxcnc_saves(link, _parameters(p5210=1.0, p5211=5.0))
     file.read()
 
-    assert (file.version, file.origin_changed_at("g54")) == (version + 1, None)
+    assert (file.version, file.history.last_at("g54")) == (version + 1, None)
     file.close()
 
 
@@ -532,7 +534,7 @@ def test_a_file_that_is_only_written_again_changes_nothing(
     file.read()
 
     assert file.version == version + 1
-    assert file.origin_changed_at("g54") is None
+    assert file.history.last_at("g54") is None
     file.close()
 
 
@@ -546,7 +548,7 @@ def test_changes_are_noticed_even_when_nobody_asks(memory: Path, stored: Path, l
     _linuxcnc_saves(link, _parameters(p5383=3.0))
 
     assert _soon(lambda: file.version == version + 1)
-    assert file.origin_changed_at("g59.3") is not None
+    assert file.history.last_at("g59.3") is not None
     file.close()
 
 
@@ -573,6 +575,138 @@ def test_a_file_that_did_not_fit_into_memory_is_never_believed(
     again.open(link)
     assert again.read() == _parameters(p5221=1.0).encode()
     again.close()
+
+
+# ---- Wann jeder Nullpunkt noch einmal bestätigt wird (ADR-0030) ---------------------------------
+
+_EVERY_ORIGIN = frozenset(
+    origin_number(system, axis) for system in range(1, 10) for axis in range(3)
+)
+_EVERY_PLACE = frozenset((*FIXED_PLACES[28], *FIXED_PLACES[30]))
+
+
+def _known_after_a_start(
+    stored: Path, memory: Path, link: Path, measured_with: str = "these axes"
+) -> Known:
+    """Starte und beende die Steuerung einmal. Zurück kommt, was der Bediener dabei kannte."""
+    file = ParameterFile(stored, memory, measured_with=measured_with)
+    file.open(link)
+    known = file.zero_points.look(ZeroPoints.read(file.read()))
+    file.close()
+    return known
+
+
+def test_after_a_power_failure_every_zero_point_is_asked_about(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """# SAFETY: Der letzte gesetzte kann fehlen, und dann führe das Programm vom vorletzten aus
+    (B-29). Welcher es war, weiß niemand mehr."""
+    _known_after_a_start(stored, memory, link)
+    file = ParameterFile(stored, memory, measured_with="these axes")
+    file.open(link)
+    assert file.zero_points.look(ZeroPoints.read(file.read())).unclear == frozenset()
+    _die(file)
+    shutil.rmtree(memory)  # Mit dem Strom ist auch der Arbeitsspeicher weg.
+    memory.mkdir()
+
+    known = _known_after_a_start(stored, memory, link)
+    assert (known.unclear, known.doubted) == (_EVERY_ORIGIN, _EVERY_PLACE)
+    assert set(known.why.values()) == {"power"}
+    assert known.points[ORIGIN_X] == 1.0
+    # Danach ist sie ordentlich beendet worden. Wer noch nichts bestätigt hat, bleibt im Zweifel.
+    assert _known_after_a_start(stored, memory, link) == known
+
+    file = ParameterFile(stored, memory, measured_with="these axes")
+    file.open(link)
+    let_him_know(file.zero_points, Known(known.points))
+    file.close()
+    assert _known_after_a_start(stored, memory, link).unclear == frozenset()
+
+
+def test_a_crash_of_the_service_alone_loses_no_zero_point(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Im Arbeitsspeicher steht dann noch alles. Eine Frage hülfe niemandem."""
+    file = ParameterFile(stored, memory, measured_with="these axes")
+    file.open(link)
+    _die(file)
+    assert _known_after_a_start(stored, memory, link).unclear == frozenset()
+
+
+def test_with_other_axes_every_zero_point_is_asked_about(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """# SAFETY: Mit anderen Schritten je Millimeter oder einer anderen Referenz liegt jeder
+    Nullpunkt woanders."""
+    # Aus einer Fassung von vor LP-10 weiß niemand, welche es waren. Geändert hat sie niemand: Ein
+    # Profil, das gilt, ist schreibgeschützt, und jedes hatte seine eigenen Daten.
+    assert _known_after_a_start(stored, memory, link, "the first").unclear == frozenset()
+    assert _known_after_a_start(stored, memory, link, "the first").unclear == frozenset()
+    known = _known_after_a_start(stored, memory, link, "others")
+    assert (known.unclear, known.doubted) == (_EVERY_ORIGIN, _EVERY_PLACE)
+    assert set(known.why.values()) == {"axes"}
+    assert _known_after_a_start(stored, memory, link, "others") == known
+
+
+def test_nobody_is_asked_at_a_new_machine(memory: Path, tmp_path: Path, link: Path) -> None:
+    """Dort hat noch niemand etwas gesetzt."""
+    known = _known_after_a_start(tmp_path / "new" / NAME, memory, link)
+    assert (known.unclear, known.doubted) == (frozenset(), frozenset())
+
+
+def test_unreadable_notes_count_as_other_axes(memory: Path, stored: Path, link: Path) -> None:
+    """# SAFETY: Womit gemessen ist, weiß dann niemand mehr."""
+    _known_after_a_start(stored, memory, link)
+    stored.with_suffix(".notes").write_text("{", encoding="utf-8")
+    assert set(_known_after_a_start(stored, memory, link).why.values()) == {"axes"}
+
+
+# ---- Verlauf (ADR-0030) -------------------------------------------------------------------------
+
+
+def test_the_history_survives_and_ends_where_the_axes_change(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """Der Bediener findet auch morgen noch, was er heute aus Versehen verstellt hat.
+
+    # SAFETY: Sind die Achsen im Profil andere, meinen dieselben Zahlen eine andere Stelle."""
+    file = ParameterFile(stored, memory, measured_with="these axes")
+    file.open(link)
+    file.history.begins(Cause("button"))
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    # Auch ohne ordentliches Ende: Er steht auf der Platte, sobald der Nullpunkt dort steht.
+    assert _soon(lambda: b"button" in _bytes_of(stored.with_suffix(".history")))
+    file.close()
+
+    def last_change(measured_with: str) -> tuple[Cause, bool]:
+        again = ParameterFile(stored, memory, measured_with=measured_with)
+        again.open(link)
+        again.close()
+        change = again.history.last_at("g54")
+        assert change is not None
+        return change.cause, again.history.can_be_taken_back(change, ZeroPoints({ORIGIN_X: 2.0}))
+
+    assert last_change("these axes") == (Cause("button"), True)
+    assert last_change("others") == (Cause("button"), False)
+
+
+def _bytes_of(path: Path) -> bytes:
+    return path.read_bytes() if path.exists() else b""
+
+
+def test_a_full_memory_is_said_as_long_as_it_is_full(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """LinuxCNC merkt es nicht. Im Verlauf fehlte sonst still, was sich gerade ändert."""
+    file = ParameterFile(stored, memory)
+    file.open(link)
+    assert file.problem is None
+    _linuxcnc_saves(link, "5221\t9.0")
+    assert _soon(lambda: file.problem is not None)
+    assert "Arbeitsspeicher voll" in str(file.problem)
+    _linuxcnc_saves(link, _parameters(p5221=3.0))
+    assert _soon(lambda: file.problem is None)
+    file.close()
 
 
 def test_the_content_is_readable_before_and_after_linuxcnc_runs(

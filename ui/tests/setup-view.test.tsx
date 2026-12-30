@@ -792,7 +792,10 @@ describe('Einrichten', () => {
     expect(sendCommand).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toHaveTextContent('Achse Z in G57');
     choose(de.setup.zeroConfirm);
-    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', { axis: 'z' });
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', {
+      axis: 'z',
+      wcs: 'g57',
+    });
   });
 
   it('SAFETY: setzt keinen, sobald niemand mehr weiß, welcher es wäre', () => {

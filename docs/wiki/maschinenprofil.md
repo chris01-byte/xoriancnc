@@ -57,7 +57,7 @@ home = { input = 3, contact = "normally_closed" }
 | Abschnitt | Inhalt | Pflicht |
 |---|---|---|
 | `profile_version` | `2` | ja |
-| `[machine]` | Name | ja |
+| `[machine]` | Name der Maschine. Zu ihm gehören [Nullpunkte und Werkzeuge](#was-nicht-ins-profil-gehört) | ja |
 | `[controller]` | Simulator oder Mesa-Karte mit Kartentyp und Adresse | ja |
 | `[axes.x]`, `[axes.y]`, `[axes.z]` | Verfahrweg, Geschwindigkeit, Beschleunigung, Referenz | ja |
 | `[axes.x.drive]`, `[axes.x.switches]` | Antrieb und Schalter jeder Achse | bei einer Mesa-Karte |
@@ -224,7 +224,9 @@ Störungsmeldungen, oder ein Referenzschalter zusammen mit dem Endschalter, zu d
 
 ## Was es noch nicht gibt
 
-- **Zwei Motoren an einer Achse,** wie bei vielen Portalfräsen, und eine vierte Achse.
+- **Zwei Motoren an einer Achse,** wie bei vielen Portalfräsen, und eine vierte Achse. Die zwei Motoren sind
+  [geplant](../loesungskonzept/loesungskonzept.md#72-die-pakete).
+- **Glasmaßstäbe an den Achsen.** Auch sie sind geplant.
 - **Servos mit Drehgeber an der Karte.** Servos, die Takt und Richtung verstehen, gehen.
 - **Einen Drehgeber an der Spindel.** Programme mit `G33`, `G33.1`, `G76` oder `G95` starten an einer Karte deshalb
   nicht. Ohne Ausgang für die Drehrichtung startet auch nichts mit `M4`, `G74` oder `G84`.
@@ -245,4 +247,10 @@ was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
   unter `[custom_hal]`, startet die Steuerung nicht. Die Oberfläche nennt den Grund. Dann unter
   **„Konfiguration“** eine Kopie ohne diese Zeilen anlegen und aktivieren.
 - **Zugang aus dem Netz.** Er gehört zum Rechner, nicht zur Maschine.
-- **Nullpunkte und Werkzeuge.** Die stellt man an der Oberfläche ein.
+- **Nullpunkte und Werkzeuge.** Die stellt man an der Oberfläche ein. Sie gehören zur Maschine, und die erkennt der
+  Service an ihrem Namen im Profil. Wer eine Kopie des Profils ändert und aktiviert, behält alles, solange dieser Name
+  gleich bleibt. Mit einem anderen Namen ist es eine andere Maschine, und alles beginnt bei null. Vor dem Aktivieren
+  steht das da. Wer eine zweite Fräse an denselben Rechner anschließt, gibt ihr deshalb einen eigenen Namen.
+- **Geänderte Achsen verschieben Nullpunkte.** Sind Verfahrweg, Referenzfahrt oder Antrieb einer Achse anders als
+  bisher, fragt der nächste Start in jedem Koordinatensystem einmal, ob der Nullpunkt noch stimmt. Geschwindigkeit und
+  Beschleunigung zählen nicht.

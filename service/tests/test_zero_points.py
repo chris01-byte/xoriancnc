@@ -16,6 +16,7 @@ from core.zero_points import (
     SYSTEM,
     Act,
     Confirmed,
+    Doubt,
     Known,
     LastingShift,
     SystemUse,
@@ -1068,3 +1069,25 @@ def test_a_shift_he_types_says_nothing_about_the_system(
     operator.leaves(system=1.0)
     known = does(operator)
     assert (known.last_system, known.points.system) == (2, 2)
+
+
+@pytest.mark.parametrize("why", ["power", "axes"])
+def test_why_everything_is_in_doubt_outlives_a_restart(why: Doubt) -> None:
+    """Er macht erst morgen weiter, und der Dialog nennt dann noch denselben Anlass."""
+    known = Known(ZeroPoints({ORIGIN_X: 5.0})).in_doubt(why)
+    assert {number for number, reason in known.why.items() if reason == why} == {
+        *known.unclear,
+        *known.doubted,
+    }
+    assert Known.from_text(known.as_text()) == known
+
+
+def test_the_reason_goes_with_the_doubt() -> None:
+    """Er hat X seither neu genullt und dann in MDI unter einer Verschiebung noch einmal. Das hat
+    mit dem Stromausfall nichts mehr zu tun."""
+    now = ZeroPoints({ORIGIN_X: 5.0})
+    known = Known(now).in_doubt("power")
+    known = known.zeroing(Act(1, places=frozenset({ORIGIN_X})), now, is_told=False)
+    assert ORIGIN_X not in known.unclear | known.why.keys()
+    again = replace(known, unclear=known.unclear | {ORIGIN_X})
+    assert ORIGIN_X not in again.why and ORIGIN_Z in again.why

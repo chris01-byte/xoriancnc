@@ -134,6 +134,14 @@ class ApiSchemaValidator:
         """Validiere einen revisionsnummerierten Werkzeugtabellen-Schnappschuss."""
         self._validate_definition(document, "tool.schema.json", "tool_table")
 
+    def validate_length_from_position(self, document: object) -> None:
+        """Prüfe eine Werkzeuglänge aus der Z-Position."""
+        self._validate_definition(document, "tool.schema.json", "length_from_position")
+
+    def validate_zero_history(self, document: object) -> None:
+        """Prüfe den Verlauf der Nullpunkte."""
+        self._validate_definition(document, "zero.schema.json", "zero_history")
+
     def validate_preview(self, document: object) -> None:
         """Validiere eine serverseitig erzeugte Vorschau-Geometrie."""
         self._validate(document, "preview.schema.json")
