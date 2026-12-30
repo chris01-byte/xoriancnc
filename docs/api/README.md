@@ -618,7 +618,8 @@ lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 
 Was in MDI niemand vorher prüfen kann, lehnt der Service mit `not_available` ab: berechnete G- und M-Nummern, `M70`,
 `M72` und `M73` (B-261), `M3` ohne Drehzahl und den Aufruf eines Unterprogramms, solange im geladenen Programm ein
-Werkzeugwechsel steht (B-268). `message` nennt den Grund und was stattdessen geht.
+Werkzeugwechsel steht (B-268, B-272), außer hinter einem Relais ohne Drehrichtung. `message` nennt den Grund und was
+stattdessen geht.
 
 ## Meilenstein 3: Status-Synchronisierung
 

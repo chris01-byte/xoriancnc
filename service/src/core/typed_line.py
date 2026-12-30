@@ -70,14 +70,16 @@ def obstacle_to(
                 "Zum Ausschalten M5."
             )
     called = loaded if text.calls_another(1) else b""
-    if spindle.output != "on_off" and changes_tools(called):
-        # SAFETY: In a program somebody is asked, when a cutter turns with the speed of another one.
-        # Here nobody is. The service looked afterwards which speed was left, and four times it let
-        # a wrong one pass or switched the spindle off without a word (B-244, B-250, B-268).
+    if (spindle.output != "on_off" or spindle.can_reverse) and changes_tools(called):
+        # SAFETY: In a program somebody is asked, when a cutter turns as fast as another one or the
+        # other way round. Here nobody is. The service looked afterwards which speed was left, and
+        # four times it let a wrong one pass or switched the spindle off without a word (B-244,
+        # B-250, B-268). A relay has one speed, but maybe two directions (B-272).
         return (
-            "Im geladenen Programm steht ein Werkzeugwechsel. Ob danach für jedes Werkzeug die "
-            "richtige Drehzahl gilt, prüft in MDI niemand. Bitte den Aufruf in ein Programm "
-            "schreiben und dieses starten."
+            "Im geladenen Programm steht ein Werkzeugwechsel (M6), und wie sich danach jedes "
+            "Werkzeug dreht, prüft in MDI niemand. Bitte Wechsel, G43 und M3 mit S einzeln "
+            "eingeben oder den Aufruf als Programm starten. Unterprogramme ohne Wechsel gehen aus "
+            "einer Datei, in der kein M6 steht."
         )
     for program in (typed, called):
         if line_that_releases_the_brake(program) is not None:

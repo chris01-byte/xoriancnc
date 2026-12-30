@@ -805,13 +805,15 @@ def test_no_typed_line_calls_a_tool_change(
     response = answer(profile)
     if is_refused:
         assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert "Bitte den Aufruf in ein Programm schreiben" in str(response["message"])
+        assert "einzeln eingeben oder den Aufruf als Programm starten" in str(response["message"])
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
-    # Ein Relais kennt nur eine Drehzahl.
-    relay = replace(profile, spindle=replace(profile.spindle, output="on_off"))
-    assert answer(relay)["status"] == "accepted"
+    # Ein Relais kennt nur eine Drehzahl. Dreht es auch links herum, holte M73 das zurück (B-272).
+    for reverse in (None, 1):
+        relay = replace(profile.spindle, output="on_off", reverse=reverse)
+        status = answer(replace(profile, spindle=relay))["status"]
+        assert status == ("rejected" if is_refused and reverse is not None else "accepted")
 
 
 @pytest.mark.parametrize("line", ["M70", "G0 X9 M72", "m073"])
