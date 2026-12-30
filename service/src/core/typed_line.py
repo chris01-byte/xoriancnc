@@ -7,6 +7,8 @@ meant. A typed line only says what it touches, and the next start asks about tha
 
 from __future__ import annotations
 
+from typing import Final
+
 from config.profile import SpindleProfile
 from core.preview.program_text import (
     SYSTEM_CODES,
@@ -27,6 +29,13 @@ from core.program_check import (
     looks_like_thousands,
 )
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
+
+# SAFETY: At the end of the loaded file the call would come after the main program, and that one
+# would run first (B-285).
+_IN_A_FILE_OF_ITS_OWN: Final = (
+    "das Unterprogramm, darunter den Aufruf und darunter M2 in eine eigene Datei schreiben und sie "
+    "starten."
+)
 
 
 def obstacle_to(
@@ -85,15 +94,15 @@ def obstacle_to(
         return (
             "Im geladenen Programm steht ein Werkzeugwechsel (M6), und wie sich danach jedes "
             "Werkzeug dreht, prüft in MDI niemand. Bitte Wechsel, G43 und M3 mit S einzeln "
-            "eingeben oder den Aufruf als Programm starten. Unterprogramme ohne Wechsel gehen aus "
-            "einer Datei, in der kein M6 steht."
+            f"eingeben. Oder {_IN_A_FILE_OF_ITS_OWN} Unterprogramme ohne Wechsel gehen aus einer "
+            "Datei, in der kein M6 steht."
         )
     if any(_obstacle_to_speed(speed, spindle) is not None for speed in speeds_in(called)):
         return (
             "Im geladenen Programm steht eine Drehzahl (S), die erst LinuxCNC ausrechnet oder die "
-            "diese Spindel laut Profil nicht hat, und in MDI fragt danach niemand. Bitte den "
-            "Aufruf als Programm starten. Unterprogramme ohne S gehen aus einer Datei, in der "
-            "keines steht."
+            "diese Spindel laut Profil nicht hat, und in MDI fragt danach niemand. Bitte "
+            f"{_IN_A_FILE_OF_ITS_OWN} Unterprogramme ohne S gehen aus einer Datei, in der keines "
+            "steht."
         )
     for program in (typed, called):
         if line_that_releases_the_brake(program) is not None:

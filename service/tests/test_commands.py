@@ -853,7 +853,8 @@ def test_no_typed_line_calls_a_tool_change(
     response = answer(profile)
     if is_refused:
         assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert "einzeln eingeben oder den Aufruf als Programm starten" in str(response["message"])
+        assert "einzeln eingeben. Oder das Unterprogramm" in str(response["message"])
+        assert "in eine eigene Datei schreiben" in str(response["message"])
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
@@ -895,7 +896,9 @@ def test_no_typed_line_calls_a_speed_that_nobody_has_checked(
     response = answer()
     if is_refused:
         assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert "Bitte den Aufruf als Programm starten" in str(response["message"])
+        assert "eine Drehzahl (S), die erst LinuxCNC ausrechnet" in str(response["message"])
+        # Ans Ende der geladenen gehängt, liefe zuerst deren Hauptprogramm (B-285).
+        assert "in eine eigene Datei schreiben" in str(response["message"])
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
