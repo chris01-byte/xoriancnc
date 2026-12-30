@@ -99,8 +99,8 @@ aus.
 ![Die Oberfläche nach dem Start](bilder/nach-dem-start.png)
 
 > [!IMPORTANT]
-> `--profile` zählt nur beim allerersten Start. Danach gilt das Profil, das zuletzt unter **„Konfiguration“**
-> aktiviert wurde. Nennt die Datei andere Werte, bleibt die Steuerung aus, bis jemand
+> Die Datei hinter `--profile` übernimmt die Steuerung nur beim allerersten Start. Danach gilt das Profil, das zuletzt
+> unter **„Konfiguration“** aktiviert wurde. Nennt die Datei andere Werte, bleibt die Steuerung aus, bis jemand
 > [entscheidet](maschinenprofil.md#ein-profil-anlegen). **Vor dem Einschalten über die Achsen sehen: Dort muss
 > „Istwerte im Simulator“ stehen.** Steht da nur „Istwerte“, bewegt sich eine echte Maschine.
 

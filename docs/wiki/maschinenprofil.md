@@ -123,23 +123,25 @@ lief.
 Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und beides neu anlegen.
 
 > [!IMPORTANT]
-> Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Angabe `--profile` beim Start zählt nur beim allerersten Mal,
-> und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
+> Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Datei hinter `--profile` übernimmt die Steuerung nur beim
+> allerersten Start von selbst, und auch dann nur ohne Warnungen. Sonst liegt sie als Entwurf unter **„Konfiguration“**, und die
 > Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand den Entwurf geändert
 > hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Ohne diesen Neustart lässt sich
 > der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte.
 >
 > **Ist an dieser Datei später etwas anders, muss jemand entscheiden:** wenn sie andere Werte nennt, wenn sie fehlt oder
 > sich nicht lesen lässt und wenn beim Start eine andere genannt ist. Die Steuerung bleibt dann aus. Der Inhalt der Datei
-> steht unter **„Konfiguration“** als Entwurf. Entweder ihn oder das bisherige Profil prüfen und aktivieren. Kommentare,
+> steht unter **„Konfiguration“**, und die Meldung nennt den Namen: Meist ist es ein neuer Entwurf. Gibt es schon ein
+> Profil mit denselben Werten, ist es dieses. Entweder ihn oder das bisherige Profil prüfen und aktivieren. Kommentare,
 > Reihenfolge und Zeilenenden ändern nichts, und lautet die Datei wie das Profil, das gilt, fragt auch niemand.
 >
 > **Die Datei gehört auf die Platte dieses Rechners,** nicht auf einen Stick oder ins Netz. Was dort erst nach dem Service
 > auftaucht, fehlt ihm bei jedem Start. Hat das einmal jemand bestätigt, bemerkt er auch keine Änderung darin mehr.
 >
-> **Im Terminal zählt jedes Mal, was dort steht.** Wer den Simulator nennt, während das Profil einer Karte gilt, muss
-> zuerst eines von beiden aktivieren. Ohne `--profile` startet die Steuerung gleich mit dem Profil, das gilt. Der
-> eingerichtete Dienst nennt ohne eigene Datei `profiles/sim.toml`. Die gehört zum Programm und fragt dort nie.
+> **Von Hand gestartet, zählt jedes Mal, welche Datei genannt ist,** im Terminal ebenso wie in einem Skript. Wer den
+> Simulator nennt, während das Profil einer Karte gilt, muss zuerst eines von beiden aktivieren. Ohne `--profile` startet
+> die Steuerung gleich mit dem Profil, das gilt. Der eingerichtete Dienst nennt ohne eigene Datei `profiles/sim.toml`. Die
+> gehört zum Programm, und nach ihr fragt er nur, wenn er davor eine andere nannte.
 >
 > Ist das aktive Profil selbst verloren gegangen, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt aus, und
 > die Seite sagt, was fehlt.

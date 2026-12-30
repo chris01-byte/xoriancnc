@@ -57,11 +57,22 @@ fährt, als jemand glaubt, ist gefährlich.
 |---|---|
 | Die Datei nennt andere Werte, oder es ist eine andere Datei | Die Steuerung bleibt aus |
 | Sie fehlt, ist gesperrt oder antwortet 3 s lang nicht | Ebenso, denn ob sie geändert ist, weiß dann niemand (B-274). Wer trotzdem entscheidet, wird danach nicht mehr nach ihr gefragt, bis sie wieder da war |
-| Im Terminal genannt, lautet sie anders als das Profil einer Karte, das gilt | Die Steuerung bleibt jedes Mal aus. Wer den Simulator eintippt, meint ihn auch beim zweiten Mal (B-276) |
+| Jemand hat den Service von Hand gestartet, und die genannte Datei lautet anders als das Profil einer Karte, das gilt | Die Steuerung bleibt jedes Mal aus. Wer den Simulator nennt, meint ihn auch beim zweiten Mal (B-276). Die Meldung sagt, dass es ohne `--profile` keine Frage gibt |
 | Nur Kommentare, Reihenfolge, Zeilenenden oder „320“ statt „320.0“ sind anders | nichts |
 | Sie lautet wie das Profil, das gilt | nichts |
 | `--profile` fehlt | nichts, denn niemand hat eine Datei genannt |
-| Der Dienst nennt `profiles/sim.toml` | nichts. Sie gehört zum Programm, und manches Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert |
+| Der Dienst nennt `profiles/sim.toml` und nannte zuletzt keine andere | nichts. Sie gehört zum Programm, und manches Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert |
+
+**Von Hand heißt: nicht von systemd** (B-278). Zuerst zählte nur das Terminal. Mit `nohup`, aus einem Skript oder
+durch einen KI-Agenten gestartet, hielt sich der Service für den Dienst, und die echte Maschine fuhr, obwohl der
+Simulator genannt war. systemd nennt dem Dienst seine eigene Prozessnummer (`SYSTEMD_EXEC_PID`). Alles andere hat keine
+oder erbt eine fremde. Wer den Dienst über ein eigenes Skript startet, das den Service nicht mit `exec` aufruft, wird
+deshalb auch jedes Mal gefragt.
+
+`install.sh` lässt dem Dienst die Datei, die er schon nennt (B-279). Vorher stand nach einer zweiten Installation ohne
+`XORIAN_PROFILE` wieder der Simulator darin. Wer danach seine eigene Datei berichtigte, bekam keine Frage mehr.
+
+Auch beim allerersten Start wartet der Service höchstens 3 s auf die Datei und sagt dann, woran es liegt (B-280).
 
 Die Metadaten halten unter `settled_file` fest, welche Datei es war, was darin stand und ob sie fehlte, als zuletzt
 feststand, was gilt. Eine Ablage von vor dem 30.12.2026 kennt das nicht. Lautet die Datei dann anders als das Profil,

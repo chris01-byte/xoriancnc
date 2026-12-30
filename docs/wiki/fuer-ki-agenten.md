@@ -40,8 +40,14 @@ Menschen beim Bedienen helfen.
 
 **Ob es der Simulator ist,** sagt der Status: `link.hostmot2` ist dann `"sim"`. Prüfe das vor **jedem**
 Kommando, denn das Profil kann unter derselben Verbindung wechseln. Steht dort etwas anderes, hängt eine echte
-Karte daran, und du schickst nichts. Der Befehl `--profile profiles/sim.toml` beweist es nicht: Er zählt nur
-beim allerersten Start.
+Karte daran, und du schickst nichts. Der Befehl `--profile profiles/sim.toml` beweist es nicht: Gilt auf diesem
+Rechner das Profil einer Karte, bleibt die Steuerung aus und fragt. Aktiviere dann keines, auch nicht den Simulator.
+Was auf diesem Rechner gilt, entscheidet ein Mensch. Für einen eigenen Versuch nimm einen eigenen Ordner, denn dort
+gilt noch nichts:
+
+```bash
+HOME="$(mktemp -d)" .venv/bin/python -m xoriand --profile profiles/sim.toml
+```
 
 ## Welche Quelle gilt
 

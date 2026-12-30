@@ -411,6 +411,7 @@ neu, auch `control.restart`.
 Gilt schon ein Profil, startet die Steuerung damit, solange feststeht, dass es noch gelten soll. Nennt die Datei
 aus `--profile` andere Werte als zuletzt, ist eine andere genannt, fehlt sie auf einmal oder kam das letzte Aktivieren
 nicht zu Ende, bleibt sie aus (`linuxcnc: failed`), bis jemand ein Profil aktiviert, auch das bisherige (ADR-0018).
+Von Hand statt als Dienst gestartet, fragt er bei jedem Start mit einer Datei, die anders lautet als das Profil einer Karte.
 `linuxcnc_failure.cause` nennt den Grund und das Profil, in dem der Inhalt der Datei steht. Es ist dann schon da, eine
 offene Liste muss die UI also neu laden (B-275).
 
