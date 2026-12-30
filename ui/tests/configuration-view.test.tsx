@@ -1565,6 +1565,28 @@ ip = "10.0.0.5"
     expect(screen.getByText('sim-2')).toBeInTheDocument();
   });
 
+  it('tut nach dem Speichern nicht so, als gäbe es nur den eigenen Entwurf', async () => {
+    // Während er speicherte, ließ sich die neue Liste nicht lesen.
+    const api = fakeApi();
+    const view = (failure: string | null) => (
+      <Page api={api} failure={failure} sendCommand={acceptedCommand} status={null} />
+    );
+    const { rerender } = render(view(null));
+    await listed('sim');
+    let save: () => void = () => undefined;
+    const draft = { name: 'draft-sim', active: false, draft: true };
+    api.save.mockImplementationOnce(() => new Promise((resolve) => (save = () => resolve(draft))));
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalled());
+    api.list.mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
+    rerender(view('Die Karte antwortet nicht.'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
+    await act(async () => save());
+    expect(document.querySelectorAll('.profiles__name')).toHaveLength(0);
+    fireEvent.click(button(de.configuration.reload));
+    expect(await listed('sim')).toBeInTheDocument();
+  });
+
   it.each(['list', 'read'] as const)(
     'SAFETY: glaubt nichts Altem, wenn das Neue nicht zu haben ist (%s)',
     async (missing) => {

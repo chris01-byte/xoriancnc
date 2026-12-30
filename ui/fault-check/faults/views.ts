@@ -1094,6 +1094,11 @@ export const viewFaults: readonly FaultyFile[] = [
         '      {\n        setProfiles(descriptors);\n',
       ],
       [
+        'Profil: scheitert die Liste beim Speichern, gibt es angeblich nur den eigenen Entwurf',
+        'current && replaceDescriptor(current, descriptor)',
+        'replaceDescriptor(current ?? [], descriptor)',
+      ],
+      [
         'Profil: nach dem Speichern steht wieder die Liste von davor da',
         '    if (question === questions.current) setProfiles(descriptors);\n',
         '    setProfiles(descriptors);\n',

@@ -428,7 +428,8 @@ export function ConfigurationView({
       edit((current) => (current.opened === opened ? change(current) : {}));
     keep((current) => ({ sent: [now, ...current.sent].slice(0, rememberedTexts) }));
     const descriptor = await api.save(name, toml);
-    setProfiles((current) => replaceDescriptor(current ?? [], descriptor));
+    // Weiß inzwischen niemand mehr, welche es gibt, ist es nicht nur dieses.
+    setProfiles((current) => current && replaceDescriptor(current, descriptor));
     keep(() => ({ stored: now }));
     return name;
   };

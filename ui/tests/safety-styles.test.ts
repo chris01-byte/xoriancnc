@@ -46,6 +46,11 @@ describe('SAFETY: Stilvorlage', () => {
     expect(rule('.press-hint')).toContain('pointer-events: none;');
   });
 
+  it('zeigt jedes Zeichen so, wie man es eingeben muss', () => {
+    // Aus „--profile“ wurde auf dem Schirm ein langer Strich.
+    expect(rule('body')).toContain('font-variant-ligatures: none;');
+  });
+
   it('macht alle laufenden Werte blass, sobald sie nicht mehr aktuell sind', () => {
     const [, list, body] =
       /\[data-freshness='stale'\]\s*:is\(([\s\S]*?)\)\s*\{([^}]*)\}/.exec(allStyles) ?? [];

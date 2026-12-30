@@ -704,6 +704,7 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       ['Mit zwei Fingern lässt sich die Seite vergrößern', '  touch-action: pan-x pan-y;\n', ''],
       ['Herunterziehen lädt die Seite neu', '  overscroll-behavior: none;\n', ''],
+      ['Aus zwei Strichen wird auf dem Schirm einer', '  font-variant-ligatures: none;\n', ''],
       ['Die Seite selbst rollt', 'body {\n  overflow: hidden;\n', 'body {\n'],
       [
         'Ein gehaltenes „Stopp“ sieht gesperrt aus',
