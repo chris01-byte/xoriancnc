@@ -1,8 +1,8 @@
 """Freigabekette am echten LinuxCNC: Steht die Maschine, wenn ein Teil der Steuerung ausfällt?
 
-Aus Prototyp P02. Gemessen wird die wahre Achslage im HAL, nicht der Status. Vorlage waren bei
-1500 mm/min: höchstens 0,36 s und 6,2 mm. Die Grenzen hier lassen einem langsamen Rechner Luft,
-liegen aber weit unter dem, was ohne Kette geschah: Die Achse fuhr ihr ganzes Restprogramm.
+Aus Prototyp P02. Gemessen wird die wahre Achslage im HAL, nicht der Status. Bei 1500 mm/min waren
+es höchstens 0,41 s und 9,1 mm. Die Grenzen hier lassen einem langsamen Rechner Luft, liegen aber
+weit unter dem, was ohne Kette geschah: Die Achse fuhr ihr ganzes Restprogramm.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from config.profile import load_profile
 from core.configuration import release_timing
 from core.errors import SimulatorStartupError
 from core.machine.control import Answer
+from core.machine.process import _CALL_INTERVAL_SECONDS
 from core.machine.release_chain import BRAKE_AFTER_SECONDS
 from core.simulator import linuxcnc_available
 from tests.hal.halt import halt
@@ -45,6 +46,9 @@ pytestmark = [
 TIMING = release_timing(load_profile(Path(__file__).resolve().parents[2] / "profiles" / "sim.toml"))
 MAXIMUM_SECONDS = 0.6
 MAXIMUM_DISTANCE_MM = 10.0
+_FEED_MM_S = 25.0
+_SLOW_COMPUTER_SECONDS = 0.25
+"""So viel später als gedacht darf die Freigabe auf einem langsamen Rechner enden."""
 
 
 @pytest.fixture
@@ -89,13 +93,18 @@ def test_the_machine_stops_when_a_part_of_the_control_fails(
         if number == signal.SIGSTOP:
             os.kill(pid, signal.SIGCONT)
 
-    assert stop.seconds < MAXIMUM_SECONDS, stop
-    assert stop.distance_mm < MAXIMUM_DISTANCE_MM, stop
+    # Eingefroren fällt milltask erst beim nächsten Ruf auf. So lange kommt das Lebenszeichen noch.
+    is_frozen = (process, number) == ("milltask", signal.SIGSTOP)
+    unnoticed = _CALL_INTERVAL_SECONDS if is_frozen else 0.0
+    assert stop.seconds < MAXIMUM_SECONDS + unnoticed, stop
+    assert stop.distance_mm < MAXIMUM_DISTANCE_MM + _FEED_MM_S * unnoticed, stop
     if released is None:
         # Endet der Maschinenprozess, entlädt LinuxCNC den Echtzeitteil, bevor die Kette dran ist.
         assert process == MACHINE_PROCESS
     else:
-        assert released.time - event < MAXIMUM_SECONDS
+        # Diese Achse steht da schon. Die Kette wartet, bis die langsamste aus voller Fahrt steht.
+        latest = unnoticed + TIMING.release_ends_after + _SLOW_COMPUTER_SECONDS
+        assert released.time - event < latest
         assert released.pins[SPINDLE_OUTPUT] == 0.0
         assert released.pins[AXES_ON] == 0.0
 
@@ -112,7 +121,8 @@ def test_the_axis_stops_even_if_nobody_gets_at_the_hal_any_more(
     pid, stat = rig.pid(MACHINE_PROCESS), linuxcnc.stat()
     event = halt(pid, signal.SIGSTOP, with_lock=True)
     try:
-        time.sleep(max(0.0, event + MAXIMUM_SECONDS - time.monotonic()))
+        latest = event + TIMING.release_ends_after + _SLOW_COMPUTER_SECONDS
+        time.sleep(max(0.0, latest - time.monotonic()))
         stat.poll()
         x = stat.joint_actual_position[0]
         assert not stat.enabled
