@@ -9357,8 +9357,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„T2 M6 M3“ getippt, und das neue Werkzeug läuft so schnell wie das alte",
         TYPED_LINE,
-        '        if turns and block.has("m", 6.0) and not block.has("s") and '
-        'spindle.output != "on_off":\n',
+        '        if turns and is_new and not block.has("s") and spindle.output != "on_off":\n',
         "        if False:\n",
     ),
     Mutation(
@@ -10250,6 +10249,12 @@ FAULTS: tuple[Mutation, ...] = (
         OPERATIONS,
         "has_changed = not readings.spindle_is_switched_on(self._driver.stat)",
         "has_changed = True",
+    ),
+    Mutation(
+        "„M61 Q2 M3“ in einer Zeile dreht T2 so schnell wie T1",
+        TYPED_LINE,
+        'is_new = block.has("m", 6.0, 61.0)',
+        'is_new = block.has("m", 6.0)',
     ),
     Mutation(
         "Ein getippter Aufruf darf ein Werkzeug mit M61 nennen",

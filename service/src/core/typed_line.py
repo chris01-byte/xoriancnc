@@ -67,11 +67,13 @@ def obstacle_to(
         )
     if block is not None:
         turns = block.has("m", 3.0, 4.0)
-        if turns and block.has("m", 6.0) and not block.has("s") and spindle.output != "on_off":
-            # SAFETY: In this line the new tool would begin as fast as the one before it (B-250).
+        is_new = block.has("m", 6.0, 61.0)
+        if turns and is_new and not block.has("s") and spindle.output != "on_off":
+            # SAFETY: In this line the new tool would begin as fast as the one before it, no matter
+            # whether it is changed or only named (B-250, B-289).
             return (
-                "Bitte eine Drehzahl nennen, etwa T2 M6 M3 S12000. Für ein neues Werkzeug gilt die "
-                "des vorigen nicht mehr."
+                "Bitte eine Drehzahl nennen, etwa M3 S12000. Für ein neues Werkzeug gilt die des "
+                "vorigen nicht mehr."
             )
         speed = block.number("s") if block.has("s") else rpm_word
         # Läuft sie, hielte auch „S0“ allein sie an, und der nächste Vorschub wartete ohne Ende.

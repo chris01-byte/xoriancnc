@@ -671,6 +671,8 @@ def test_a_speed_that_nobody_can_check_is_asked_about(profile: MachineProfile) -
     (finding,) = _find(profile, preview)
     assert (finding.code, finding.line, finding.severity) == ("spindle_speed_limited", 7, "confirm")
     assert "in eine eigene Zeile davor" in finding.message
+    # Vielleicht folgt nur eine O-Zeile, und niemand holt etwas zurück.
+    assert "etwa weil M72 oder M73" in finding.message
     assert not _find(profile, preview, spindle=replace(SPINDLE, output="on_off"))
 
 

@@ -438,7 +438,12 @@ def test_a_tool_put_in_by_hand_needs_a_speed_of_its_own(workplace: Workplace) ->
     refused = workplace.request("mdi.execute", line="M3")
     assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
     assert "Bitte eine nennen, etwa M3 S12000" in refused["message"]
-    workplace.type("M3 S8000")
+    # Auch nicht in derselben Zeile. LinuxCNC nimmt zuerst das Werkzeug und schaltet dann ein.
+    workplace.type("S20000")
+    refused = workplace.request("mdi.execute", line="M61 Q1 G43 H1 M3")
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
+    assert refused["message"].startswith("Bitte eine Drehzahl nennen, etwa M3 S12000.")
+    workplace.type("M61 Q1 G43 H1 M3 S8000")
     workplace.type("M5")
 
 

@@ -305,8 +305,8 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238).
   Ein Werkzeugwechsel in MDI nimmt sie ebenso zurück: Sonst drehte `M3` das neue Werkzeug so schnell wie
   das alte, und dort fragt niemand (B-244). `T2 M6 M3` in einer Zeile braucht deshalb gleich ein `S` (B-250).
-  Dasselbe gilt nach `M61`, wenn die Spindel steht: So nennt man ein von Hand eingesetztes Werkzeug (B-289). Dreht sie,
-  war nur die Nummer falsch.
+  Dasselbe gilt für `M61`, wenn die Spindel steht: So nennt man ein von Hand eingesetztes Werkzeug, und `M61 Q2 M3`
+  braucht ebenso ein `S` (B-289). Dreht sie schon, war nur die Nummer falsch.
   Steht im geladenen Programm ein Werkzeugwechsel, lässt sich in MDI keines seiner Unterprogramme rufen, seit dem
   30.12.2026. Der Service sah
   vorher erst danach nach, welche Drehzahl übrig war. Einmal ließ er die des alten Werkzeugs gelten, einmal schaltete

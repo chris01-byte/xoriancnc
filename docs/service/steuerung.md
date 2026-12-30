@@ -179,7 +179,7 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
 | `S…` sind für LinuxCNC … U/min, nicht … | `S12.000` sind 12 U/min. Im Programm die Zahl ohne Punkt schreiben, neu laden |
-| Welche Drehzahl hier gilt, rechnet erst LinuxCNC aus | Gleich danach holt `M72` oder `M73` die alte zurück. Das `S` in eine eigene Zeile davor schreiben, neu laden |
+| Welche Drehzahl hier gilt, rechnet erst LinuxCNC aus | Gleich danach war sie nicht mehr zu erkennen, meist weil `M72` oder `M73` die alte zurückholt. Das `S` in eine eigene Zeile davor schreiben, neu laden |
 | Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
