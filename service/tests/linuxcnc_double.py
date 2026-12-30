@@ -822,7 +822,7 @@ class CommandDouble:
             machine.tool_table = (machine.tool_table[0], *others, changed)
         elif re.search(r"\bG(?:40|49|43\.1|52|92\.2|10 L2 |[29][01]\b)", line):
             self._set_offsets(line)
-        elif match := re.fullmatch(r"S(\d+)", line):
+        elif match := re.fullmatch(r"(?:M61 Q\d+ )?S(\d+)", line):
             machine.speed_word = float(match[1])
         elif match := re.fullmatch(r"T(\d+) M6( M3)?(?: S(\d+))?", line):
             machine.requested_tool = int(match[1])

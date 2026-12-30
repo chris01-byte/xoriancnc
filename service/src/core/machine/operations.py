@@ -943,13 +943,16 @@ class Operations:
         yield from self._issue(line)
         self._accept_early()
         yield from self._driver.until_settled()
+        has_changed = self._tool_change.count != changes
         if _NAMES_THE_TOOL.match(_code_of(line)):
             # Auch wenn es dasselbe ist wie vorher: Jetzt hat jemand nachgesehen.
             self._tool_change.settle()
-        has_changed = self._tool_change.count != changes and not names_speed
+            # SAFETY: Whoever puts in T2 by hand names it with M61, and „M3“ turned it as fast as T1
+            # (B-289). While the spindle turns nobody puts in anything, only the number was wrong.
+            has_changed = not readings.spindle_is_switched_on(self._driver.stat)
         # Ein Relais kennt nur eine Drehzahl. Sie gilt auch für das neue Werkzeug.
         yield from self._leave_no_foreign_speed(
-            is_new_tool=has_changed and self._resting_speed == 0.0
+            is_new_tool=has_changed and not names_speed and self._resting_speed == 0.0
         )
 
     def _leave_no_foreign_speed(self, *, is_new_tool: bool) -> Steps:

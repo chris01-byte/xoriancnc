@@ -834,7 +834,9 @@ def test_nobody_turns_the_new_tool_as_fast_as_the_old_one(
         ("M98 P100", "G0 X9\nM2\nO100\nT5 m 0(bis hier)6\nM99", True),
         # Welche Nummer herauskommt, weiß nur LinuxCNC.
         ("M98 P100", "O100\nM[2*3]\nM99", True),
-        ("M98 P100", "O100\nM61 Q5 M60\n(M6)\nG0 X6\nM5 ;M6\nM99", False),
+        # Auch damit steckt danach ein anderes Werkzeug (B-289).
+        ("M98 P100", "O100\nM61 Q5\nM3\nM99", True),
+        ("M98 P100", "O100\nM60 (M61)\n(M6)\nG0 X6\nM5 ;M6\nM99", False),
         ("T5 M6 S900", "O100\nT5 M6\nM99", False),
     ],
 )
@@ -898,7 +900,7 @@ def test_no_typed_line_calls_a_speed_that_nobody_has_checked(
     response = answer()
     if is_refused:
         assert (response["status"], response["reason"]) == ("rejected", "not_available")
-        assert "eine Drehzahl (S), die erst LinuxCNC ausrechnet" in str(response["message"])
+        assert "Eine Drehzahl (S) im geladenen Programm ist berechnet" in str(response["message"])
         # Ans Ende der geladenen gehängt, liefe zuerst deren Hauptprogramm (B-285).
         assert "in eine eigene Datei schreiben" in str(response["message"])
         assert control.requests == []

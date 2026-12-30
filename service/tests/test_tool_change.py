@@ -430,6 +430,18 @@ def test_nobody_zeroes_z_with_the_length_of_the_tool_before(workplace: Workplace
     assert codes(workplace.check()) == []
 
 
+def test_a_tool_put_in_by_hand_needs_a_speed_of_its_own(workplace: Workplace) -> None:
+    """# SAFETY: So setzt man eines ohne Wechsler ein, das Wiki zeigt es selbst: von Hand, danach
+    mit M61 nennen. „M3“ drehte dann T2 mit den 20000 von T1, und niemand fragte (B-289)."""
+    for line in ("M61 Q1", "G43 H1", "M3 S20000", "M5", "M61 Q2", "G43 H2"):
+        workplace.type(line)
+    refused = workplace.request("mdi.execute", line="M3")
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
+    assert "Bitte eine nennen, etwa M3 S12000" in refused["message"]
+    workplace.type("M3 S8000")
+    workplace.type("M5")
+
+
 def test_a_stop_on_the_way_up_asks_for_nothing(workplace: Workplace, observer: Observer) -> None:
     """# SAFETY: Auch die Fahrt nach oben hält sofort an."""
     workplace.rig.move("G53 G0 X10 Y10 Z-100")

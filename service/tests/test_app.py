@@ -358,11 +358,11 @@ _BROKEN: Mapping[str, tuple[Callable[[Path], object], str]] = {
     ),
     "tools cut off": (
         lambda home: _instead(home / _TOOLS, lambda path: path.write_text('{"revision": 3, "to')),
-        "xoriancnc.tools.json lässt sich nicht lesen. Der Inhalt ist beschädigt.",
+        "Die Werkzeugtabelle lässt sich nicht lesen. Der Inhalt ist beschädigt. Bitte /",
     ),
     "tools unreadable": (
         lambda home: _instead(home / _TOOLS, Path.mkdir),
-        "xoriancnc.tools.json lässt sich nicht lesen.",
+        "xoriancnc.tools.json aus einer Sicherung zurückspielen oder umbenennen",
     ),
     "tools of a newer version": (
         lambda home: _instead(home / _TOOLS, lambda path: path.write_text(_NEWER_TOOLS)),

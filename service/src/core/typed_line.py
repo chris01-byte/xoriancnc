@@ -92,15 +92,15 @@ def obstacle_to(
         # four times it let a wrong one pass or switched the spindle off without a word (B-244,
         # B-250, B-268). A relay has one speed, but maybe two directions (B-272).
         return (
-            "Im geladenen Programm steht ein Werkzeugwechsel (M6), und wie sich danach jedes "
-            "Werkzeug dreht, prüft in MDI niemand. Bitte Wechsel, G43 und M3 mit S einzeln "
+            "Im geladenen Programm steht ein Werkzeugwechsel (M6 oder M61), und wie sich danach "
+            "jedes Werkzeug dreht, prüft in MDI niemand. Bitte Wechsel, G43 und M3 mit S einzeln "
             f"eingeben. Oder {_IN_A_FILE_OF_ITS_OWN} Unterprogramme ohne Wechsel gehen aus einer "
-            "Datei, in der kein M6 steht."
+            "Datei, in der weder M6 noch M61 steht."
         )
     if any(_obstacle_to_speed(speed, spindle) is not None for speed in speeds_in(called)):
         return (
-            "Im geladenen Programm steht eine Drehzahl (S), die erst LinuxCNC ausrechnet oder die "
-            "diese Spindel laut Profil nicht hat, und in MDI fragt danach niemand. Bitte "
+            "Eine Drehzahl (S) im geladenen Programm ist berechnet, oder diese Spindel hat sie "
+            "laut Profil nicht, und in MDI fragt danach niemand. Bitte "
             f"{_IN_A_FILE_OF_ITS_OWN} Unterprogramme ohne S gehen aus einer Datei, in der keines "
             "steht."
         )

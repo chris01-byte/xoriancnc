@@ -181,7 +181,7 @@ class ToolTableStore:
             elif isinstance(error, ToolTableError):
                 reason = str(error)
             raise ToolTableError(
-                f"Die Werkzeugtabelle {self._path} lässt sich nicht lesen. {reason} Bitte aus "
+                f"Die Werkzeugtabelle lässt sich nicht lesen. {reason} Bitte {self._path} aus "
                 "einer Sicherung zurückspielen oder umbenennen, dann beginnt eine leere."
             ) from error
 

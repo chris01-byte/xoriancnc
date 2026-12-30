@@ -10212,20 +10212,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem getippten Werkzeugwechsel dreht M3 mit der Drehzahl des alten",
         OPERATIONS,
-        "has_changed = self._tool_change.count != changes and not names_speed",
+        "has_changed = self._tool_change.count != changes",
         "has_changed = False",
     ),
     Mutation(
         "Hinter einem Relais geht die Spindel nach „T5 M6 M3“ wieder aus",
         OPERATIONS,
-        "is_new_tool=has_changed and self._resting_speed == 0.0",
-        "is_new_tool=has_changed",
+        "is_new_tool=has_changed and not names_speed and self._resting_speed == 0.0",
+        "is_new_tool=has_changed and not names_speed",
     ),
     Mutation(
         "Nach einem getippten Wechsel mit S gilt dieses S nicht",
         OPERATIONS,
-        "has_changed = self._tool_change.count != changes and not names_speed",
-        "has_changed = self._tool_change.count != changes",
+        "is_new_tool=has_changed and not names_speed and self._resting_speed == 0.0",
+        "is_new_tool=has_changed and self._resting_speed == 0.0",
     ),
     Mutation(
         "Nach einem getippten Wechsel steht die Spindel, aber M3 gilt weiter",
@@ -10236,8 +10236,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach jeder getippten Zeile ist die Drehzahl weg",
         OPERATIONS,
-        "has_changed = self._tool_change.count != changes and not names_speed",
-        "has_changed = not names_speed",
+        "has_changed = self._tool_change.count != changes",
+        "has_changed = True",
+    ),
+    Mutation(
+        "Nach M61 dreht M3 das neue Werkzeug mit der Drehzahl des alten",
+        OPERATIONS,
+        "            has_changed = not readings.spindle_is_switched_on(self._driver.stat)\n",
+        "",
+    ),
+    Mutation(
+        "Wer bei laufender Spindel nur die Nummer berichtigt, schaltet sie aus",
+        OPERATIONS,
+        "has_changed = not readings.spindle_is_switched_on(self._driver.stat)",
+        "has_changed = True",
+    ),
+    Mutation(
+        "Ein getippter Aufruf darf ein Werkzeug mit M61 nennen",
+        PROGRAM_TEXT,
+        'block.has("m", 6.0, 61.0, None) for block in blocks',
+        'block.has("m", 6.0, None) for block in blocks',
     ),
     Mutation(
         "Schaltet ein getipptes Unterprogramm ohne S ein, wartet der nächste Vorschub ohne Ende",
@@ -10412,14 +10430,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Wechsel mit berechneter Nummer fällt im Unterprogramm nicht auf",
         PROGRAM_TEXT,
-        'block.has("m", 6.0, None) for block',
-        'block.has("m", 6.0) for block',
+        'block.has("m", 6.0, 61.0, None) for block',
+        'block.has("m", 6.0, 61.0) for block',
     ),
     Mutation(
         "Ein Wechsel mit Kommentar im Wort fällt im Unterprogramm nicht auf",
         PROGRAM_TEXT,
-        '_lines_that_may_name(rb"m~(?:6(?!\\d)|[\\[#a-z])")',
-        're.compile(rb"^.*m0*(?:6(?!\\d)|\\[).*$", re.I | re.M)',
+        '_lines_that_may_name(rb"m~(?:61?(?!\\d)|[\\[#a-z])")',
+        're.compile(rb"^.*m0*(?:61?(?!\\d)|\\[).*$", re.I | re.M)',
     ),
     Mutation(
         "Nach G40 rechnet die Vorschau weiter mit der alten Spindel",

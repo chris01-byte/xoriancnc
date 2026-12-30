@@ -2899,8 +2899,9 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
         # Für welches Werkzeug ein Unterprogramm eine nennt, weiß niemand (B-268).
         ("O<CHANGE> CALL [5] [9000]", 0.0),
         ("O<CHANGE> CALL [5] [18000]", 0.0),
-        # Das Werkzeug ist dasselbe, nur seine Nummer war falsch.
-        ("M61 Q5", 18000.0),
+        # Von Hand eingesetzt und mit M61 genannt, ist es ebenso ein neues (B-289).
+        ("M61 Q5", 0.0),
+        ("M61 Q5 S9000", 9000.0),
         ("G0 X1", 18000.0),
     ],
 )
@@ -2961,6 +2962,15 @@ def _with_a_turning_spindle() -> Bench:
     bench.run_until("idle")
     assert bench.machine.spindle_speed == 18000.0
     return bench
+
+
+def test_a_tool_named_while_it_turns_stays_the_same_one() -> None:
+    """Dann war nur seine Nummer falsch. Ausgehen darf die Spindel davon nicht."""
+    bench = _with_a_turning_spindle()
+    bench.request("mdi.execute", line="M61 Q5")
+    bench.run_until("idle")
+    assert (bench.machine.speed_word, bench.machine.spindle_speed) == (18000.0, 18000.0)
+    assert bench.events("sequence_failed") == []
 
 
 @pytest.mark.parametrize("begins", [False, True], ids=["gleich abgelehnt", "schon angenommen"])
