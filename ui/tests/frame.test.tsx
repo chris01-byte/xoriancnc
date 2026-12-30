@@ -7,12 +7,13 @@ import { PositionPanel } from '../src/components/position-panel';
 import { ProgramBar } from '../src/components/program-bar';
 import { StateField } from '../src/components/state-field';
 import { TechnologyPanel } from '../src/components/technology-panel';
-import { de } from '../src/i18n/de';
+import { de, interpolate } from '../src/i18n/de';
 import { describeMachine, type MachineKind, type Tone } from '../src/state/machine-view';
 import type { MachineStoreState } from '../src/state/machine-store';
 import {
   acceptedResponse,
   baseStatus,
+  statusDelta,
   storeState,
   toolTable,
   withProgram,
@@ -536,6 +537,50 @@ describe('Tastenreihen', () => {
     fireEvent.keyDown(document.body, { key: 'F6' });
     await pass(1000);
     expect(name()).toHaveValue('meine-fraese');
+  });
+
+  it('SAFETY: sagen oben, wenn ein Profil hinter der Ansicht nicht aktiv geworden ist', async () => {
+    // Bis B-246 erfuhr es niemand, und es galt still das alte weiter.
+    const documents: Record<string, object> = {
+      '/profiles': { profiles: [{ name: 'sim', draft: false, active: true }] },
+      '/draft-sim': { profile: { name: 'draft-sim', draft: true, active: false } },
+      '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [] },
+      '/activate': {
+        name: 'draft-sim',
+        status: 'rejected',
+        reason: 'wrong_mode',
+        message: 'Erst ausschalten.',
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const document = Object.entries(documents).find(([end]) => url.endsWith(end));
+        return new Response(document ? JSON.stringify({ v: 1, ...document[1] }) : '');
+      }),
+    );
+    let received = 0;
+    const answered = async () => {
+      await pass(1000);
+      service.receive(statusDelta((received += 1)));
+    };
+    service.open();
+    fireEvent.keyDown(document.body, { key: 'F6' });
+    await answered();
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
+    await answered();
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.validate }));
+    await answered();
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: interpolate(de.configuration.apply, { name: 'draft-sim' }),
+      }),
+    );
+    fireEvent.keyDown(document.body, { key: 'F1' });
+    await answered();
+    expect(region(names.setup)).toBeInTheDocument();
+    expect(screen.getByText(/„draft-sim“ ist nicht aktiviert\. Erst ausschalten\./)).toBeVisible();
   });
 
   it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])(

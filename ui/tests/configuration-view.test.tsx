@@ -257,7 +257,9 @@ ip = "10.0.0.5"
 
     await activateDraft(api);
 
-    expect(await screen.findByText(/abgelehnt: .* ausgeschalteter Maschine/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Profil „draft-sim“ ist nicht aktiviert. Aktivierung ist nur bei ausgeschalteter Maschine zulässig.',
+    );
   });
 
   it('SAFETY: aktiviert erst, wenn jede Warnung einzeln bestätigt ist', async () => {
@@ -441,7 +443,7 @@ ip = "10.0.0.5"
     await act(async () => answer(valid('draft-sim')));
 
     expect(screen.queryByText(de.configuration.valid)).not.toBeInTheDocument();
-    expect(screen.getByText(de.configuration.changedMeanwhile)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(de.configuration.changedMeanwhile);
     expect(apply()).toBeDisabled();
 
     // Ebenso der Name: „gültig“ gälte sonst einem anderen Profil.
@@ -449,7 +451,7 @@ ip = "10.0.0.5"
     await waitFor(() => expect(api.validate).toHaveBeenCalledTimes(2));
     await act(async () => answer(valid('draft-sim')));
     expect(screen.getByText(de.configuration.valid)).toBeInTheDocument();
-    expect(screen.queryByText(de.configuration.changedMeanwhile)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(de.configuration.profileName), {
       target: { value: 'anderes' },
     });
@@ -738,9 +740,12 @@ ip = "10.0.0.5"
   });
 
   it('hält das eigene Speichern nicht für das eines anderen', async () => {
-    // Beim zweiten Druck ist der Text schon da, die Antwort auf den ersten aber noch unterwegs.
+    // Der Text ist schon da, die Antwort noch unterwegs, und er kommt gerade in die Ansicht zurück.
     const api = fakeApi([{ name: 'fraese', active: false, draft: true }]);
-    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
     fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
       target: { value: 'Neu' },
     });
@@ -751,6 +756,9 @@ ip = "10.0.0.5"
     });
     fireEvent.click(button(de.configuration.saveDraft));
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    rerender(view(false));
+    rerender(view(true));
+    await screen.findByText('1/6');
     fireEvent.click(button(de.configuration.next));
     expect(await screen.findByText('2/6')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -828,6 +836,31 @@ ip = "10.0.0.5"
       target: { value: 'Neu' },
     });
     await act(async () => answer('# spät'));
+    expect(screen.getByLabelText(de.configuration.machineName)).toHaveValue('Neu');
+  });
+
+  it('SAFETY: legt nach dem Verlassen auch nicht den ersten Entwurf der Liste hinein', async () => {
+    // Er war kurz da, ging und kam wieder. Die erste Liste traf ein, als er schon schrieb.
+    const api = fakeApi([{ name: 'alt', active: false, draft: true }]);
+    const profiles = await api.list();
+    let list: () => void = () => undefined;
+    api.list.mockImplementationOnce(
+      () => new Promise((resolve) => (list = () => resolve(profiles))),
+    );
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    rerender(view(false));
+    rerender(view(true));
+    fireEvent.change(await screen.findByLabelText(de.configuration.machineName), {
+      target: { value: 'Neu' },
+    });
+    const read = api.read.mock.calls.length;
+    await act(async () => list());
+    await waitFor(() => expect(api.read).toHaveBeenCalledTimes(read + 1));
+    await act(async () => undefined);
     expect(screen.getByLabelText(de.configuration.machineName)).toHaveValue('Neu');
   });
 
@@ -911,9 +944,15 @@ ip = "10.0.0.5"
     await waitFor(() => expect(name).toHaveValue('alt'));
   });
 
-  it('SAFETY: überspringt keinen Schritt, wenn jemand zweimal „Weiter“ drückt', async () => {
+  it.each([
+    ['', false],
+    [' und dazwischen kurz in einer anderen Ansicht war', true],
+  ])('SAFETY: überspringt nichts, wenn jemand zweimal „Weiter“ drückt%s', async (_, leaves) => {
     const api = fakeApi();
-    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const view = (isShown: boolean) => (
+      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(true));
     await screen.findByText('1/6');
     fireEvent.click(button(de.configuration.next));
     await screen.findByText('2/6');
@@ -926,10 +965,16 @@ ip = "10.0.0.5"
         }),
     );
     fireEvent.click(button(de.configuration.next));
+    if (leaves) {
+      rerender(view(false));
+      rerender(view(true));
+      await screen.findByText('2/6');
+    }
     fireEvent.click(button(de.configuration.next));
-    await waitFor(() => expect(answers).toHaveLength(2));
+    await waitFor(() => expect(answers).toHaveLength(leaves ? 2 : 1));
     for (const answer of answers) await act(async () => answer());
     expect(screen.getByText('3/6')).toBeInTheDocument();
+    expect(answers).toHaveLength(leaves ? 2 : 1);
   });
 
   it('SAFETY: bietet ohne Liste keinen Editor an', async () => {
@@ -974,6 +1019,167 @@ ip = "10.0.0.5"
     expect(apply()).toBeDisabled();
     rerender(view({ name: 'draft-sim', state: 'rolled_back', message: 'Pin fehlt.' }));
     expect(apply()).toBeEnabled();
+  });
+
+  describe('wenn der Bediener die Ansicht gleich nach „aktivieren“ verlässt', () => {
+    const view = (api: ReturnType<typeof fakeApi>, onMissed = vi.fn()) => (
+      <Page api={api} onMissed={onMissed} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const readyToActivate = async (api: ReturnType<typeof fakeApi>, onMissed = vi.fn()) => {
+      const page = render(view(api, onMissed));
+      await screen.findByText('1/6');
+      fireEvent.click(button(de.configuration.expert));
+      fireEvent.click(button(de.configuration.validate));
+      await screen.findByText(de.configuration.valid);
+      return page;
+    };
+
+    it('SAFETY: aktiviert trotzdem, auch mit einer trägen Platte', async () => {
+      // Sonst gälte still das alte Profil weiter, und die Maschine ließe sich damit einschalten.
+      const api = fakeApi();
+      const { unmount } = await readyToActivate(api);
+      let saved: () => void = () => undefined;
+      api.save.mockImplementationOnce(
+        (name) =>
+          new Promise((resolve) => (saved = () => resolve({ name, active: false, draft: true }))),
+      );
+      fireEvent.click(apply());
+      await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+      unmount();
+      await act(async () => saved());
+      await waitFor(() => expect(api.activate).toHaveBeenCalledWith('draft-sim', []));
+    });
+
+    it.each([
+      [
+        'der Service es ablehnt',
+        (api: ReturnType<typeof fakeApi>) =>
+          api.activate.mockResolvedValue({
+            name: 'draft-sim',
+            status: 'rejected',
+            reason: 'wrong_mode',
+            message: 'Die Maschine ist eingeschaltet.',
+          }),
+        'Die Maschine ist eingeschaltet.',
+      ],
+      [
+        'es sich nicht speichern lässt',
+        (api: ReturnType<typeof fakeApi>) => api.save.mockRejectedValue(new Error('Platte voll.')),
+        'Platte voll.',
+      ],
+      [
+        'es inzwischen eine neue Warnung gibt',
+        (api: ReturnType<typeof fakeApi>) =>
+          api.validate.mockImplementation(async (name) => ({
+            ...valid(name),
+            warnings: [warning('normally_open')],
+          })),
+        de.configuration.hasNewWarnings,
+      ],
+      [
+        'er danach noch etwas getippt hat',
+        (api: ReturnType<typeof fakeApi>) => {
+          // Der Klick wirkt sofort, gespeichert ist noch nichts.
+          const keep = api.list.getMockImplementation();
+          api.list.mockImplementationOnce(async () => {
+            fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
+              target: { value: `${profileToml}# noch etwas\n` },
+            });
+            return (await keep?.()) ?? [];
+          });
+        },
+        de.configuration.changedMeanwhile,
+      ],
+    ])('SAFETY: sagt es in der Meldungszeile, wenn %s', async (_, prepare, reason) => {
+      const api = fakeApi();
+      const onMissed = vi.fn();
+      const { unmount } = await readyToActivate(api, onMissed);
+      prepare(api);
+      fireEvent.click(apply());
+      unmount();
+      await waitFor(() => expect(onMissed).toHaveBeenCalledTimes(1));
+      expect(onMissed.mock.calls[0]?.[0]).toContain('draft-sim');
+      expect(onMissed.mock.calls[0]?.[0]).toContain(reason);
+    });
+  });
+
+  it('nimmt keine zweite Anfrage an, solange die erste läuft', async () => {
+    // Sie verglich mit einem alten Stand und hielt den eigenen Text für den eines anderen.
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    const name = await screen.findByLabelText(de.configuration.profileName);
+    fireEvent.click(button(de.configuration.saveDraft));
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+    fireEvent.click(button(de.configuration.expert));
+    const text = screen.getByRole('textbox', { name: de.configuration.expert });
+
+    let list: () => void = () => undefined;
+    const profiles = await api.list();
+    api.list.mockImplementationOnce(
+      () => new Promise((resolve) => (list = () => resolve(profiles))),
+    );
+    fireEvent.change(text, { target: { value: `${profileToml}# eins\n` } });
+    fireEvent.click(button(de.configuration.saveDraft));
+    fireEvent.change(text, { target: { value: `${profileToml}# eins\n# zwei\n` } });
+    expect(button(de.configuration.validate)).toBeDisabled();
+    expect(button(de.configuration.saveDraft)).toBeDisabled();
+    await act(async () => list());
+    await waitFor(() => expect(button(de.configuration.validate)).toBeEnabled());
+    fireEvent.click(button(de.configuration.validate));
+    expect(await screen.findByText(de.configuration.valid)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(name).not.toBeInTheDocument();
+  });
+
+  it('zeigt die übrigen Profile auch, wenn sich das aktive nicht lesen lässt', async () => {
+    // Nur mit einem anderen kommt die Maschine dann wieder in Gang.
+    const api = fakeApi([
+      { name: 'kaputt', active: true, draft: false },
+      { name: 'neu', active: false, draft: true },
+    ]);
+    const read = api.read.getMockImplementation();
+    api.read.mockImplementation(async (name) => {
+      if (name === 'kaputt') throw new Error('Die Datei ist beschädigt.');
+      return (await read?.(name)) ?? '';
+    });
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Datei ist beschädigt.');
+    await listed('neu');
+    fireEvent.click(button(de.configuration.resume));
+    expect(await screen.findByLabelText(de.configuration.profileName)).toHaveValue('neu');
+  });
+
+  it('SAFETY: glaubt keiner alten Liste, wenn die neue nicht zu haben ist', async () => {
+    // Ein anderes Gerät hat gewechselt. Der Richtungstest ginge an dessen Achsen.
+    const api = fakeApi();
+    const view = (activation: ProfileActivationStatus | null) => (
+      <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+    );
+    const { rerender } = render(view(null));
+    await listed('sim');
+    fireEvent.click(button(de.configuration.functionTests));
+    await screen.findByText(de.configuration.directionTest);
+
+    api.list.mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
+    rerender(view({ name: 'fremd', state: 'ready', message: null }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
+    expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument();
+    fireEvent.click(button(de.configuration.reload));
+    expect(await screen.findByText(de.configuration.directionTest)).toBeInTheDocument();
+  });
+
+  it('lässt Haken und Ergebnis stehen, wenn jemand dasselbe noch einmal wählt', async () => {
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await listed('sim');
+    fireEvent.click(button(de.configuration.next));
+    await screen.findByText('2/6');
+    fireEvent.click(button(de.configuration.detect));
+    const answer = await screen.findByText(detected('draft-sim').controller.message);
+    fireEvent.click(screen.getByText(de.configuration.controllerSim));
+    expect(answer).toBeInTheDocument();
+    fireEvent.click(screen.getByText(de.configuration.controllerMesa));
+    expect(answer).not.toBeInTheDocument();
   });
 
   it('SAFETY: fragt bei einem anderen Profil nach jeder Warnung neu', async () => {
@@ -1095,9 +1301,13 @@ ip = "10.0.0.5"
 function Page({
   isShown = true,
   ...props
-}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft'> & { isShown?: boolean }) {
+}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft' | 'onMissed'> & {
+  isShown?: boolean;
+  onMissed?: (message: string) => void;
+}) {
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
-  return isShown ? <ConfigurationView {...props} draft={draft} onDraft={setDraft} /> : null;
+  const shown = { onMissed: () => undefined, ...props, draft, onDraft: setDraft };
+  return isShown ? <ConfigurationView {...shown} /> : null;
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -1171,8 +1381,8 @@ function answersOnDemand(api: ReturnType<typeof fakeApi>) {
   });
   return {
     give: async (name: string, text: string) => {
-      given.set(name, text);
       await waitFor(() => expect(waiting.has(name)).toBe(true));
+      given.set(name, text);
       await act(async () => waiting.get(name)?.(text));
     },
   };

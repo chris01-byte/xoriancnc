@@ -42,6 +42,8 @@ interface ConfigurationViewProps {
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
   activation?: ProfileActivationStatus | null;
+  /** Etwas Verlangtes ging nicht, und der Bediener hat die Ansicht schon verlassen. */
+  onMissed(message: string): void;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
@@ -133,6 +135,7 @@ export function ConfigurationView({
   api,
   draft,
   onDraft,
+  onMissed,
   sendCommand,
   status,
   activation = null,
@@ -168,6 +171,8 @@ export function ConfigurationView({
   const [checkedThere, holdChecks] = useAnswer(atTheMachine, nothingChecked);
   const [asksForDirection, holdDirection] = useAnswer(atTheMachine, false);
   const checks = { ...checkedThere, warnings };
+  /** Solange kommt keine zweite Anfrage dazu. Sie vergliche mit einem Stand von davor. */
+  const [isAsking, setIsAsking] = useState(false);
   /** Seit diesem Stand der Steuerung läuft ein Auftrag, der im Status noch nicht zu sehen ist. */
   const [activatingSince, setActivatingSince] = useState<number | null>(null);
   /** Was geöffnet wird, sobald der Bediener das Geschriebene aufgibt. */
@@ -189,20 +194,13 @@ export function ConfigurationView({
   );
 
   // Wer auf eine Antwort wartet, vergleicht diese Zahl. Inzwischen hat vielleicht jemand
-  // weitergeschrieben, ein anderes Profil geöffnet oder die Ansicht verlassen.
+  // weitergeschrieben oder ein anderes Profil geöffnet.
   const edits = useRef(0);
-  useEffect(
-    () => () => {
-      edits.current += 1;
-    },
-    [],
-  );
   const editText = (change: string | ((text: string) => string)) => {
+    const text = typeof change === 'string' ? change : change(toml);
+    if (text === toml) return; // Dasselbe noch einmal gewählt. Jeder Haken gilt weiter.
     edits.current += 1;
-    edit(({ revision: before, text }) => ({
-      revision: before + 1,
-      text: typeof change === 'string' ? change : change(text),
-    }));
+    edit((current) => ({ revision: current.revision + 1, text }));
   };
   const editName = (name: string) => {
     edits.current += 1;
@@ -212,6 +210,29 @@ export function ConfigurationView({
     name: Name,
     value: NonNullable<ProfileFields[Name]>,
   ) => editText((text) => writeField(text, name, value));
+
+  // SAFETY: Whoever has left the view gets nothing into the editor any more. But what they asked for
+  // goes on. It was dropped without a word, and the old profile stayed in force (B-246).
+  const hasLeft = useRef(false);
+  useEffect(() => {
+    hasLeft.current = false;
+    return () => {
+      hasLeft.current = true;
+    };
+  }, []);
+  /** Tut, was der Bediener verlangt, und sagt ihm, wo auch immer er ist, woran es scheitert. */
+  const ask = async (work: () => Promise<void>, describe = failed) => {
+    if (isAsking) return;
+    setIsAsking(true);
+    setError(null);
+    try {
+      await work();
+    } catch (cause) {
+      (hasLeft.current ? onMissed : setError)(describe(messageFrom(cause)));
+    } finally {
+      setIsAsking(false);
+    }
+  };
 
   /** Legt ein Profil in den Editor. */
   const show = useCallback(
@@ -239,31 +260,42 @@ export function ConfigurationView({
     isUntouched.current = opened === 0 && toml === '';
   }, [opened, toml]);
 
+  // SAFETY: Without a new list the old one is gone as well. Another profile may be in force by now,
+  // and the direction test would move an axis of that machine.
+  const readList = useCallback(async () => {
+    let descriptors: ProfileDescriptor[] | null = null;
+    try {
+      descriptors = await api.list();
+    } finally {
+      setProfiles(descriptors);
+    }
+    const active = descriptors.find((profile) => profile.active);
+    const activeText = active === undefined ? '' : await api.read(active.name);
+    setActiveToml(activeText);
+    return { active, activeText, descriptors };
+  }, [api]);
+
   const loadProfiles = useCallback(async () => {
     const asked = edits.current;
     setIsLoading(true);
     try {
-      const descriptors = await api.list();
-      setProfiles(descriptors);
-      const active = descriptors.find((profile) => profile.active);
+      const { active, activeText, descriptors } = await readList();
       const first = descriptors.find((profile) => profile.draft) ?? active;
-      const activeText = active === undefined ? '' : await api.read(active.name);
-      setActiveToml(activeText);
       if (first !== undefined && isUntouched.current) {
         const text = first.active ? activeText : await api.read(first.name);
         // SAFETY: Somebody may have opened another one meanwhile and checked it already.
-        if (edits.current === asked) {
+        if (edits.current === asked && !hasLeft.current) {
           const name = first.active ? nextDraftName(first.name, descriptors) : first.name;
           show({ from: first, name, step: 0 }, text);
         }
       }
       setError(null);
     } catch (cause) {
-      setError(messageFrom(cause));
+      setError(failed(messageFrom(cause)));
     } finally {
       setIsLoading(false);
     }
-  }, [api, show]);
+  }, [api, readList, show]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadProfiles(), 0);
@@ -272,17 +304,12 @@ export function ConfigurationView({
 
   const refreshList = useCallback(async () => {
     try {
-      const descriptors = await api.list();
-      setProfiles(descriptors);
-      const active = descriptors.find((profile) => profile.active);
-      if (active !== undefined) {
-        setActiveToml(await api.read(active.name));
-      }
+      await readList();
       setError(null);
     } catch (cause) {
-      setError(messageFrom(cause));
+      setError(failed(messageFrom(cause)));
     }
-  }, [api]);
+  }, [readList]);
 
   // Beim Öffnen der Ansicht ist die Liste schon frisch. Danach gilt vielleicht ein anderes Profil:
   // Ein anderes Gerät hat es aktiviert, oder die Steuerung läuft jetzt mit einer berichtigten Datei.
@@ -303,88 +330,66 @@ export function ConfigurationView({
     return () => window.clearTimeout(timer);
   }, [activated, isReady, isRunning, refreshList]);
 
-  const saveDraft = useCallback(async () => {
+  /** Speichert den Entwurf und nennt den Namen, unter dem er jetzt liegt. */
+  const save = async () => {
     const name = toProfileName(profileName);
     if (name !== profileName) {
       edit(() => ({ name }));
     }
-    try {
-      // Die Liste auf dieser Seite ist vielleicht Stunden alt.
-      const descriptors = await api.list();
-      setProfiles(descriptors);
-      const known = descriptors.find((profile) => profile.name === name);
-      const own = [stored, ...sent];
-      if (known?.draft === true && !own.some((one) => one.name === name)) {
-        // Sonst wäre er weg, und niemand hätte gefragt.
-        setError(interpolate(de.configuration.isTaken, { name }));
-        return null;
-      }
-      const present = known === undefined ? null : await api.read(name);
-      if (known?.draft === false) {
-        // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
-        // activated again.
-        setError(present === toml ? null : interpolate(de.configuration.isProtected, { name }));
-        return present === toml ? name : null;
-      }
-      if (present !== null && present !== toml && !own.some(({ text }) => text === present)) {
-        // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
-        // would bring the old values back.
-        setError(interpolate(de.configuration.isOutdated, { name }));
-        return null;
-      }
-      const now = { name, text: toml };
-      const keep = (change: (current: ProfileDraft) => Partial<ProfileDraft>) =>
-        // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
-        edit((current) => (current.opened === opened ? change(current) : {}));
-      keep((current) => ({ sent: [now, ...current.sent].slice(0, rememberedTexts) }));
-      const descriptor = await api.save(name, toml);
-      setProfiles((current) => replaceDescriptor(current ?? [], descriptor));
-      keep(() => ({ stored: now }));
-      setError(null);
-      return name;
-    } catch (cause) {
-      setError(messageFrom(cause));
-      return null;
+    // Die Liste auf dieser Seite ist vielleicht Stunden alt.
+    const descriptors = await api.list();
+    setProfiles(descriptors);
+    const known = descriptors.find((profile) => profile.name === name);
+    const own = [stored, ...sent];
+    if (known?.draft === true && !own.some((one) => one.name === name)) {
+      // Sonst wäre er weg, und niemand hätte gefragt.
+      throw new Error(interpolate(de.configuration.isTaken, { name }));
     }
-  }, [api, edit, opened, profileName, sent, stored, toml]);
+    const present = known === undefined ? null : await api.read(name);
+    if (known?.draft === false) {
+      // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
+      // activated again.
+      if (present === toml) return name;
+      throw new Error(interpolate(de.configuration.isProtected, { name }));
+    }
+    if (present !== null && present !== toml && !own.some(({ text }) => text === present)) {
+      // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
+      // would bring the old values back.
+      throw new Error(interpolate(de.configuration.isOutdated, { name }));
+    }
+    const now = { name, text: toml };
+    const keep = (change: (current: ProfileDraft) => Partial<ProfileDraft>) =>
+      // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
+      edit((current) => (current.opened === opened ? change(current) : {}));
+    keep((current) => ({ sent: [now, ...current.sent].slice(0, rememberedTexts) }));
+    const descriptor = await api.save(name, toml);
+    setProfiles((current) => replaceDescriptor(current ?? [], descriptor));
+    keep(() => ({ stored: now }));
+    return name;
+  };
 
-  const validate = useCallback(async () => {
+  /** Speichert und prüft, was im Editor steht. */
+  const validate = async () => {
     const checked = edits.current;
     setNotice(null);
-    const name = await saveDraft();
-    if (name === null) {
-      return null;
+    const result = await api.validate(await save());
+    if (edits.current !== checked) {
+      throw new Error(de.configuration.changedMeanwhile);
     }
-    try {
-      const result = await api.validate(name);
-      if (edits.current !== checked) {
-        setNotice(de.configuration.changedMeanwhile);
-        return null;
-      }
-      holdValidation({ subject: `${revision}`, value: result });
-      setError(null);
-      return result;
-    } catch (cause) {
-      setError(messageFrom(cause));
-      return null;
-    }
-  }, [api, holdValidation, revision, saveDraft]);
+    holdValidation({ subject: `${revision}`, value: result });
+    return result;
+  };
 
   const next = async () => {
     const missing = whatIsMissing(step, { profileName, fields, checks, testStepsAllowed });
     if (missing !== null) {
-      setError(missing);
-      return;
-    }
-    const name = await saveDraft();
-    if (name === null) {
-      return;
+      throw new Error(missing);
     }
     if (step === wizardSteps.length - 1) {
       await validate();
       return;
     }
-    setError(null);
+    await save();
     // SAFETY: Not „one further“. Pressed twice, that skipped a step together with its check.
     edit((current) => (current.opened === opened ? { step: step + 1 } : {}));
   };
@@ -395,14 +400,14 @@ export function ConfigurationView({
     const asked = edits.current;
     try {
       const text = await api.read(opening.from.name);
-      if (edits.current !== asked) {
+      if (edits.current !== asked || hasLeft.current) {
         return;
       }
       show(opening, text);
       setNotice(null);
       setError(null);
     } catch (cause) {
-      setError(messageFrom(cause));
+      setError(failed(messageFrom(cause)));
     }
   };
   /** Fragt vorher, wenn dabei etwas verloren geht. */
@@ -410,16 +415,8 @@ export function ConfigurationView({
     toml === stored.text ? void open(opening) : setWaiting(opening);
 
   const detect = async () => {
-    const name = await saveDraft();
-    if (name === null) {
-      return;
-    }
-    try {
-      holdDetection({ subject: `${revision}`, value: await api.detect(name) });
-      setError(null);
-    } catch (cause) {
-      setError(messageFrom(cause));
-    }
+    const value = await api.detect(await save());
+    holdDetection({ subject: `${revision}`, value });
   };
 
   const activate = async () => {
@@ -429,27 +426,24 @@ export function ConfigurationView({
       const result = await validate();
       // SAFETY: Only what has been confirmed on this screen. If the profile has changed meanwhile, its
       // new warnings are listed now, and somebody has to read them first.
-      if (result === null || !canActivate(result, checks.warnings)) {
-        return;
+      if (!canActivate(result, checks.warnings)) {
+        throw new Error(result.valid ? de.configuration.hasNewWarnings : de.configuration.invalid);
       }
-      setNotice(null);
       const answer = await api.activate(
         toProfileName(profileName),
         result.warnings.map(({ id }) => id),
       );
       isAccepted = answer.status === 'accepted';
       if (!isAccepted) {
-        setNotice(
-          interpolate(de.configuration.activationRejected, { message: answer.message ?? '' }),
-        );
+        throw new Error(answer.message ?? '');
       }
-    } catch (cause) {
-      setError(messageFrom(cause));
     } finally {
       // Bis der Status den Wechsel zeigt, vergeht ein Augenblick.
       window.setTimeout(() => setActivatingSince(null), isAccepted ? showsActivationAfterMs : 0);
     }
   };
+  const notActivated = (message: string) =>
+    interpolate(de.configuration.notActivated, { message, name: toProfileName(profileName) });
 
   const runDirectionTest = async () => {
     holdDirection({ subject: atTheMachine, value: false });
@@ -464,7 +458,7 @@ export function ConfigurationView({
       });
       setNotice(de.configuration.directionTest);
     } catch (cause) {
-      setError(messageFrom(cause));
+      setError(failed(messageFrom(cause)));
     }
   };
 
@@ -472,7 +466,7 @@ export function ConfigurationView({
     holdWarnings({ subject: `${opened}`, value: change.warnings ?? warnings });
     holdChecks({ subject: atTheMachine, value: { ...checks, ...change } });
   };
-  const isBusy = activatingSince === seen.changes || activation?.state === 'starting';
+  const isBusy = isAsking || activatingSince === seen.changes || activation?.state === 'starting';
 
   return (
     <section aria-label={de.configuration.title} className="configuration-view">
@@ -496,7 +490,7 @@ export function ConfigurationView({
       {isLoading ? <p className="hint">{de.configuration.loading}</p> : null}
       {error !== null ? (
         <p className="note" data-tone="danger" role="alert">
-          {interpolate(de.configuration.error, { message: error })}
+          {error}
         </p>
       ) : null}
       {notice !== null ? <p className="note">{notice}</p> : null}
@@ -542,19 +536,20 @@ export function ConfigurationView({
           detection={detection}
           directionAllowed={testStepsAllowed}
           fields={fields}
+          isAsking={isAsking}
           isBusy={isBusy}
           onCheck={check}
           onController={(value) => editField('controller', value)}
-          onDetect={() => void detect()}
+          onDetect={() => void ask(detect)}
           onDirectionTest={() => holdDirection({ subject: atTheMachine, value: true })}
           onMachineName={(value) => editField('machineName', value)}
           onMesaBoard={(value) => editField('mesaBoard', value)}
           onMesaIp={(value) => editField('mesaIp', value)}
-          onNext={() => void next()}
+          onNext={() => void ask(next)}
           onPrevious={() => edit(() => ({ step: Math.max(step - 1, 0) }))}
-          onSave={() => void saveDraft()}
-          onValidate={() => void validate()}
-          onActivate={() => void activate()}
+          onSave={() => void ask(async () => void (await save()))}
+          onValidate={() => void ask(async () => void (await validate()))}
+          onActivate={() => void ask(activate, notActivated)}
           profileName={profileName}
           setProfileName={editName}
           status={status}
@@ -565,13 +560,14 @@ export function ConfigurationView({
         <ExpertEditor
           checks={checks}
           diff={diff}
+          isAsking={isAsking}
           isBusy={isBusy}
-          onActivate={() => void activate()}
+          onActivate={() => void ask(activate, notActivated)}
           onCheck={check}
           onName={editName}
-          onSave={() => void saveDraft()}
+          onSave={() => void ask(async () => void (await save()))}
           onToml={editText}
-          onValidate={() => void validate()}
+          onValidate={() => void ask(async () => void (await validate()))}
           profileName={profileName}
           toml={toml}
           validation={validation}
@@ -622,7 +618,9 @@ interface WizardProps {
   directionAllowed: boolean;
   /** `null`, wenn der Assistent sie nicht lesen kann. */
   fields: ProfileFields | null;
-  /** Ein Wechsel läuft schon. */
+  /** Eine Anfrage läuft schon. */
+  isAsking: boolean;
+  /** Ein Wechsel läuft schon, oder eine Anfrage. */
   isBusy: boolean;
   onCheck(change: Partial<Checks>): void;
   onController(value: ControllerType): void;
@@ -674,13 +672,15 @@ function Wizard(props: WizardProps) {
         <TouchButton disabled={props.step === 0} onClick={props.onPrevious}>
           {de.configuration.previous}
         </TouchButton>
-        <TouchButton onClick={props.onSave}>{de.configuration.saveDraft}</TouchButton>
+        <TouchButton disabled={props.isAsking} onClick={props.onSave}>
+          {de.configuration.saveDraft}
+        </TouchButton>
         {props.step === wizardSteps.length - 1 ? (
-          <TouchButton onClick={props.onValidate} tone="primary">
+          <TouchButton disabled={props.isAsking} onClick={props.onValidate} tone="primary">
             {de.configuration.validate}
           </TouchButton>
         ) : (
-          <TouchButton onClick={props.onNext} tone="primary">
+          <TouchButton disabled={props.isAsking} onClick={props.onNext} tone="primary">
             {de.configuration.next}
           </TouchButton>
         )}
@@ -759,7 +759,9 @@ function ControllerStep(props: WizardProps) {
           </label>
         </>
       ) : null}
-      <TouchButton onClick={props.onDetect}>{de.configuration.detect}</TouchButton>
+      <TouchButton disabled={props.isAsking} onClick={props.onDetect}>
+        {de.configuration.detect}
+      </TouchButton>
       {props.detection !== null ? (
         <p
           className="note"
@@ -877,6 +879,7 @@ function ActivateButton(
 interface ExpertEditorProps {
   checks: Checks;
   diff: string[];
+  isAsking: boolean;
   isBusy: boolean;
   onActivate(): void;
   onCheck(change: Partial<Checks>): void;
@@ -907,8 +910,10 @@ function ExpertEditor(props: ExpertEditorProps) {
         value={props.toml}
       />
       <div className="actions">
-        <TouchButton onClick={props.onSave}>{de.configuration.saveDraft}</TouchButton>
-        <TouchButton onClick={props.onValidate} tone="primary">
+        <TouchButton disabled={props.isAsking} onClick={props.onSave}>
+          {de.configuration.saveDraft}
+        </TouchButton>
+        <TouchButton disabled={props.isAsking} onClick={props.onValidate} tone="primary">
           {de.configuration.validate}
         </TouchButton>
         <ActivateButton {...props} />
@@ -931,10 +936,7 @@ function ExpertEditor(props: ExpertEditorProps) {
 }
 
 /** Ob ein geprüftes Profil gilt und jede seiner Warnungen bestätigt ist. */
-function canActivate(
-  validation: ProfileValidation | null,
-  confirmed: readonly string[],
-): validation is ProfileValidation {
+function canActivate(validation: ProfileValidation | null, confirmed: readonly string[]): boolean {
   return (
     validation !== null &&
     validation.valid &&
@@ -1120,6 +1122,8 @@ function profileDiff(active: string, candidate: string): string[] {
   }
   return lines;
 }
+
+const failed = (message: string) => interpolate(de.configuration.error, { message });
 
 function messageFrom(cause: unknown): string {
   return cause instanceof Error ? cause.message : de.localErrors.invalidServiceResponse;

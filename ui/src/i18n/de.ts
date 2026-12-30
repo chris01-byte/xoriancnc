@@ -466,7 +466,8 @@ export const de = {
       check: 'Bitte zuerst prüfen und den Haken setzen.',
     },
     apply: 'Profil „{name}“ aktivieren',
-    activationRejected: 'Aktivierung abgelehnt: {message}',
+    notActivated: 'Profil „{name}“ ist nicht aktiviert. {message}',
+    hasNewWarnings: 'Es gibt dazu Warnungen, die noch niemand bestätigt hat.',
     activation: {
       starting: 'Profil „{name}“ wird aktiviert, die Steuerung startet neu …',
       ready: 'Profil „{name}“ ist aktiv. Maschine einschalten und neu referenzieren. {message}',

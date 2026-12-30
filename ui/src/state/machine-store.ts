@@ -173,6 +173,18 @@ export class MachineStore {
     this.setState({ commandError: { ...response, at: new Date().toISOString(), after } });
   }
 
+  /** Etwas Verlangtes ging nicht, und die Ansicht dafür ist schon wieder zu. */
+  public recordFailure(message: string): void {
+    this.recordCommandRejection({
+      v: 1,
+      type: 'command.response',
+      id: '',
+      status: 'rejected',
+      reason: 'not_executed',
+      message,
+    });
+  }
+
   public clearCommandError(): void {
     this.setState({ commandError: null });
   }
