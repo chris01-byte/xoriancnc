@@ -98,6 +98,7 @@ _MAY_NEED_THE_SPINDLE: Final = _lines_that_may_name(rb"[mg]~(?:4|19|33|74|76|84|
 # LinuxCNC rechnet die Nummer auch aus, sogar mit einer Funktion.
 _MAY_RELEASE_THE_BRAKE: Final = _lines_that_may_name(rb"m~(?:53|[\[#a-z])")
 _MAY_CHANGE_TOOLS: Final = _lines_that_may_name(rb"m~(?:6(?!\d)|[\[#a-z])")
+_MAY_NAME_A_SPEED: Final = _lines_that_may_name(rb"s~[\d.\[#a-z]")
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
@@ -191,6 +192,20 @@ def changes_tools(program: bytes) -> bool:
     blocks = (ProgramText(line.group()).block(1) for line in found)
     # Rechnet LinuxCNC die Nummer erst aus, ist sie None.
     return any(block is not None and block.has("m", 6.0, None) for block in blocks)
+
+
+def speeds_in(program: bytes) -> set[float | None]:
+    """Nenne jede Drehzahl (``S``), die in einem Programm steht. ``None`` heißt: Eine rechnet
+    LinuxCNC erst aus."""
+    found = _MAY_NAME_A_SPEED.finditer(for_linuxcnc(program))
+    blocks = (ProgramText(line.group()).block(1) for line in found)
+    return {
+        number
+        for block in blocks
+        if block is not None
+        for letter, number in block.words
+        if letter == "s"
+    }
 
 
 @dataclass(frozen=True)

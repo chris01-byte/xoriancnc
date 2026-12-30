@@ -5,7 +5,6 @@ Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``
 
 from __future__ import annotations
 
-import math
 import re
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -261,7 +260,7 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
-    spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, math.inf))
+    spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, 24000.0))
     rpm_word: float = 0.0
     """Diese Drehzahl gilt, solange das Programm keine nennt."""
     spindle_is_on: bool = False
@@ -528,8 +527,11 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
             min(slowest.line, fastest.line),
         )
         return
+    is_a_slip = looks_like_thousands(slowest.rpm, spindle)
+    if is_a_slip:
+        yield Finding("spindle_speed_limited", in_thousands(slowest.rpm), slowest.line)
     limited = (
-        (slowest, "Langsamer", spindle.rpm_min, slowest.rpm < spindle.rpm_min),
+        (slowest, "Langsamer", spindle.rpm_min, slowest.rpm < spindle.rpm_min and not is_a_slip),
         (fastest, "Schneller", spindle.rpm_max, fastest.rpm > spindle.rpm_max),
     )
     for speed, beyond, limit, is_limited in limited:
@@ -540,6 +542,25 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
                 "Spindel laut Profil nicht. LinuxCNC nimmt dann diese Drehzahl und sagt nichts.",
                 speed.line,
             )
+
+
+def looks_like_thousands(rpm: float, spindle: SpindleProfile) -> bool:
+    """Melde, ob in einer Drehzahl wohl ein Punkt die Tausender trennen sollte.
+
+    SAFETY: „S12.000“ is 12 rpm for LinuxCNC. With no smallest speed in the profile nobody asked,
+    and the cutter breaks at the first feed (B-283). No spindle turns a thousand times slower than
+    it can and still cuts.
+    """
+    return 0.0 < abs(rpm) <= spindle.rpm_max / 1000.0
+
+
+def in_thousands(rpm: float) -> str:
+    """Sage dazu, was LinuxCNC liest und was wohl gemeint ist."""
+    meant = f"{abs(rpm) * 1000:.0f}"
+    return (
+        f"So langsam fräst diese Spindel nicht. Ein Punkt trennt für LinuxCNC keine Tausender: "
+        f"S{abs(rpm):.3f} sind {abs(rpm):g} U/min, S{meant} sind {meant}."
+    )
 
 
 def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:

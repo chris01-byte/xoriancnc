@@ -202,6 +202,11 @@ class SpindleProfile:
         return self.output is None or self.reverse is not None or self.step_dir is not None
 
     @property
+    def has_speeds(self) -> bool:
+        """Melde, ob ``S`` ihre Drehzahl bestimmt. Hinter einem Relais stellt sie jemand ein."""
+        return self.output != "on_off"
+
+    @property
     def counts_turns(self) -> bool:
         """Melde, ob LinuxCNC ihre Umdrehungen zählt. Einen Drehgeber kennt das Profil nicht."""
         return self.output is None

@@ -653,6 +653,17 @@ def test_a_speed_that_turned_by_hand_already_is_asked_about(profile: MachineProf
     assert not _find(profile, by_hand, spindle_is_on=True, spindle=relay)
 
 
+def test_a_point_in_the_speed_is_noticed_without_a_smallest_one(profile: MachineProfile) -> None:
+    """# SAFETY: So steht es in der Vorlage. Zwölf Umdrehungen in der Minute lagen damit im Profil,
+    und niemand fragte (B-283)."""
+    spindle = replace(SPINDLE, rpm_min=0.0)
+    for slowest, is_asked in ((12.0, True), (24.0, True), (25.0, False), (300.0, False)):
+        speeds = (SpindleSpeed(slowest, 4), SpindleSpeed(18000.0, 2))
+        preview = Summary(INSIDE, slowest_speed=speeds[0], fastest_speed=speeds[1])
+        findings = _find(profile, preview, spindle=spindle)
+        assert [(one.line, one.severity) for one in findings] == [(4, "confirm")] * is_asked
+
+
 def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
     """# SAFETY: Der Vorschub begänne ohne sie, oder er wartete ohne Ende (B-197)."""
     for preview, words in (
@@ -678,6 +689,9 @@ def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> Non
         ("analog", 500.0, 24000.0, [(1, "500 U/min. Langsamer als 6000 U/min")]),
         ("analog", 6000.0, 30000.0, [(2, "30000 U/min. Schneller als 24000 U/min")]),
         ("analog", 500.0, 30000.0, [(1, "Langsamer als"), (2, "Schneller als")]),
+        # Ein Punkt trennt für LinuxCNC keine Tausender (B-283).
+        ("analog", 12.0, 30000.0, [(1, "S12.000 sind 12 U/min, S12000"), (2, "Schneller als")]),
+        ("step_dir", 18.5, 24.0, [(1, "S18.500 sind 18.5 U/min, S18500 sind 18500")]),
         # Ein Relais kennt nur eine Drehzahl. Jede andere stellt jemand an der Spindel ein.
         ("on_off", 24000.0, 24000.0, []),
         ("on_off", 12000.0, 12000.0, [(1, "verlangt 12000 U/min. Diese Spindel lässt sich nur")]),

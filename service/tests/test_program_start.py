@@ -478,20 +478,20 @@ _COMPENSATED = (
         ("S900 M3\nG[90+6] S200\nG1 X9 F3000\nG97\n", [("spindle_unable", 2)]),
         ("S900 M3\nM19 R0\nG1 X9 F3000\n", [("spindle_unable", 2), ("spindle_off", 3)]),
         # Neben dem Teil im Eilgang so tief hinab, wie es gleich schneidet (B-224).
-        ("S9 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG0 Y30\nG1 X60 F3000\n", [("spindle_off", 7)]),
+        ("S900 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG0 Y30\nG1 X60 F3000\n", [("spindle_off", 7)]),
         (
-            "S9 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG42 G1 X20 Y9 F3000\nX60\nG40 X70\n",
+            "S900 M3\nT5 M6\nG43\nG0 X5 Y5\nG0 Z-70\nG42 G1 X20 Y9 F3000\nX60\nG40 X70\n",
             [("spindle_off", 6)],
         ),
         # Schräg heraus, ein Bogen mit seiner Tiefe in der Mitte, angebohrt (B-235).
-        ("G53 G0 Z-70\nG1 Z-76 F900\nG0 X30 Z-60\nM3 S9\nM5\n", [("spindle_off", 2)]),
+        ("G53 G0 Z-70\nG1 Z-76 F900\nG0 X30 Z-60\nM3 S900\nM5\n", [("spindle_off", 2)]),
         (
-            "S9 M3\nG53 G0 X10 Z-60\nM5\nG18 G2 X30 I10 F900\nG17\n",
+            "S900 M3\nG53 G0 X10 Z-60\nM5\nG18 G2 X30 I10 F900\nG17\n",
             [("spindle_off", 4)],
         ),
-        ("G53 G0 Z-60\nG1 Z-64 F900\nM3 S9\nG1 Z-69\n", [("spindle_off", 2)]),
+        ("G53 G0 Z-60\nG1 Z-64 F900\nM3 S900\nG1 Z-69\n", [("spindle_off", 2)]),
         # Ganz oben ist nichts.
-        ("G53 G0 Z0\nG1 X9 F3000\nM3 S9\nG1 X5\nM5\nG53 G0 Z0\nG1 X9\n", []),
+        ("G53 G0 Z0\nG1 X9 F3000\nM3 S900\nG1 X5\nM5\nG53 G0 Z0\nG1 X9\n", []),
         # T7 liefe so schnell wie T5 (B-237).
         ("T5 M6\nG43 S900 M3\nG1 X9 F3000\nT7 M6\nG43\nM3\nG1 X5\n", [("spindle_speed_unset", 6)]),
         # Mit Radiuskorrektur kommt die letzte Fahrt erst, wenn LinuxCNC das M5 schon gelesen hat.

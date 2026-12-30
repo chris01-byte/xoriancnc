@@ -243,8 +243,8 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tapping` | `confirm` | Gewinde mit `G33.1`: Beim Umkehren läuft die Spindel nach, die Achse fährt tiefer als programmiert |
 | `tapping_cycle` | `confirm` | Gewinde mit `G74` oder `G84`: Spindel und Achse sind nicht gekoppelt |
 | `spindle_off` | `confirm` | Das Programm fährt im Vorschub, während die Spindel steht: vor dem ersten `M3` oder `M4`, nach `M5` oder nach einem Werkzeugwechsel, denn `M6` schaltet sie aus. Auch `M72` und das Ende eines Unterprogramms mit `M73` tun das vielleicht. `message` nennt, wo sie zuletzt ausging. Läuft sie beim Start schon, zählt das bis dahin. Gefragt wird bei jedem Vorschub zur Seite oder nach unten, nur nicht, wenn Z dabei ganz oben bleibt. Wie hoch das Teil reicht, weiß der Service nicht. Antasten (`G38`) zählt nicht, danach fragt `probing`. Es gilt ab `line` bis zum nächsten `M3` oder `M4`. Weitere solche Stellen nennt `message` |
-| `spindle_speed_unset` | `confirm` | Die Spindel läuft, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm und nach „Stopp" gilt keine mehr, nach einem Werkzeugwechsel in MDI nur eine, die in derselben Zeile steht. Oder sie läuft nach einem Werkzeugwechsel mit einer Drehzahl, die für ein anderes Werkzeug genannt ist: Das Programm nennt kein neues `S`, oder `M72` oder `M73` holt das alte zurück. Für das neue Werkzeug gilt, was in der Zeile des Wechsels oder danach steht. Vor ihr genannt, zählt ein `S` nur, bis das Werkzeug ein eigenes hat, und nur, wenn sich noch nichts damit gedreht hat. Lässt sie sich nur ein- und ausschalten, fragt danach niemand, dort ändert das `S` nichts. Mit `M3` und `M4` ist es ebenso, gefragt wird nur in einem Programm mit `M4`. Auch hier nennt `message` die weiteren Stellen |
-| `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
+| `spindle_speed_unset` | `confirm` | Die Spindel läuft, und sei es nur in einer Pause, ohne dass das Programm ein `S` genannt hat. LinuxCNC nimmt dann die letzte Drehzahl aus einer MDI-Zeile. Nach jedem Programm und nach „Stopp" gilt keine mehr, nach einem Werkzeugwechsel in MDI nur eine, die in derselben Zeile steht. Oder sie läuft nach einem Werkzeugwechsel mit einer Drehzahl, die für ein anderes Werkzeug genannt ist: Das Programm nennt kein neues `S`, oder `M72` oder `M73` holt das alte zurück. Für das neue Werkzeug gilt, was in der Zeile des Wechsels oder danach steht. Vor ihr genannt, zählt ein `S` nur, bis das Werkzeug ein eigenes hat, und nur, wenn sich noch nichts damit gedreht hat. Lässt sie sich nur ein- und ausschalten, fragt danach niemand, dort ändert das `S` nichts. Mit `M3` und `M4` ist es ebenso, gefragt wird nur in einem Programm mit `M4`. Auch hier nennt `message` die weiteren Stellen |
+| `spindle_speed_limited` | `confirm` | Das Programm verlangt eine Drehzahl außerhalb von `rpm_min` bis `rpm_max`. LinuxCNC nimmt die nächste erlaubte und sagt nichts. Ebenso, wenn es höchstens ein Tausendstel von `rpm_max` verlangt: Dann sollte wohl ein Punkt die Tausender trennen, und `S12.000` sind 12 U/min (B-283). Lässt sich die Spindel nur ein- und ausschalten, stellt jemand sie von Hand ein |
 | `unset_parameter` | `confirm` | Das Programm liest einen Wert, den es nicht selbst gesetzt hat, etwa `#100`. Geprüft ist es für 0 |
 | `preview_failed` | `confirm` | Ohne Vorschau ist nichts davon geprüft, auch nicht, ob sich die Spindel dreht |
 | `slanting_move_in_air` | `note` | Dasselbe wie `slanting_move`, aber die ganze Fahrt liegt höher als jeder Schnitt davor |
@@ -620,9 +620,10 @@ zählen doppelt) und Zeilen, die Dateien schreiben oder Befehle des Rechners aus
 lehnt schon der Maschinenprozess ab, mit `invalid_params`.
 
 Was in MDI niemand vorher prüfen kann, lehnt der Service mit `not_available` ab: berechnete G- und M-Nummern, `M70`,
-`M72` und `M73` (B-261), `M3` ohne Drehzahl und den Aufruf eines Unterprogramms, solange im geladenen Programm ein
-Werkzeugwechsel steht (B-268, B-272), außer hinter einem Relais ohne Drehrichtung. `message` nennt den Grund und was
-stattdessen geht.
+`M72` und `M73` (B-261), `M3` ohne Drehzahl, eine berechnete Drehzahl und eine, die das Profil nicht hat (B-282) oder in
+der wohl ein Punkt die Tausender trennen sollte (B-283). Ebenso den Aufruf eines Unterprogramms, solange im geladenen
+Programm so eine Drehzahl oder ein Werkzeugwechsel steht (B-268, B-272). Hinter einem Relais gilt nichts davon für die
+Drehzahl, und hat es keine Drehrichtung, geht auch der Wechsel. `message` nennt den Grund und was stattdessen geht.
 
 ## Meilenstein 3: Status-Synchronisierung
 

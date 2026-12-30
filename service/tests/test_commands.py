@@ -6,6 +6,7 @@ import asyncio
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -727,7 +728,6 @@ def test_a_typed_line_the_spindle_cannot_carry_out_is_refused(
         ("G0 X9 M3 S0", 900.0, True),
         ("M3", 900.0, False),
         ("M3 S900", 0.0, False),
-        ("M3 S[#1+1]", 0.0, False),
         # Läuft sie, wartet nach S0 der nächste Vorschub ohne Ende (B-226).
         ("S0", 900.0, True),
         ("G1 X9 F99 S0.0", 900.0, True),
@@ -755,6 +755,54 @@ def test_nobody_switches_the_spindle_on_without_a_speed(
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("line", "rpm_word", "words"),
+    [
+        ("M3 S500", 0.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
+        ("S24001", 9000.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
+        # Auch wenn sie dabei stehen bleibt: Ein „M3“ allein nähme sie später.
+        ("G0 X9 M5 S180000", 9000.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
+        ("M3", 500.0, "läuft laut Profil mit 6000 bis 24000 U/min"),
+        # Ein Punkt trennt für LinuxCNC keine Tausender.
+        ("M3 S12.000", 0.0, "S12.000 sind 12 U/min, S12000 sind 12000"),
+        ("T2 M6 M4 S18.5", 0.0, "S18.500 sind 18.5 U/min, S18500 sind 18500"),
+        ("s 2 4", 9000.0, "S24.000 sind 24 U/min, S24000 sind 24000"),
+        # Was herauskommt, weiß nur LinuxCNC.
+        ("M3 S[6000*2]", 0.0, "Bitte die Drehzahl als Zahl eingeben"),
+        ("S#1", 9000.0, "Bitte die Drehzahl als Zahl eingeben"),
+        ("M3 S6000", 0.0, None),
+        ("T2 M6 M4 S24000.0", 0.0, None),
+        ("M3", 6000.0, None),
+        ("M5", 500.0, None),
+        ("G0 X[SIN[30]] (S500)", 500.0, None),
+    ],
+)
+def test_nobody_types_a_speed_the_spindle_does_not_have(
+    profile: MachineProfile, line: str, rpm_word: float, words: str | None
+) -> None:
+    """# SAFETY: „S500“ drehte still mit 6000, der kleinsten, und „S180000“ mit 24000. Im Programm
+    fragt der Startdialog danach, hier fragte niemand (B-282). „S12.000“ sind zwölf Umdrehungen in
+    der Minute, und der Fräser bricht beim ersten Vorschub ab (B-283)."""
+    control = FakeMachineControl()
+    control.rpm_word = rpm_word
+    spindle = replace(profile.spindle, rpm_min=6000.0)
+
+    def answer(**changes: Any) -> dict[str, object]:
+        machine = replace(profile, spindle=replace(spindle, **changes))
+        service = command_service(control, machine)
+        return asyncio.run(execute(service, "mdi.execute", {"line": line}))
+
+    response = answer()
+    if words is None:
+        assert response["status"] == "accepted"
+    else:
+        assert (response["status"], response["reason"]) == ("rejected", "not_available")
+        assert words in str(response["message"])
+        assert control.requests == []
+    # An einem Relais ändert das S nichts. Dort gilt, was an der Spindel eingestellt ist.
+    assert answer(output="on_off", reverse=1)["status"] == "accepted"
 
 
 @pytest.mark.parametrize("line", ["T5 M6 M3", "M3 M6 T5 G0 X9", "T5 M06 M03 (S900)"])
@@ -809,11 +857,49 @@ def test_no_typed_line_calls_a_tool_change(
         assert control.requests == []
     else:
         assert response["status"] == "accepted"
+    # Ein Umrichter ohne Drehrichtung hat trotzdem viele Drehzahlen.
+    drive = replace(profile.spindle, output="analog", reverse=None)
+    status = answer(replace(profile, spindle=drive))["status"]
+    assert status == ("rejected" if is_refused else "accepted")
     # Ein Relais kennt nur eine Drehzahl. Dreht es auch links herum, holte M73 das zurück (B-272).
     for reverse in (None, 1):
         relay = replace(profile.spindle, output="on_off", reverse=reverse)
         status = answer(replace(profile, spindle=relay))["status"]
         assert status == ("rejected" if is_refused and reverse is not None else "accepted")
+
+
+@pytest.mark.parametrize(
+    ("loaded", "is_refused"),
+    [
+        ("O100\nM3 S500\nM99", True),
+        ("G0 X9\nM2\nO100\nm 3 s 1(bis hier)2.0 0 0\nM99", True),
+        ("O100\nS#1 M3\nM99", True),
+        ("O100\nM3 S FIX[9000.5]\nM99", True),
+        ("O100\nM3 S 9 000 (S500)\nG0 X[SIN[30]] ;S500\nM5\nM99", False),
+        ("O100\nM5\nG38.2 Z-9 F99\n#<s500>=1\nM99", False),
+    ],
+)
+def test_no_typed_line_calls_a_speed_that_nobody_has_checked(
+    profile: MachineProfile, tmp_path: Path, loaded: str, is_refused: bool
+) -> None:
+    """# SAFETY: Auch im Unterprogramm nimmt LinuxCNC still die nächste (B-282). Dort steht sie
+    vielleicht im Text, oder sie kommt mit dem Aufruf."""
+    control = FakeMachineControl()
+    spindle = replace(profile.spindle, rpm_min=6000.0)
+
+    def answer(**changes: Any) -> dict[str, object]:
+        service = command_service(control, replace(profile, spindle=replace(spindle, **changes)))
+        service.programs._copy = RunCopy("a.ngc", tmp_path, loaded.encode(), tmp_path)
+        return asyncio.run(execute(service, "mdi.execute", {"line": "M98 P100"}))
+
+    response = answer()
+    if is_refused:
+        assert (response["status"], response["reason"]) == ("rejected", "not_available")
+        assert "Bitte den Aufruf als Programm starten" in str(response["message"])
+        assert control.requests == []
+    else:
+        assert response["status"] == "accepted"
+    assert answer(output="on_off")["status"] == "accepted"
 
 
 @pytest.mark.parametrize("line", ["M70", "G0 X9 M72", "m073"])

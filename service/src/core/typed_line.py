@@ -14,6 +14,7 @@ from core.preview.program_text import (
     ProgramText,
     changes_tools,
     line_that_releases_the_brake,
+    speeds_in,
     spindle_use,
 )
 from core.program_check import (
@@ -22,6 +23,8 @@ from core.program_check import (
     SPINDLE_FOLLOWS_X,
     SPINDLE_NEVER_ORIENTS,
     SPINDLE_NEVER_REVERSES,
+    in_thousands,
+    looks_like_thousands,
 )
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
 
@@ -69,6 +72,10 @@ def obstacle_to(
                 "Ohne Drehzahl bliebe die Spindel stehen. Bitte eine nennen, etwa M3 S12000. "
                 "Zum Ausschalten M5."
             )
+        if turns or block.has("s"):
+            obstacle = _obstacle_to_speed(speed, spindle)
+            if obstacle is not None:
+                return obstacle
     called = loaded if text.calls_another(1) else b""
     if (spindle.output != "on_off" or spindle.can_reverse) and changes_tools(called):
         # SAFETY: In a program somebody is asked, when a cutter turns as fast as another one or the
@@ -80,6 +87,13 @@ def obstacle_to(
             "Werkzeug dreht, prüft in MDI niemand. Bitte Wechsel, G43 und M3 mit S einzeln "
             "eingeben oder den Aufruf als Programm starten. Unterprogramme ohne Wechsel gehen aus "
             "einer Datei, in der kein M6 steht."
+        )
+    if any(_obstacle_to_speed(speed, spindle) is not None for speed in speeds_in(called)):
+        return (
+            "Im geladenen Programm steht eine Drehzahl (S), die erst LinuxCNC ausrechnet oder die "
+            "diese Spindel laut Profil nicht hat, und in MDI fragt danach niemand. Bitte den "
+            "Aufruf als Programm starten. Unterprogramme ohne S gehen aus einer Datei, in der "
+            "keines steht."
         )
     for program in (typed, called):
         if line_that_releases_the_brake(program) is not None:
@@ -94,6 +108,29 @@ def obstacle_to(
             return SPINDLE_FOLLOWS_X
         if use.orient_line is not None:
             return SPINDLE_NEVER_ORIENTS
+    return None
+
+
+def _obstacle_to_speed(rpm: float | None, spindle: SpindleProfile) -> str | None:
+    """Nenne, warum es diese Drehzahl hier nicht gibt. ``None`` heißt, sie ist berechnet.
+
+    SAFETY: LinuxCNC takes the nearest one that the spindle has and says nothing. A big cutter ran
+    with 6000 instead of 500 (B-282). In a program the start dialog asks.
+    """
+    if not spindle.has_speeds or rpm == 0.0:
+        return None
+    if rpm is None:
+        return (
+            "Bitte die Drehzahl als Zahl eingeben, etwa S12000. Was eine berechnete ergibt, kann "
+            "hier niemand vorher prüfen."
+        )
+    if looks_like_thousands(rpm, spindle):
+        return in_thousands(rpm)
+    if not spindle.rpm_min <= abs(rpm) <= spindle.rpm_max:
+        return (
+            f"Diese Spindel läuft laut Profil mit {spindle.rpm_min:.0f} bis {spindle.rpm_max:.0f} "
+            "U/min. LinuxCNC nähme still die nächste davon."
+        )
     return None
 
 
