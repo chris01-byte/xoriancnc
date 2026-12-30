@@ -25,7 +25,8 @@
     repeat(3, var(--jog-key)) / repeat(3, var(--jog-key)) var(--jog-gap)
     var(--jog-key);
   gap: 4px;
-  align-content: center;
+  /* Ist wenig Platz, etwa unter einer langen Störung, rollt es und verdeckt nicht die Überschrift. */
+  align-content: safe center;
   padding: 14px 0 14px 18px;
 }
 
@@ -78,7 +79,7 @@
 .jog__choices {
   display: grid;
   gap: 16px;
-  align-content: center;
+  align-content: safe center;
   padding: 14px 18px 14px 0;
 }
 

@@ -115,6 +115,27 @@ for (const [name, size] of Object.entries(screens)) {
       }
     });
 
+    test('Ein langer Grund für den Stillstand schiebt keine Taste über eine Überschrift', async ({
+      page,
+    }) => {
+      const service = await FakeService.open(page, loaded);
+      const cause = 'Die Profildatei ist geändert, jemand muss entscheiden. '.repeat(8);
+      const failure = { cause, during: 'start' as const, output: [] };
+      const { activity, link } = stateOf('failed');
+      service.show({ activity, link: { ...link, linuxcnc_failure: failure } });
+      await expect(page.getByText(cause.trim()).last()).toBeVisible();
+      const title = page.locator('.jog > .pane__title');
+      await title.scrollIntoViewIfNeeded();
+      const covering = await title.evaluate((element) => {
+        const { height, left, top, width } = element.getBoundingClientRect();
+        return [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((x) => {
+          const hit = document.elementFromPoint(left + width * x, top + height / 2);
+          return element.contains(hit) ? [] : [hit?.textContent];
+        });
+      });
+      expect(covering).toEqual([]);
+    });
+
     test('SAFETY: Was die Maschine tut, ist immer ganz zu lesen', async ({ page }) => {
       const service = await FakeService.open(page);
       const field = page.locator('.state-field');
