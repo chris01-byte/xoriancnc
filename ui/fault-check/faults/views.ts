@@ -749,7 +749,12 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein altes Prüfergebnis steht neben einem neuen Text',
-        '      revision: before + 1,\n',
+        'edit((current) => ({ revision: current.revision + 1, text }));',
+        'edit(() => ({ text }));',
+      ],
+      [
+        'Profil: dieselbe Karte noch einmal gewählt, und alle Haken sind weg',
+        '    if (text === toml) return; // Dasselbe noch einmal gewählt. Jeder Haken gilt weiter.\n',
         '',
       ],
       [
@@ -764,8 +769,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: „gültig“ gilt auch für das, was jemand während der Prüfung tippt',
-        '      if (edits.current !== checked) {\n',
-        '      if (false) {\n',
+        '    if (edits.current !== checked) {\n',
+        '    if (false) {\n',
+      ],
+      [
+        'Profil: „aktivieren“ verfällt, wenn jemand die Ansicht gleich verlässt',
+        '    if (edits.current !== checked) {\n',
+        '    if (edits.current !== checked || hasLeft.current) {\n',
       ],
       [
         'Profil: bestätigte Warnungen gelten beim nächsten Profil weiter',
@@ -799,8 +809,48 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: nach dem Verlassen der Ansicht kommt noch ein anderes in den Editor',
-        '    () => () => {\n      edits.current += 1;\n    },\n',
-        '    () => () => undefined,\n',
+        '      hasLeft.current = true;\n',
+        '',
+      ],
+      [
+        'Profil: wer die Ansicht verlassen hat, erfährt nicht, dass nichts aktiviert ist',
+        '(hasLeft.current ? onMissed : setError)(',
+        'setError(',
+      ],
+      [
+        'Profil: nach dem Wiederkommen landet jede Meldung in der Meldungszeile',
+        '    hasLeft.current = false;\n',
+        '    hasLeft.current = true;\n',
+      ],
+      [
+        'Profil: eine zweite Anfrage vergleicht mit einem alten Stand',
+        '    setIsAsking(true);\n',
+        '',
+      ],
+      [
+        'Profil: nach einem Fehler nimmt die Seite nichts mehr an',
+        '      setIsAsking(false);\n',
+        '',
+      ],
+      [
+        'Profil: ohne neue Liste gilt die alte weiter',
+        '      setProfiles(descriptors);\n    }\n',
+        '      if (descriptors !== null) setProfiles(descriptors);\n    }\n',
+      ],
+      [
+        'Profil: lässt sich das aktive nicht lesen, fehlt die ganze Liste',
+        "    } finally {\n      setProfiles(descriptors);\n    }\n    const active = descriptors.find((profile) => profile.active);\n    const activeText = active === undefined ? '' : await api.read(active.name);\n",
+        "    } finally {\n      void 0;\n    }\n    const active = descriptors.find((profile) => profile.active);\n    const activeText = active === undefined ? '' : await api.read(active.name);\n    setProfiles(descriptors);\n",
+      ],
+      [
+        'Profil: wer nach „aktivieren“ noch tippt und geht, erfährt nicht, dass nichts aktiviert ist',
+        '      throw new Error(de.configuration.changedMeanwhile);\n',
+        '      setNotice(de.configuration.changedMeanwhile);\n      return result;\n',
+      ],
+      [
+        'Profil: die Meldungszeile nennt den Grund nicht',
+        '{ message, name: toProfileName(profileName) });',
+        "{ message: '', name: toProfileName(profileName) });",
       ],
       [
         'Profil: nach einem Neustart der Steuerung nennt die Liste noch das alte',
@@ -824,8 +874,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: lässt sich aktivieren, während der Auftrag läuft',
-        "const isBusy = activatingSince === seen.changes || activation?.state === 'starting';",
-        "const isBusy = activation?.state === 'starting';",
+        "isAsking || activatingSince === seen.changes || activation?.state === 'starting';",
+        "isAsking || activation?.state === 'starting';",
       ],
       [
         'Profil: lässt sich noch einmal aktivieren, bis der Status den Wechsel zeigt',
@@ -834,8 +884,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: lässt sich aktivieren, während die Steuerung neu startet',
-        "const isBusy = activatingSince === seen.changes || activation?.state === 'starting';",
-        'const isBusy = activatingSince === seen.changes;',
+        "isAsking || activatingSince === seen.changes || activation?.state === 'starting';",
+        'isAsking || activatingSince === seen.changes;',
       ],
       [
         'Assistent: zweimal „Weiter“ überspringt einen Schritt',
@@ -844,13 +894,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der erste Text der Liste verdrängt ein schon geprüftes Profil',
-        '        if (edits.current === asked) {\n          const name',
-        '        if (first !== undefined) {\n          const name',
+        'if (edits.current === asked && !hasLeft.current) {',
+        'if (!hasLeft.current) {',
+      ],
+      [
+        'Profil: wer die Ansicht gleich verlässt, bekommt trotzdem ein Profil in den Editor',
+        'if (edits.current === asked && !hasLeft.current) {',
+        'if (edits.current === asked) {',
       ],
       [
         'Profil: geöffnet wird, was zuletzt ankommt',
-        '      if (edits.current !== asked) {\n        return;\n      }\n',
-        '',
+        'if (edits.current !== asked || hasLeft.current) {',
+        'if (hasLeft.current) {',
       ],
       [
         'Profil: lässt sich ausfüllen, bevor es geladen ist',
@@ -859,8 +914,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: überschreibt, was ein anderes Gerät inzwischen angelegt hat',
-        'const descriptors = await api.list();\n      setProfiles(descriptors);\n      const known = descriptors.find(',
-        'const known = profiles?.find(',
+        '    const descriptors = await api.list();\n    setProfiles(descriptors);\n    const known = descriptors.find(',
+        '    const known = profiles?.find(',
       ],
       [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',
@@ -869,7 +924,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: auch was gespeichert ist, geht angeblich verloren',
-        '      keep(() => ({ stored: now }));\n',
+        '    keep(() => ({ stored: now }));\n',
         '',
       ],
       [
@@ -904,7 +959,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein geändertes früheres Profil gilt als unverändert',
-        'return present === toml ? name : null;',
+        'if (present === toml) return name;',
         'return name;',
       ],
       [
@@ -940,8 +995,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine neue Warnung wird ungelesen mitbestätigt',
-        'result === null || !canActivate(result, checks.warnings)',
-        'result === null || !result.valid',
+        'if (!canActivate(result, checks.warnings)) {',
+        'if (!result.valid) {',
       ],
       [
         'Profil: sagt dem Service nicht, was bestätigt ist',

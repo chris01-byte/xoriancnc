@@ -181,7 +181,7 @@ jobs:
               --ignore=tests/test_known_zero_points.py
               --ignore=tests/test_tool_change.py
               --ignore=tests/test_checked_path.py
-            minimum: 85
+            minimum: 87
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04
