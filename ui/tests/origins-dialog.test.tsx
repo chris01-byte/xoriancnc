@@ -81,13 +81,21 @@ describe('Nullpunkte', () => {
     // Nur, solange noch gilt, was sie gesetzt hat.
     fireEvent.click(await screen.findByRole('button', { name: 'Zurücknehmen' }));
     const question = within(screen.getByRole('dialog', { name: 'Zurücknehmen' }));
-    expect(question.getByText(/G54 wieder bei X 10, Y 20, Z -30/)).toBeInTheDocument();
+    // Y und Z kommen nicht zurück. Vielleicht hat sie seither jemand gesetzt.
+    expect(question.getByText(/G54 wieder bei X 10\. Alles andere bleibt/)).toBeInTheDocument();
     expect(sendCommand).toHaveBeenCalledTimes(1);
     const refusal = rejectedResponse('x', 'not_available', 'Inzwischen gilt etwas anderes.');
     sendCommand.mockResolvedValueOnce(refusal);
     fireEvent.click(question.getByRole('button', { name: 'Zurücknehmen' }));
     expect(sendCommand).toHaveBeenLastCalledWith('wcs.take_back', { change: 17 });
     expect(await screen.findByRole('alert')).toHaveTextContent('Inzwischen gilt etwas anderes.');
+  });
+
+  it('nennen in der Rückfrage auch eine Drehung, die zurückgeht', async () => {
+    const turned = { ...typed, can_be_taken_back: true };
+    render(dialog(service({ changes: [turned], problem: null })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Zurücknehmen' }));
+    expect(screen.getByText(/G54 wieder bei X 9, Drehung 5°\./)).toBeInTheDocument();
   });
 
   it('nehmen nichts zurück, solange es laut Status nicht geht', async () => {

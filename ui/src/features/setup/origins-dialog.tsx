@@ -115,7 +115,7 @@ export function OriginsDialog({
           onConfirm={() => void takeBack(doubted)}
           text={interpolate(de.origins.takeBackText, {
             place: doubted.place.toUpperCase(),
-            values: valuesText(doubted.before),
+            values: whatComesBack(doubted),
           })}
           title={de.origins.takeBack}
         />
@@ -134,7 +134,7 @@ function changeText(change: ZeroChange): string {
       after: formatMillimetres(after[axis]),
     }),
   );
-  if ((before.rotation_deg ?? 0) !== (after.rotation_deg ?? 0)) {
+  if (isTurned(change)) {
     parts.push(
       interpolate(de.origins.turned, {
         before: formatMillimetres(before.rotation_deg ?? 0),
@@ -145,8 +145,24 @@ function changeText(change: ZeroChange): string {
   return parts.join(', ');
 }
 
-function valuesText(values: ZeroValues): string {
-  return axes.map((axis) => `${de.axis[axis]} ${formatMillimetres(values[axis])}`).join(', ');
+/**
+ * SAFETY: Only what this change has moved comes back. Whatever somebody has set since then in the other
+ * axes stays, so their old values do not belong here.
+ */
+function whatComesBack(change: ZeroChange): string {
+  const { before } = change;
+  const parts = movedAxes(change).map(
+    (axis) => `${de.axis[axis]} ${formatMillimetres(before[axis])}`,
+  );
+  if (isTurned(change)) {
+    const angle = formatMillimetres(before.rotation_deg ?? 0);
+    parts.push(interpolate(de.origins.angle, { angle }));
+  }
+  return parts.join(', ');
+}
+
+function isTurned({ after, before }: ZeroChange): boolean {
+  return (before.rotation_deg ?? 0) !== (after.rotation_deg ?? 0);
 }
 
 function rotationText({ rotation_deg = 0 }: ZeroValues): string {

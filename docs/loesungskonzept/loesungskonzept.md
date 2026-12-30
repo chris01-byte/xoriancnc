@@ -532,9 +532,11 @@ statt des Bedieners ein Ablauf im Maschinenprozess.
 
 **Behebt** B-29, B-30, B-31, B-41, B-57, B-63, B-118 · **Paket** LP-10 · **Nachweis** P09
 
-**Daten gehören zur Maschine, nicht zum Profil.** Jedes Profil bekommt eine feste
-`machine_id`. Nullpunkte, Werkzeuge und Protokoll liegen unter dieser Kennung. Ein
-geändertes Profil ist ein neuer *Stand* derselben Maschine und verliert nichts.
+**Daten gehören zur Maschine, nicht zum Profil.** Nullpunkte, Werkzeuge und Bezugshöhe liegen unter
+dem Namen der Maschine. Ein geändertes Profil ist ein neuer *Stand* derselben Maschine und verliert nichts. Umgesetzt
+mit LP-10 ([ADR-0030](../adr/ADR-0030-daten-gehoeren-zur-maschine.md)). Zuerst war dafür eine eigene Kennung
+`machine_id` vorgesehen. Sie stünde in einer Zeile, die niemand liest: Wer sein Profil für eine zweite Fräse kopiert,
+behielte sie, und die Werkzeuge der einen gälten still an der anderen.
 
 | Thema | Lösung |
 |---|---|
@@ -545,7 +547,7 @@ geändertes Profil ist ein neuer *Stand* derselben Maschine und verliert nichts.
 | Werkzeugtabelle kommt nicht an | Nach dem Laden wird sie aus LinuxCNC zurückgelesen und verglichen, sonst Wiederholung oder Fehlermeldung |
 | Winzige Zahlen machen G-Code ungültig | Alle erzeugten Zahlen haben sechs feste Nachkommastellen |
 | Geänderte Profildatei wird ignoriert | Beim Start wird sie mit dem Stand verglichen, bei dem zuletzt jemand entschieden hat. Weicht sie ab oder fehlt sie, bleibt die Steuerung aus, und ihr Inhalt liegt als Entwurf bereit. Übernehmen geht nur ausdrücklich (umgesetzt mit LP-9) |
-| Werkzeuglänge aus aktueller Z-Position | Rechnet der Service, nicht der Browser, und zwar gegen eine gemerkte feste Höhe der Maschine statt gegen das gewählte Koordinatensystem. Gesperrt ohne diese Höhe, ohne Verbindung, ohne Referenz und bei aktiver Längenkorrektur |
+| Werkzeuglänge aus aktueller Z-Position | Rechnet der Service, nicht der Browser, und zwar gegen eine gemerkte feste Höhe der Maschine statt gegen das gewählte Koordinatensystem. Gesperrt ohne diese Höhe, ohne Verbindung und ohne Referenz. Eine aktive Längenkorrektur stört nicht mehr, denn gerechnet wird in Maschinenkoordinaten |
 
 ### I. Antasten und Werkzeuglänge
 
@@ -973,7 +975,11 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `program.check` | neu, liefert Prüfergebnis und `check_id` | LP-4 |
 | `program.start` | verlangt `check_id` und `mode` (`normal` oder `z_locked`) statt `dry_run` | LP-4, LP-12 |
 | `tool_change.confirm` | neu, mit Werkzeugnummer, ersetzt `event.ack` bei `M6` | LP-6 |
-| `tool.length_from_position`, `wcs.undo` | neu | LP-10 |
+| `wcs.zero_axis` | nennt sein Nullpunktsystem und nimmt eine Zahl | LP-10 |
+| `wcs.history.get`, `wcs.take_back` | neu, Verlauf der Nullpunkte und Zurücknehmen | LP-10 |
+| `position.measure_from_here` | neu, misst eine Strecke ohne `G92` | LP-10 |
+| `tool.set_in_spindle`, `tool.length_reference.set`, `tool.length_from_position` | neu | LP-10 |
+| `tool.table.update` | nennt in `based_on`, von welcher Tabelle es ausgeht | LP-10 |
 | `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate` | neu geschnitten | LP-11 |
 | `setup.enter`, `setup.step`, `setup.leave` | neu | LP-13 |
 
@@ -1521,6 +1527,24 @@ Hinweise aus LP-9 für die nächsten Pakete:
 - **Ein Drehgeber an der Spindel** fehlt im Profil. Bis dahin sperrt die Startprüfung an einer Karte `G33`, `G33.1`, `G76`
   und `G95`.
 
+Hinweise aus LP-10 für die nächsten Pakete:
+
+- **Was zur Maschine gehört, liegt an einer Stelle,** unter `~/.xoriancnc/machines/<Maschine>/`. Wer dort etwas ergänzt,
+  schreibt es über `core/machine_notes.py` und nicht in eine eigene Datei. Zum Profil gehört nur, was jemand von Hand
+  einträgt.
+- LP-11: Ein angetasteter Nullpunkt gehört in den Verlauf, mit eigenem Grund neben „Knopf“ und „MDI“, und `probe.apply`
+  nennt sein Nullpunktsystem wie `wcs.zero_axis`. Eine gemessene Werkzeuglänge speichert sich nur mit `based_on`.
+- LP-11: Neben dem Messtaster gibt es jetzt den Weg von Hand, gegen die Bezugshöhe. Beide müssen dieselbe Länge
+  ergeben, sonst passen alte und neue Werkzeuge nicht zueinander. Das gehört in die Abnahme.
+- LP-13: Wer den Namen der Maschine ändert, beginnt mit leeren Daten. Der Assistent sagt es vorher, kann sie aber noch
+  nicht mitnehmen. Ein Knopf „umbenennen“ wäre der richtige Ort dafür.
+- LP-15: Zum Sichern genügen `machines/`, `profiles/` und `programs/`. Beim Zurückholen fragt der Startdialog einmal nach
+  jedem Nullpunkt, wenn die Achsen im Profil inzwischen anders sind.
+- LP-16: Welches Nullpunktsystem frei ist und welches Programm zuletzt wo gefräst hat, steht im Statusfeld `origins`.
+  Ein Auftrag soll es nennen, statt immer G54 zu nehmen.
+- LP-17: Ein zweiter Motor an einer Achse gehört zu dem, wovon Maschinenkoordinaten abhängen
+  (`measured_with` in `core/machine_data.py`).
+
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
 0,0001 mm Luft. Der Socket überträgt ganze Pakete
@@ -1893,8 +1917,8 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-26 | S2 | Mesa-HAL nicht ladbar, Pinmodell passt nicht zu den Karten | K | LP-9 | P13, `test_mesa_hal.py` | behoben |
 | B-27 | S2 | Kommandos werden angenommen und wirken nicht | D | LP-3 | P04 | behoben |
 | B-28 | S2 | Not-Aus im Programm wird als „Programm abgeschlossen“ gemeldet | D | LP-3 | P04 | behoben |
-| B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-3, LP-10 | P09 | behoben, Rückfrage mit LP-10 |
-| B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | – | Entwurf |
+| B-29 | S2 | Zuletzt gesetzter Nullpunkt fehlt in Vorschau und nach Absturz | E, H | LP-3, LP-10 | P09, `test_zero_history_live.py`, `test_parameter_file.py` | behoben (nach einem Ausfall fragt der Startdialog in jedem Nullpunktsystem einmal) |
+| B-30 | S2 | Profilwechsel leert Nullpunkte und Werkzeugtabelle | H | LP-10 | `test_machine_data.py`, `test_app.py` | behoben (beides gehört zur Maschine, erkannt an ihrem Namen) |
 | B-31 | S2 | Geänderte Profildatei wirkt nach dem ersten Start nicht | H | LP-9 | `test_app.py`, `test_runtime_supervisor.py` | behoben (die Steuerung bleibt aus, bis jemand entscheidet, welches Profil gilt) |
 | B-32 | S2 | Antasten liefert praktisch nie ein Ergebnis | I | LP-11 | P07 | erprobt |
 | B-33 | S2 | Meldungen gehen verloren oder bleiben für alle hängen | F | LP-5 | – | behoben |
@@ -1905,7 +1929,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-9, LP-14 | `configuration-view.test.tsx` | teilweise (der Text bleibt jetzt Zeichen für Zeichen stehen, B-194, der Editor selbst mit LP-14) |
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
-| B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | – | Entwurf |
+| B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | `test_tool_table.py`, `test_tools_live.py` | behoben (die Länge rechnet der Service gegen eine Bezugshöhe) |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
@@ -1921,13 +1945,13 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | `test_card_detection.py` | behoben |
 | B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | behoben |
 | B-56 | S3 | Alte Antastergebnisse bleiben unbegrenzt gültig | I | LP-11 | – | Entwurf |
-| B-57 | S3 | Sehr kleine Zahlen machen G-Code ungültig | H | LP-10 | – | Entwurf |
+| B-57 | S3 | Sehr kleine Zahlen machen G-Code ungültig | H | LP-10 | `test_tool_table.py`, `test_tools_live.py`, `test_operations.py` | behoben (immer sechs Nachkommastellen) |
 | B-58 | S3 | Mitgelieferte Schemata sind unvollständig | P | LP-1 | – | behoben |
 | B-59 | S3 | Keine automatische Prüfung (CI) | P | LP-1 | Prüfbericht 8.5 | behoben |
 | B-60 | S3 | Tests übersehen die Hälfte der Fehler und schützen falsche | P | LP-1 | – | behoben |
 | B-61 | S3 | Schnellstart und Projektbericht stimmen nicht | P | LP-1 | – | behoben |
 | B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
-| B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | – | Entwurf |
+| B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | `test_tools_live.py` | behoben (100 Tabellen direkt nach einer abgelehnten Zeile kamen alle an) |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | `dependencies.yml` | behoben |
 | B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx` | teilweise (ein Lockfile, `simulated_io` und die Frage zu aiohttp mit LP-15) |
 | B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
@@ -1959,7 +1983,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-92 | S2 | LinuxCNC lässt einen vollen Kreis nach einem Halbkreis je nach Rundung aus | E | LP-4 | `test_checked_path.py`, `test_arcs.py` | behoben (Start gesperrt) |
 | B-93 | **S1** | Mit `G41` oder `G42` lässt LinuxCNC volle Kreise aus, eine Helix wird zum Stich | E | LP-4 | `test_checked_path.py` | behoben (Start gesperrt) |
 | B-94 | S2 | „Stopp“ schaltet eine Maschine, die lange bremst, mitten im Bremsen aus | B | LP-5 | `test_heavy_machine.py` | behoben |
-| B-95 | S2 | „Werkzeug anlegen“ ersetzt nach einem Verbindungsabriss die ganze Werkzeugtabelle | L | LP-5 | `tools-view.test.tsx` | behoben, im Service mit LP-10 |
+| B-95 | S2 | „Werkzeug anlegen“ ersetzt nach einem Verbindungsabriss die ganze Werkzeugtabelle | L | LP-5 | `tools-view.test.tsx` | behoben. Seit LP-10 lehnt auch der Service ab, wenn sich die Tabelle geändert hat, seit der Bediener sie vor sich hatte |
 | B-96 | **S1** | Ein Doppelklick bestätigt auch den nächsten Werkzeugwechsel, ungelesen | L | LP-5 | `press-guard.test.tsx` | behoben |
 | B-97 | **S1** | Ein gehaltener Jog fährt an einer trägen Leitung nach dem Loslassen weiter | B | LP-5 | `test_command_stream.py` | behoben |
 | B-98 | S2 | Hängt die Festplatte, fährt ein Programm nach dem Ende des Service weiter | B | LP-5 | `test_app.py` | behoben |
@@ -1982,7 +2006,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-115 | S2 | Ein spätes Speichern oder Hochladen tauscht das gewählte Programm aus | L | LP-7 | `program-view.test.tsx` | behoben |
 | B-116 | **S1** | Mit einem losen Referenzschalter gilt eine Achse als referenziert und steht ganz woanders, ohne Meldung | K | LP-7 | `test_homing.py`, `test_homing_watch.py` | weitgehend behoben (höchstens 5 % bleiben, gerechnet) |
 | B-117 | S2 | Nach einem Not-Aus mitten in „Alle Achsen referenzieren“ lässt sich die Maschine erst nach einem Neustart des Service wieder einschalten | K | LP-7 | `test_homing.py`, `test_operations.py` | behoben |
-| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | H | LP-10 | – | offen, sicherer Weg im [Wiki](../wiki/nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| B-118 | S2 | Die von Hand übernommene Werkzeuglänge hängt vom gewählten Koordinatensystem ab, und die Oberfläche sagt es nicht | H | LP-10 | `test_tool_table.py`, `test_tools_live.py`, `machine.spec.ts` | behoben (gerechnet wird in Maschinenkoordinaten) |
 | B-119 | **S1** | Ein Programm ohne `G43` fährt um die ganze Werkzeuglänge zu tief, wenn Z mit Längenkorrektur gesetzt ist, und niemand fragt. Nach jedem Neustart und bei Eilgängen fiel es erst der Gegenprüfung auf | E | LP-8 | `test_program_start.py`, `test_program_check.py`, `test_preview.py` | behoben (Start erst nach Rückfrage) |
 | B-120 | **S1** | `G88` hält in der Tiefe und fährt danach seitwärts weiter, `G87` sticht neben der Bohrung ein, `G74` und `G84` kehren die Spindel ohne Kopplung um | E | LP-8 | `test_preview.py`, `test_program_check.py` | behoben (`G87`, `G88` gesperrt, sonst Rückfrage) |
 | B-121 | **S1** | Ein neuer Start nach „Stopp“ im Werkstück zieht den Fräser im Eilgang quer hindurch, und niemand fragt | E | LP-8 | `test_program_start.py`, `test_approach.py` | behoben (Rückfrage nach jedem abgebrochenen Lauf, sonst soweit am Programm zu erkennen) |
@@ -2040,7 +2064,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-173 | **S1** | `G91 G10 L2 P1 Y-0.2` meint an anderen Steuerungen „0,2 mm weiter“. LinuxCNC setzt den Nullpunkt auf −0,2. Weil der Bediener die Zeile selbst eingegeben hat, gilt sie als bekannt, und das Programm bohrt 100 mm daneben. Ebenso `P0`, das anderswo alle Koordinatensysteme meint | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_program_runner.py`, `test_operator_model.py`, `test_typed_line.py` | behoben (jede getippte Zeile mit `G10` fragt) |
 | B-174 | S2 | Nach `G92 Z0` tippt er `G52 Z-1`. Der Dialog sagt nicht, dass das zweite das erste ersetzt hat und die Null wieder am alten Teil liegt | E | LP-8 | `test_known_zero_points.py` | entfällt (mit keiner von beiden startet etwas) |
 | B-175 | S2 | Ein Programm nähert sich in G54 in zwei Schritten (`G0 Z18`, `G1 Z12`) und fräst dann in G55. Das zählte als Schnitt, und G54 galt mit allem, was dort verstellt ist, als gesehen | E | LP-8 | `test_preview.py`, `test_known_zero_points.py`, `test_operator_model.py` | behoben (gefräst hat es dort nur, wenn es bis auf seine Null kommt) |
-| B-176 | S2 | Nach jedem Programm gilt G54. Wer für das Teil in G55 nullt und das Wählen vergisst, setzt G54 neu. Startet er danach das Programm für G54, fragt niemand: Er hat den Nullpunkt gerade selbst gesetzt, nur für ein anderes Teil | E | LP-10 | — | offen. Vorschlag: nachfragen, wenn derselbe Nullpunkt seit dem letzten Start an zwei weit entfernten Stellen gesetzt worden ist |
+| B-176 | S2 | Nach jedem Programm gilt G54. Wer für das Teil in G55 nullt und das Wählen vergisst, setzt G54 neu. Startet er danach das Programm für G54, fragt niemand: Er hat den Nullpunkt gerade selbst gesetzt, nur für ein anderes Teil | E | LP-10 | `setup-view.test.tsx`, `test_commands.py`, `machine.spec.ts` | behoben (Nullen nennt sein Nullpunktsystem. Sind mehrere in Benutzung, fragt die Oberfläche jedes Mal, ohne Vorgabe) |
 | B-177 | **S1** | Der Bediener tippt `G55 G1 X60` und stoppt die Fahrt. G55 gilt da schon und zählt als gewählt. Ein Programm, das selbst keines wählt, bohrt dort ohne Frage. Wer meint, „Stopp“ nehme die ganze Zeile zurück, hat das Teil in G54 liegen | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_program_runner.py`, `test_operator_model.py` | behoben (die Prüfung vergleicht mit beiden) |
 | B-178 | **S1** | Das Schruppen nullt selbst mit `G92 X0 Y0 Z0` am Teil von heute und räumt danach auf, oder jemand nimmt es zurück, wie der Dialog rät. Das Schlichten für dasselbe Teil bohrt ohne Frage beim Nullpunkt von gestern, 50 mm daneben und 5 mm zu tief. Ebenso nach einer Datei, in der nur `G52 X60` steht | E | LP-8 | `test_preview.py`, `test_checked_path.py`, `test_known_zero_points.py`, `test_zero_points.py`, `test_program_runner.py`, `test_operator_model.py` | behoben (ein Programm, das selbst nullt, zählt wie eine getippte Zeile) |
 | B-179 | **S1** | Beide Nullpunkte sind fraglich, und G55 gilt. Der Dialog rät „G54 wählen, ihn neu setzen“ und zu G55 nur „ihn neu setzen“. Wer beides der Reihe nach tut, setzt G54 am zweiten Schraubstock, und das Programm für G54 bohrt dort | E | LP-8 | `test_zero_questions.py`, `test_program_runner.py`, `test_operator_model.py` | behoben (bei mehreren Fragen nennt jeder Rat sein System) |
@@ -2155,9 +2179,14 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-288 | S3 | Berechnet ein Satz eine Drehzahl und wartet darin (`S[900+1] M1`), während die Radiuskorrektur Fahrten zurückhält, hielt die Startprüfung die alte Drehzahl für die berechnete. Sie fragte dann nach dem falschen Grund oder nannte das nächste Werkzeug nicht | K | LP-9 | `test_preview.py` | behoben |
 | B-289 | S2 | Wer ein Werkzeug von Hand einsetzt und es in MDI mit `M61` nennt, wie es das Wiki zeigt, durfte danach `M3` ohne `S` eingeben. Das neue drehte so schnell wie das alte, und niemand fragte | K | LP-9 | `test_operations.py`, `test_commands.py`, `test_tool_change.py` | behoben (es zählt wie `M6`) |
 | B-290 | S3 | Rechnet ein Satz eine Drehzahl aus, wartet dabei, und gleich danach holt `M72` oder `M73` die alte zurück, erfuhr die Startprüfung sie nie. Hat die Spindel sie nicht, drehte sie in der Pause still mit der nächsten | K | LP-9 | `test_preview.py`, `test_program_check.py` | behoben (danach fragt der Startdialog) |
+| B-291 | S2 | Eine Werkzeuglänge, die ein Programm mit `G10 L1` gesetzt hat, galt nur bis zum nächsten Neustart. Danach rechnete LinuxCNC ohne ein Wort wieder mit der alten aus der Tabelle, auch wenn Z inzwischen mit der neuen gesetzt war | E | LP-10 | `test_tool_table.py`, `test_control_start.py` | behoben (LinuxCNC beginnt mit denselben Maßen, und die Tabelle zeigt beide) |
+| B-292 | S2 | Endet ein Programm dicht über einem hohen Teil, fuhr das nächste für ein flacheres daneben mit `G0 Z5` mitten hinein, ohne Frage | E | LP-10 | `test_program_start.py`, `test_approach.py`, `test_program_runner.py` | behoben (Rückfrage, bis Z einmal ganz oben war oder jemand Z neu nullt) |
+| B-293 | S2 | Ändert jemand das aktive Profil mit einem Editor, zeigte „Konfiguration“ die neuen Werte samt Funktionstests, und die Maschine fuhr mit den alten. Nach dem nächsten Einschalten galten die neuen, und niemand hatte sie bestätigt | H | LP-10 | `test_app.py`, `configuration-view.test.tsx` | behoben (die Steuerung bleibt aus, bis jemand das Profil geprüft und aktiviert hat) |
+| B-294 | S2 | Kennt eine neue Fassung zum aktiven Profil eine Warnung, die es vorher nicht gab, stand sie nur unter „Diagnose“. Bestätigt hatte sie niemand | H | LP-10 | `test_app.py` | behoben (ebenso) |
+| B-295 | S3 | Liegen zwei Dialoge übereinander, schienen die Tasten des unteren durch den oberen, mitten in dessen Text. Ein Druck darauf traf nichts | L | LP-10 | `safety-styles.test.ts` | behoben |
 
-B-66 bis B-290 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-9 auf, B-67 bis
-B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
+B-66 bis B-295 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-10 auf, B-67 bis
+B-70, B-78 bis B-91, B-93 bis B-185 und ab B-190 bis B-290 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.

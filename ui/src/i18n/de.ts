@@ -280,7 +280,9 @@ export const de = {
     moved: '{axis} von {before} auf {after}',
     turned: 'Drehung von {before}° auf {after}°',
     takeBack: 'Zurücknehmen',
-    takeBackText: 'Danach liegt {place} wieder bei {values}. Nichts bewegt sich.',
+    takeBackText:
+      'Danach liegt {place} wieder bei {values}. Alles andere bleibt. Nichts bewegt sich.',
+    angle: 'Drehung {angle}°',
     takeBackConfirm: 'Zurücknehmen',
     causes: {
       button: 'am Bildschirm gesetzt',

@@ -630,8 +630,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Die Rückfrage nennt, was jetzt gilt, statt was dann gilt',
-        'values: valuesText(doubted.before),',
-        'values: valuesText(doubted.after),',
+        'const { before } = change;',
+        'const { after: before } = change;',
+      ],
+      [
+        'Die Rückfrage nennt auch Achsen, die gar nicht zurückgehen',
+        '  const parts = movedAxes(change).map(\n',
+        '  const parts = axes.map(\n',
+      ],
+      [
+        'Dass auch eine Drehung zurückgeht, sagt die Rückfrage nicht',
+        '    parts.push(interpolate(de.origins.angle, { angle }));\n',
+        '',
       ],
       [
         'Zurücknehmen steht auch, wo es nicht geht',

@@ -256,7 +256,7 @@ für ein anderes Werkzeug.
 ## Wo das alles gespeichert ist
 
 Nullpunkte, ihr Verlauf, Werkzeuge und Bezugshöhe gehören zur **Maschine**, nicht zum Profil. Erkannt wird sie an ihrem
-Namen, dem **„Maschinennamen“** im Profil. Eine Kopie des Profils mit anderer Geschwindigkeit behält also alles, solange
+Namen, im Profil **„Maschinenname“**. Eine Kopie des Profils mit anderer Geschwindigkeit behält also alles, solange
 dieser Name gleich bleibt. Ein anderer Name heißt: eine andere Maschine, und alles beginnt bei 0. Der Assistent sagt vor
 dem Aktivieren, wessen Daten danach gelten.
 
