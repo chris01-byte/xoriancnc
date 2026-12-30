@@ -8,8 +8,18 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Profil: was nicht ging, kommt nicht in die Meldungszeile',
-        'onFailure={(message) => store.recordFailure(message)}',
+        'onFailure={(message, profile) => store.recordFailure(message, profile)}',
         'onFailure={() => undefined}',
+      ],
+      [
+        'Profil: oben fehlt, um welches es ging',
+        'store.recordFailure(message, profile)',
+        'store.recordFailure(message)',
+      ],
+      [
+        'Profil: ein neuer Versuch räumt den alten Fehlschlag nicht weg',
+        'onAttempt={() => store.beginAttempt()}',
+        'onAttempt={() => undefined}',
       ],
       [
         'Was in einem Profil geschrieben ist, überlebt keinen Wechsel der Ansicht',
@@ -371,18 +381,28 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein bloßer Hinweis verdrängt eine Ablehnung',
-        "(index < since && event.severity === 'warning')",
-        'index < since',
+        "index < since ? event.severity !== 'info'",
+        'index < since ? true',
       ],
       [
         'Eine alte Warnung verdrängt eine neue Ablehnung',
-        "(index < since && event.severity === 'warning')",
-        "event.severity === 'warning'",
+        "event.severity === 'error' && !isAboutAProfile",
+        "event.severity !== 'info' && !isAboutAProfile",
       ],
       [
         'Eine Ablehnung verdeckt einen ungelesenen Fehler',
-        "event.severity === 'error' || (index < since && event.severity === 'warning')",
-        "index < since && event.severity !== 'info'",
+        "event.severity === 'error' && !isAboutAProfile",
+        'false',
+      ],
+      [
+        'Profil: eine alte Störung verdeckt, dass es nicht aktiviert ist',
+        "event.severity === 'error' && !isAboutAProfile",
+        "event.severity === 'error'",
+      ],
+      [
+        'Ein Fehlschlag, der kein Kommando ist, heißt „Kommando abgelehnt“',
+        '  return rejection.failure === undefined\n',
+        '  return rejection.id !== undefined\n',
       ],
     ],
   },
@@ -415,7 +435,11 @@ export const frameFaults: readonly FaultyFile[] = [
         ' && !isOutrun(commandError, messages, unread)',
         '',
       ],
-      ['Eine Ablehnung nennt keine Zeit', '          at: rejection.at,\n', "          at: '',\n"],
+      [
+        'Eine Ablehnung nennt keine Zeit',
+        '{ at: rejection.at, text: rejectionLine(rejection) }',
+        "{ at: '', text: rejectionLine(rejection) }",
+      ],
     ],
   },
   {

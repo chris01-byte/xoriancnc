@@ -302,8 +302,48 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Überholter Fehler bleibt nach dem Neustart stehen',
-        'commandError: outdated ? null : this.state.commandError',
-        'commandError: this.state.commandError',
+        'commandError: outdated ? null : commandError,',
+        'commandError,',
+      ],
+      [
+        'Profil: es gilt längst, und oben steht noch „ist nicht aktiviert“',
+        '      isActivatedAfterAll(profile, asked, this.activation);\n',
+        '      false;\n',
+      ],
+      [
+        'Profil: solange es startet, steht oben noch die alte Absage',
+        "(now.state === 'starting' || now.state === 'ready')",
+        "now.state === 'ready'",
+      ],
+      [
+        'Profil: ein altes „aktiv“ nimmt eine neue Absage zurück',
+        '    activationText(now) !== before\n',
+        '    true\n',
+      ],
+      [
+        'Profil: gilt ein anderes, verschwindet die Absage',
+        '    now.name === profile &&\n',
+        '    profile !== undefined &&\n',
+      ],
+      [
+        'Profil: eine verspätete Absage steht da, obwohl es schon gilt',
+        '    if (isActivatedAfterAll(profile, before, this.activation)) return; // Nur die Antwort fehlte.\n',
+        '',
+      ],
+      [
+        'Profil: ist die Aktivierung kurz nicht lesbar, gilt die alte danach als neu',
+        'status.profile_activation ?? this.activation',
+        'status.profile_activation ?? null',
+      ],
+      [
+        'Profil: wer nach einer Absage den Entwurf speichert, sieht sie nicht mehr',
+        'if (failure !== undefined && failure.profile === undefined)',
+        'if (failure !== undefined)',
+      ],
+      [
+        'Ein Fehlschlag bleibt stehen, auch wenn der nächste Versuch gelingt',
+        'if (failure !== undefined && failure.profile === undefined) this.clearCommandError();',
+        '',
       ],
       [
         'Eine Ablehnung weiß nicht, nach welcher Meldung sie kam',

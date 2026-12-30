@@ -829,8 +829,39 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: dass nichts aktiviert ist, steht nur über der Liste',
-        '      onFailure(describe?.(message) ?? message);\n',
+        '      onFailure(message, profile);\n',
         '',
+      ],
+      ['Profil: dass jemand es noch einmal versucht, erfährt niemand', '    onAttempt();\n', ''],
+      [
+        'Profil: ohne Antwort heißt es, es sei nicht aktiviert',
+        'cause instanceof OutcomeIsOpen ? maybeActivated : notActivated',
+        'notActivated',
+      ],
+      [
+        'Profil: auch nach einer Absage heißt es, es sei offen',
+        'isUnanswered ? new OutcomeIsOpen(cause.message) : cause',
+        'new OutcomeIsOpen(messageFrom(cause))',
+      ],
+      [
+        'Profil: es gilt doch, und in der Ansicht steht noch das Gegenteil',
+        '(isOvertaken ? undefined : error?.message)',
+        '(error?.message)',
+      ],
+      [
+        'Profil: neben der Taste steht nicht, welches gilt',
+        '<InForce name={props.inForce} />\n      <div className="actions">',
+        '<div className="actions">',
+      ],
+      [
+        'Profil: im Assistenten steht neben der Taste nicht, welches gilt',
+        '<InForce name={props.inForce} />\n      <ActivateButton',
+        '<ActivateButton',
+      ],
+      [
+        'Profil: neben der Taste steht nicht, dass noch keines gilt',
+        '{name === null ? noneInForce : ',
+        "{name === null ? '' : ",
       ],
       [
         'Profil: eine neue Liste löscht den Grund, warum nichts aktiviert ist',
@@ -839,8 +870,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der Auftrag nennt den Text nicht, den jemand geprüft hat',
-        '        toProfileName(profileName),\n        toml,\n',
-        "        toProfileName(profileName),\n        '',\n",
+        '.activate(toProfileName(profileName), toml, confirmed)',
+        ".activate(toProfileName(profileName), '', confirmed)",
       ],
       [
         'Profil: nach dem Wiederkommen kommt keines mehr in den Editor',
@@ -874,8 +905,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: die Meldungszeile nennt den Grund nicht',
-        '{ message, name: toProfileName(profileName) });',
-        "{ message: '', name: toProfileName(profileName) });",
+        '{ message: reason, name: profile }',
+        "{ message: '', name: profile }",
       ],
       [
         'Profil: nach einem Neustart der Steuerung nennt die Liste noch das alte',
@@ -1026,7 +1057,7 @@ export const viewFaults: readonly FaultyFile[] = [
       [
         'Profil: sagt dem Service nicht, was bestätigt ist',
         'result.warnings.map(({ id }) => id)',
-        '[]',
+        '[] as string[]',
       ],
       [
         'Profil: eine fremde Karte fällt nicht auf',
