@@ -42,13 +42,27 @@ und `--check`. Ein Entwurf, der sich an anderer Stelle geändert hat, wird aus e
 nicht überschrieben.
 
 Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
-genau die Werte, die er ändern wollte (B-245). Gilt erst ein Profil, zählt die Datei nicht mehr. Ändert sie
-danach noch jemand, sagt es jeder Start, bis jemand ein Profil aktiviert (B-254). Die Metadaten halten dazu
-unter `file_seen` ihre Prüfsumme fest, so wie sie davor zuletzt lautete. Anfangs stand es zu jeder Änderung nur
-einmal da. Dann ging es verloren: hinter einer älteren Störung, bei langsamer Platte, oder wenn gerade niemand
-hinsah. Und wer den ersten Entwurf nur weiterentwickelt hatte, las es zu Unrecht (B-258). Startet die Steuerung
-nicht, steht es in der Ursache. Gilt ein Profil für eine Fräse, zählt eine Änderung an der Datei vom Simulator
-nicht, denn die ändert manches Update. Übernommen wird eine Datei erst mit den Profilständen aus LP-10 (B-31).
+genau die Werte, die er ändern wollte (B-245).
+
+**Gilt schon ein Profil, entscheidet immer ein Mensch, ob es noch gilt** (seit 2026-12-30). Nennt die Datei vom
+Start andere Werte als zuletzt oder ist eine andere genannt, bleibt die Steuerung aus, bis jemand ein Profil
+aktiviert, auch das bisherige. Der Service sagt den Grund und legt den Inhalt der Datei als Entwurf daneben.
+Vorher zählte sie einfach nicht mehr, und eine Meldung wies darauf hin. Dreimal war die Regel dafür falsch: Sie
+ging verloren oder kam zu Unrecht (B-258), wer irgendein anderes Profil aktivierte, bekam sie nie mehr zu sehen
+(B-264), und wer beim Start den Simulator nannte, um gefahrlos zu probieren, bewegte still die echte Maschine
+(B-263). Eine Maschine, die nach einer Änderung einmal nicht startet, ist lästig. Eine, die mit anderen Werten
+fährt, als jemand glaubt, ist gefährlich.
+
+Es zählen die Werte der Datei. Kommentare, Reihenfolge, Zeilenenden und „320“ statt „320.0“ ändern nichts. Die
+Metadaten halten unter `settled_file` fest, welche Datei es war und was darin stand, als zuletzt feststand, was
+gilt. Lautet sie wie das Profil, das gilt, ist auch nichts zu entscheiden. Fehlt nur die bisherige, etwa auf einem
+Stick, startet die Steuerung. Die eine Ausnahme ist `profiles/sim.toml`: Sie gehört zum Programm, und manches
+Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert.
+
+**Ebenso, wenn ein Aktivieren nicht zu Ende kam** (B-266). Endete der Service, während das neue Profil startete,
+lief danach das alte, und niemand sagte es. Deshalb steht unter `activating`, worauf er gerade wechselt, vom Auftrag
+bis zu seinem Ausgang. Steht es beim nächsten Start noch da, muss jemand entscheiden. Lässt es sich gar nicht erst
+vermerken, etwa weil die Platte voll ist, lehnt er den Auftrag ab.
 
 „Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
 nennt: Das hat niemand bestätigt.
@@ -60,10 +74,13 @@ aktivieren wollte (B-251). Eine Prüfsumme genügte auch. Aber die Seite müsste
 Text ist nur wenige Kilobyte lang. Mehr als 256 KiB nimmt der Service nicht an, sonst ließe sich ein Profil
 speichern, aber nicht mehr aktivieren (B-259).
 
-Welches Profil gilt, steht auf der Seite neben der Taste und kommt immer aus der Liste des Service. Eine
-Meldung kann überholt sein: Nach einer Absage ging es beim zweiten Mal, und oben stand weiter „ist nicht
-aktiviert“ (B-256). Solche Meldungen verschwinden jetzt, sobald der Status dieses Profil zeigt, und vorher
-verdeckt sie keine ältere Störung (B-257).
+**Welches Profil gilt, steht auf der Seite neben der Taste,** und auch, ob es dieselben Werte hat wie das im
+Editor. Zwei Fenster können unter demselben Namen zwei Texte haben (B-265). Das kommt immer vom Service. Eine
+Meldung kann überholt sein: Nach einer Absage ging es beim zweiten Mal, und oben stand weiter „ist nicht aktiviert“
+(B-256). Eine Absage bleibt jetzt stehen, bis der Bediener sie liest oder der Service einen Auftrag dieser Seite
+annimmt. Dass irgendein Profil dieses Namens gilt, genügt nicht. Kam gar keine Antwort, heißt es „ist offen“, und das
+verschwindet, sobald der Status das Profil zeigt. Keine ältere Störung und keine andere Ablehnung verdeckt sie
+(B-257, B-267). Was genau so schon gilt, lässt sich nicht noch einmal aktivieren.
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete

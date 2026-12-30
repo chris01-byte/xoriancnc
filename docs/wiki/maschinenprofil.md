@@ -108,8 +108,8 @@ Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nich
    einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
 6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
 7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird, und es wird genau der Text, der dabei im
-   Editor steht. Die Steuerung startet neu. Scheitert das, startet das vorige Profil wieder. Welches gilt, steht immer
-   neben der Taste. Ging es nicht, sagt es auch die Meldungszeile oben.
+   Editor steht. Die Steuerung startet neu. Scheitert das, startet das vorige Profil wieder. Welches gilt, steht neben
+   der Taste, und auch, ob es dieselben Werte hat wie das im Editor. Ging es nicht, sagt es die Meldungszeile oben.
 
 **Danach an der Maschine prüfen:** **„Funktionstests“** beim aktiven Profil bietet den Richtungstest der X-Achse an und
 zeigt dahinter, welcher Endschalter gerade ausgelöst ist. Beides gibt es nur, solange im Editor genau das steht, womit
@@ -127,9 +127,13 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > und auch dann nur, wenn das Profil keine Warnungen hat. Sonst liegt es als Entwurf unter **„Konfiguration“**, und die
 > Steuerung bleibt aus, bis jemand die Warnungen bestätigt und es aktiviert. Solange noch niemand den Entwurf geändert
 > hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Ohne diesen Neustart lässt sich
-> der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte. Gilt erst ein Profil, zählt die Datei nicht mehr:
-> **Wer sie dann noch ändert, ändert an der Maschine nichts.** Jeder Start sagt es dann in der Meldungszeile, bis jemand
-> ein Profil aktiviert oder die Datei wieder lautet wie zuvor.
+> der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte.
+>
+> **Wer die Datei später ändert oder beim Start eine andere nennt, muss entscheiden.** Die Steuerung bleibt dann aus. Der
+> Inhalt der Datei liegt unter **„Konfiguration“** als Entwurf. Entweder ihn oder das bisherige Profil prüfen und
+> aktivieren. Es zählen nur ihre Werte, ein Kommentar ändert nichts. Die mitgelieferte `profiles/sim.toml` ist
+> ausgenommen, denn die ändert manches Update.
+>
 > Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
 > Seite sagt, was fehlt.
 

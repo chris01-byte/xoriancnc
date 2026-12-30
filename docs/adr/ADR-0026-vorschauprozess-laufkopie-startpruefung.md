@@ -131,8 +131,8 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `probing`: Das Programm tastet an, die Bahn danach ist unbekannt | bestätigen |
 | `tapping`: Gewinde mit `G33.1`, die Achse fährt tiefer als programmiert | bestätigen |
 | `tapping_cycle`: Gewinde mit `G74` oder `G84`, Spindel und Achse sind nicht gekoppelt | bestätigen |
-| `spindle_off`: Das Programm fährt im Vorschub, während die Spindel steht, etwa nach `M6` ohne neues `M3` | bestätigen |
-| `spindle_speed_unset`: Die Spindel läuft, ohne dass das Programm ein `S` genannt hat, oder nach einem Werkzeugwechsel mit dem des Werkzeugs davor | bestätigen |
+| `spindle_off`: Das Programm fährt im Vorschub, während die Spindel steht, etwa nach `M6` ohne neues `M3` oder nach `M72` | bestätigen |
+| `spindle_speed_unset`: Die Spindel läuft, ohne dass das Programm ein `S` genannt hat, oder nach einem Werkzeugwechsel mit dem oder in der Richtung des Werkzeugs davor | bestätigen |
 | `spindle_speed_limited`: Das Programm verlangt eine Drehzahl, die es an dieser Spindel nicht gibt (ADR-0029) | bestätigen |
 | `unset_parameter`: Das Programm liest einen Wert, den es nicht selbst gesetzt hat | bestätigen |
 | `preview_failed`: Keine Vorschau, nichts davon ist geprüft | bestätigen |
@@ -305,6 +305,10 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   die Spindel wieder ein (B-236). Ein Relais kennt nur eine Drehzahl, dort gilt immer diese (B-238).
   Ein Werkzeugwechsel in MDI nimmt sie ebenso zurück: Sonst drehte `M3` das neue Werkzeug so schnell wie
   das alte, und dort fragt niemand (B-244). `T2 M6 M3` in einer Zeile braucht deshalb gleich ein `S` (B-250).
+  Ein Unterprogramm mit Werkzeugwechsel lässt sich in MDI gar nicht rufen, seit dem 30.12.2026. Der Service sah
+  vorher erst danach nach, welche Drehzahl übrig war. Einmal ließ er die des alten Werkzeugs gelten, einmal schaltete
+  er die Spindel wieder aus, sagte nichts, und das nächste `G1` fuhr mit stehendem Fräser (B-268). In ein Programm
+  geschrieben, prüft den Aufruf der Startdialog.
   An einem Relais bleibt alles, wie es ist: Dort schaltete der Service sie nach `T2 M6 M3` wieder aus, und das
   nächste `G1` fuhr mit stehendem Fräser (B-261). `M70`, `M72` und `M73` gibt es in MDI nicht mehr. Einzeln
   eingegeben haben sie keinen Zweck, und nach einem Wechsel lief die Spindel damit sofort wieder an.
@@ -322,16 +326,20 @@ Am echten LinuxCNC zeigte sich, warum die Prüfung selbst rechnen muss:
   Rückfrage durch das Teil (B-241). Jetzt merkt sie sich zu jeder Zeile alles, was galt, wenn LinuxCNC sie
   las, und beurteilt die Fahrt unter jedem davon. Lieber fragt sie einmal zu viel. `test_spindle_truth.py`
   vergleicht das an 800 zufälligen Programmen mit `rs274`, dem Interpreter von LinuxCNC.
-- **Drehzahl vom Werkzeug davor.** Ein `S` ist für ein Werkzeug gemeint, wenn das Programm es nennt, solange
-  dieses steckt. Eines von vor dem Wechsel gilt, bis das Werkzeug ein eigenes bekommt, und nur, wenn sich noch
+- **Drehzahl vom Werkzeug davor.** Ein `S` ist für ein Werkzeug gemeint, wenn das Programm es in der Zeile des
+  Wechsels nennt oder danach, solange dieses steckt. Eines von vor dem Wechsel gilt, bis das Werkzeug ein eigenes bekommt, und nur, wenn sich noch
   nichts damit gedreht hat. Sonst fragt die Prüfung, sobald die Spindel so läuft. Weder das Wort `M73` zählt,
   das am Ende eines Unterprogramms das alte `S` zurückholt (B-242, B-260), noch was dasselbe Werkzeug früher
-  einmal hatte: Ein `S` in der Zeile des Wechsels galt sonst für beide, und kam das große zurück, lief es wie
+  einmal hatte: Ein `S` aus der Zeile des Wechsels galt sonst für beide, und kam das große zurück, lief es wie
   das kleine (B-247). Auch in einer Pause und beim Warten auf einen Eingang (`M66`) dreht sie sich. Läuft sie
-  beim Start schon, dreht sich das erste Werkzeug auch ohne `M3` mit dem `S` des Programms (B-262).
+  beim Start schon, dreht sich das erste Werkzeug auch ohne `M3` mit dem `S` des Programms (B-262). Für `M3` und
+  `M4` gilt dasselbe: `M72` ließ einen Fräser links herum laufen, dessen Drehzahl stimmte (B-269).
 - **Mehrere Stellen.** Die Frage nennt, wo es beginnt, und auch die weiteren Zeilen. Vorher stand dort nur die
   erste: Wer sie bestätigte, weil es da durch die Luft geht, erfuhr vom Schnitt danach nichts (B-248). Deshalb
-  heißt es „Ab hier“ und „bis zum nächsten M3 oder M4“.
+  heißt es „Ab hier“ und „bis zum nächsten M3 oder M4“. Auch wenn `M72` oder `M73` die Spindel ausschaltet, zählt
+  das als neue Stelle (B-269). Dazu steht dort, wo sie zuletzt ausging: In einer Schleife kommt das `M5` erst nach
+  dem Schnitt, und ohne seine Zeile sah die Frage wie ein Fehlalarm aus. `test_spindle_truth.py` prüft jede genannte
+  Stelle, nicht nur, ob überhaupt gefragt wird.
 - **Nach einem Neustart** glaubt LinuxCNC an eine leere Spindel und rechnet ohne Länge, der
   Nullpunkt gilt aber weiter. Dasselbe Programm fuhr am nächsten Tag 51 mm tief statt 1 mm
   (B-119). Gibt es in der Tabelle eine Länge, fragt die Prüfung auch dann. Gibt es keine, fragt

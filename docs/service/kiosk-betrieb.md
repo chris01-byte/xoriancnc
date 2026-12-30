@@ -88,8 +88,8 @@ starten" drücken. Ohne den Neustart nimmt der Service den Entwurf nicht an, den
 die alten Werte. Das alles geht, solange noch niemand den Entwurf geändert hat. Danach zählt nur noch
 er, und die Meldung sagt es.
 
-Wer den Installer später noch einmal ausführt, nennt dabei wieder dasselbe Profil. Ist schon eines
-aktiviert, ändert die Angabe nichts mehr.
+Wer den Installer später noch einmal ausführt, nennt dabei wieder dasselbe Profil. Nennt er ein anderes
+oder keines, bleibt die Steuerung danach aus, bis jemand unter „Konfiguration" entscheidet, was gilt.
 
 ## Dienststatus und Logs
 

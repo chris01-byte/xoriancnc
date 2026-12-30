@@ -170,10 +170,11 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
-| Ab hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es bis zum nächsten `M3` nur durch die Luft geht |
-| Ab hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Für das neue nennt das Programm kein `S`, oder `M72` oder `M73` holt das alte zurück. Ein `S` ergänzen, neu laden |
+| Ab hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Wo sie zuletzt ausging, steht dabei, in einer Schleife oft weiter unten. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es bis zum nächsten `M3` nur durch die Luft geht |
+| Ab hier dreht die Spindel mit …, genannt vor dem letzten Werkzeugwechsel | Für das neue Werkzeug nennt das Programm kein `S`: ergänzen. Oder `M72` oder `M73` holt das alte zurück: `M3 S…` hinter das `M72` oder hinter den Aufruf des Unterprogramms schreiben. Neu laden |
+| Ab hier dreht die Spindel in der Richtung, die vor dem letzten Werkzeugwechsel galt | Ebenso: `M72` oder `M73` holt auch `M3` oder `M4` zurück |
 | Ab hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
-| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt dann `rpm_max` |
+| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr, nach einem Werkzeugwechsel in MDI nur eine, die in derselben Zeile steht. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt `rpm_max`, bis jemand `S0` eingibt |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
@@ -374,14 +375,16 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Mit `G41` und `G42` hält LinuxCNC Fahrten zurück und gibt immer alle auf einmal frei,** auch über ein `M5` hinweg. Das
   Vorschaumodul nennt zu jeder nur die Nummer ihrer Zeile und den Stand von jetzt. In einer Schleife kommt dieselbe
   Nummer mehrmals, und besteht sie aus einem einzigen Satz, ist auch der Stand noch der von davor (B-241).
-- **`M72` und `M73` holen auch Spindel und Drehzahl zurück,** ohne dass irgendwo ein `S` steht (B-242). Welche Bewegungen
+- **`M72` und `M73` holen auch Spindel, Drehzahl und Drehrichtung zurück,** ohne dass irgendwo ein `S`, `M3` oder `M4`
+  steht, und schalten die Spindel ebenso wieder aus (B-242, B-269). Welche Bewegungen
   wirklich in welcher Reihenfolge kommen, zeigt `rs274 -g -t WERKZEUGTABELLE PROGRAMM`.
 - **Eine Funktion darf gleich hinter dem Buchstaben stehen:** `S FIX[…]` oder `Z-ABS[…]`. Auch das ist ein berechneter
   Wert (B-249).
 - **`M6` schaltet die Spindel immer aus,** auch wenn das Werkzeug schon steckt. In einer getippten Zeile wie `T2 M6 M3`
   läuft sie danach wieder an, mit der Drehzahl des vorigen, wenn dort kein `S` steht (B-250).
 - **`M72` schaltet eine gemerkte Spindel sofort wieder ein,** auch wenn seit `M70` ein anderes Werkzeug hineinkam (B-261).
-  In MDI lehnt der Service `M70`, `M72` und `M73` deshalb ab. In Programmen verfolgt die Startprüfung sie.
+  In MDI lehnt der Service `M70`, `M72` und `M73` deshalb ab, ebenso den Aufruf eines Unterprogramms, solange im
+  geladenen Programm ein `M6` steht (B-268). In Programmen verfolgt die Startprüfung beides.
 - **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
   außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins

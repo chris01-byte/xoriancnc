@@ -27,7 +27,7 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | oben links | **Zustandsfeld:** was die Maschine gerade tut, und darunter, was zu tun ist |
 | oben Mitte | das geladene Programm mit Fortschritt, darunter die neueste Meldung |
 | oben rechts | **„Stopp“** |
-| links | **Istwerte**, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) |
+| links | **Istwerte**, im Simulator steht das dabei, darunter Werkzeug (T), Vorschub (F), Spindel (S) und Eilgang (G0) |
 | Mitte | die gewählte Ansicht |
 | rechts | Tasten für das, was sich in dieser Ansicht tun lässt |
 | unten | die sechs Ansichten, Uhr, hell oder dunkel |

@@ -101,8 +101,8 @@ aus.
 > [!IMPORTANT]
 > `--profile` zählt nur beim allerersten Start. Danach gilt immer das Profil, das zuletzt unter
 > **„Konfiguration“** aktiviert wurde. Im Terminal steht dann „Achtung: Es gilt das zuletzt aktivierte
-> Profil …“. Vor dem Einschalten im Zweifel unter **„Diagnose“** nachsehen: Neben „HostMot2 / Mesa“ muss
-> **„Simulation“** stehen.
+> Profil …“. **Vor dem Einschalten über die Achsen sehen: Dort muss „Istwerte im Simulator“ stehen.** Steht da
+> nur „Istwerte“, bewegt sich eine echte Maschine.
 
 Der Schlüssel gilt, bis der Rechner neu startet. Ist das Fenster zu, zeigt ein zweites Terminal die Adresse
 noch einmal:

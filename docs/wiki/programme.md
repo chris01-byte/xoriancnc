@@ -74,10 +74,14 @@ nach:
 | Vorschub in mm/min, Drehzahl fest | `G94 G97` |
 | Ecken auf 0,05 mm genau | `G64 P0.05` |
 
-**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“, Not-Aus oder einem Werkzeugwechsel in MDI. Zu jedem
-`M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug ein neues, etwa `T2 M6` und dann `M3 S12000`.
-Nur eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines. `M70`, `M72` und `M73` gibt es nur in
-Programmen: Einzeln eingegeben schaltete `M72` eine gemerkte Spindel sofort wieder ein, auch mit einem anderen Werkzeug.
+**Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“ oder Not-Aus. Nach einem Werkzeugwechsel in MDI gilt
+nur eine, die in derselben Zeile steht. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug
+ein neues, etwa `T2 M6` und dann `M3 S12000`. Eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines,
+solange niemand `S0` eingibt.
+
+**Zwei Dinge gibt es nur in Programmen,** denn dort fragt vorher der Startdialog: `M70`, `M72` und `M73`, die eine
+gemerkte Spindel sofort wieder einschalten, und ein Unterprogramm mit Werkzeugwechsel. Wer eines hat, etwa
+`o<wechsel> call [2] [6000]`, schreibt den Aufruf unter das Unterprogramm in dieselbe Datei und startet sie.
 
 **Nicht zurückgesetzt** werden das gewählte Koordinatensystem, die Längenkorrektur und alles, was ein Programm an
 [Nullpunkten und Werkzeugen verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das
@@ -189,10 +193,11 @@ Am häufigsten kommen diese:
 | Ob ein Nullpunkt stimmt, ist unklar | Beim Nullen galt eine Verschiebung, eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs, oder es kam nicht bis zum Ende. Nach manchem Update fragt der Dialog das in jedem Koordinatensystem einmal. Den Nullpunkt mit den Knöpfen neu setzen und neu prüfen. Wer sicher ist, dass er stimmt, bestätigt |
 | In G54 fährt dieses Programm vielleicht nur, ohne zu fräsen | Es fährt dort hoch, an oder zur Seite. Vom Teil sieht man dabei nichts. Deshalb kommt die Frage wieder, bis in G54 jemand nullt oder ein Programm fräst |
 | LinuxCNC rechnet bei einem Werkzeug anders als die Werkzeugtabelle | Eine Zeile mit `G10 L1` hat Länge oder Durchmesser geändert, in einem Programm oder in MDI. Nachmessen und unter **„Werkzeuge“** die richtigen Werte speichern. Ist Z seither mit diesem Werkzeug gesetzt, auch Z neu setzen. Dann neu prüfen |
-| Ab hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`. Am häufigsten nach einem Werkzeugwechsel, denn `M6` schaltet die Spindel aus. Im Programm ergänzen und neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es von dort bis zum nächsten `M3` nur durch die Luft geht, nicht nur in der genannten Zeile. Wie hoch das Teil ist, weiß der Dialog nicht. **Nennt er weitere Zeilen, jede ansehen:** An der nächsten steht der Fräser vielleicht im Teil. Wer mit `G0` parkt statt mit `G1`, wird nicht gefragt |
+| Ab hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`. Am häufigsten nach einem Werkzeugwechsel, denn `M6` schaltet die Spindel aus. Der Dialog nennt, wo sie zuletzt ausging. In einer Schleife steht diese Zeile oft weiter unten, und beim zweiten Durchgang fehlt das `M3`. Im Programm ergänzen und neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es von dort bis zum nächsten `M3` nur durch die Luft geht, nicht nur in der genannten Zeile. Wie hoch das Teil ist, weiß der Dialog nicht. **Nennt er weitere Zeilen, jede ansehen:** An der nächsten steht der Fräser vielleicht im Teil. Wer mit `G0` parkt statt mit `G1`, wird nicht gefragt |
 | Ab hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel nur ihren eigenen Schalter, erst einschalten, dann bestätigen. Besser ist [ein Relais](maschinenprofil.md#die-spindel): Sonst schaltet „Stopp“ sie nicht aus |
 | Das Programm schaltet die Spindel ein, ohne eine Drehzahl zu nennen | Zu `M3` oder `M4` fehlt das `S`. Es gälte die letzte, die jemand in MDI eingegeben hat, vielleicht für einen viel kleineren Fräser. Gilt keine, ist der Start gesperrt. Im Programm ergänzen und neu laden |
-| Ab hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Nach dem Wechsel nennt das Programm kein neues `S`. Oder es kommt aus einem Unterprogramm zurück, in dem `M72` oder `M73` steht: Damit gilt wieder das alte. Für einen großen Fräser ist das vielleicht viel zu schnell. Nach dem Wechsel zu jedem `M3` das `S` dazuschreiben, auch wenn es gleich bleibt, und neu laden |
+| Ab hier dreht die Spindel mit einer Drehzahl, die vor dem letzten Werkzeugwechsel genannt ist | Für einen großen Fräser ist sie vielleicht viel zu hoch. Meist nennt das Programm nach dem Wechsel kein neues `S`: Zu jedem `M3` eines dazuschreiben, auch wenn es gleich bleibt. Oder in einem Unterprogramm steht `M73`: Dann gilt nach dem Aufruf wieder das alte, auch wenn darin das richtige steht. `M3 S…` gehört dann hinter den Aufruf, ebenso hinter ein `M72`. Danach neu laden |
+| Ab hier dreht die Spindel in der Richtung, die vor dem letzten Werkzeugwechsel galt | `M72` oder `M73` holt auch `M3` oder `M4` zurück. Das richtige mit seinem `S` hinter das `M72` oder hinter den Aufruf schreiben und neu laden |
 | Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
 | Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
 | Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
