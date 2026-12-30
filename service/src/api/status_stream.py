@@ -46,7 +46,7 @@ from api.stop_memory import Stop, StopMemory
 from core.machine.driver import seconds_text
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
-from core.profile_manager import ProfileStoreError
+from core.profile_manager import TOO_LONG, ProfileStoreError
 from core.program_store import ProgramStoreError
 from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
 
@@ -961,13 +961,7 @@ class StatusWebSocketServer:
         try:
             body = await request.read()
         except web.HTTPRequestEntityTooLarge:
-            return self._profile_error(
-                "invalid_params", "Der Profilentwurf darf höchstens 1 MiB groß sein.", status=400
-            )
-        if len(body) > MAX_PROGRAM_BYTES:
-            return self._profile_error(
-                "invalid_params", "Der Profilentwurf darf höchstens 1 MiB groß sein.", status=400
-            )
+            return self._profile_error("invalid_params", TOO_LONG, status=400)
         try:
             text = body.decode("utf-8")
         except UnicodeDecodeError:
@@ -1031,7 +1025,8 @@ class StatusWebSocketServer:
             self._schema_validator.validate_profile_activation_request(document)
         except ValueError as error:
             raise ProfileStoreError(
-                "Der Auftrag nennt nicht, was geprüft ist und welche Warnungen bestätigt sind.",
+                "Der Auftrag nennt nicht, was geprüft ist und welche Warnungen bestätigt sind. "
+                "Vielleicht ist die Seite älter als der Service. Bitte die Seite neu laden.",
                 reason="invalid_params",
             ) from error
         return str(document["content"]), cast(list[str], document["confirmed"])

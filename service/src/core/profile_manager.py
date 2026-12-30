@@ -29,7 +29,9 @@ from core.durable import sync_directory
 from core.errors import plain_reason
 
 DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
-MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
+MAX_PROFILE_BYTES: Final[int] = 256 * 1024
+"""Beim Aktivieren kommt der Text noch einmal, dann in JSON und bis zu doppelt so lang."""
+TOO_LONG: Final = f"Der Profiltext ist länger als {MAX_PROFILE_BYTES // 1024} KiB."
 _SPELLED_OUT: Final[Mapping[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
 _NOBODY_CHOSE: Final = "Es ist noch kein Profil aktiviert."
 _NOTHING_KNOWN: Final[Mapping[str, object]] = {
@@ -335,12 +337,10 @@ class ProfileStore:
         after a trial, and no other copy of it exists.
         """
         _validate_profile_name(name)
-        if (
-            not isinstance(text, str)
-            or "\x00" in text
-            or len(text.encode("utf-8")) > MAX_PROFILE_BYTES
-        ):
+        if not isinstance(text, str) or "\x00" in text:
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
+        if len(text.encode("utf-8")) > MAX_PROFILE_BYTES:
+            raise ProfileStoreError(TOO_LONG, reason="invalid_params")
         state = self._state()
         if name == state["active"]:
             raise ProfileStoreError(

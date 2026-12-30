@@ -17,6 +17,7 @@ from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile
 from core.operation_log import LOGGER_NAME
 from core.profile_manager import (
+    MAX_PROFILE_BYTES,
     ProfileActivationResult,
     ProfileManager,
     ProfileStore,
@@ -454,7 +455,10 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             ):
                 unclear = await session.post(f"{base_url}/new-sim/activate", data=body)
                 assert unclear.status == 400, body
-                ApiSchemaValidator().validate_profile_error(await unclear.json())
+                document = await unclear.json()
+                ApiSchemaValidator().validate_profile_error(document)
+                # So fragt nur eine Seite, die noch von vor dem Update stammt (B-259).
+                assert "Seite neu laden" in str(document)
             rejected = await session.post(f"{base_url}/new-sim/activate", json=whole)
             rejected_document = await rejected.json()
             assert rejected.status == 409
@@ -470,6 +474,21 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert manager.descriptor("sim").active is True
             activator.on_ready()
             assert manager.descriptor("new-sim").active is True
+
+            # Was sich speichern lässt, lässt sich auch aktivieren, selbst wenn in JSON jedes
+            # Zeichen doppelt so lang ist (B-259).
+            tabs = "\t" * (MAX_PROFILE_BYTES - len(sim_toml.encode("utf-8")) - 2)
+            longest = f"{sim_toml}#{tabs}\n"
+            for more in ("\n", "\n" * 1024 * 1024):
+                refused = await session.put(f"{base_url}/longest", data=longest + more)
+                assert refused.status == 400
+                assert (await refused.json())["message"] == "Der Profiltext ist länger als 256 KiB."
+            saved = await session.put(f"{base_url}/longest", data=longest)
+            assert saved.status == 200, await saved.text()
+            activator.result = ProfileActivationResult(name="longest", status="accepted")
+            whole["content"] = longest
+            accepted = await session.post(f"{base_url}/longest/activate", json=whole)
+            assert accepted.status == 202, await accepted.text()
 
             # SAFETY: Was der Bediener bestätigt hat, muss auch über das Netz ankommen.
             wanted = mesa_profiles.changed(mesa_profiles.document(), {"axes.y.switches.max": None})
