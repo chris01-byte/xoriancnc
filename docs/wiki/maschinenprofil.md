@@ -129,13 +129,20 @@ Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und
 > hat, darf man stattdessen die Datei berichtigen und **„Steuerung neu starten“** drücken. Ohne diesen Neustart lässt sich
 > der Entwurf nicht aktivieren, denn darin stehen noch die alten Werte.
 >
-> **Wer die Datei später ändert oder beim Start eine andere nennt, muss entscheiden.** Die Steuerung bleibt dann aus. Der
-> Inhalt der Datei liegt unter **„Konfiguration“** als Entwurf. Entweder ihn oder das bisherige Profil prüfen und
-> aktivieren. Es zählen nur ihre Werte, ein Kommentar ändert nichts. Die mitgelieferte `profiles/sim.toml` ist
-> ausgenommen, denn die ändert manches Update.
+> **Ist an dieser Datei später etwas anders, muss jemand entscheiden:** wenn sie andere Werte nennt, wenn sie fehlt oder
+> sich nicht lesen lässt und wenn beim Start eine andere genannt ist. Die Steuerung bleibt dann aus. Der Inhalt der Datei
+> steht unter **„Konfiguration“** als Entwurf. Entweder ihn oder das bisherige Profil prüfen und aktivieren. Kommentare,
+> Reihenfolge und Zeilenenden ändern nichts, und lautet die Datei wie das Profil, das gilt, fragt auch niemand.
 >
-> Fehlt die Datei des aktiven Profils, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt dann aus, und die
-> Seite sagt, was fehlt.
+> **Die Datei gehört auf die Platte dieses Rechners,** nicht auf einen Stick oder ins Netz. Was dort erst nach dem Service
+> auftaucht, fehlt ihm bei jedem Start. Hat das einmal jemand bestätigt, bemerkt er auch keine Änderung darin mehr.
+>
+> **Im Terminal zählt jedes Mal, was dort steht.** Wer den Simulator nennt, während das Profil einer Karte gilt, muss
+> zuerst eines von beiden aktivieren. Ohne `--profile` startet die Steuerung gleich mit dem Profil, das gilt. Der
+> eingerichtete Dienst nennt ohne eigene Datei `profiles/sim.toml`. Die gehört zum Programm und fragt dort nie.
+>
+> Ist das aktive Profil selbst verloren gegangen, startet nie ein anderes an seiner Stelle. Die Steuerung bleibt aus, und
+> die Seite sagt, was fehlt.
 
 ## Welche Angaben man braucht
 
