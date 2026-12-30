@@ -36,6 +36,8 @@ class _Held(NamedTuple):
     """Hier hat es sie zuletzt ausgeschaltet. 0 heißt: Das war kein Wort, sondern ``M73``."""
     switches: int
     """So oft hat es sie schon selbst geschaltet. Bei 0 gilt, was von Hand eingestellt ist."""
+    is_known: bool = True
+    """Sonst weiß niemand, welche Drehzahl es ist, und nur die Richtung zählt."""
 
 
 class _Pause(NamedTuple):
@@ -121,7 +123,8 @@ class SpindleWatch:
         self._speeds_here: set[float] = set()
         self._directions_here: set[int] = set()
         """Beides so, wie es in der Zeile steht, die LinuxCNC gerade liest."""
-        self._pause: _Pause | None = None
+        self._pauses: list[_Pause] = []
+        """Ein Satz kann mit ``M66`` warten und danach noch mit ``M0``."""
         self._switches = self._changes = 0
         self._was_turning = False
         self._may_stop_line = 0
@@ -181,7 +184,7 @@ class SpindleWatch:
             self._off_line = line  # Vielleicht lief sie schon von Hand.
         self._switches += stops or bool(self._directions_here)
         if block.has("m", 0.0, 1.0, 60.0):
-            self._pause = _Pause(line, *_during(block, code, rpm), self._switches)
+            self._pauses.append(_Pause(line, *_during(block, code, rpm), self._switches))
 
     def _wait_for_an_input(self, line: int, block: Block, code: int, rpm: float) -> None:
         """Beurteile das Warten mit ``M66``.
@@ -194,8 +197,8 @@ class SpindleWatch:
         if speed is None:
             # Welche es ist, steht erst danach fest, und dann steckt vielleicht schon das nächste
             # Werkzeug. Für dieses hier ist sie gemeint, nur die Richtung vielleicht nicht.
-            self._judge_turning(line, self._with(code, 0.0)._replace(is_named=False))
-            self._pause = _Pause(line, code, None, self._switches, is_judged=True)
+            self._judge_turning(line, self._with(code, 0.0)._replace(is_known=False))
+            self._pauses.append(_Pause(line, code, None, self._switches, is_judged=True))
             return
         during = self._with(code, abs(speed))
         self._note_time(during)
@@ -264,15 +267,16 @@ class SpindleWatch:
             else:
                 # Welche es war, weiß niemand. Die jetzige steht vielleicht gar nicht dort.
                 self._latest, is_known = None, False
-        if self._pause is not None:
-            # SAFETY: Behind the pause a subprogram may end, and M73 brings an old state back. The
-            # question would name the pause and not the cut (B-269).
-            pause, self._pause = self._pause, None
+        # SAFETY: Behind the pause a subprogram may end, and M73 brings an old state back. The
+        # question would name the pause and not the cut (B-269). And with one place for two pauses
+        # nobody noticed what had turned during the first (B-284).
+        pauses, self._pauses = self._pauses, []
+        for pause in pauses:
             during = self._with(
                 code if pause.code is None else pause.code, rpm if pause.rpm is None else pause.rpm
             )._replace(switches=pause.switches)
-            if pause.code is not None and pause.rpm is None and not is_known:
-                during = during._replace(is_named=False)  # Dann zählt nur die Drehrichtung.
+            if pause.code is not None and pause.rpm is None:
+                during = during._replace(is_known=is_known)
             self._note_time(during)
             if not pause.is_judged:
                 self._judge_turning(pause.line, during)
@@ -340,10 +344,8 @@ class SpindleWatch:
             return
         self._judge_turning(line, held)
         if not held.is_named:
-            begins = held.on_line or line
-            self.unnamed_speed_line = self.unnamed_speed_line or begins
             if self._feeds:
-                self.unnamed_feed_line = self.unnamed_feed_line or begins
+                self.unnamed_feed_line = self.unnamed_feed_line or held.on_line or line
         elif held.rpm != 0:
             self._note_speed(held.rpm, held.speed_line if held.is_latest else line)
         elif self._feeds:
@@ -351,14 +353,20 @@ class SpindleWatch:
             self.standing_line = self.standing_line or line
 
     def _judge_turning(self, line: int, held: _Held) -> None:
-        """Merke dir, wenn sie sich dreht, wie es nur für ein anderes Werkzeug gemeint war."""
-        if held.code not in _TURNING or (held.is_named and held.rpm == 0):
+        """Merke dir, wenn sie sich dreht, wie es nur für ein anderes Werkzeug gemeint war, oder so
+        schnell, wie es das Programm gar nicht gesagt hat."""
+        if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):
             return
         if not held.is_direction_meant and self._changes not in self._turned:
             self._turned.add(self._changes)
             if len(self.carried_directions) < MOST_PLACES and line not in self.carried_directions:
                 self.carried_directions.append(line)
+        if not held.is_known:
+            return
         if not held.is_named:
+            # SAFETY: In a pause as well. „M3“, then „M0“ and only then the S: A big cutter turned
+            # as fast as the last one in MDI, and somebody may have stood beside it (B-284).
+            self.unnamed_speed_line = self.unnamed_speed_line or held.on_line or line
             return
         speed = SpindleSpeed(held.rpm, (held.on_line if held.is_latest else 0) or line)
         if not held.is_meant:

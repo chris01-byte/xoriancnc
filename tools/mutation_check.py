@@ -9462,8 +9462,16 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass die Spindel ohne S läuft, bemerkt die Vorschau nicht",
         SPINDLE_WATCH,
-        "            self.unnamed_speed_line = self.unnamed_speed_line or begins\n",
+        "            self.unnamed_speed_line = self.unnamed_speed_line or held.on_line or line\n",
         "",
+    ),
+    Mutation(
+        "Dreht sie nur in einer Pause ohne eigenes S, fragt niemand",
+        SPINDLE_WATCH,
+        "            if not pause.is_judged:\n                "
+        "self._judge_turning(pause.line, during)\n",
+        "            if not pause.is_judged and during.is_named:\n                "
+        "self._judge_turning(pause.line, during)\n",
     ),
     Mutation(
         "Ein S in einem früheren Satz zählt nicht",
@@ -9794,7 +9802,8 @@ FAULTS: tuple[Mutation, ...] = (
         "„M66 M5“: Beim Warten soll die Spindel schon stehen",
         SPINDLE_WATCH,
         "            self._wait_for_an_input(line, block, code, rpm)\n",
-        "            self._pause = _Pause(line, *_during(block, code, rpm), self._switches)\n",
+        "            self._pauses.append(_Pause(line, *_during(block, code, rpm), "
+        "self._switches))\n",
     ),
     Mutation(
         "„M66 S500“: Beim Warten zählt noch die alte Drehzahl",
@@ -9805,33 +9814,51 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„M66 S#1“: Was sich beim Warten dreht, zählt nicht",
         SPINDLE_WATCH,
-        "self._pause = _Pause(line, code, None, self._switches, is_judged=True)",
+        "self._pauses.append(_Pause(line, code, None, self._switches, is_judged=True))",
         "pass",
     ),
     Mutation(
         "„M66 S#1 T5 M6“: Beim Warten soll schon das neue Werkzeug drehen",
         SPINDLE_WATCH,
-        "self._pause = _Pause(line, code, None, self._switches, is_judged=True)",
-        "self._pause = _Pause(line, code, None, self._switches)",
+        "self._pauses.append(_Pause(line, code, None, self._switches, is_judged=True))",
+        "self._pauses.append(_Pause(line, code, None, self._switches))",
     ),
     Mutation(
         "„M66 S#1 T5 M6“: Womit die Spindel beim Warten lief, gilt noch für ein drittes Werkzeug",
         SPINDLE_WATCH,
-        "self._pause = _Pause(line, code, None, self._switches, is_judged=True)",
-        'self._pause = None if block.has("m", 6.0) else _Pause(line, code, None, '
-        "self._switches, True)",
+        "self._pauses.append(_Pause(line, code, None, self._switches, is_judged=True))",
+        'self._pauses += [] if block.has("m", 6.0) else [_Pause(line, code, None, '
+        "self._switches, True)]",
+    ),
+    Mutation(
+        "Wartet ein Satz zweimal, zählt nur das zweite Mal",
+        SPINDLE_WATCH,
+        "self._pauses.append(_Pause(line, *_during(block, code, rpm), self._switches))",
+        "self._pauses = [_Pause(line, *_during(block, code, rpm), self._switches)]",
+    ),
+    Mutation(
+        "Eine Drehzahl, die noch niemand kennt, gilt als nie genannt",
+        SPINDLE_WATCH,
+        "        if not held.is_known:\n            return\n",
+        "",
+    ),
+    Mutation(
+        "Stand irgendwo S0, fällt beim Warten eine alte Drehrichtung nicht auf",
+        SPINDLE_WATCH,
+        "(held.is_known and held.is_named and held.rpm == 0)",
+        "(held.is_named and held.rpm == 0)",
     ),
     Mutation(
         "„M66 S#1 T7 M6“: Dreht dabei T5 noch in der Richtung von T1, fragt niemand",
         SPINDLE_WATCH,
-        "            self._judge_turning(line, self._with(code, 0.0)._replace(is_named=False))\n",
+        "            self._judge_turning(line, self._with(code, 0.0)._replace(is_known=False))\n",
         "",
     ),
     Mutation(
         "„M72 S#1 M0“: Dass T5 in der Pause so schnell dreht wie T1, fällt nicht auf",
         SPINDLE_WATCH,
-        "            if pause.code is not None and pause.rpm is None and not is_known:\n",
-        "            if pause.rpm is None and not is_known:\n",
+        "            if pause.code is not None and pause.rpm is None:\n",
+        "            if pause.rpm is None:\n",
     ),
     Mutation(
         "„M66 S#1 T5 M6“: Dass die Spindel beim Warten schon von Hand lief, fällt unter den Tisch",
@@ -9878,13 +9905,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne eigene Drehzahl fällt eine alte Drehrichtung nicht auf",
         SPINDLE_WATCH,
-        "if held.code not in _TURNING or (held.is_named and held.rpm == 0):",
+        "if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):",
         "if held.code not in _TURNING or held.rpm == 0:",
     ),
     Mutation(
         "Mit S0 heißt es, die Spindel drehe verkehrt herum",
         SPINDLE_WATCH,
-        "if held.code not in _TURNING or (held.is_named and held.rpm == 0):",
+        "if held.code not in _TURNING or (held.is_known and held.is_named and held.rpm == 0):",
         "if held.code not in _TURNING:",
     ),
     Mutation(
@@ -9969,7 +9996,7 @@ FAULTS: tuple[Mutation, ...] = (
         "Endet nach einer Pause mit berechneter Drehzahl ein Unterprogramm, nennt die "
         "Frage die Pause",
         SPINDLE_WATCH,
-        "            if pause.code is not None and pause.rpm is None and not is_known:\n",
+        "            if pause.code is not None and pause.rpm is None:\n",
         "            if False:\n",
     ),
     Mutation(

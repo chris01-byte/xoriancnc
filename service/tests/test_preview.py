@@ -1339,6 +1339,13 @@ def test_a_cutter_never_turns_the_way_of_another_one_unnoticed(
             [5],
             [],
         ),
+        # Ebenso, wenn das Programm irgendwo S0 nennt.
+        (
+            ["S0", "S900 M3", "M70", "T5 M6", "M72", "M66 S#1 M5", "S500 M4", "G1"],
+            {5: (3, 900.0)},
+            [6],
+            [],
+        ),
         # Erst M72 bringt hier die alte Drehzahl, und in der Pause dreht T5 damit.
         (
             ["S900 M3", "M70", "T5 M6", "S500 M3", "M72 S#1 M0", "M5", "G1"],
@@ -1349,6 +1356,18 @@ def test_a_cutter_never_turns_the_way_of_another_one_unnoticed(
         (["S900 M3", "M66 S#1", "T5 M6", "M3", "G1"], {}, [], [4]),
         (["S900 M3", "G1", "T5 M6", "M3", "M66 S500 M0", "G1"], {}, [], []),
         (["S900 M3", "G1", "T5 M6", "S500", "M66 M3 M0", "S600", "G1"], {}, [], []),
+        # Ein Satz kann zweimal warten, vor M5 und danach. Nur beim ersten Mal dreht T1 noch
+        # (B-284).
+        (["S900 M3", "M66 S#1 M5 M0", "T5 M6", "M3", "G1"], {}, [], [4]),
+        (["S900 M3", "M66 S#1 T5 M6 M0", "T7 M6", "M3", "G1"], {}, [], [4]),
+        (["S900 M4", "M66 S#1 M5 M60", "S600", "T5 M6", "M3", "G1"], {}, [], []),
+        # Und hier erst beim zweiten Mal T5, mit dem Stand, den M72 gerade zurückholt.
+        (
+            ["S900 M4", "M70", "T5 M6", "S500 M3", "M66 S#1 M72 M0", "M5", "G1"],
+            {5: (4, 900.0)},
+            [5],
+            [5],
+        ),
     ],
 )
 def test_in_a_pause_counts_what_is_in_force_there(
@@ -1364,6 +1383,34 @@ def test_in_a_pause_counts_what_is_in_force_there(
         turned,
         carried,
     )
+
+
+@pytest.mark.parametrize(
+    ("lines", "unnamed"),
+    [
+        # Bis zum S dreht sie so schnell, wie zuletzt jemand in MDI eingegeben hat.
+        (["M3", "M0", "S900", "G1"], 1),
+        (["T5 M6", "M3", "M66", "S900", "G1"], 2),
+        (["M3 M0", "S900", "G1"], 1),
+        (["M66 M3", "S900", "G1"], None),
+        (["M66 M3 M0", "S900", "G1"], 1),
+        # Kommt das S noch vor dem Warten, ist es ihres, auch ein berechnetes.
+        (["M3", "S900", "M0", "G1"], None),
+        (["M3", "S900 M66", "G1"], None),
+        (["M3", "S#1 M66", "G1"], None),
+        (["M3", "S#1 M0", "G1"], None),
+        (["M3 S#1 M66 M0", "G1"], None),
+        # Sie steht.
+        (["M3", "M5", "M0", "S900 M3", "G1"], None),
+        (["M3", "M5 M66 M0", "S900 M3", "G1"], 1),
+        (["M66", "S900 M3", "G1"], None),
+    ],
+)
+def test_a_pause_before_the_first_speed_is_noticed(lines: list[str], unnamed: int | None) -> None:
+    """# SAFETY: „M3“, dann „M0“ und erst danach „S3000“: In der Pause drehte ein großer Fräser mit
+    den 20000 von vorhin, und neben ihm stand vielleicht jemand (B-284)."""
+    watch = _played(lines, {})
+    assert (watch.unnamed_speed_line, watch.unnamed_feed_line) == (unnamed, None)
 
 
 @pytest.mark.parametrize("waits", ["M66 S#1", "S#1 M0"])

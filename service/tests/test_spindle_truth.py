@@ -4,7 +4,7 @@
 Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
 Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Mehrmals ließ die Startprüfung
 gerade dort einen Fräser ohne Frage durch, der stand oder lief wie der vorige (B-235, B-241, B-242,
-B-247, B-260, B-269).
+B-247, B-260, B-269). Zwei Lücken in einer Pause fand er nicht, denn er sah dort nicht nach (B-284).
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ _CALL = re.compile(r"^\s*\d+ +N\S* +([A-Z_]+)\((.*)\)\s*$")
 _COMMENT = re.compile(r'"L(\d+)(?: S(\d+))?(?: D(\d))?')
 _TURNS = re.compile(r"M([34])(?!\d)")
 _STOPS = re.compile(r"M(?:5|6|72)(?!\d)")
+_PAUSES = ("M0", "M1", "M60")
 _WAIT = "M66 P0 L3 Q0.1"
 _COMPENSATES = re.compile(r"G4[12]")
 
@@ -98,11 +99,11 @@ class _Writer:
             elif chance < 0.64:
                 self._switch()
             elif chance < 0.70:
-                if dice.random() < 0.3:
-                    self._name_speed(dice.choice([_WAIT, f"{_WAIT} M5", f"{_WAIT} M3"]))
+                if dice.random() < 0.4:
+                    self._write_everything_at_once()
                     continue
                 waits = [_WAIT, _WAIT, f"{_WAIT} M5", f"{_WAIT} M4"]
-                self._write(dice.choice(["M0", "M0", "M8", "G4 P0.1", *waits]))
+                self._write(dice.choice([*_PAUSES, "M8", "G4 P0.1", *waits]))
             elif chance < 0.76 and not self._compensates:
                 self._write(dice.choice(["G41.1 D1", "G42.1 D1"]))
                 self._compensates = True
@@ -122,6 +123,22 @@ class _Writer:
                 self._body(dice.randint(1, 3), depth=2, is_sub=is_sub)
                 self._end_compensation()
                 self._write("M72")
+
+    def _write_everything_at_once(self) -> None:
+        """Ein Satz kann warten, wechseln, schalten und noch einmal warten."""
+        dice, words = self._dice, list[str]()
+        if dice.random() < 0.7:
+            words.append(_WAIT)
+        if dice.random() < 0.4 and not self._compensates:
+            words.append(f"T{dice.choice(_TOOLS)} M6")
+        if dice.random() < 0.6:
+            words.append(dice.choice(["M3", "M4", "M5"]))
+        if dice.random() < 0.6:
+            words.append(dice.choice(_PAUSES))
+        if dice.random() < 0.6:
+            self._name_speed(" ".join(words))
+        else:
+            self._write(" ".join(words) or "M8")
 
     def _place(self) -> str:
         return f"X{self._dice.randrange(0, 100, 10)} Y{self._dice.randrange(0, 100, 10)}"
@@ -197,6 +214,8 @@ class _Truth:
     """Je Werkzeugwechsel und Drehzahl. Auch wo sie damit eingeschaltet wird, darf dort stehen."""
     turned: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
     """Je Werkzeugwechsel, wo sie in der Richtung des vorigen dreht."""
+    unnamed: set[int] = field(default_factory=set)
+    """Hier dreht sie, bevor das Programm überhaupt eine Drehzahl nennt."""
 
 
 def _calls(lines: list[tuple[str, int | None]], directory: Path) -> list[tuple[str, ...]] | None:
@@ -239,8 +258,8 @@ def _follow(
     has_switched = is_unused = has_turned = compensates = waits = False
     speed, latest, tool, selected = 0.0, 0.0, 0, 0
     changes, direction = 0, "3"
-    switched_on = (0, 0.0, 0)
-    """Nach so vielen Wechseln, mit welcher Drehzahl und in welcher Zeile."""
+    on_line, switched_on = 0, defaultdict[tuple[int, float], set[int]](set)
+    """Wo sie zuletzt eingeschaltet wurde, und wo je Werkzeugwechsel und Drehzahl."""
     named, own = set[float](), set[float]()
     """Alle genannten, und die für das Werkzeug in der Spindel."""
     own_directions = set[str]()
@@ -262,15 +281,15 @@ def _follow(
             return
         if has_switched and direction not in own_directions:
             truth.turned[changes].add(line)
+        if has_switched and speed not in named:
+            truth.unnamed.add(line)
         if speed in named and speed not in own:
-            truth.carried[changes, speed].add(line)
-            if switched_on[:2] == (changes, speed):
-                truth.carried[changes, speed].add(switched_on[2])
+            truth.carried[changes, speed] |= {line, *switched_on[changes, speed]}
 
     def stops() -> None:
         nonlocal is_on, has_switched
         # „T5 M6 M3“ schaltet zuletzt ein. Geht sie danach aus, war es das Ende mit M73.
-        is_word = _STOPS.search(lines[line - 1][0]) is not None and switched_on[2] != line
+        is_word = _STOPS.search(lines[line - 1][0]) is not None and on_line != line
         since: set[int | None] = {line if is_word else None}
         if truth.off and not (is_on and has_turned):
             # Sie stand schon, oder sie war nur an, ohne dass Zeit verging.
@@ -308,7 +327,8 @@ def _follow(
             is_on = has_switched = True
             direction = "4" if "COUNTER" in name else "3"
             if direction in named_here[1]:
-                switched_on = (changes, speed, line)
+                on_line = line
+                switched_on[changes, speed].add(line)
         elif name == "STOP_SPINDLE_TURNING":
             stops()
         elif name == "SELECT_TOOL":
@@ -320,7 +340,7 @@ def _follow(
                 changes += 1
             tool = selected
             stops()
-        elif name in {"DWELL", "PROGRAM_STOP"}:
+        elif name in {"DWELL", "PROGRAM_STOP", "OPTIONAL_PROGRAM_STOP"}:
             time_passes()
         elif name in {"STRAIGHT_FEED", "ARC_FEED", "STRAIGHT_TRAVERSE"}:
             numbers = [float(number) for number in arguments.split(",")]
@@ -374,6 +394,7 @@ def _compared(one: Summary, truth: _Truth, by_hand: _Truth) -> tuple[list[str], 
         ("S0", one.standing_spindle_line, truth.standing),
         ("alte Drehzahl", one.carried_speeds, truth.carried),
         ("alte Richtung", one.carried_direction_lines, truth.turned),
+        ("ohne Drehzahl", one.spindle_speed_line, truth.unnamed),
         # Hat sie jemand vor dem Start eingeschaltet, kommt manches dazu.
         ("Hand: steht", one.spindle_off_lines, stops_by_hand),
         ("Hand: S0", one.standing_spindle_line or one.standing_from_start_line, by_hand.standing),
