@@ -119,7 +119,7 @@ sonst erst ab dort, und jede Zeile, die es nennt, wäre eine andere.
 | `tool_data_differs`: LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen | bestätigen |
 | `tool_table_changed`: Das Programm ändert Werkzeuglängen mit `G10 L1` | bestätigen |
 | `tool_change_aborted`: Der letzte Werkzeugwechsel wurde abgebrochen, und LinuxCNC fragt nicht noch einmal nach dem Werkzeug (ADR-0027) | bestätigen |
-| `low_start`: Das Programm fährt zur Seite, bevor es selbst eine Höhe wählt, und will danach höher sein. Nach einem abgebrochenen Lauf, oder wenn das letzte Programm an einem Teil anderer Höhe fuhr (ADR-0030): Es hebt Z nicht zuerst ganz nach oben | bestätigen |
+| `low_start`: Das Programm fährt zur Seite, bevor es selbst eine Höhe wählt, und will danach höher sein. Nach einem abgebrochenen Lauf: Es hebt Z nicht zuerst ganz nach oben. War das Werkzeug zuletzt an einem anderen Teil: Es fährt nicht zuerst ganz oben über sein eigenes und kommt tiefer, als dort Luft war (ADR-0030) | bestätigen |
 | `zero_from_position`: Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | bestätigen |
 | `slanting_move`: X und Y fahren mit, obwohl der Satz keine von beiden nennt, meist nach `G40` (ADR-0027) | bestätigen |
 | `slanting_move_in_air`: Dasselbe über dem Werkstück | Hinweis |

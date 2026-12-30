@@ -245,7 +245,7 @@ async def _run_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
                 assert ended["data"] == {
                     "program": "lifecycle.ngc",
                     "outcome": "finished",
-                    "line": 6,
+                    "line": 8,
                     "total_lines": len(_PROGRAM_WITH_DWELL.splitlines()),
                 }
                 await _wait_for_state(websocket, state, lambda s: s["activity"] == "idle")
@@ -680,7 +680,9 @@ def _program_state(status: Mapping[str, object]) -> str | None:
 
 _PROGRAM_WITH_DWELL = """G21
 G90 M3 S6000
-G0 X10 Y10 Z-5
+G53 G0 Z0
+G0 X10 Y10
+G0 Z-5
 G1 X20 Y10 F400
 G4 P1
 G1 X30 Y10 F400
@@ -711,9 +713,11 @@ _TWO_TOOL_PROGRAM = """G21
 G90
 T1 M6
 G43 H1
-G0 X10 Y10 Z-50
+G0 X10 Y10
+G0 Z-50
 T2 M6
 G43 H2
-G0 X20 Y10 Z-50
+G0 X20 Y10
+G0 Z-50
 M2
 """

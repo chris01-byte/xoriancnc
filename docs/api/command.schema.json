@@ -245,7 +245,7 @@
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history."
+          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei position.measure_from_here die gemerkte Stelle in Maschinenkoordinaten (common.schema.json#/$defs/position), bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history."
         }
       },
       "required": ["v", "type", "id", "status"],
@@ -418,7 +418,7 @@
     },
     "params.tool.table.update": {
       "type": "object",
-      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht.",
+      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht. Rechnet LinuxCNC ein Werkzeug mit anderen Maßen, und es geht nebenbei so mit, wie es in der Tabelle steht, lehnt der Service mit confirmation_required ab: Zuerst entscheidet jemand, welche gelten.",
       "properties": {
         "tools": { "$ref": "tool.schema.json#/$defs/tools" },
         "based_on": {
@@ -440,7 +440,7 @@
     },
     "params.tool.length_reference.set": {
       "type": "object",
-      "description": "Merkt sich die jetzige Höhe als Bezug für Werkzeuglängen. Die leere Spindelnase oder ein Werkzeug mit bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem Tisch.",
+      "description": "Merkt sich die jetzige Höhe als Bezug für Werkzeuglängen. Die leere Spindelnase oder ein Werkzeug mit bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem Tisch. Sie gilt, bis die Achsen im Profil anders zählen, jemand die Länge dieses Werkzeugs berichtigt oder Z von Hand neu referenziert.",
       "properties": {
         "tool": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Was laut Bediener steckt, 0 = nichts. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab." }
       },

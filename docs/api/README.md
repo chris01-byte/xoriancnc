@@ -50,6 +50,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /loaded-program/preview` | `200 application/json`, `preview.schema.json` | Vorschau der Laufkopie. Im Lauf ist es die vom Start |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
+| `GET /profiles/{name}/activated` | `200 text/plain; charset=utf-8` | Wortlaut, mit dem das aktive Profil aktiviert ist, auch wenn in der Datei inzwischen etwas anderes steht. Sonst `404` |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder dem eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
 | `DELETE /profiles/{name}` | `200 application/json`, `profile_delete` | Einen Entwurf löschen, auch einen, der sich nicht mehr lesen lässt. Ein Profil, das gilt oder schon einmal galt, ist geschützt (`400`, `invalid_params`) |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
@@ -234,7 +235,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_data_differs` | `confirm` | LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen. Das bleibt nach `G10 L1`, `L10` oder `L11` so, bis jemand die Tabelle speichert |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
-| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, kommt die Frage immer, außer das Programm fährt Z zuerst dorthin. Ebenso, wenn das letzte Programm mit einem anderen Nullpunkt in Z fuhr, etwa an einem höheren Teil daneben, außer jemand hat Z seither mit dem Knopf genullt. Vor `M6` geschieht das von selbst |
+| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, kommt die Frage immer, außer das Programm fährt Z zuerst dorthin. Vor `M6` geschieht das von selbst. War das Werkzeug zuletzt an einem anderen Nullpunkt, oder weiß niemand, wo es war, kommt sie auch mit Z ganz oben: Das Programm fährt hinab oder zur Seite, bevor es ganz oben X und Y an eine eigene Stelle gefahren hat, und tiefer, als dort Luft war (ADR-0030) |
 | `zero_from_position` | `confirm` | Das Programm legt seinen Nullpunkt mit `G92` oder `G10 L20` dorthin, wo die Maschine beim Start steht |
 | `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
 | `wcs_changed` | `confirm` | Das Programm fräst in einem anderen Nullpunktsystem, als der Bediener erwartet. Wählt es selbst keines, zählt das zuletzt gewählte oder bestätigte. Kam beim Wählen eine Fehlermeldung oder ein „Stopp“, zählen das alte und das neue. Dazu zählt, worin er zuletzt von Hand gewählt oder genullt hat. Dass es in seinem auch einmal hochfährt oder parkt, genügt nicht |
@@ -305,7 +306,10 @@ weil ein Programm ein Werkzeug vermessen hat, kommt `table_outdated`, und nichts
 
 Rechnet LinuxCNC mit anderen Maßen als die Tabelle, etwa nach `G10 L1` in einem Programm, stehen sie in
 `deviations`. Der Service merkt sie sich, LinuxCNC beginnt also auch nach einem Neustart mit ihnen. Wer
-die Tabelle speichert, entscheidet: Danach gilt für beide, was in ihr steht.
+die Tabelle speichert, entscheidet: Danach gilt für beide, was in ihr steht. Nebenbei geht das nicht.
+Ändert sich etwas anderes, und ein Werkzeug mit anderen Maßen geht so mit, wie es in der Tabelle steht,
+lehnt der Service mit `confirmation_required` ab (B-296). Wer sich für die Maße der Tabelle entscheidet,
+schickt sie unverändert zurück.
 
 **Welches Werkzeug steckt.** LinuxCNC beginnt nach jedem Start mit einer leeren Spindel. Solange das
 niemand bestätigt hat, ist `status.tool.confirmed` `false`, und `last_number` nennt das Werkzeug, das
@@ -318,6 +322,11 @@ Tisch. `tool` nennt, womit. Danach nennt `tool.length_from_position` die Länge 
 Punkt berührt. Gespeichert wird sie damit noch nicht. Gerechnet wird in Maschinenkoordinaten: Welches
 Nullpunktsystem, welche Verschiebung und welche Längenkorrektur gelten, ist gleich (B-41, B-118). Ob es eine
 Bezugshöhe gibt, steht im Statusfeld `length_reference`.
+
+SAFETY: Eine falsche Bezugshöhe steckt danach in jeder gemessenen Länge (B-300). `tool.length_from_position`
+lehnt deshalb mit `not_available` ab, wenn die Länge ihres Werkzeugs seither anders in der Tabelle steht, außer
+sie ist gegen diese Höhe gemessen. Referenziert Z von Hand, endet sie mit der nächsten Referenz, sonst mit
+geänderten Achsen. Und lässt sie sich nicht sichern, gilt sie nicht (`internal_error`).
 
 Bei `Tn M6`, im Programm wie in einer MDI-Zeile, schaltet LinuxCNC die Spindel aus, fährt Z ganz
 nach oben und wartet (ADR-0027). `activity` wird `tool_change`, und in `pending` steht ein
@@ -350,19 +359,19 @@ leicht aus Versehen (B-176).
 
 `wcs.history.get` liefert die letzten 50 Änderungen an Nullpunktsystemen und an den festen Stellen von `G28` und `G30`:
 wann, wodurch, davor und danach. Neu zu holen ist er, sobald sich `origins.history_checksum` ändert. Steht in `problem`
-etwas, kann der Service gerade nichts festhalten, etwa weil der Arbeitsspeicher voll ist.
+etwas, kann der Service gerade nichts festhalten oder nichts sichern, etwa weil die Platte voll ist.
 
 `wcs.take_back` nimmt eine davon zurück. Es geht nur, solange noch gilt, was sie gesetzt hat, sonst kommt
 `not_available`. Welche das sind, sagt `can_be_taken_back`. Ob der nächste Start danach fragt, entscheidet die
 Startprüfung wie immer: Liegt wieder alles, wo der Bediener es kennt, fragt sie nicht.
 
 Nach zwei Anlässen fragt sie in jedem Nullpunktsystem einmal, ob es noch stimmt (`origin_changed`): wenn der Rechner
-ausging, ohne dass die Steuerung beendet war, und wenn im Profil Verfahrweg, Referenzfahrt oder Antrieb einer Achse
-anders sind als zuletzt.
+ausging, ohne dass die Steuerung beendet war, und wenn im Profil eine Achse anders zählt als zuletzt: Schritte je mm,
+Richtung oder Referenz.
 
 Eine Strecke misst `position.measure_from_here`: Ab dann nennt `position.measured`, wie weit jede Achse von dieser Stelle
-weg ist. Nullpunkte und eine Startprüfung bleiben, wie sie sind. Bisher nahmen viele dafür `G92 X0`, und danach fragte
-der Startdialog.
+weg ist, und `measured_from`, von wo. Nullpunkte und eine Startprüfung bleiben, wie sie sind. Bisher nahmen viele dafür
+`G92 X0`, und danach startete kein Programm mehr.
 
 ## Profil 2, Mesa-Karten und Diagnose
 
@@ -424,6 +433,8 @@ die der Bediener kennen muss, etwa ein Endschalter als Schließer. Jede hat eine
 In `machine` steht, welche Maschine das Profil beschreibt und was an ihr schon eingerichtet ist: Anzahl der Werkzeuge
 und die Nullpunktsysteme mit einem Nullpunkt. Beides gilt nach dem Aktivieren weiter, denn es gehört zur Maschine und
 nicht zum Profil (ADR-0030). Heißt sie anders als die bisherige und hat noch nichts, ist das die Warnung `new_machine`.
+Zählen ihre Achsen damit anders als beim Setzen der Nullpunkte, ist es die Warnung `axes_changed`: Danach fragt der
+Start nach jedem einmal, und die Bezugshöhe ist weg.
 
 `POST /activate` erwartet `profile_activation_request`: in `content` den Text, den der Bediener geprüft
 hat, und in `confirmed` die `id` aller Warnungen, die er dazu bestätigt hat. Fehlt eine, lehnt der Service
@@ -472,7 +483,8 @@ SAFETY: Beim Aktivieren hält der Service fest, welche Werte und welche bestäti
 der Steuerung vergleicht er. Hat jemand die Datei in der Ablage von Hand geändert, oder kennt eine neue Fassung zu ihr
 eine Warnung, die niemand bestätigt hat, bleibt die Steuerung aus, bis jemand das Profil geprüft und aktiviert hat
 (ADR-0030). `changed_by_hand` sagt in der Liste, dass die Datei anders lautet als das, womit die Maschine arbeitet.
-Kommentare und Leerzeichen zählen nicht.
+Kommentare und Leerzeichen zählen nicht. Was sich geändert hat, zeigt der Vergleich mit `GET /profiles/{name}/activated`:
+Diesen Wortlaut hebt der Service beim Aktivieren auf. Fehlt er noch, etwa gleich nach einem Update, kommt `404`.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung
 

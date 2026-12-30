@@ -38,6 +38,7 @@ from core.program_check import (
     tools_of,
 )
 from core.tool_data import AbortedChange, ToolData
+from core.work_place import Area, EarlyMove, Whereabouts, WorkPlace
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -423,29 +424,51 @@ def test_after_an_interrupted_run_every_start_from_there_must_be_confirmed(
     assert len(_find(profile, both, run_interrupted=True)) == 1
 
 
-def test_after_a_program_for_a_part_of_another_height_the_start_must_be_confirmed(
-    profile: MachineProfile,
-) -> None:
-    """# SAFETY: Das vorige endete 5 mm über dem hohen Teil. Dieses fährt dort, wo das Werkzeug noch
-    steht, auf 5 mm über dem flachen, also hinein (B-130)."""
-    preview = Summary(INSIDE, low_start_line_after_a_stop=7, leaves_at_zero_mm=-80.0)
+def test_a_program_that_comes_down_too_early_must_be_confirmed(profile: MachineProfile) -> None:
+    """# SAFETY: Das vorige endete über dem hohen Teil. Dieses fährt dort, wo das Werkzeug noch
+    steht, auf 5 mm über dem flachen, also hinein. Wann genau, steht in ``test_work_place``."""
+    high, flat = (60.0, 60.0, -40.0, 0.0), (200.0, 60.0, -80.0, 0.0)
+    early = (EarlyMove(flat, 7, -75.0),)
+    area = Area((200.0, 240.0), (60.0, 90.0))
+    preview = Summary(INSIDE, whereabouts=Whereabouts((flat,), (flat,), -75.0, area, early))
+    at_the_high = {"places": (WorkPlace(high, -35.0, Area((60.0, 90.0), (60.0, 90.0))),)}
     assert _find(profile, preview) == ()
-    for same in (-80.0, -80.005):
-        assert _find(profile, preview, ran_at_zero_mm=same) == ()
-    # Auch vom flachen zum hohen: Vielleicht steht es noch in einer Tasche.
-    for other in (-40.0, -80.1, -110.0):
-        (finding,) = _find(profile, preview, ran_at_zero_mm=other)
-        assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
-        assert "mit einem anderen Nullpunkt in Z" in finding.message
-        assert "Z ganz nach oben fahren" in finding.message
-    # Fährt es Z zuerst ganz nach oben, ist nichts zu fragen.
-    first_up = replace(preview, low_start_line_after_a_stop=None, leaves_at_zero_mm=None)
-    assert _find(profile, first_up, ran_at_zero_mm=-40.0) == ()
-    # Ist der letzte Lauf abgebrochen, sagt sie das. Gefragt wird nur einmal.
-    both = replace(preview, low_start_line=7)
-    for interrupted, says in ((True, "ist abgebrochen"), (False, "anderen Nullpunkt in Z")):
-        (finding,) = _find(profile, both, run_interrupted=interrupted, ran_at_zero_mm=-40.0)
-        assert says in finding.message
+
+    (finding,) = _find(profile, preview, stands_at=(70.0, 70.0), **at_the_high)
+
+    assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
+    assert "zuletzt an einem anderen Nullpunkt" in finding.message
+    assert "Z ganz nach oben und dort X und Y über dieses Teil fahren" in finding.message
+    # Er folgt dem Rat.
+    assert _find(profile, preview, stands_at=(210.0, 70.0), **at_the_high) == ()
+    # Weiß es niemand, behauptet sie auch nichts.
+    (finding,) = _find(profile, preview, stands_at=(70.0, 70.0), places=None)
+    assert "Wo das Werkzeug zuletzt war, ist nicht bekannt" in finding.message
+    assert "anderen Nullpunkt" not in finding.message
+    # Nullt es selbst, wo es steht, fragt es schon danach, ob es dort richtig steht.
+    for line, codes in ((3, ["zero_from_position"]), (8, ["low_start", "zero_from_position"])):
+        zeroes = replace(preview, zero_from_start_line=line)
+        found = _find(profile, zeroes, stands_at=(70.0, 70.0), **at_the_high)
+        assert [finding.code for finding in found] == codes
+    # Ist der letzte Lauf abgebrochen, sagt sie das, und rät trotzdem zu beidem. Gefragt wird nur
+    # einmal.
+    both = replace(preview, low_start_line=8, low_start_line_after_a_stop=9)
+    (finding,) = _find(profile, both, run_interrupted=True, stands_at=(70.0, 70.0), **at_the_high)
+    assert (finding.line, "ist abgebrochen" in finding.message) == (9, True)
+    assert "dort X und Y über dieses Teil fahren" in finding.message
+    (finding,) = _find(profile, both, run_interrupted=True)
+    assert "X und Y" not in finding.message
+
+
+def test_without_a_preview_nobody_knows_where_it_goes_first(profile: MachineProfile) -> None:
+    """# SAFETY: Auch dann steht der Fräser nach einem „Stopp“ vielleicht noch im Teil. Das fragte
+    niemand."""
+    failed = PreviewError("Zu lang.")
+    (finding,) = _find(profile, failed)
+    assert "ob das Werkzeug beim Losfahren in ein höheres Teil fährt" in finding.message
+    findings = _find(profile, failed, run_interrupted=True)
+    assert [finding.code for finding in findings] == ["preview_failed", "low_start"]
+    assert "ist abgebrochen" in findings[1].message
 
 
 def test_a_zero_point_taken_from_the_start_must_be_confirmed(profile: MachineProfile) -> None:
@@ -864,7 +887,8 @@ def test_without_a_preview_nothing_is_checked_and_that_must_be_confirmed(
     (finding,) = _find(profile, PreviewError("Probe.", line=12))
 
     assert (finding.code, finding.line, finding.blocks) == ("preview_failed", 12, False)
-    assert finding.message == "Verfahrweg, Werkzeuge und Spindel sind nicht geprüft. Probe."
+    assert finding.message.startswith("Verfahrweg, Werkzeuge und Spindel sind nicht geprüft")
+    assert finding.message.endswith("Probe.")
     assert finding.text == f"Zeile 12: {finding.message}"
 
 

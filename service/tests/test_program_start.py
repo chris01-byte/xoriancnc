@@ -178,38 +178,58 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
 
 
 def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None:
-    """# SAFETY: G54 liegt auf einem hohen Teil, G55 auf einem 40 mm flacheren daneben. Das erste
-    Programm endet 5 mm über dem hohen. Das zweite beginnt mit „G0 Z5“ und führe hinein (B-130)."""
+    """# SAFETY: G54 liegt auf einem hohen Teil, G55 auf einem 40 mm flacheren daneben. Das zweite
+    Programm beginnt mit „G0 Z5“ und fährt erst danach zur Seite. Solange das Werkzeug noch über dem
+    hohen steht, führe es hinein, auch wenn Z vorher ganz oben war (B-130, B-292, B-297)."""
     workplace.accept("tool.table.update", tools=[])  # Er nullt Z mit dem Fräser, der steckt.
-    for wcs, height in (("g54", -40.0), ("g55", -80.0)):
+    at_the_high, at_the_flat = "G53 G0 X20 Y20", "G53 G0 X150 Y20"
+    for wcs, place, height in (("g55", at_the_flat, -80.0), ("g54", at_the_high, -40.0)):
+        workplace.rig.move("G53 G0 Z0")
+        workplace.rig.move(place)
         workplace.rig.move(f"G53 G0 Z{height}")
-        workplace.accept("wcs.zero_axis", axis="z", wcs=wcs)
+        for axis in "xyz":
+            workplace.accept("wcs.zero_axis", axis=axis, wcs=wcs)
     workplace.rig.move("G53 G0 Z0")
-    high = "G21 G90 G54\nG0 Z5\nG0 X10 Y10\nM3 S9000\nG1 Z-1 F600\nG0 Z5\nM5\nM2\n"
+    high = "G21 G90 G54\nG0 Z5\nG0 X1 Y1\nM3 S9000\nG1 Z-1 F1200\nG1 X20 Y20\nG0 Z5\nM5\nM2\n"
     flat = high.replace("G54", "G55")
+
+    def asks(text: str) -> bool:
+        workplace.load(text)
+        findings = [f for f in workplace.check()["findings"] if f["code"] == "low_start"]
+        assert not findings or "an einem anderen Nullpunkt" in findings[0]["message"]
+        return bool(findings)
+
+    # Noch lief nichts. Genullt hat er zuletzt am hohen, darüber steht das Werkzeug.
+    assert (asks(high), asks(flat)) == (False, True)
     assert workplace.run_to_the_end(high) == "finished"
     # Noch eines für dasselbe Teil beginnt, wo das vorige aufhörte.
-    workplace.load(high.replace("X10", "X20"))
-    assert codes(workplace.check()) == []
-
-    workplace.load(flat)
-    (finding,) = workplace.check()["findings"]
-    assert (finding["code"], finding["line"]) == ("low_start", 2)
-    assert "mit einem anderen Nullpunkt in Z" in finding["message"]
-    # Er folgt dem Rat.
+    assert (asks(high.replace("X1 ", "X9 ")), asks(flat)) == (False, True)
+    # Nur Z hochzufahren, genügt nicht: Es kommt genau dort wieder herunter.
     workplace.rig.move("G53 G0 Z0")
-    assert codes(workplace.check()) == []
+    assert asks(flat)
+    # Auch bestätigt und gleich gestoppt, steht es noch dort.
+    workplace.load(flat)
+    workplace.start(workplace.check(), "low_start")
+    workplace.accept("program.stop")
+    workplace.rig.move("G53 G0 Z0")
+    workplace.rig.move(at_the_high)
+    assert asks(flat)
+    # Wer zuerst ganz oben über sein eigenes Teil fährt, wird nicht gefragt.
+    assert not asks(flat.replace("G0 Z5\nG0 X1 Y1\n", "G53 G0 Z0\nG0 X1 Y1\nG0 Z5\n", 1))
+    # Er folgt dem Rat und fährt selbst dorthin.
+    workplace.rig.move(at_the_flat)
+    workplace.rig.move("G53 G0 X155 Y25")
     assert workplace.run_to_the_end(flat) == "finished"
-    # Umgekehrt steht das Werkzeug jetzt neben dem hohen, tiefer als dessen Oberkante.
-    workplace.load(high)
-    assert codes(workplace.check()) == ["low_start"]
+    # Umgekehrt kommt es gar nicht so tief herunter.
+    assert not asks(high)
 
 
 def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:
     """# SAFETY: LinuxCNC nimmt G52 und G92 nie von selbst zurück. Gestoppt in der dritten Lage,
     fuhr das Programm beim nächsten Mal im Eilgang quer durchs Teil (B-124)."""
     workplace.rig.move("M61 Q9")
-    workplace.load("G0 Z-5\nG0 X20 Y20\nG52 Z-8\nG0 Z-5\nG1 X90 F600\nG52 Z0\nM2\n")
+    workplace.rig.move("G53 G0 Z0")
+    workplace.load("G0 X20 Y20\nG0 Z-5\nG52 Z-8\nG0 Z-5\nG1 X90 F600\nG52 Z0\nM2\n")
     assert codes(workplace.check()) == []
     assert workplace.start(workplace.check())["status"] == "accepted"
     workplace.watch(lambda program: program["line"] == 5, 20.0)
@@ -219,7 +239,7 @@ def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace)
 
     check = workplace.check()
     (finding,) = check["findings"]
-    assert (finding["code"], finding["severity"], finding["line"]) == ("shift_active", "block", 1)
+    assert (finding["code"], finding["severity"], finding["line"]) == ("shift_active", "block", 2)
     assert "um Z -8 mm (G52" in finding["message"] and "G92.1" in finding["message"]
     assert workplace.start(check)["reason"] == "start_blocked"
 
@@ -647,6 +667,7 @@ def test_a_second_start_in_g55_asks_first(
 ) -> None:
     """# SAFETY: Das Programmende stellt auf G54 zurück. Das zweite Teil entstand daneben (B-75)."""
     workplace.rig.move("G10 L2 P2 X50 Y0 Z0 R0")
+    workplace.rig.move("G53 G0 Z0")  # Sonst fragt der Start auch nach der Höhe.
     workplace.forget()
     workplace.accept("wcs.set_active", wcs="g55")
     first = "%\n" if end == "%" else ""

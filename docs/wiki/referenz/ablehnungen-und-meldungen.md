@@ -52,7 +52,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tool_data_differs` | LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
-| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. War das Werkzeug zuletzt an einem anderen Nullpunkt, oder weiß niemand, wo es war, genügt es, dass das Programm tiefer fährt, als dort Luft war, bevor es ganz oben über sein eigenes Teil gefahren ist |
 | `zero_from_position` | das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |

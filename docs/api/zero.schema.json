@@ -64,7 +64,7 @@
         },
         "problem": {
           "type": ["string", "null"],
-          "description": "Warum sich Nullpunkte gerade nicht festhalten lassen, etwa weil der Arbeitsspeicher voll ist. Dann fehlt hier vielleicht etwas."
+          "description": "Warum sich Nullpunkte gerade nicht festhalten oder nicht auf die Platte bringen lassen, etwa weil sie voll ist. Dann fehlt hier vielleicht etwas, oder es fehlt nach dem nächsten Ausschalten."
         }
       },
       "required": ["changes", "problem"],

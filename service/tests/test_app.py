@@ -891,6 +891,7 @@ def test_a_profile_changed_by_hand_moves_nothing_until_somebody_decides(
     by_hand = str(_asks(home, None, **without, is_by_hand=True))
     assert "Ohne „--profile“" not in by_hand
     assert [one.changed_by_hand for one in store.list()] == [True]
+    assert store.read_activated("mine") == text, "damit fuhr die Maschine"
     assert "in der Ablage geändert" in " ".join(store.what_is_undecided(first))
     # Aktiviert er es wieder, kennt er es.
     store.mark_active("mine")
@@ -899,6 +900,36 @@ def test_a_profile_changed_by_hand_moves_nothing_until_somebody_decides(
     # Was gar kein Profil mehr ist, sagt selbst, warum.
     kept.write_text("name = ", encoding="utf-8")
     assert "gilt nicht" in str(_asks(home, first))
+
+
+def test_whose_zero_points_were_in_force_does_not_depend_on_the_file(
+    home: Path, repository_root: Path
+) -> None:
+    """# SAFETY: Jemand berichtigte darin den Namen der Maschine oder vertippte sich. Niemand sagte
+    ihm, dass Nullpunkte und Werkzeuge bei der bisherigen bleiben."""
+    store, first, text = _running(home)
+    simulator = repository_root / "profiles/sim.toml"
+
+    def in_force() -> MachineIdentity:
+        store = ProfileStore(home / "profiles", program_file=simulator)
+        return app._active_profile(store, first).identity
+
+    before = in_force()
+    name = json.dumps(before.name)
+    assert text.count(name) == 1
+    for changed in (text.replace(name, '"Andere"'), "name = "):
+        store.path_for("mine").write_text(changed, encoding="utf-8")
+        assert in_force() == before
+    # Bis dahin hob das niemand auf. Dann sagt es nur die Datei, falls sie sich lesen lässt.
+    state = home / "profiles" / ".profiles.json"
+    document = json.loads(state.read_text("utf-8"))
+    del document["in_force"]["text"]
+    state.write_text(json.dumps(document), encoding="utf-8")
+    store.path_for("mine").write_text(text.replace(name, '"Andere"'), encoding="utf-8")
+    assert in_force() == MachineIdentity("Andere", before.is_simulated)
+    store.path_for("mine").write_text(text, encoding="utf-8")
+    assert in_force() == before
+    assert json.loads(state.read_text("utf-8"))["in_force"]["text"] == text, "ab jetzt weiß er es"
 
 
 def test_a_new_version_that_knows_a_new_danger_asks_before_it_moves_anything(
@@ -1603,8 +1634,11 @@ def test_as_long_as_somebody_has_to_decide_the_data_are_those_of_the_machine(hom
     placeholder = app._active_profile(store, first)
     assert placeholder.obstacle is not None and not placeholder.has_card
     assert placeholder.identity == real.identity
-    # Lässt sich nicht einmal das lesen, zeigt sie lieber nichts als die falschen.
+    # Auch, wenn sich die Datei nicht mehr lesen lässt.
     store.path_for("mine").write_text("{", encoding="utf-8")
+    assert app._active_profile(store, first).identity == real.identity
+    # Weiß es niemand mehr, zeigt sie lieber nichts als die falschen.
+    (home / "profiles" / ".profiles.json").write_text("{", encoding="utf-8")
     unknown = app._active_profile(store, first).identity
     assert unknown not in (real.identity, load_profile(app._default_profile_path()).identity)
 

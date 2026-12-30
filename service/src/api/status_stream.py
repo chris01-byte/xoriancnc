@@ -317,6 +317,7 @@ class StatusWebSocketServer:
                 web.post("/api/v1/profiles/{name:.*}/detect", self._detect_controller),
                 web.put("/api/v1/profiles/{name:.*}", self._put_profile),
                 web.delete("/api/v1/profiles/{name:.*}", self._delete_profile),
+                web.get("/api/v1/profiles/{name:.*}/activated", self._get_activated_profile),
                 web.get("/api/v1/profiles/{name:.*}", self._get_profile),
                 web.get("/api/v1/programs", self._list_programs),
                 # Der Platzhalter erfasst auch dekodierte Trennzeichen. Nur die
@@ -933,6 +934,14 @@ class StatusWebSocketServer:
         return web.json_response(document)
 
     async def _get_profile(self, request: web.Request) -> web.Response:
+        return await self._profile_text(request, lambda manager: manager.read)
+
+    async def _get_activated_profile(self, request: web.Request) -> web.Response:
+        return await self._profile_text(request, lambda manager: manager.read_activated)
+
+    async def _profile_text(
+        self, request: web.Request, reader_of: Callable[[ProfileManager], Callable[[str], str]]
+    ) -> web.Response:
         denied = self._require_profile_access(request)
         if denied is not None:
             return denied
@@ -940,7 +949,7 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            text = await asyncio.to_thread(manager.read, request.match_info["name"])
+            text = await asyncio.to_thread(reader_of(manager), request.match_info["name"])
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         return web.Response(text=text, content_type="text/plain", charset="utf-8")

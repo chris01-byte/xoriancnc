@@ -87,6 +87,8 @@ READINGS = "core/machine/readings.py"
 APPROACH = "core/preview/approach.py"
 TOOL_DATA = "core/tool_data.py"
 RECORDER = "core/preview/recorder.py"
+WHEREABOUTS = "core/preview/whereabouts.py"
+WORK_PLACE = "core/work_place.py"
 SPINDLE_WATCH = "core/preview/spindle_watch.py"
 JOB = "core/preview/job.py"
 ARCS = "core/preview/arcs.py"
@@ -441,13 +443,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach jedem Start heißt es, zuletzt sei die Spindel leer gewesen",
         COMMANDS,
-        '        if machine["tool_told"]:\n',
+        '        if machine["tool_told"] or is_doubtful:\n',
         "        if True:\n",
     ),
     Mutation(
         "Nach einem abgebrochenen Wechsel nennt der Service das falsche Werkzeug",
         COMMANDS,
-        'known = number if machine["aborted_change"] is None else None',
+        "known = None if is_doubtful else number",
         "known = number",
     ),
     Mutation(
@@ -465,8 +467,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Strecke zählt vom Nullpunkt statt von der gemerkten Stelle",
         COMMANDS,
-        "axis: machine[axis] - begin\n",
-        "axis: machine[axis]\n",
+        "axis: machine[axis] - at for",
+        "axis: machine[axis] for",
     ),
     Mutation(
         "Eine Strecke gilt nach der nächsten Referenzfahrt weiter",
@@ -477,8 +479,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Referenz steht noch eine Strecke da",
         COMMANDS,
-        "if self._measured_from is None or not self._control.read_state().all_homed:",
-        "if self._measured_from is None:",
+        "if begin is None or not self._control.read_state().all_homed:",
+        "if begin is None:",
     ),
     Mutation(
         "Die Bezugshöhe entsteht mit einem vergessenen Werkzeug in der Spindel",
@@ -605,14 +607,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Stromausfall fragt niemand nach den Nullpunkten",
         PARAMETERS,
-        "        if self._left_open.exists() and not self._is_usable(self._valid):\n",
-        "        if False:\n",
+        "        self._lost_power = self._left_open.exists() and not _is_usable(self._valid)\n",
+        "        self._lost_power = False\n",
     ),
     Mutation(
         "Nach jedem Absturz des Service ist jeder Nullpunkt zu bestätigen",
         PARAMETERS,
-        "        if self._left_open.exists() and not self._is_usable(self._valid):\n",
-        "        if self._left_open.exists():\n",
+        "self._lost_power = self._left_open.exists() and not _is_usable(self._valid)",
+        "self._lost_power = self._left_open.exists()",
     ),
     Mutation(
         "Dass die Steuerung lief, als der Strom ausfiel, steht nirgends",
@@ -623,8 +625,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach jedem ordentlichen Ende ist jeder Nullpunkt zu bestätigen",
         PARAMETERS,
-        "                self._left_open.unlink(missing_ok=True)\n",
-        "",
+        "                    self._left_open.unlink(missing_ok=True)\n",
+        "                    pass\n",
     ),
     Mutation(
         "Mit anderen Achsen gelten die alten Nullpunkte still weiter",
@@ -659,8 +661,104 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einer anderen Z-Achse gilt die alte Bezugshöhe weiter",
         PARAMETERS,
-        "            self.notes.change(length_reference=None)\n",
+        "self.notes.change(length_reference=None, places=None)",
+        "self.notes.change(places=None)",
+    ),
+    Mutation(
+        "Scheitert eine Aktivierung, gelten trotzdem die neuen Achsen",
+        PARAMETERS,
+        "        if not self._is_ready:\n            return True\n        with",
+        "        with",
+    ),
+    Mutation(
+        "Auch wenn die Steuerung läuft, kommt nichts auf die Platte",
+        SIMULATOR,
+        "            self._parameters.control_is_ready()\n",
         "",
+    ),
+    Mutation(
+        "Scheitert ein Start nach einem Stromausfall, ist er vergessen",
+        PARAMETERS,
+        "                if self._is_ready or not self._lost_power:  # Sonst",
+        "                if True:  # Sonst",
+    ),
+    Mutation(
+        "Nach jedem gescheiterten Start sieht es aus wie ein Stromausfall",
+        PARAMETERS,
+        "                if self._is_ready or not self._lost_power:  # Sonst",
+        "                if self._is_ready:  # Sonst",
+    ),
+    Mutation(
+        "Dass die Platte voll ist, sagt der Verlauf nicht",
+        PARAMETERS,
+        "return self._not_followed or self._not_saved",
+        "return self._not_followed",
+    ),
+    Mutation(
+        "Eine Bezugshöhe, die sich nicht sichern lässt, gilt bis zum Ausschalten",
+        COMMANDS,
+        "        if problem is not None:\n            # SAFETY: After the next",
+        "        if False:\n            # SAFETY: After the next",
+    ),
+    Mutation(
+        "Die abgelehnte Bezugshöhe ersetzt trotzdem die alte",
+        COMMANDS,
+        "            notes.change(length_reference=before)\n",
+        "",
+    ),
+    Mutation(
+        "Mit berichtigter Länge gilt die falsche Bezugshöhe weiter",
+        COMMANDS,
+        "        if measured_with is not None and not any(\n",
+        "        if False and not any(\n",
+    ),
+    Mutation(
+        "Ein neuer Fräser unter der alten Nummer macht die Bezugshöhe unbrauchbar",
+        COMMANDS,
+        "        if basis.start.tool == reference.tool != 0:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Referenziert Z von Hand neu, gilt die alte Bezugshöhe weiter",
+        COMMANDS,
+        '        if "z" in moving and self._homes_z_by_hand:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Bezugshöhe endet mit jeder Referenzfahrt",
+        COMMANDS,
+        '        if "z" in moving and self._homes_z_by_hand:\n',
+        '        if "z" in moving:\n',
+    ),
+    Mutation(
+        "Eine Bezugshöhe ohne ihre Länge gilt ungeprüft",
+        MACHINE_NOTES,
+        '        if document["tool"] and not fits_mm:\n            return None\n',
+        "",
+    ),
+    Mutation(
+        "Wer ein Werkzeug anlegt, verliert die gemessene Länge eines anderen",
+        COMMANDS,
+        "            self._refuse_to_forget_measures(candidate)\n",
+        "",
+    ),
+    Mutation(
+        "Wer sich für die Maße der Tabelle entscheidet, wird abgelehnt",
+        COMMANDS,
+        "        if wanted.tools in (stored.tools, stored.with_measures(found).tools):",
+        "        if wanted.tools == stored.with_measures(found).tools:",
+    ),
+    Mutation(
+        "Hat ein Programm ein Werkzeug auch zur Seite versetzt, lässt sich nichts mehr speichern",
+        COMMANDS,
+        "        if wanted.tools in (stored.tools, stored.with_measures(found).tools):",
+        "        if wanted.tools == stored.tools:",
+    ),
+    Mutation(
+        "Auch gemessen übernommen, lässt sich nichts speichern",
+        COMMANDS,
+        "            if becomes.get(tool.number) == was.get(tool.number):\n",
+        "            if tool.number in becomes:\n",
     ),
     Mutation(
         "Der Verlauf bemerkt keine Änderung",
@@ -671,13 +769,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass der Arbeitsspeicher voll ist, sagt der Verlauf nicht",
         PARAMETERS,
-        "            self.problem = str(error)\n",
+        "            self._not_followed = str(error)\n",
         "",
     ),
     Mutation(
         "Der Verlauf klagt weiter, wenn wieder Platz ist",
         PARAMETERS,
-        "        self.problem = None\n        return True\n",
+        "        self._not_followed = None\n        return True\n",
         "        return True\n",
     ),
     Mutation(
@@ -785,8 +883,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach G55 gilt für die Vorschau weiter G54",
         RECORDER,
-        "self._system, self._wcs = index, origin",
-        "self._wcs = origin",
+        "self._system, self._wcs, self._zero = index, origin, None",
+        "self._wcs, self._zero = origin, None",
     ),
     Mutation(
         "Ein berechnetes G55 gilt als geerbt",
@@ -1191,69 +1289,266 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Programm für ein höheres Teil daneben fragt niemand",
         PROGRAM_CHECK,
-        "        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM\n",
-        "        and False\n",
+        "    elif into_another is not None:\n",
+        "    elif False:\n",
     ),
     Mutation(
-        "Nach jedem Programm fragt der Start nach der Höhe, auch für dasselbe Teil",
+        "Der Dialog rät, nur Z hochzufahren, und das Programm kommt über dem hohen Teil herunter",
         PROGRAM_CHECK,
-        "        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM\n",
+        "advice = _GO_TO_THE_TOP if into_another is None else _GO_OVER_THIS_PART",
+        "advice = _GO_TO_THE_TOP",
+    ),
+    Mutation(
+        "Wer mit G92 nullt, wo das Werkzeug steht, wird auch noch nach dem anderen Teil gefragt",
+        PROGRAM_CHECK,
+        "        into_another = None  # Er hat",
+        "        pass  # Er hat",
+    ),
+    Mutation(
+        "Ein G92 erst nach dem Losfahren gilt schon davor",
+        PROGRAM_CHECK,
+        "and zeroed_here is not None and zeroed_here <= into_another.line:",
+        "and zeroed_here is not None:",
+    ),
+    Mutation(
+        "Fräst das Programm an seinem eigenen Nullpunkt weiter, fragt der Start trotzdem",
+        WORK_PLACE,
+        "    if early.zero is not None and _is_same(place.zero, early.zero):\n"
+        "        return False\n",
         "",
     ),
     Mutation(
-        "Die Frage nach dem anderen Teil bleibt, obwohl Z ganz oben war",
-        PROGRAM_RUNNER,
-        "ran_at_zero_mm=self._ran_at_zero_mm if basis.left_low else None,",
-        "ran_at_zero_mm=self._ran_at_zero_mm,",
+        "Eine Fahrt in Maschinenkoordinaten gilt als eine am eigenen Teil",
+        WORK_PLACE,
+        "    if early.zero is not None and _is_same(place.zero, early.zero):\n",
+        "    if early.zero is None or _is_same(place.zero, early.zero):\n",
     ),
     Mutation(
-        "Läuft nur die Spindel warm, ist vergessen, an welchem Teil das Werkzeug steht",
-        PROGRAM_RUNNER,
-        "        if checked.last_zero_mm is not None:  # Wer",
-        "        if True:  # Wer",
+        "Auch wer gar nicht so tief herunterkommt, wird gefragt",
+        WORK_PLACE,
+        "    if place.free_above_mm is not None and early.lowest_mm >= place.free_above_mm - "
+        "_LOWER_MM:\n        return False\n",
+        "",
     ),
     Mutation(
-        "Kommt die Antwort auf den Start nicht an, zählt noch das Teil von davor",
+        "Ein Nullpunkt an einer Kante sagt angeblich, wie hoch das Teil ist",
+        WORK_PLACE,
+        "free_above_mm = tip[2] + CLEARANCE_MM if touches_top else None",
+        "free_above_mm = tip[2] + CLEARANCE_MM",
+    ),
+    Mutation(
+        "Zwei Schraubstöcke mit 0,05 mm Unterschied kosten bei jedem Start eine Frage",
+        WORK_PLACE,
+        "_LOWER_MM: Final = 0.5\n",
+        "_LOWER_MM: Final = 0.0\n",
+    ),
+    Mutation(
+        "5 mm tiefer gilt noch als gleich hoch",
+        WORK_PLACE,
+        "_LOWER_MM: Final = 0.5\n",
+        "_LOWER_MM: Final = 5.0\n",
+    ),
+    Mutation(
+        "Wer dem Rat folgt und X und Y über sein Teil fährt, wird noch einmal gefragt",
+        WORK_PLACE,
+        "is_there = work.area is not None and work.area.reaching(early.zero).has(stands_at)",
+        "is_there = False",
+    ),
+    Mutation(
+        "Wer dem Rat folgt und nach X0 Y0 fährt, wird noch einmal gefragt",
+        WORK_PLACE,
+        "is_there = work.area is not None and work.area.reaching(early.zero).has(stands_at)",
+        "is_there = work.area is not None and work.area.reaching(None).has(stands_at)",
+    ),
+    Mutation(
+        "Von Hand muss er sein Teil auf den Hundertstel treffen",
+        WORK_PLACE,
+        "_AROUND_MM: Final = 5.0\n",
+        "_AROUND_MM: Final = 0.0\n",
+    ),
+    Mutation(
+        "Neben dem Loch in einer hohen Platte gilt das Werkzeug als frei",
+        WORK_PLACE,
+        "place.area is None or place.area.reaching(place.zero).has(stands_at)\n",
+        "place.area is None or place.area.has(stands_at)\n",
+    ),
+    Mutation(
+        "Steht es über dem anderen Teil und mitten in der eigenen Fläche, fragt niemand",
+        WORK_PLACE,
+        "return is_at_the_other or not is_there\n",
+        "return not is_there\n",
+    ),
+    Mutation(
+        "Weiß niemand, wo das andere Teil steht, fragt niemand",
+        WORK_PLACE,
+        "is_at_the_other = place.area is None or place",
+        "is_at_the_other = place.area is not None and place",
+    ),
+    Mutation(
+        "Weiß niemand, wo das Werkzeug war, fragt niemand",
+        WORK_PLACE,
+        "            if not is_there:\n                return early\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Kam ein Lauf nicht weit, gilt das Werkzeug trotzdem als am neuen Teil",
+        WORK_PLACE,
+        "dict.fromkeys((*before, *map(work.place, work.zeros)))",
+        "dict.fromkeys(map(work.place, work.zeros))",
+    ),
+    Mutation(
+        "Kam ein Lauf nicht weit, gilt es noch als am alten Teil",
+        WORK_PLACE,
+        "dict.fromkeys((*before, *map(work.place, work.zeros)))",
+        "dict.fromkeys(before)",
+    ),
+    Mutation(
+        "Von Tausenden Nullpunkten in einem Lauf zählen still nur die ersten",
+        WORK_PLACE,
+        "if before is None or work is None or len(work.zeros) >= MOST_ZEROS:",
+        "if before is None or work is None:",
+    ),
+    Mutation(
+        "Ein Programm, das nichts bewegt, lässt den Service vergessen, wo das Werkzeug steht",
+        WORK_PLACE,
+        "        return during(before, work)\n    return tuple(map(work.place, work.ends_at))\n",
+        "        return ()\n    return tuple(map(work.place, work.ends_at))\n",
+    ),
+    Mutation(
+        "Weiß niemand, wo das Werkzeug war, behauptet der Dialog, es sei woanders gewesen",
+        PROGRAM_CHECK,
+        "            if situation.places is None\n",
+        "            if situation.places == ()\n",
+    ),
+    Mutation(
+        "Von zwei Nullpunkten am Ende zählt nur einer",
+        WORK_PLACE,
+        "    return tuple(map(work.place, work.ends_at))\n",
+        "    return tuple(map(work.place, work.ends_at[:1]))\n",
+    ),
+    Mutation(
+        "Eine Verschiebung zählt nicht zum Nullpunkt",
+        WORK_PLACE,
+        "(one + other for one, other in zip(offsets.origin, offsets.g92, strict=True))",
+        "(one for one, _ in zip(offsets.origin, offsets.g92, strict=True))",
+    ),
+    Mutation(
+        "Schräg hinab über das eigene Teil gilt als sicher",
+        WHEREABOUTS,
+        "stays_above = begins_on_top and (ends_on_top or all(self._is_placed))",
+        "stays_above = begins_on_top",
+    ),
+    Mutation(
+        "Es genügt, dass ein Programm X nennt",
+        WHEREABOUTS,
+        "self._has_arrived = all(self._is_placed) and not",
+        "self._has_arrived = any(self._is_placed) and not",
+    ),
+    Mutation(
+        "Auch der Platz zum Wechseln gilt als Stelle am eigenen Teil",
+        WHEREABOUTS,
+        "            self._is_placed = (False, False)\n            return\n",
+        "            return\n",
+    ),
+    Mutation(
+        "Nur Z hochfahren gilt als Arbeit am Teil in G54",
+        WHEREABOUTS,
+        "        if counts:\n            if len(self._zeros) < MOST_ZEROS:\n",
+        "        if True:\n            if len(self._zeros) < MOST_ZEROS:\n",
+    ),
+    Mutation(
+        "Von der Fahrt, mit der es losfährt, zählt nur der Anfang",
+        WHEREABOUTS,
+        "line, lowest_mm = known.line, min(known.lowest_mm, lowest_mm)",
+        "line, lowest_mm = known.line, known.lowest_mm",
+    ),
+    Mutation(
+        "Als Fläche des eigenen Teils zählt auch, wo es fräst, bevor es irgendwohin fuhr",
+        WHEREABOUTS,
+        "        if not self._has_arrived:\n            return\n        for x, y",
+        "        for x, y",
+    ),
+    Mutation(
+        "Fuhr ein Programm nur ganz oben zur Seite, weiß niemand, wie hoch das Teil wenigstens ist",
+        WHEREABOUTS,
+        "            self._was_free(zero_mm + CLEARANCE_MM)\n",
+        "",
+    ),
+    Mutation(
+        "Fuhr es mit 40 mm Abstand über sein Teil, zählen nur die 5 mm davor",
+        WHEREABOUTS,
+        "        if is_sideways and not begins_on_top:\n"
+        "            self._was_free(begins_mm)\n"
+        "        if (is_sideways or falls) and not ends_on_top:\n"
+        "            self._was_free(ends_mm)\n",
+        "        if falls and not ends_on_top:\n            self._was_free(ends_mm)\n",
+    ),
+    Mutation(
+        "Fahrten mit G53 zählen vom Nullpunkt aus",
+        RECORDER,
+        "return x, y, not any(self._text.axes_by_machine(self._sequence))",
+        "return x, y, True",
+    ),
+    Mutation(
+        "Nach dem Start gilt das Werkzeug weiter als am alten Teil",
         PROGRAM_RUNNER,
-        "            if not error.begun:\n                zero_points.refused()\n",
-        "            self._ran_at_zero_mm = ran_at_before\n            if not error.begun:\n"
-        "                zero_points.refused()\n",
+        "        notes.change(places=during(places, checked.work))\n",
+        "",
     ),
     Mutation(
         "Ein Start, den LinuxCNC ablehnt, zählt als gelaufen",
         PROGRAM_RUNNER,
-        "                self._ran_at_zero_mm = ran_at_before\n",
+        "                notes.change(places=places)\n",
         "",
     ),
     Mutation(
-        "Wer Z neu nullt, wird trotzdem jedes Mal gefragt",
+        "Auch zu Ende gelaufen, steht es vielleicht noch am alten Teil",
+        PROGRAM_RUNNER,
+        "                notes.change(places=after(notes.now.places, run.work))\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Auch ein abgebrochener Lauf zählt als zu Ende",
+        PROGRAM_RUNNER,
+        'if run is not None and program["state"] == "finished":',
+        "if run is not None:",
+    ),
+    Mutation(
+        "Wo der Bediener nullt, merkt sich niemand",
         COMMANDS,
-        'if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":',
-        "if False:",
+        '            if setting.name == "wcs.zero_axis":\n                params',
+        "            if False:\n                params",
     ),
     Mutation(
-        "Wer X nullt, wird nicht mehr nach der Höhe gefragt",
-        COMMANDS,
-        'if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":',
-        'if setting.name == "wcs.zero_axis":',
+        "Beim Nullen zählt die Höhe der Spindel statt der Spitze",
+        PROGRAM_RUNNER,
+        "z if spindle is None else z - spindle.length_mm",
+        "z",
     ),
     Mutation(
-        "Nach einem fertigen Programm gilt Z als oben",
-        OPERATIONS,
-        "        self._run, self._left_low = None, True\n",
-        '        self._run, self._left_low = None, run.outcome != "finished"\n',
+        "Neben der Sperre wegen einer Verschiebung steht noch die Frage nach der Höhe",
+        PROGRAM_RUNNER,
+        "places=() if is_blocked else self._machine.notes.now.places,",
+        "places=self._machine.notes.now.places,",
     ),
     Mutation(
-        "Von welcher Höhe ein Programm zählt, weiß die Prüfung nur ohne Verschiebung",
-        RECORDER,
-        "zero_mm=self._wcs[2] + self._g92[2],",
-        "zero_mm=self._wcs[2],",
+        "Nach dem Ausschalten weiß niemand mehr, wo das Werkzeug war",
+        MACHINE_NOTES,
+        "None if places is None else tuple(map(WorkPlace.from_document, places)),",
+        "None,",
     ),
     Mutation(
-        "Gemerkt wird der erste Nullpunkt des Programms statt des letzten",
-        APPROACH,
-        "        self.last_zero_mm = zero_mm\n",
-        "        self.last_zero_mm = self.last_zero_mm or zero_mm\n",
+        "Mit anderen Achsen gilt noch, wo das Werkzeug war",
+        PARAMETERS,
+        "self.notes.change(length_reference=None, places=None)",
+        "self.notes.change(length_reference=None)",
+    ),
+    Mutation(
+        "Nach einem Stromausfall gilt noch, wo das Werkzeug zuletzt gesichert war",
+        PARAMETERS,
+        "            self.notes.change(places=None)  # Ob das auf der Platte das letzte ist, "
+        "weiß niemand.\n",
+        "",
     ),
     Mutation(
         "Mit falscher Länge lassen sich auch X und Y nicht nullen",
@@ -1474,7 +1769,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ganz oben gilt der Fräser noch als im Werkstück",
         OPERATIONS,
-        "if self._left_low and self._stands_on_top:",
+        "if self._run_interrupted and self._stands_on_top:",
         "if False:",
     ),
     Mutation(
@@ -2664,8 +2959,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Ablage von davor merkt sich nie, was gilt",
         PROFILE_MANAGER,
-        '        if is_settled and stand is None and state["active"] is not None:\n',
+        '        if is_settled and state["active"] is not None and not is_complete:\n',
         "        if False:\n",
+    ),
+    Mutation(
+        "Verglichen wird das geänderte Profil mit sich selbst",
+        PROFILE_MANAGER,
+        '        text = self._activated_text(state) if name == state["active"] else None\n',
+        "        text = self.read(name)\n",
+    ),
+    Mutation(
+        "Der Text eines Profils, das nicht gilt, kommt als der aktivierte",
+        PROFILE_MANAGER,
+        '        text = self._activated_text(state) if name == state["active"] else None\n',
+        "        text = self._activated_text(state)\n",
+    ),
+    Mutation(
+        "Beim Aktivieren hebt niemand den Text auf",
+        PROFILE_MANAGER,
+        '        "text": content.decode("utf-8", errors="replace"),\n',
+        '        "text": None,\n',
     ),
     Mutation(
         "Ohne Vermerk gilt jede Warnung als bestätigt",
@@ -3221,7 +3534,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Unvollständige Nullpunkte gelten, und was fehlt, steht auf 0",
         PARAMETERS,
-        "        if source.exists() and not self._is_usable(source):\n",
+        "        if source.exists() and not _is_usable(source):\n",
         "        if False:\n",
     ),
     Mutation(
@@ -5674,7 +5987,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Absturz des Service gelten alte Nullpunkte",
         PARAMETERS,
-        "        if self._is_usable(self._valid):\n",
+        "        if _is_usable(self._valid):\n",
         "        if False:\n",
     ),
     Mutation(
@@ -8698,8 +9011,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Neben der Sperre stehen noch andere Fragen nach Nullpunkten",
         PROGRAM_RUNNER,
-        "[about_shift, *(() if about_shift.blocks else about_zero_points)]",
+        "[about_shift, *(() if is_blocked else about_zero_points)]",
         "[about_shift, *about_zero_points]",
+    ),
+    Mutation(
+        "Nach dem Zurücknehmen heißt es, ein Programm habe den Nullpunkt verstellt",
+        ZERO_QUESTIONS,
+        '        if cause is not None and cause.kind == "taken_back":\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Dialog nennt ein Programm, das den Nullpunkt gar nicht zuletzt geändert hat",
+        ZERO_HISTORY,
+        "            if change is not None and change.still_holds(now)\n",
+        "            if change is not None\n",
     ),
     Mutation(
         "Lässt sich nichts vergleichen, startet es trotz einer Verschiebung",
@@ -9743,8 +10068,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine andere Maschine beginnt still ohne Nullpunkte und Werkzeuge",
         PROFILE_MANAGER,
-        "(*(() if other is None else (other,)), *profile.warnings)",
-        "profile.warnings",
+        "found = (is_another_machine(machine, in_force), will_measure_otherwise(profile, machine))",
+        "found = (None, will_measure_otherwise(profile, machine))",
     ),
     Mutation(
         "Ein Schreibfehler im Namen der Maschine fällt niemandem auf",
@@ -9803,31 +10128,93 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Andere Schritte je Millimeter lassen jeden Nullpunkt still daneben liegen",
         MACHINE_DATA,
-        "if key not in _MOVES_NO_ZERO_POINT}",
-        'if key not in _MOVES_NO_ZERO_POINT | {"drive"}}',
+        '"steps": None if drive is None else [drive.steps_per_mm, drive.reverse],',
+        '"steps": None,',
     ),
     Mutation(
         "Eine andere Referenzfahrt lässt jeden Nullpunkt still daneben liegen",
         MACHINE_DATA,
-        "if key not in _MOVES_NO_ZERO_POINT}",
-        'if key not in _MOVES_NO_ZERO_POINT | {"homing"}}',
+        "        reference = homing.at_mm\n",
+        "        reference = 0.0\n",
     ),
     Mutation(
         "Ein anderer Verfahrweg lässt jeden Nullpunkt still daneben liegen",
         MACHINE_DATA,
-        "if key not in _MOVES_NO_ZERO_POINT}",
-        'if key not in _MOVES_NO_ZERO_POINT | {"travel_max_mm"}}',
+        "[homing.direction, ends[homing.direction], homing.backoff_mm]",
+        "[homing.direction, homing.backoff_mm]",
     ),
     Mutation(
         "Nach jeder geänderten Geschwindigkeit ist jeder Nullpunkt zu bestätigen",
         MACHINE_DATA,
-        '_MOVES_NO_ZERO_POINT: Final = frozenset({"max_velocity_mm_min", "max_accel_mm_s2"})',
-        "_MOVES_NO_ZERO_POINT: Final = frozenset[str]()",
+        '        "reference": reference,\n',
+        '        "reference": [reference, axis.max_velocity_mm_min],\n',
     ),
     Mutation(
         "Die Nullpunkte von vor dem Update überschreiben bei jedem Start die neuen",
         MACHINE_DATA,
-        "    if folder.exists():\n        return None\n",
+        "if not found or _settled(source) == _digests(found):",
+        "if not found:",
+    ),
+    Mutation(
+        "Mit einem neuen Namen der Maschine kommen die Nullpunkte vom Tag des Updates zurück",
+        MACHINE_DATA,
+        "        if found and _settled(each) != _digests(found):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Arbeitet die alte Fassung weiter, gilt nach dem nächsten Update der Stand von davor",
+        MACHINE_DATA,
+        "        if not folder.exists() or _last_change(found) > "
+        "_last_change(_older_files(folder)):\n",
+        "        if not folder.exists():\n",
+    ),
+    Mutation(
+        "Ein zweites Profil derselben Maschine bringt seine alten Nullpunkte mit",
+        MACHINE_DATA,
+        "        if not folder.exists() or _last_change(found) > "
+        "_last_change(_older_files(folder)):\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Was die alte Fassung nicht mehr sicherte, fehlt nach dem Update",
+        MACHINE_DATA,
+        "shutil.copyfile(newest_copy(file, memory), new / file.name)",
+        "shutil.copyfile(file, new / file.name)",
+    ),
+    Mutation(
+        "Ein Rest im Speicher gewinnt gegen das, was die alte Fassung gesetzt hat",
+        MACHINE_DATA,
+        "            shutil.rmtree(left, ignore_errors=True)\n",
+        "",
+    ),
+    Mutation(
+        "Der Stand von davor ist nach dem nächsten Update weg",
+        MACHINE_DATA,
+        "            folder.rename(_free_name(folder))\n",
+        "            shutil.rmtree(folder)\n",
+    ),
+    Mutation(
+        "Dass die Achsen anders zählen, sagt vor dem Aktivieren niemand",
+        PROFILE_MANAGER,
+        "found = (is_another_machine(machine, in_force), will_measure_otherwise(profile, machine))",
+        "found = (is_another_machine(machine, in_force), None)",
+    ),
+    Mutation(
+        "Auch wo noch nichts eingerichtet ist, warnt die Prüfung vor anderen Achsen",
+        MACHINE_DATA,
+        "    if not facts.systems or facts.measured_with in (None, now):\n",
+        "    if facts.measured_with in (None, now):\n",
+    ),
+    Mutation(
+        "Wer die Achsen noch einmal ändert, hat das schon bestätigt",
+        MACHINE_DATA,
+        "        now[:12],\n",
+        "",
+    ),
+    Mutation(
+        "Wird nur ein anderer Schalter angeschlossen, gelten die Nullpunkte still weiter",
+        MACHINE_DATA,
+        '        "switches": {name: asdict(switch) for name, switch in axis.switches.items()},\n',
         "",
     ),
     Mutation(
@@ -9839,8 +10226,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nullpunkte, von denen niemand weiß, wem sie gehören, gelten als bekannt",
         MACHINE_DATA,
-        "names = _KEPT if source != shared else tuple(n for n in _KEPT if n != KNOWN_FILE_NAME)",
-        "names = _KEPT",
+        "names = _KEPT if folder != shared else",
+        "names = _KEPT if True else",
     ),
     Mutation(
         "Bricht die Übernahme ab, startet die Maschine mit Werkzeugen und ohne Nullpunkte",
@@ -9851,8 +10238,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was sich nicht übernehmen lässt, fehlt still",
         MACHINE_DATA,
-        "if os.path.lexists(source / name)]",
-        "if (source / name).is_file()]",
+        "if os.path.lexists(folder / name)]",
+        "if (folder / name).is_file()]",
     ),
     Mutation(
         "Ohne ihre alten Nullpunkte startet die Steuerung trotzdem",
@@ -9863,13 +10250,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Platzhalter ohne Steuerung übernimmt die Nullpunkte der echten Maschine",
         APP,
-        "        if profile.obstacle is None:\n            try:\n                take_over(",
-        "        if True:\n            try:\n                take_over(",
+        "        if profile.obstacle is None:\n            try:\n"
+        "                source = take_over(",
+        "        if True:\n            try:\n                source = take_over(",
     ),
     Mutation(
         "Ist offen, welches Profil gilt, zeigt „Werkzeuge“ die vom Simulator",
         APP,
-        "        stands_for=machine,\n",
+        "        stands_for=store.machine_in_force or machine,\n",
         "",
     ),
     Mutation(
@@ -9881,13 +10269,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vor dem ersten Start sagt die Prüfung, es gebe noch keine Werkzeuge",
         APP,
-        "            folder = self._runtime_directory_for(profile)\n        return facts_about(",
-        "            pass\n        return facts_about(",
+        "older_data_for(folder, *old) or folder",
+        "folder",
     ),
     Mutation(
         "„--check“ übersieht die Werkzeuge der Maschine",
         APP,
-        "return folder if folder.exists() else default_runtime_directory(profile)",
+        "return older_data_for(folder, default_runtime_directory(profile)) or folder",
         "return default_runtime_directory(profile)",
     ),
     Mutation(

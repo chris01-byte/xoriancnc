@@ -10,6 +10,7 @@ from dataclasses import asdict, astuple, dataclass, field, replace
 from typing import Any
 
 from core.tool_data import ToolData
+from core.work_place import Places, WorkPlace
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,9 @@ class LengthReference:
     tool: int
     """Damit ist sie gesetzt, 0 für die leere Spindel."""
     set_at: str
+    fits_mm: tuple[float, ...] = ()
+    """Mit einer dieser Längen steht ihr Werkzeug in der Tabelle, solange sie stimmt: der von damals
+    oder der, die gegen sie gemessen ist."""
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.height_mm) or self.tool < 0:
@@ -29,6 +33,15 @@ class LengthReference:
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``tool.schema.json``."""
         return {"tool": self.tool, "set_at": self.set_at}
+
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> LengthReference | None:
+        """Lies sie aus den Notizen. Mit welcher Länge sie gesetzt ist, hielt die erste Fassung noch
+        nicht fest. Dann ist sie nur mit der leeren Spindel zu gebrauchen."""
+        fits_mm = tuple(map(float, document.get("fits_mm", ())))
+        if document["tool"] and not fits_mm:
+            return None
+        return cls(document["height_mm"], document["tool"], document["set_at"], fits_mm)
 
 
 @dataclass(frozen=True)
@@ -44,6 +57,8 @@ class Notes:
     tool_deviations: tuple[ToolData, ...] = ()
     """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
     length_reference: LengthReference | None = None
+    places: Places = None
+    """Hier war das Werkzeug zuletzt."""
 
     def as_text(self) -> bytes:
         """Schreibe es auf."""
@@ -66,6 +81,7 @@ class Notes:
     def _from_document(cls, document: Mapping[str, Any]) -> Notes:
         measured_with, programs = document.get("measured_with"), document.get("last_programs", {})
         tool, reference = document.get("tool_in_spindle"), document.get("length_reference")
+        places = document.get("places")
         return cls(
             measured_with if isinstance(measured_with, str) else None,
             {str(wcs): str(name) for wcs, name in programs.items()},
@@ -74,7 +90,8 @@ class Notes:
                 ToolData(int(number), *map(float, measures))
                 for number, *measures in document.get("tool_deviations", ())
             ),
-            None if reference is None else LengthReference(**reference),
+            None if reference is None else LengthReference.from_document(reference),
+            None if places is None else tuple(map(WorkPlace.from_document, places)),
         )
 
 

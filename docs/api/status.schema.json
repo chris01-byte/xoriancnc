@@ -81,9 +81,13 @@
             "measured": {
               "description": "Weg je Achse seit position.measure_from_here, entlang der Achsen der Maschine und ohne Werkzeuglänge. null, solange niemand misst, und sobald eine Achse ihre Referenz verliert.",
               "anyOf": [{ "$ref": "common.schema.json#/$defs/position" }, { "type": "null" }]
+            },
+            "measured_from": {
+              "description": "Die Stelle, ab der measured zählt, in Maschinenkoordinaten. Es gibt nur eine: Misst ein anderes Gerät neu, gilt seine. null genau dann, wenn measured null ist.",
+              "anyOf": [{ "$ref": "common.schema.json#/$defs/position" }, { "type": "null" }]
             }
           },
-          "required": ["machine", "work", "dtg", "shifted", "measured"],
+          "required": ["machine", "work", "dtg", "shifted", "measured", "measured_from"],
           "additionalProperties": false
         },
         "origins": {

@@ -41,6 +41,7 @@ def shared(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> I
 def workplace(shared: Workplace) -> Workplace:
     shared.tidy_up()
     shared.rig.move("G10 L2 P2 X100 Y50 Z-10 R0")
+    shared.forget()
     return shared
 
 
@@ -231,10 +232,11 @@ def test_a_program_that_never_ran_leaves_nothing_behind(workplace: Workplace, pr
     """# SAFETY: Der Start war abgelehnt, das Programm hieß weiter „geladen“, und aus getippten 2 mm
     wurden 50,8. Ein G91 blieb nur in jedem zweiten Versuch liegen."""
     for _attempt in range(4):
+        workplace.rig.move("G53 G0 Z0")  # Sonst fragt der Start, ob der Fräser noch im Teil steckt.
         workplace.rig.move("G53 G0 X20 Y20 Z-10")
         workplace.load(program)
         check = workplace.check()
-        assert codes(check) == ["preview_failed"]
+        assert codes(check) == ["preview_failed"], check["findings"]
         workplace.start(check, "preview_failed")
         workplace.rig.until("idle")
 

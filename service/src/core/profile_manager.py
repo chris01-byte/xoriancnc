@@ -22,6 +22,7 @@ from typing import Final, Literal, Protocol, TypeVar
 from config.cards import CARDS, is_card_address
 from config.issues import ProfileIssue
 from config.profile import (
+    MachineIdentity,
     MachineProfile,
     ProfileValidationError,
     ProfileWarning,
@@ -30,7 +31,7 @@ from config.profile import (
 from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
-from core.machine_data import MachineFacts, is_another_machine
+from core.machine_data import MachineFacts, is_another_machine, will_measure_otherwise
 
 _Result = TypeVar("_Result")
 
@@ -53,7 +54,8 @@ _NOTHING_KNOWN: Final[Mapping[str, object]] = {
 """So beginnt der Stand der Ablage. ``settled_file`` ist die Datei vom Start, wie sie war, als
 zuletzt feststand, was gilt: wo sie liegt, was darin stand, und ob sie da schon fehlte.
 ``activating`` nennt das Profil, auf das die Steuerung wechselt. ``in_force`` ist, was jemand
-aktiviert hat: die Prüfsumme der Werte und die Warnungen, die er dazu bestätigt hat."""
+aktiviert hat: die Prüfsumme der Werte, die Warnungen, die er dazu bestätigt hat, und der
+Wortlaut."""
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 ProfileReason = Literal[
     "invalid_params",
@@ -512,8 +514,9 @@ class ProfileStore:
             # SAFETY: The question stays, even if the file is gone again at the next start (B-274).
             now = before | {"is_missing": before["is_missing"] and before["path"] != file.place}
         stand = state["in_force"]
-        if is_settled and stand is None and state["active"] is not None:
-            stand = self._stand_now(str(state["active"]))  # Bis LP-9 hielt das niemand fest.
+        is_complete = isinstance(stand, Mapping) and stand["text"] is not None
+        if is_settled and state["active"] is not None and not is_complete:
+            stand = self._stand_now(str(state["active"]))  # Früher hielt das niemand fest.
         if (now, stand) != (before, state["in_force"]):
             with suppress(ProfileStoreError):
                 self._write_state(**state | {"settled_file": now, "in_force": stand})
@@ -584,6 +587,42 @@ class ProfileStore:
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
         return _text_of(self._require_existing(name))
+
+    def read_activated(self, name: str) -> str:
+        """Nenne den Wortlaut, mit dem jemand das aktive Profil aktiviert hat.
+
+        SAFETY: That is what the machine works with. Whoever compares his draft with the file that
+        somebody has changed since sees no difference where there is one.
+        """
+        self._require_existing(name)
+        state = self._state()
+        text = self._activated_text(state) if name == state["active"] else None
+        if text is None:
+            raise ProfileStoreError(
+                f"Mit welchem Wortlaut „{name}“ aktiviert wurde, ist nicht bekannt.",
+                reason="not_found",
+            )
+        return text
+
+    @property
+    def machine_in_force(self) -> MachineIdentity | None:
+        """Nenne die Maschine, für die zuletzt ein Profil galt, soweit bekannt.
+
+        SAFETY: Not from the file. If somebody has changed the name in there, nobody would say that
+        its zero points and tools stay behind with the old one.
+        """
+        text = self._activated_text(self._state())
+        with suppress(ValueError, LookupError, TypeError):
+            values = tomllib.loads(text or "")
+            name, kind = values["machine"]["name"], values["controller"]["type"]
+            return MachineIdentity(str(name), kind == "sim")
+        return None
+
+    @staticmethod
+    def _activated_text(state: Mapping[str, object]) -> str | None:
+        in_force = state["in_force"]
+        text = in_force["text"] if isinstance(in_force, Mapping) else None
+        return text if isinstance(text, str) else None
 
     def put(self, name: str, text: str) -> ProfileDescriptor:
         """Speichere auch unvollständiges TOML atomar als Entwurf.
@@ -877,6 +916,10 @@ class ProfileManager:
         """Lies TOML unverändert."""
         return self._store.read(name)
 
+    def read_activated(self, name: str) -> str:
+        """Nenne den Wortlaut, mit dem das aktive Profil aktiviert ist."""
+        return self._store.read_activated(name)
+
     def put(self, name: str, text: str) -> ProfileDescriptor:
         """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen."""
         with self._writing:
@@ -908,8 +951,8 @@ class ProfileManager:
     ) -> tuple[MachineFacts, tuple[ProfileWarning, ...]]:
         """Nenne die Maschine, deren Daten danach gelten, und was zu bestätigen ist."""
         machine, in_force = self._activator.machines(profile)
-        other = is_another_machine(machine, in_force)
-        return machine, (*(() if other is None else (other,)), *profile.warnings)
+        found = (is_another_machine(machine, in_force), will_measure_otherwise(profile, machine))
+        return machine, (*(one for one in found if one is not None), *profile.warnings)
 
     def activate(
         self, name: str, content: str, confirmed: Collection[str] = ()
@@ -1115,6 +1158,7 @@ def _stand_of(content: bytes, warnings: Iterable[ProfileWarning]) -> dict[str, o
     return {
         "sha256": _digest_of_values(content),
         "confirmed": sorted(warning.id for warning in warnings),
+        "text": content.decode("utf-8", errors="replace"),
     }
 
 
@@ -1125,7 +1169,12 @@ def _stand_record(value: object) -> dict[str, object] | None:
     confirmed = value.get("confirmed")
     if not isinstance(confirmed, list) or not all(isinstance(one, str) for one in confirmed):
         return None
-    return {"sha256": value["sha256"], "confirmed": confirmed}
+    text = value.get("text")
+    return {
+        "sha256": value["sha256"],
+        "confirmed": confirmed,
+        "text": text if isinstance(text, str) else None,
+    }
 
 
 def _file_record(value: object) -> dict[str, object] | None:

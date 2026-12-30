@@ -27,11 +27,13 @@ pytestmark = [
     pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
 ]
 
-DRILL = "G21 G90\nG0 Z5\nG0 X10 Y30\nG1 Z-2 F1200\nG0 Z20\nM2\n"
-"""Ein gewöhnliches Programm. Es bohrt bei X10 Y30."""
+DRILL = "G21 G90\nG53 G0 Z0\nG0 X10 Y30\nG0 Z5\nG1 Z-2 F1200\nG0 Z20\nM2\n"
+"""Es bohrt bei X10 Y30 und beginnt, wie es das Wiki rät: Dann fragt der Start nie nach der Höhe."""
+DRILL_AS_USUAL = "G21 G90\nG0 Z5\nG0 X10 Y30\nG1 Z-2 F1200\nG0 Z20\nM2\n"
+"""So schreiben es viele von Hand."""
 _PART = "G0 Z5\nG0 X10 Y10\nG1 Z-1 F1200\nG1 X40\nG0 Z5\n"
 TWO_PARTS = f"G21 G90\nG52 X0 Y0\n{_PART}G52 X60\n{_PART}G52 X0\nG0 Z20\nM2\n"
-ZEROES_ITSELF = DRILL.replace("G0 Z5", "G92 X0 Y0 Z0\nG0 Z5", 1)
+ZEROES_ITSELF = DRILL.replace("G53", "G92 X0 Y0 Z0\nG53")
 """Dieses nimmt als Nullpunkt, wo das Werkzeug beim Start steht."""
 
 
@@ -144,7 +146,7 @@ def test_a_shift_taken_back_in_one_axis_still_holds_in_the_other(workplace: Work
         workplace.load(DRILL)
         assert "um Y 30 mm (G52 oder G92)" in _finding(workplace, "shift_active")["message"]
     # Ebenso, wenn erst das Programm X zurücknimmt.
-    workplace.load(DRILL.replace("G0 Z5", "G52 X0\nG0 Z5", 1))
+    workplace.load(DRILL.replace("G53", "G52 X0\nG53"))
     _finding(workplace, "shift_active")
 
 
@@ -154,7 +156,7 @@ def test_a_program_that_takes_the_shift_back_itself_may_start(
 ) -> None:
     """Dann bohrt es, wo es soll. Der Dialog sagt es nur dazu."""
     assert workplace.run_to_the_end("G21 G90 G54\nG52 X60 Z4\nG1 X0 F1200\nM2\n") == "finished"
-    workplace.load(DRILL.replace("G0 Z5", f"{line}\nG0 Z5", 1))
+    workplace.load(DRILL.replace("G53", f"{line}\nG53"))
     finding = _finding(workplace, "shift_ignored")
     assert (finding["severity"], finding["line"]) == ("note", None)
     assert finding["message"] == (
@@ -175,7 +177,7 @@ def test_a_suspended_shift_may_not_come_back(workplace: Workplace, by: str) -> N
         workplace.type(line)
     workplace.load(DRILL)
     assert codes(workplace.check()) == ([] if by == "program" else ["shift_changed"])
-    workplace.load(DRILL.replace("G0 Z5", "G92.3\nG0 Z5", 1))
+    workplace.load(DRILL.replace("G53", "G92.3\nG53"))
     message = _finding(workplace, "shift_active")["message"]
     assert "um X 7 mm ist mit G92.2 nur ausgesetzt, und G92.3 im Programm holt sie" in message
 
@@ -252,8 +254,8 @@ def test_a_program_that_measures_its_own_zero_point_counts_too(
     """# SAFETY: Es tastet in Schritten an, nullt dort mit G92 und räumt auf. Das nächste bohrte
     ohne Frage beim Nullpunkt von gestern, 5 mm zu tief (B-183). Einen Taster gibt es hier nicht:
     Mit G38.3 geht es dann dort weiter, wo die Suche endet."""
-    measures = "G0 X0 Y0 Z5\nG91 G38.3 Z-4 F900\nG90 G92 Z0\nG0 Z5"
-    text = DRILL.replace("G0 Z5", measures, 1).replace("M2", "G92.1\nM2")
+    measures = "G53 G0 Z0\nG0 X0 Y0\nG0 Z5\nG91 G38.3 Z-4 F900\nG90 G92 Z0\nG0 Z5"
+    text = DRILL.replace("G53 G0 Z0", measures).replace("M2", "G92.1\nM2")
     assert workplace.run_to_the_end(text, "probing") == "finished"
     workplace.load(DRILL)
     finding = _finding(workplace, "shift_changed")
@@ -324,10 +326,13 @@ def test_tidying_up_after_a_program_is_a_question(workplace: Workplace, line: st
     ("line", "words"),
     [
         # An anderen Steuerungen zählt das nach „G91“ dazu. LinuxCNC setzt die Zahl.
-        ("G91 G10 L2 P1 Y-0.2", "G54 ist verstellt: Y um -100,2 mm. Das war ein Programm oder"),
+        (
+            "G91 G10 L2 P1 Y-0.2",
+            "G54 ist verstellt: Y um -100,2 mm. Zuletzt geändert mit der Zeile „G91 G10 L2 P1",
+        ),
         ("G10 L2 P1 X100", "G54 liegt in X, wo er zuletzt genullt oder gefräst wurde."),
         ("G10 L20 P1 Z25", "G54 liegt in Z, wo er zuletzt genullt oder gefräst wurde."),
-        ("G10 L2 P0 X145", "G54 ist verstellt: X um 45 mm. Das war ein Programm oder"),
+        ("G10 L2 P0 X145", "X um 45 mm. Zuletzt geändert mit der Zeile „G10 L2 P0 X145“ in MDI."),
     ],
 )
 def test_every_typed_number_is_one_question(
@@ -457,7 +462,7 @@ def test_a_refused_command_from_a_second_window_forgets_nothing(workplace: Workp
         refused += second.get("reason") == "busy"
         workplace.load(DRILL)
         _finding(workplace, "shift_active")
-        workplace.load(DRILL.replace("G0 Z5", "G52 X0\nG0 Z5"))
+        workplace.load(DRILL.replace("G53", "G52 X0\nG53"))
         assert codes(workplace.check()) == ["shift_changed", "shift_ignored"]
     assert refused
 
@@ -492,7 +497,7 @@ def test_a_program_that_he_has_stopped_is_asked_about_again(
     assert workplace.run_to_the_end(MOVES_G54) == "finished"
     workplace.load(DRILL)
     first = _finding(workplace, "origin_changed")
-    _stop_in(workplace, DRILL, 4, "origin_changed")
+    _stop_in(workplace, DRILL, 5, "origin_changed")
     assert _finding(workplace, "origin_changed")["message"] == first["message"]
     assert _drills_at(workplace, observer, "origin_changed") == (130.0, 130.0)
     assert codes(workplace.check()) == []
@@ -506,15 +511,15 @@ def test_stopped_before_the_second_vice_he_has_not_seen_it(
     (B-169)."""
     assert workplace.run_to_the_end("G21 G90\nG10 L2 P2 X245\nG53 G0 Z0\nM2\n") == "finished"
     both = DRILL.replace("M2\n", DRILL.replace("G90", "G90 G55"))
-    _stop_in(workplace, both, 4, "origin_changed")
+    _stop_in(workplace, both, 5, "origin_changed")
     workplace.load(DRILL.replace("G90", "G90 G55"))
     message = _finding(workplace, "origin_changed")["message"]
-    assert "Der Nullpunkt G55 ist verstellt: X um 45 mm. Das war ein Programm oder" in message
+    assert "Der Nullpunkt G55 ist verstellt: X um 45 mm. Zuletzt geändert vom Programm" in message
     assert _drills_at(workplace, observer, "origin_changed") == (255.0, 130.0)
     assert codes(workplace.check()) == []
 
 
-UP_FIRST = DRILL.replace("G0 Z5", "G0 Z20\nG55\nG0 X10 Y30\nG0 Z5", 1)
+UP_FIRST = DRILL.replace("G53 G0 Z0", "G0 Z20\nG55")
 """Es fährt noch in G54 nach oben und arbeitet dann in G55."""
 UP_WITH_G1 = UP_FIRST.replace("G0 Z20", "G1 Z20 F2000", 1)
 COMES_DOWN = UP_FIRST.replace("G0 Z20", "G0 X5 Y5\nG0 Z18\nG1 Z12 F2000", 1)
@@ -574,7 +579,7 @@ def test_where_a_confirmed_program_does_not_go_he_has_seen_nothing(
     assert _drills_at(workplace, observer, "origin_changed")[1] == 130.0
     workplace.load(DRILL)
     message = _finding(workplace, "origin_changed")["message"]
-    assert "G54 ist verstellt: X um 20 mm. Das war ein Programm oder" in message
+    assert "G54 ist verstellt: X um 20 mm. Zuletzt geändert vom Programm „part.ngc“" in message
 
 
 def _blind(text: str, system: str) -> str:
@@ -588,7 +593,7 @@ def test_without_a_preview_nothing_counts_as_seen(workplace: Workplace, observer
     assert workplace.run_to_the_end(MOVES_G54) == "finished"
     asked = ("preview_failed", "origin_changed")
     for _ in range(2):
-        workplace.load(_blind(DRILL, "G55"))
+        workplace.load(_blind(DRILL_AS_USUAL, "G55"))
         assert codes(workplace.check()) == [*asked]
         assert _drills_at(workplace, observer, *asked) == (210.0, 130.0)
     workplace.load(DRILL)
@@ -597,7 +602,7 @@ def test_without_a_preview_nothing_counts_as_seen(workplace: Workplace, observer
     assert "Der Nullpunkt G54 ist verstellt: X um 20 mm, Z um -4 mm." in message
     # Und ob es eine Verschiebung selbst zurücknimmt, weiß ohne Vorschau niemand.
     workplace.type("G52 X60")
-    workplace.load(_blind(DRILL, "G92.1 G55"))
+    workplace.load(_blind(DRILL_AS_USUAL, "G92.1 G55"))
     assert codes(workplace.check()) == ["shift_active", "preview_failed"]
 
 
@@ -646,7 +651,7 @@ def test_a_zero_point_moved_by_a_program_is_asked_for(
     workplace.load(DRILL.replace("G90", "G90 G55") if "P2" in moves else DRILL)
     finding = _finding(workplace, "origin_changed")
     assert words in finding["message"]
-    assert finding["line"] == (2 if "Z" in moves else 3)
+    assert finding["line"] == (4 if "Z" in moves else 3)
 
 
 def test_the_way_back_from_a_rotation_works_as_the_dialog_says(
@@ -754,7 +759,7 @@ def test_a_system_chosen_by_a_program_is_not_the_one_to_expect(
 
 def test_who_zeroes_in_g55_is_asked_by_a_program_for_g54(workplace: Workplace) -> None:
     """Zwei Schraubstöcke: gefragt wird einmal, danach nie mehr."""
-    g54, g55 = (DRILL.replace("G90", f"G90 {system}") for system in ("G54", "G55"))
+    g54 = DRILL.replace("G90", "G90 G54")
     workplace.accept("wcs.set_active", wcs="g55")
     workplace.type("G53 G0 X210 Y100")
     workplace.accept("wcs.zero_axis", axis="x")
@@ -765,7 +770,8 @@ def test_who_zeroes_in_g55_is_asked_by_a_program_for_g54(workplace: Workplace) -
         in (_finding(workplace, "wcs_changed")["message"])
     )
     assert workplace.run_to_the_end(g54, "wcs_changed") == "finished"
-    for text in (g55, g54, g54, g55):
+    for system in ("G55", "G54", "G54", "G55"):
+        text = DRILL_AS_USUAL.replace("G90", f"G90 {system}")
         assert workplace.run_to_the_end(text) == "finished"
 
 
@@ -804,8 +810,10 @@ def test_two_vices_zeroed_before_every_run_are_no_question(workplace: Workplace)
         for system, x in (("g54", place), ("g55", place + 100)):
             workplace.accept("wcs.set_active", wcs=system)
             workplace.type(f"G53 G0 X{x} Y110")
-            for axis in "xy":
+            workplace.type("G53 G0 Z-25")
+            for axis in "xyz":
                 workplace.accept("wcs.zero_axis", axis=axis)
+            workplace.type("G53 G0 Z0")
         assert workplace.run_to_the_end(both) == "finished"
 
 
@@ -829,7 +837,7 @@ def test_after_a_stop_only_the_top_is_high_enough(workplace: Workplace) -> None:
         finding = _finding(workplace, "low_start")
         assert finding["line"] == (2 if "G55" in text else 3)
         assert "Z ganz nach oben" in finding["message"]
-    workplace.load("G21 G90 G55\nG53 G0 Z0\nG0 X10\nG0 Z15\nM2\n")
+    workplace.load("G21 G90 G55\nG53 G0 Z0\nG0 X10 Y0\nG0 Z15\nM2\n")
     assert codes(workplace.check()) == []
 
 
@@ -839,10 +847,10 @@ def test_after_a_stop_only_the_top_is_high_enough(workplace: Workplace) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        DRILL,
-        DRILL.replace("G90", "G90 G54 G17 G40 G49 G80"),
-        f"G21 G90\nG91 G28 Z0\nG90\nG54\n{DRILL}",
-        DRILL.replace("M2", "G53 G0 Z0\nG53 G0 X5 Y5\nM30"),
+        DRILL_AS_USUAL,
+        DRILL_AS_USUAL.replace("G90", "G90 G54 G17 G40 G49 G80"),
+        f"G21 G90\nG91 G28 Z0\nG90\nG54\n{DRILL_AS_USUAL}",
+        DRILL_AS_USUAL.replace("M2", "G53 G0 Z0\nG53 G0 X5 Y5\nM30"),
         TWO_PARTS,
         "%\nG21 G90 G92.1\nG0 Z5\nG0 X10 Y30\nG81 Z-2 R1 F1200\nX20\nG80\nG0 Z20\n%\n",
     ],

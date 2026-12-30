@@ -123,11 +123,11 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
 | `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
 | `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
-| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte | LinuxCNC rechnet mit ihr |
+| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet | LinuxCNC rechnet mit ihr |
 | `tool.set_in_spindle` | LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr | Beides gilt |
 | `position.measure_from_here` | Die jetzige Stelle merken. Danach nennt `position.measured` den Weg von dort. Ohne Referenz einer Achse ist sie vergessen | Sie ist gemerkt |
 | `tool.length_reference.set` | Die jetzige Höhe merken. Dagegen rechnet der Service Werkzeuglängen (ADR-0030). Mit `wrong_tool` lehnt er ab, solange nicht feststeht, was in der Spindel steckt, oder der Bediener etwas anderes nennt | Sie ist gemerkt |
-| `tool.length_from_position` | Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. Geändert wird nichts. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt oder die Länge keine sein kann | Die Antwort nennt sie |
+| `tool.length_from_position` | Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. Geändert wird nichts. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt, die Länge ihres Werkzeugs berichtigt ist oder die Länge keine sein kann | Die Antwort nennt sie |
 | `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten. Gab es noch keines oder steht nicht fest, welches gilt, sieht der Service auch in der Datei aus `--profile` neu nach | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 

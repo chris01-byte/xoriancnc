@@ -41,7 +41,7 @@ from core.commands import MachineCommandService, accepted_response, rejected_res
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError, plain_reason
 from core.events import new_event
-from core.machine_data import MachineFacts, facts_about, folder_of, take_over
+from core.machine_data import MachineFacts, facts_about, folder_of, older_data_for, take_over
 from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
 from core.preview.service import PreviewService
 from core.profile_manager import (
@@ -334,7 +334,7 @@ def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
         runtime_name=name,
         source_path=store.root / f"{name}.toml",
         obstacle=obstacle if question is None else f"{obstacle}\n{question}",
-        stands_for=machine,
+        stands_for=store.machine_in_force or machine,
     )
 
 
@@ -375,7 +375,7 @@ def _data_directory_to_read(profile: MachineProfile) -> Path:
     """Nenne, wo die Daten dieser Maschine liegen. Vor dem ersten Start dieser Fassung ist das noch
     der Ordner des Profils."""
     folder = folder_of(profile.identity, _data_root())
-    return folder if folder.exists() else default_runtime_directory(profile)
+    return older_data_for(folder, default_runtime_directory(profile)) or folder
 
 
 def _data_root() -> Path:
@@ -771,16 +771,20 @@ class RuntimeSupervisor:
 
     def _facts_about(self, profile: MachineProfile) -> MachineFacts:
         folder = self._data_directory_for(profile)
-        if not folder.exists():  # Dann liegt vielleicht noch etwas, wo es vor LP-10 lag.
-            folder = self._runtime_directory_for(profile)
-        return facts_about(profile.identity, folder)
+        old = self._runtime_directory_for(profile), self._configured_runtime_directory
+        return facts_about(profile.identity, older_data_for(folder, *old) or folder)
 
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)
         data_directory = self._data_directory_for(profile)
         if profile.obstacle is None:
             try:
-                take_over(data_directory, [runtime_directory], self._configured_runtime_directory)
+                source = take_over(
+                    data_directory, runtime_directory, self._configured_runtime_directory
+                )
+                if source is not None:
+                    text = f"Nullpunkte und Werkzeuge aus {source} übernommen."
+                    record("state", "info", text, source=str(source), target=str(data_directory))
             except OSError as error:
                 # SAFETY: Only the control stays off. Without its zero points and tools the machine
                 # would look as if nobody had ever set one.

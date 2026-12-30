@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -373,6 +374,47 @@ def test_the_table_shows_with_what_linuxcnc_calculates(desk: Desk) -> None:
     assert desk.table["deviations"] == [] and desk.notes.tool_deviations == ()
 
 
+def test_nobody_forgets_a_measured_length_along_with_another_tool(desk: Desk) -> None:
+    """# SAFETY: Ein Programm hat T2 vermessen, und damit ist Z genullt. Jemand legte T5 an, und die
+    alte Länge von T2 ging mit: Das nächste Programm fuhr 6 mm zu tief (B-296)."""
+    desk.measures(ToolData(2, 62.0, 6.0))
+    old, measured = _tool(2, 2), {**_tool(2, 2), "length_mm": 62.0}
+    beside = [_tool(1, 1), _tool(2, 2), _tool(5, 5)]
+    for tools in (
+        beside,
+        [{**_tool(1, 1), "comment": "neu"}, old],
+        [old],
+        [_tool(1, 1), {**old, "comment": "neu"}],
+    ):
+        refused = desk.run("tool.table.update", tools=tools)
+        assert (refused["status"], refused["reason"]) == ("rejected", "confirmation_required")
+        assert "T2" in refused["message"] and "Vergleichen" in refused["message"]
+        assert desk.control.requests == [], "bis zu LinuxCNC kommt es nicht"
+    # Übernommen, geändert oder gelöscht hat er es mit Absicht. Ebenso die Maße der Tabelle: Dann
+    # schickt er sie, wie sie ist.
+    for tools in ([*beside[:1], measured, _tool(5, 5)], [_tool(1, 1), {**old, "length_mm": 7.0}]):
+        desk.measures(ToolData(2, 63.0, 6.0))
+        assert desk.run("tool.table.update", tools=tools)["status"] == "accepted"
+        desk.control.tools = ToolsInUse(desk.store.snapshot().as_tool_data())
+    desk.measures(ToolData(2, 64.0, 6.0))
+    unchanged = [_tool(1, 1), {**old, "length_mm": 7.0}]
+    assert desk.run("tool.table.update", tools=unchanged)["status"] == "accepted"
+    desk.measures(ToolData(2, 65.0, 6.0))
+    assert desk.run("tool.table.update", tools=[_tool(1, 1)])["status"] == "accepted"
+
+
+def test_whoever_takes_over_everything_is_never_refused(desk: Desk) -> None:
+    """T1 weicht nur zur Seite ab, das kennt die Tabelle nicht, und T7 steht gar nicht darin. Zu
+    übernehmen ist nur die Länge von T2. Abgelehnt, käme er nie mehr weiter."""
+    desk.control.tools = ToolsInUse(
+        (ToolData(1, 12.5, 6.0, x_mm=0.3), ToolData(2, 62.0, 6.0), ToolData(7, 30.0, 4.0))
+    )
+    taken = [_tool(1, 1), {**_tool(2, 2), "length_mm": 62.0}]
+    assert desk.run("tool.table.update", tools=[*taken, _tool(5, 5)])["status"] == "rejected"
+    assert desk.run("tool.table.update", tools=taken)["status"] == "accepted"
+    assert desk.table["deviations"] == []
+
+
 def test_the_table_shows_a_tool_that_only_linuxcnc_knows(desk: Desk) -> None:
     desk.measures(ToolData(7, 30.0, 4.0))
     assert [tool["tool"] for tool in desk.table["deviations"]] == [7]
@@ -416,11 +458,15 @@ def test_which_tool_is_in_the_spindle_outlives_a_restart(desk: Desk) -> None:
     assert (desk.tool["confirmed"], desk.tool["last_number"]) == (True, None)
 
 
-def test_after_an_aborted_change_nobody_knows_it(desk: Desk) -> None:
-    """# SAFETY: Vielleicht steckt schon das neue. Nach dem Neustart hieße es sonst „zuletzt T1“."""
+@pytest.mark.parametrize("is_told", [True, False])
+def test_after_an_aborted_change_nobody_knows_it(desk: Desk, is_told: bool) -> None:
+    """# SAFETY: Vielleicht steckt schon das neue. Nach dem Neustart hieße es sonst „zuletzt T1“,
+    auch wenn seit dem Einschalten noch niemand gesagt hat, was steckt."""
     desk.control.tool_number = 1
     desk.service.drain_events()
-    desk.control.aborted_change = AbortedChange((2,), 1)
+    assert desk.notes.tool_in_spindle == 1
+    desk.control.tool_number, desk.control.tool_told = 1 if is_told else 0, is_told
+    desk.control.aborted_change = AbortedChange((2,), desk.control.tool_number)
     desk.service.drain_events()
     assert desk.notes.tool_in_spindle is None
 
@@ -454,7 +500,7 @@ def test_a_length_is_measured_against_the_height_of_the_empty_spindle(desk: Desk
     (B-41, B-118)."""
     refused = desk.run("tool.length_from_position")
     assert refused["reason"] == "not_available"
-    assert refused["message"].startswith("Es gibt noch keine Bezugshöhe.")
+    assert refused["message"].startswith("Es gibt keine Bezugshöhe. Zuerst mit der leeren")
     assert desk.service.snapshot()["length_reference"] is None
 
     _touches(desk, -112.34)
@@ -488,6 +534,64 @@ def test_a_tool_of_known_length_does_as_well(desk: Desk) -> None:
     desk.run("tool.length_reference.set", tool=1)
     _touches(desk, -42.5)
     assert desk.run("tool.length_from_position")["data"]["length_mm"] == 30.0
+
+
+def test_a_height_from_a_wrong_length_counts_no_more(desk: Desk) -> None:
+    """# SAFETY: Die Länge ihres Werkzeugs war falsch, und jemand berichtigt sie. Die Höhe ist dann
+    genauso falsch, und jedes gegen sie gemessene Werkzeug fährt 5 mm zu tief (B-300)."""
+    desk.control.tool_number = 1
+    _touches(desk, -50.0)
+    desk.run("tool.length_reference.set", tool=1)
+    desk.measures(ToolData(1, 17.5, 6.0))
+    refused = desk.run("tool.length_from_position")
+    assert (refused["status"], refused["reason"]) == ("rejected", "not_available")
+    assert (
+        "mit T1 gemerkt, als 12,5 mm in der Tabelle standen. Jetzt sind es 17,5"
+        in (refused["message"])
+    )
+    # Neu gemerkt, gilt sie wieder. Ist T1 nicht mehr da, weiß niemand etwas Besseres.
+    _touches(desk, -45.0)
+    desk.run("tool.length_reference.set", tool=1)
+    desk.control.tools = ToolsInUse((ToolData(2, 12.5, 6.0),))
+    desk.control.tool_number = 2
+    _touches(desk, -52.5)
+    assert desk.run("tool.length_from_position")["data"]["length_mm"] == 10.0
+
+
+def test_another_cutter_under_the_same_number_leaves_the_height_alone(desk: Desk) -> None:
+    """T1 ist abgebrochen, und der neue ist länger. Gemessen hat er ihn gegen dieselbe Höhe."""
+    desk.control.tool_number = 1
+    _touches(desk, -50.0)
+    desk.run("tool.length_reference.set", tool=1)
+    _touches(desk, -47.25)
+    assert desk.run("tool.length_from_position")["data"]["length_mm"] == 15.25
+    for length_mm in (15.25, 12.5):
+        desk.measures(ToolData(1, length_mm, 6.0))
+        assert desk.run("tool.length_from_position")["status"] == "accepted"
+    desk.measures(ToolData(1, 15.0, 6.0))
+    assert desk.run("tool.length_from_position")["status"] == "rejected"
+
+
+def test_a_height_that_cannot_be_saved_is_none(desk: Desk) -> None:
+    """# SAFETY: Nach dem nächsten Einschalten gälte still wieder die alte."""
+    _touches(desk, -50.0)
+    desk.run("tool.length_reference.set", tool=0)
+    before = desk.control.notes.now.length_reference
+    desk.control.zero_problem = "Die Festplatte ist voll."
+    _touches(desk, -70.0)
+    refused = desk.run("tool.length_reference.set", tool=0)
+    assert (refused["status"], refused["reason"]) == ("rejected", "internal_error")
+    assert refused["message"].endswith("Die Festplatte ist voll.")
+    assert desk.control.notes.now.length_reference == before
+
+
+def test_a_height_noted_without_its_length_is_for_the_empty_spindle_only() -> None:
+    """Die erste Fassung hielt nicht fest, mit welcher Länge sie gemerkt ist."""
+    for tool, is_kept in ((0, True), (3, False)):
+        reference = {"height_mm": -60.0, "tool": tool, "set_at": "2026-12-30T10:00:00.000Z"}
+        notes = Notes.from_text(json.dumps({"length_reference": reference}).encode())
+        assert notes is not None
+        assert (notes.length_reference is not None) is is_kept
 
 
 @pytest.mark.parametrize(

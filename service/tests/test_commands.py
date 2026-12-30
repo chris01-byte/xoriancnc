@@ -14,6 +14,7 @@ from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
+from core.machine_notes import LengthReference
 from core.run_copy import RunCopy
 from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS, Activity
 from core.zero_history import Cause
@@ -1013,6 +1014,37 @@ def _y_is_referenced_by_hand(directory: Path) -> MachineProfile:
         "axes__y__switches__home": None,
     }
     return mesa_profiles.load(directory, **changes)
+
+
+def test_a_height_ends_where_z_is_referenced_by_hand_again(tmp_path: Path) -> None:
+    """# SAFETY: Die Marke trifft niemand zweimal genau gleich. Ein halber Millimeter daneben stünde
+    danach in jeder gemessenen Länge (B-300)."""
+    changes: dict[str, object] = {
+        "axes__z__homing": {"method": "manual", "at_mm": 0},
+        "axes__z__switches__home": None,
+    }
+    by_hand, by_switch = mesa_profiles.load(tmp_path, **changes), mesa_profiles.load(tmp_path)
+    reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
+    for profile, target, is_gone in (
+        (by_hand, {"axis": "z", "at_mark": ["z"]}, True),
+        (by_hand, {"axis": "all", "at_mark": ["z"]}, True),
+        (by_hand, {"axis": "x"}, False),
+        (by_switch, {"axis": "all"}, False),
+    ):
+        control = FakeMachineControl()
+        service = command_service(control, profile)
+        control.notes.change(length_reference=reference)
+        control.answers["axis.home"] = Answer("busy")
+        assert asyncio.run(execute(service, "axis.home", target))["status"] == "rejected"
+        assert control.notes.now.length_reference == reference, "sie fuhr nicht"
+        del control.answers["axis.home"]
+        assert asyncio.run(execute(service, "axis.home", target))["status"] == "accepted"
+        assert (control.notes.now.length_reference is None) is is_gone
+        if is_gone:
+            refused = asyncio.run(execute(service, "tool.length_from_position", {}))
+            assert "Z wird von Hand referenziert, danach gilt keine mehr." in str(
+                refused["message"]
+            )
 
 
 def test_the_status_says_which_axis_is_referenced_by_hand(tmp_path: Path) -> None:

@@ -41,6 +41,9 @@ class Workplace:
         self._switches_by_hand = False
         self._answered: set[str] = set()
         """Bei diesen Prüfungen hat er die Frage nach der Spindel schon beantwortet."""
+        notes = rig.runtime.notes
+        if notes.now.places is None:
+            notes.change(places=())  # Am Prüfstand liegt noch kein Teil.
 
     def __enter__(self) -> Workplace:
         return self
@@ -100,6 +103,7 @@ class Workplace:
         """
         runtime = self.rig.runtime
         let_him_know(runtime.zero_points, Known(runtime.basis().zero))
+        runtime.notes.change(places=())
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""

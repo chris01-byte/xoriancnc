@@ -306,7 +306,7 @@ def test_a_restart_does_not_hide_what_a_program_has_moved(
     with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
         rig.make_ready()
         workplace.type("G53 G0 Z0")
-        workplace.load("G0 Z-20\nG0 X20\nM2\n")
+        workplace.load("G0 X20 Y0\nG0 Z-20\nM2\n")
         (finding,) = workplace.check()["findings"]
         assert finding["code"] == "shift_active" and "um Z -8 mm (G52" in finding["message"]
         workplace.type("G92.1")

@@ -36,9 +36,11 @@ from core.preview.job import (
 from core.preview.program_text import MARK, SYSTEM_CODES, Block, HeightSource, ProgramText
 from core.preview.spindle_watch import SpindleWatch
 from core.preview.timing import Move, Stopwatch
+from core.preview.whereabouts import Trace
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
+from core.work_place import Zero
 from core.zero_points import LastingShift, SystemUse
 
 _MM: Final = 25.4
@@ -287,6 +289,9 @@ class Recorder:
         """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
         self._slanting_in_air: dict[int, float] = {}
         self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
+        self._trace = Trace()
+        self._zero: Zero | None = None
+        """Der Nullpunkt, der jetzt gilt. ``None``: Er hat sich geändert."""
         self._start = start.position_mm
         self._zero_line: int | None = None
         self._system = self._first_system_in_force = start.offsets.system
@@ -373,8 +378,7 @@ class Recorder:
             uncompensated=tuple(self._uncompensated.values()),
             low_start_line=self._approach.low_start_line,
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
-            leaves_at_zero_mm=self._approach.leaves_at_zero_mm,
-            last_zero_mm=self._approach.last_zero_mm,
+            whereabouts=self._trace.result(),
             zero_from_start_line=self._zero_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
             lasting_shift=self._lasting_shift(),
@@ -481,7 +485,7 @@ class Recorder:
         if index != self._system or math.dist(origin, self._wcs) > _SAME_PLACE_MM:
             # Dieselbe Verschiebung führt jetzt woandershin.
             self._own_axes = self._suspended_own_axes = set()
-        self._system, self._wcs = index, origin
+        self._system, self._wcs, self._zero = index, origin, None
         self._length_noted = False
         self._tell_position()
 
@@ -491,13 +495,13 @@ class Recorder:
         shift = (x * _MM, y * _MM, z * _MM)
         if self._begun:
             self._note_shift(shift)
-        self._g92 = shift
+        self._g92, self._zero = shift, None
         self._length_noted = False
         self._tell_position()
 
     def set_xy_rotation(self, degrees: float) -> None:
         """Das Nullpunktsystem ist um Z gedreht."""
-        self._rotation_deg = degrees
+        self._rotation_deg, self._zero = degrees, None
         self._cosine, self._sine = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
         self._tell_position()
 
@@ -1006,9 +1010,34 @@ class Recorder:
             is_sideways=is_sideways,
             is_rapid=is_rapid,
             ends_on_top=self._is_on_top(end),
-            zero_mm=self._wcs[2] + self._g92[2],
             is_own_height=self._is_own_height,
         )
+        self._trace.follow(
+            self.line,
+            begins_mm,
+            ends_mm,
+            is_sideways=is_sideways,
+            begins_on_top=self._is_on_top(start),
+            ends_on_top=self._is_on_top(end),
+            zero=self._zero_in_force,
+            zero_mm=self._height((0.0, 0.0, self._wcs[2] + self._g92[2])),
+            named=self._names_here,
+        )
+        if not (is_rapid or is_probe):
+            self._trace.mill(points)
+
+    @property
+    def _zero_in_force(self) -> Zero:
+        if self._zero is None:
+            x, y, z = (one + other for one, other in zip(self._wcs, self._g92, strict=True))
+            self._zero = (x, y, z, self._rotation_deg)
+        return self._zero
+
+    def _names_here(self) -> tuple[bool, bool, bool]:
+        """Melde, ob dieser Satz X und Y an eine Stelle fährt, für die der Nullpunkt zählt, und ob
+        er bei ihm überhaupt zählt."""
+        x, y, _ = self._placed_axes
+        return x, y, not any(self._text.axes_by_machine(self._sequence))
 
     @property
     def _in_steps(self) -> bool:

@@ -29,6 +29,7 @@ from core.preview.spindle_watch import MOST_PLACES
 from core.state_machine import AXES, AxisName
 from core.texts import decimal_text, timestamp
 from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData
+from core.work_place import Places, what_may_hit
 from core.zero_history import Change
 
 FindingCode = Literal[
@@ -190,8 +191,15 @@ _NO_LENGTH: Final = (
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
 _SAME_MM: Final = 0.001
-_SAME_ZERO_MM: Final = 0.01
-"""So genau liegen zwei Nullpunkte gleich hoch."""
+_INTERRUPTED: Final = "Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben."
+_MAYBE_STUCK: Final = (
+    "Steckt der Fräser noch im Werkstück, oder ragt es höher auf, als dieses Programm annimmt, "
+    "fährt er hinein."
+)
+_GO_TO_THE_TOP: Final = "Dann abbrechen, Z ganz nach oben fahren und neu prüfen."
+_GO_OVER_THIS_PART: Final = (
+    "Dann abbrechen, Z ganz nach oben und dort X und Y über dieses Teil fahren und neu prüfen."
+)
 
 
 @dataclass(frozen=True)
@@ -267,9 +275,10 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
-    ran_at_zero_mm: float | None = None
-    """So hoch lag der Nullpunkt in Z, mit dem das letzte Programm zuletzt fuhr. ``None``, wenn Z
-    seither oben war oder jemand Z neu genullt hat."""
+    places: Places = ()
+    """Hier war das Werkzeug zuletzt. ``None``: Das weiß niemand."""
+    stands_at: tuple[float, float] = (0.0, 0.0)
+    """Und hier steht es jetzt, in X und Y der Maschine."""
     spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, 24000.0))
     rpm_word: float = 0.0
     """Diese Drehzahl gilt, solange das Programm keine nennt."""
@@ -369,6 +378,10 @@ def find_problems(
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(situation.asks_of_the_spindle, situation))
         findings.extend(_missing(preview.missing_tools))
+        if situation.run_interrupted:
+            # SAFETY: Without a preview nobody asked, and the cutter was still in the workpiece.
+            says = f"{_INTERRUPTED} {_MAYBE_STUCK} {_GO_TO_THE_TOP}"
+            findings.append(Finding("low_start", says))
     else:
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(preview, situation))
@@ -701,32 +714,29 @@ def _changed_tools(
 
 def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """Frage, ob der Fräser frei steht, bevor das Programm von hier aus losfährt."""
-    leaves, zero_mm = preview.low_start_line_after_a_stop, preview.leaves_at_zero_mm
-    ran_at_mm = situation.ran_at_zero_mm
+    into_another = what_may_hit(preview.whereabouts, situation.places, situation.stands_at)
+    zeroed_here = preview.zero_from_start_line
+    if into_another is not None and zeroed_here is not None and zeroed_here <= into_another.line:
+        into_another = None  # Er hat es an sein Teil gestellt, und danach fragt es schon.
+    leaves = preview.low_start_line_after_a_stop
     if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
-        yield Finding(
-            "low_start",
-            "Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben. Steckt der Fräser "
-            "noch im Werkstück, oder ragt es höher auf, als dieses Programm annimmt, fährt er "
-            "hinein. Dann abbrechen, Z ganz nach oben fahren und neu prüfen.",
-            leaves,
+        advice = _GO_TO_THE_TOP if into_another is None else _GO_OVER_THIS_PART
+        yield Finding("low_start", f"{_INTERRUPTED} {_MAYBE_STUCK} {advice}", leaves)
+    elif into_another is not None:
+        was = (
+            "Wo das Werkzeug zuletzt war, ist nicht bekannt, etwa nach einem Stromausfall oder "
+            "einem Update."
+            if situation.places is None
+            else "Das Werkzeug war zuletzt an einem anderen Nullpunkt."
         )
-    elif (
-        leaves is not None
-        and zero_mm is not None
-        and ran_at_mm is not None
-        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM
-    ):
-        # SAFETY: Two parts of different height. The last program ended 5 mm above the high one, and
-        # this one goes down to 5 mm above the flat one, right where the tool stands (B-130).
         yield Finding(
             "low_start",
-            "Das letzte Programm fuhr mit einem anderen Nullpunkt in Z, und Z war seither nicht "
-            "ganz oben. Steht das Werkzeug noch über oder in einem höheren Teil, fährt es hinein. "
-            "Dann abbrechen, Z ganz nach oben fahren und neu prüfen.",
-            leaves,
+            f"{was} Dieses Programm fährt nicht zuerst ganz oben über sein eigenes Teil. Steht das "
+            "Werkzeug noch über einem höheren, oder liegt das auf dem Weg, fährt es hinein. "
+            f"{_GO_OVER_THIS_PART}",
+            into_another.line,
         )
     elif preview.low_start_line is not None:
         yield Finding(
@@ -811,7 +821,10 @@ def _missing(tools: Iterable[UsedTool]) -> Iterator[Finding]:
 
 
 def _without_preview(error: PreviewError) -> Finding:
-    message = f"Verfahrweg, Werkzeuge und Spindel sind nicht geprüft. {error}"
+    message = (
+        "Verfahrweg, Werkzeuge und Spindel sind nicht geprüft, und auch nicht, ob das Werkzeug "
+        f"beim Losfahren in ein höheres Teil fährt. {error}"
+    )
     return Finding("preview_failed", message, error.line)
 
 

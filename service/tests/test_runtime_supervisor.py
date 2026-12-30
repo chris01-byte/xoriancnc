@@ -14,11 +14,13 @@ from aiohttp import ClientSession
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
-from config.profile import MachineProfile, load_profile
+from config.profile import MachineProfile, ManualHoming, load_profile
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
-from core.machine_data import folder_of
+from core.machine_data import folder_of, measured_with
+from core.machine_notes import LengthReference, Notes
 from core.operation_log import LOGGER_NAME
+from core.parameter_file import ParameterFile
 from core.preview.service import PreviewService
 from core.profile_manager import (
     ProfileActivationResult,
@@ -110,7 +112,7 @@ def test_the_folders_are_below_the_home_directory(
 
 
 def test_the_first_start_takes_over_what_lies_with_the_profile(
-    repository_root: Path, tmp_path: Path
+    repository_root: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Vor LP-10 lag alles in einem Ordner je Profil."""
     mill = load_profile(repository_root / "profiles" / "sim.toml")
@@ -123,13 +125,21 @@ def test_the_first_start_takes_over_what_lies_with_the_profile(
     new, in_force = router.machines(mill)
     assert (new.tools, in_force.tools, in_force.name) == (1, 0, "Router")
 
-    supervisor = _supervisor(mill, tmp_path, directory)
+    with caplog.at_level("INFO"):
+        supervisor = _supervisor(mill, tmp_path, directory)
     assert _tools_of(supervisor) == [1]
+    assert "Nullpunkte und Werkzeuge aus" in caplog.text
     assert (directory / mill.runtime_name / "xoriancnc.tools.json").exists()
-    # Danach zählt nur noch der neue Ordner.
-    ToolTableStore(directory / mill.runtime_name).replace([])
-    assert _tools_of(_supervisor(mill, tmp_path, directory)) == [1]
-    assert supervisor.machines(mill)[0].tools == 1
+    # Danach zählt nur noch der neue Ordner, auch wenn die Maschine einen anderen Namen bekommt.
+    supervisor._session.commands._required_tool_table_store().replace([])
+    renamed = replace(mill, machine_name="Neuer Name")
+    for profile in (mill, renamed):
+        assert _tools_of(_supervisor(profile, tmp_path, directory)) == []
+    # Es sei denn, die alte Fassung hat danach weitergearbeitet.
+    another = {**_TOOL, "tool": 2, "pocket": 2}
+    ToolTableStore(directory / mill.runtime_name).replace([_TOOL, another])
+    assert supervisor.machines(mill)[0].tools == 2
+    assert _tools_of(_supervisor(mill, tmp_path, directory)) == [1, 2]
 
 
 def test_without_its_data_the_control_does_not_start(
@@ -749,6 +759,41 @@ def test_the_store_hears_only_of_an_activation_that_failed(run) -> None:  # type
         await asyncio.sleep(0.1)
         await plant.supervisor.close()
         assert (begun(), plant.store.active_name()) == ("unterbrochen", "neu")
+
+    run(scenario)
+
+
+def test_a_failed_activation_leaves_everything_as_it_was(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Mit anderen Achsen gälte die Bezugshöhe nicht mehr. Läuft die Steuerung aber nie
+    damit, sondern wieder mit dem vorigen Profil, war sie trotzdem weg (B-299)."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        def machine() -> ParameterFile:
+            return plant.supervisor._session.runtime._parameters
+
+        def on_the_disk() -> Notes:
+            return ParameterFile(machine()._stored).stored_notes()
+
+        reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
+        machine().notes.change(length_reference=reference)
+        # Läuft die Steuerung, kommt alles laufend auf die Platte.
+        await plant.until(lambda _: on_the_disk().length_reference == reference)
+        before = on_the_disk()
+
+        other_axes = replace(load_profile(plant.store.path_for("sim")), runtime_name="neu")
+        x = replace(other_axes.axes["x"], homing=ManualHoming(12.0))
+        candidate = replace(other_axes, axes={**other_axes.axes, "x": x})
+        assert measured_with(candidate) != before.measured_with
+        fake_linuxcnc.play(plant.fake, "wait 0.2\nfail Pin fehlt.\nexit 3")
+        done = plant.supervisor.activate_profile("neu", candidate, lambda: None, lambda: None)
+        assert done.status == "accepted"
+        while len(_starts(plant)) < 2:
+            await asyncio.sleep(0.02)
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        await plant.until(lambda s: s["profile_activation"]["state"] == "rolled_back")
+        assert machine().notes.now == on_the_disk() == before
 
     run(scenario)
 

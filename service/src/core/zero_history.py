@@ -240,6 +240,15 @@ class ZeroHistory:
         """Nenne die letzte Änderung an dieser Stelle."""
         return next((c for c in reversed(self._record.changes) if c.place == place), None)
 
+    def causes(self, now: ZeroPoints) -> Mapping[str, Cause]:
+        """Nenne zu jeder Stelle, wodurch wurde, was dort gilt."""
+        last = {place: self.last_at(place) for place in PLACES}
+        return {
+            place: change.cause
+            for place, change in last.items()
+            if change is not None and change.still_holds(now)
+        }
+
     def find(self, change_id: int) -> Change | None:
         """Nenne die Änderung mit dieser Nummer."""
         return next((c for c in self._record.changes if c.id == change_id), None)

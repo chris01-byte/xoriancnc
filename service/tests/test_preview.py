@@ -57,6 +57,7 @@ from core.preview.spindle_watch import SpindleWatch
 from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
+from core.work_place import Area, EarlyMove, Whereabouts
 from core.zero_points import (
     LastingShift,
     SystemUse,
@@ -2077,8 +2078,13 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         uncompensated=(replace(tool, line=18),),
         low_start_line=19,
         low_start_line_after_a_stop=20,
-        leaves_at_zero_mm=-66.0,
-        last_zero_mm=-67.0,
+        whereabouts=Whereabouts(
+            ((1.0, 2.0, 3.0, 4.0),),
+            ((5.0, 6.0, 7.0, 8.0),),
+            -66.0,
+            Area((9.0, 10.0), (11.0, 12.0)),
+            (EarlyMove((13.0, 14.0, 15.0, 16.0), 48, -67.0),),
+        ),
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
         lasting_shift=LastingShift((0, 2), (43.0, 44.0, 45.0)),

@@ -49,11 +49,13 @@ from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
     Activity,
+    AxisName,
     MachineState,
     check_command,
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
+from core.work_place import Whereabouts, after, during, touching, zero_in
 from core.zero_history import Cause, ZeroHistory
 from core.zero_points import (
     Confirmed,
@@ -106,8 +108,6 @@ class MachineBasis:
     aborted_change: AbortedChange | None
     run_interrupted: bool
     """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
-    left_low: bool
-    """Seit dem Ende des letzten Laufs war Z nicht ganz oben."""
     parameters: bytes
     zero: ZeroPoints
     """Alle Nullpunkte, die jetzt gelten."""
@@ -165,8 +165,8 @@ class _Checked:
     """Das bestätigt der Bediener, wenn er so startet."""
     cuts_in: tuple[str, ...] = ()
     """In diesen Nullpunktsystemen fräst es, soweit das feststeht."""
-    last_zero_mm: float | None = None
-    """So hoch liegt sein Nullpunkt in Z bei der letzten Fahrt."""
+    work: Whereabouts | None = None
+    """Wo es arbeitet, soweit das feststeht."""
 
 
 @dataclass
@@ -177,6 +177,8 @@ class _Run:
     tracker: RouteTracker | None
     preview_revision: int
     """Zu dieser Vorschau gehört ``tracker.index``."""
+    work: Whereabouts | None
+    """Wo es arbeitet, soweit das feststeht."""
     progress: float | None = field(default=0.0)
 
 
@@ -218,8 +220,6 @@ class ProgramRunner:
         self._unsafe: tuple[int, str] | None = None
         self._checks: OrderedDict[str, _Checked] = OrderedDict()
         self._run: _Run | None = None
-        self._ran_at_zero_mm: float | None = None
-        """So hoch lag der Nullpunkt in Z, mit dem das letzte Programm zuletzt fuhr."""
         self._running = False
         self._loading = asyncio.Lock()
         self._preview_revision = 0
@@ -286,7 +286,8 @@ class ProgramRunner:
         except PreviewOutdatedError:
             raise CommandRejectedError("check_outdated") from None
         about_shift = await self._about_shift(job, result, zero)
-        if about_shift is None or not about_shift.blocks:
+        is_blocked = about_shift is not None and about_shift.blocks
+        if not is_blocked:
             asked, is_compared = await self._what_matters(job, result, zero, known)
         else:  # Erst muss sie weg. Was sonst anders ist, fragt die nächste Prüfung.
             asked, is_compared = [], False
@@ -301,12 +302,19 @@ class ProgramRunner:
         )
         by_hand = another_than_by_hand(uses, known, is_guess=is_guess)
         is_only_question = len(asked) == 1 and by_hand is None
-        scene = Scene(zero, known, uses, is_guess=is_guess, is_only_question=is_only_question)
+        scene = Scene(
+            zero,
+            known,
+            uses,
+            is_guess=is_guess,
+            is_only_question=is_only_question,
+            changed_by=self._machine.zero_history.causes(zero),
+        )
         about_zero_points = [Finding(one.code, explain(one, scene), line) for one, line in asked]
         if by_hand is not None:
             about_zero_points.append(Finding("wcs_changed", by_hand, _where_it_works(uses).line))
         if about_shift is not None:
-            about_zero_points = [about_shift, *(() if about_shift.blocks else about_zero_points)]
+            about_zero_points = [about_shift, *(() if is_blocked else about_zero_points)]
         if any(finding.code.startswith("shift_") for finding in about_zero_points):
             self._machine.zero_points.tells_about_shifts(zero)
         check = ProgramCheck(
@@ -324,7 +332,10 @@ class ProgramRunner:
                     last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
-                    ran_at_zero_mm=self._ran_at_zero_mm if basis.left_low else None,
+                    # Mit einer Verschiebung, die erst weg muss, startet es nicht, und ohne sie
+                    # fährt es woanders.
+                    places=() if is_blocked else self._machine.notes.now.places,
+                    stands_at=basis.start.position_mm[:2],
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
@@ -360,8 +371,8 @@ class ProgramRunner:
         cuts_in = tuple(
             COORDINATE_SYSTEMS[use.system - 1] for use in uses if use.cuts and not is_guess
         )
-        last_zero_mm = result.last_zero_mm if isinstance(result, Summary) else None
-        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in, last_zero_mm)
+        work = result.whereabouts if isinstance(result, Summary) else None
+        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in, work)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
@@ -482,32 +493,41 @@ class ProgramRunner:
         name = checked.check.program
         zero_points.program_begins(checked.confirmed)
         history.begins(Cause("program", name))
-        ran_at_before = self._ran_at_zero_mm
-        if checked.last_zero_mm is not None:  # Wer nur die Spindel warm laufen lässt, bleibt dort.
-            self._ran_at_zero_mm = checked.last_zero_mm
+        notes = self._machine.notes
+        places = notes.now.places
+        notes.change(places=during(places, checked.work))
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
             if not error.begun:
                 zero_points.refused()
                 history.refused()
-                self._ran_at_zero_mm = ran_at_before
+                notes.change(places=places)
             raise
         self._checks.clear()
         zero_points.accepted(answer.id)
-        self._machine.notes.remember_program(name, checked.cuts_in)
+        notes.remember_program(name, checked.cuts_in)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()
         tracker = RouteTracker(checked.route) if checked.route is not None else None
         self._run = _Run(
-            checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
+            checked.job,
+            tracker,
+            self._preview_revision,
+            checked.work,
+            None if tracker is None else 0.0,
         )
         self._running = True
 
-    def is_at_this_part(self) -> None:
-        """Jemand hat Z eben genullt. Das Werkzeug steht also an dem Teil, um das es jetzt geht."""
-        self._ran_at_zero_mm = None
+    def touches(self, wcs: str, axis: AxisName) -> None:
+        """Jemand hat eben mit dem Werkzeug genullt. Es steht also an diesem Teil."""
+        basis = self._machine.basis()
+        x, y, z = basis.start.position_mm
+        spindle = basis.start.spindle
+        tip = (x, y, z if spindle is None else z - spindle.length_mm)
+        zero = zero_in(basis.zero.offsets(COORDINATE_SYSTEMS.index(wcs) + 1))
+        self._machine.notes.change(places=touching(zero, tip, touches_top=axis == "z"))
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""
@@ -589,6 +609,9 @@ class ProgramRunner:
             run.progress = run.tracker.progress
         if self._running and not active:
             self._running = False
+            if run is not None and program["state"] == "finished":
+                notes = self._machine.notes
+                notes.change(places=after(notes.now.places, run.work))
         if not active and activity not in _CHANGING:
             # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang. Nach einem
             # Stopp nennt LinuxCNC für einen Augenblick ein anderes Nullpunktsystem.

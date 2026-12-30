@@ -17,7 +17,7 @@ import math
 import os
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -123,6 +123,18 @@ class ToolTableSnapshot:
     def as_tool_data(self) -> tuple[ToolData, ...]:
         """Nenne, womit LinuxCNC danach rechnen soll."""
         return tuple(ToolData(tool.tool, tool.length_mm, tool.diameter_mm) for tool in self.tools)
+
+    def with_measures(self, deviating: Iterable[ToolData]) -> ToolTableSnapshot:
+        """Übernimm Länge und Durchmesser dieser Werkzeuge. Einen Versatz zur Seite und Werkzeuge,
+        die hier nicht stehen, kennt die Tabelle nicht."""
+        measured = {tool.number: tool for tool in deviating}
+        tools = (
+            tool
+            if (found := measured.get(tool.tool)) is None
+            else replace(tool, length_mm=found.length_mm, diameter_mm=found.diameter_mm)
+            for tool in self.tools
+        )
+        return replace(self, tools=tuple(tools))
 
     def as_linuxcnc_file(self, deviating: Iterable[ToolData] = ()) -> str:
         """Erzeuge den Text der Datei, aus der LinuxCNC die Tabelle lädt.

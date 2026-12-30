@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from core.durable import sync_directory
-from core.errors import SimulatorRuntimeError
+from core.errors import SimulatorRuntimeError, plain_reason
 from core.machine.offsets import Offsets
 from core.machine_notes import MachineNotes, Notes
 from core.operation_log import LOGGER_NAME, FaultLog
@@ -45,7 +45,7 @@ from core.zero_points import Doubt, Known, ZeroPointMemory, ZeroPoints
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 # Liegt unter Linux immer im Speicher. LinuxCNC selbst braucht es auch.
-_MEMORY = Path("/dev/shm")
+MEMORY = Path("/dev/shm")
 _LOOK_EVERY_SECONDS = 0.02
 _SAVE_EVERY_SECONDS = 0.25
 
@@ -105,7 +105,7 @@ class ParameterFile:
     def __init__(
         self,
         stored: Path,
-        memory: Path = _MEMORY,
+        memory: Path = MEMORY,
         in_force: Callable[[], tuple[Offsets | None, object]] = lambda: (None, None),
         measured_with: str | None = None,
     ) -> None:
@@ -115,8 +115,7 @@ class ParameterFile:
         self._stored = stored
         self._in_force = in_force
         self._measured_with = measured_with
-        owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
-        self._directory = memory / f"xoriancnc-{os.getuid()}-{owner}"
+        self._directory = folder_in_memory(stored, memory)
         self._run_directory = self._directory
         self._seen: object = None
         """Daran ist zu erkennen, ob sich seit dem letzten Blick etwas geändert hat."""
@@ -126,6 +125,7 @@ class ParameterFile:
         # ``open`` und ``close`` kommen aus verschiedenen Threads, manchmal zugleich.
         self._lock = threading.Lock()
         self._stopping = threading.Event()
+        self._saving = threading.Lock()
         self._threads: list[threading.Thread] = []
         self._faults = FaultLog(_LOGGER)
         # Diese beiden liest auch der übrige Service.
@@ -136,8 +136,12 @@ class ParameterFile:
         """Was der Bediener kennt. Bei jedem Blick in die Datei folgt es ihr."""
         self.history = ZeroHistory()
         """Was sich wann wodurch geändert hat. Auch er folgt ihr."""
-        self.problem: str | None = None
-        """Warum sich gerade nichts festhalten lässt."""
+        self._not_followed: str | None = None
+        self._not_saved: str | None = None
+        self._is_ready = False
+        """Die Steuerung lief damit. Davor hat niemand etwas ändern können."""
+        self._lost_power = False
+        """Beim vorigen Mal ging der Rechner einfach aus."""
         self.notes = MachineNotes()
         self._known = _Kept(stored.with_suffix(".known"), lambda: self.zero_points.known)
         self._notes = _Kept(stored.with_suffix(".notes"), lambda: self.notes.now)
@@ -147,6 +151,11 @@ class ParameterFile:
         self._left_open = stored.with_suffix(".open")
 
     @property
+    def problem(self) -> str | None:
+        """Sage, warum sich gerade nichts festhalten oder sichern lässt."""
+        return self._not_followed or self._not_saved
+
+    @property
     def path(self) -> Path:
         """Nenne die Datei, die LinuxCNC benutzt."""
         return self._run_directory / self._stored.name
@@ -154,7 +163,7 @@ class ParameterFile:
     @property
     def _valid(self) -> Path:
         """Dieselbe Datei mit den Nullpunkten, die gelten. Auch sie liegt im Speicher."""
-        return self._directory / f"{self._stored.name}.valid"
+        return self._directory / _valid_name(self._stored)
 
     @property
     def version(self) -> int:
@@ -212,6 +221,19 @@ class ParameterFile:
                 self._threads.append(thread)
                 thread.start()
 
+    def control_is_ready(self) -> None:
+        """Die Steuerung läuft. Ab jetzt gilt, was hier steht, auch über den nächsten Neustart.
+
+        SAFETY: Not before. An activation that failed had noted the axes of the new profile. The old
+        one ran again, and all of its zero points and the reference height were in doubt.
+        """
+        self._is_ready = True
+
+    def save_now(self) -> str | None:
+        """Sichere sofort und nenne, was dagegen spricht. Kann auf die Platte warten."""
+        self._save()
+        return self._not_saved
+
     def close(self) -> None:
         """Sichere den letzten Stand. Erst aufrufen, wenn LinuxCNC beendet ist."""
         with self._lock:
@@ -223,7 +245,8 @@ class ParameterFile:
             self._threads.clear()
             followed, saved = self._follow(), self._save(last=True)
             if followed and saved:
-                self._left_open.unlink(missing_ok=True)
+                if self._is_ready or not self._lost_power:  # Sonst hat noch niemand davon gehört.
+                    self._left_open.unlink(missing_ok=True)
                 if self._has_copy:
                     shutil.rmtree(self._directory, ignore_errors=True)
 
@@ -237,7 +260,7 @@ class ParameterFile:
         # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
         # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
         source = self._stored
-        if self._is_usable(self._valid):
+        if _is_usable(self._valid):
             source = self._valid
             # SAFETY: First to the disk, then away with it. If there is no room in the memory below,
             # LinuxCNC works on the disk, and by the next start this copy would be an old one.
@@ -245,7 +268,7 @@ class ParameterFile:
                 _write(self._stored, source.read_bytes())
                 source.unlink()
                 source = self._stored
-        if source.exists() and not self._is_usable(source):
+        if source.exists() and not _is_usable(source):
             # SAFETY: LinuxCNC would take 0 for whatever is missing.
             raise StoredParametersError(source)
         # SAFETY: Every run has its own directory. After a crash of the service LinuxCNC still ends,
@@ -255,10 +278,6 @@ class ParameterFile:
             shutil.copyfile(source, self.path)
         self._follow()
         self._save()
-
-    @staticmethod
-    def _is_usable(path: Path) -> bool:
-        return path.exists() and _LAST_ALWAYS_WRITTEN in _parameters_in(path.read_bytes())
 
     @property
     def _has_copy(self) -> bool:
@@ -287,24 +306,32 @@ class ParameterFile:
             pass  # LinuxCNC hat noch keine geschrieben.
         except (OSError, ParametersLostError) as error:
             self._faults.report("Die Nullpunkte ließen sich nicht festhalten", error)
-            self.problem = str(error)
+            self._not_followed = str(error)
             return False
-        self.problem = None
+        self._not_followed = None
         return True
 
     def _save(self, *, last: bool = False) -> bool:
         """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
-        content = self._content
-        try:
-            if content is not None and content != self._saved and (self._has_copy or last):
-                _write(self._stored, content)
-                self._saved = content
-            for kept in (self._known, self._history, self._notes):
-                kept.save()
-        except OSError as error:
-            self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
-            return False
-        return True
+        if not self._is_ready:
+            return True
+        with self._saving:
+            content = self._content
+            try:
+                if content is not None and content != self._saved and (self._has_copy or last):
+                    _write(self._stored, content)
+                    self._saved = content
+                for kept in (self._known, self._history, self._notes):
+                    kept.save()
+            except OSError as error:
+                self._faults.report("Die Nullpunkte ließen sich nicht sichern", error)
+                self._not_saved = (
+                    f"Die letzten Änderungen stehen noch nicht auf der Platte. "
+                    f"{plain_reason(error)} Geht jetzt der Strom weg, fehlen sie."
+                )
+                return False
+            self._not_saved = None
+            return True
 
     def _recall(self) -> None:
         """Beginne mit dem, was vom letzten Mal dasteht."""
@@ -321,6 +348,9 @@ class ParameterFile:
 
     def _doubt(self) -> Doubt | None:
         """Sage, warum jeder Nullpunkt noch einmal zu bestätigen ist, falls es einen Grund gibt."""
+        # SAFETY: The copy in memory outlives a crash of the service. If it is gone as well, the
+        # computer went out, and what was set last may be missing.
+        self._lost_power = self._left_open.exists() and not _is_usable(self._valid)
         found = None
         with suppress(OSError):
             found = self._notes.path.read_bytes()
@@ -332,12 +362,11 @@ class ParameterFile:
         # hatte. Sie sind mit denselben Achsen gemessen.
         if found is not None and notes.measured_with != self._measured_with:
             # SAFETY: The fixed point lies at another height then, and every length measured against
-            # the old one would be off.
-            self.notes.change(length_reference=None)
+            # the old one would be off. And nobody knows any more above which part the tool stands.
+            self.notes.change(length_reference=None, places=None)
             return "axes"
-        # SAFETY: The copy in memory outlives a crash of the service. If it is gone as well, the
-        # computer went out, and what was set last may be missing.
-        if self._left_open.exists() and not self._is_usable(self._valid):
+        if self._lost_power:
+            self.notes.change(places=None)  # Ob das auf der Platte das letzte ist, weiß niemand.
             return "power"
         return None
 
@@ -363,6 +392,27 @@ class ParameterFile:
             before, self._parameters = self._parameters, parameters
             if before is not None and before != parameters:
                 self._version += 1
+
+
+def folder_in_memory(stored: Path, memory: Path = MEMORY) -> Path:
+    """Nenne den Ordner, in dem LinuxCNC statt auf der Platte arbeitet."""
+    owner = hashlib.sha256(os.fsencode(stored)).hexdigest()[:16]
+    return memory / f"xoriancnc-{os.getuid()}-{owner}"
+
+
+def newest_copy(stored: Path, memory: Path = MEMORY) -> Path:
+    """Nenne die Datei mit dem letzten Stand: die auf der Platte oder, wenn der Service nicht mehr
+    zum Sichern kam, die im Speicher."""
+    valid = folder_in_memory(stored, memory) / _valid_name(stored)
+    return valid if _is_usable(valid) else stored
+
+
+def _valid_name(stored: Path) -> str:
+    return f"{stored.name}.valid"
+
+
+def _is_usable(path: Path) -> bool:
+    return path.exists() and _LAST_ALWAYS_WRITTEN in _parameters_in(path.read_bytes())
 
 
 def _corrected(content: bytes, offsets: Offsets | None) -> bytes:

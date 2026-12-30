@@ -215,7 +215,7 @@ class FakeGcode:
             # TOOL_CHANGE_QUILL_UP: Zuerst fährt Z auf Maschinennull. Dafür nennt LinuxCNC die Zeile
             # -1 und danach wieder die richtige.
             canon.next_line(_state(-1, self._state))
-            self._go(canon.straight_traverse, self._place | {"Z": -self._offset["Z"]})
+            self._go(canon.straight_traverse, self._place | self._from_machine({"Z": "0"}))
             canon.next_line(_state(self._number, self._state))
             canon.change_tool(self._selected)
         if code == "43":

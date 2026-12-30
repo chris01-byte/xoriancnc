@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Protocol, cast
 
@@ -70,6 +70,8 @@ _LOGGER = logging.getLogger("xoriand.commands")
 _ANSWER_TIMEOUT_SECONDS = 10.0
 # Mehr nimmt auch die Werkzeugtabelle nicht an.
 _LONGEST_TOOL_MM = 1000.0
+# Näher liegt niemand, der eine Länge berichtigt.
+_SAME_LENGTH_MM = 0.01
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -123,6 +125,9 @@ class MachineControl(ProgramMachine, Protocol):
     @property
     def zero_problem(self) -> str | None:
         """Sage, warum sich Nullpunkte gerade nicht festhalten lassen."""
+
+    def save_notes(self) -> str | None:
+        """Sichere die Notizen sofort und nenne, was dagegen spricht. Kann auf die Platte warten."""
 
     def write_tool_file(self, content: bytes) -> bytes:
         """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt."""
@@ -307,9 +312,9 @@ class MachineCommandService:
         elif action == "tool.set_in_spindle":
             await self._name_tool(_tool_number(params), arrived_at)
         elif action == "position.measure_from_here":
-            self._measure_from_here()
+            return self._measure_from_here()
         elif action == "tool.length_reference.set":
-            self._set_length_reference(_tool_number(params))
+            await self._set_length_reference(_tool_number(params))
         elif action == "tool.length_from_position":
             return self._length_from_position()
         elif action == "tool_change.confirm":
@@ -346,8 +351,9 @@ class MachineCommandService:
                 memory.accepted(answer.id)
                 return
             memory.done()
-            if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":
-                self.programs.is_at_this_part()
+            if setting.name == "wcs.zero_axis":
+                params = setting.params
+                self.programs.touches(str(params["wcs"]), cast(AxisName, params["axis"]))
 
     def _taking_back(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
         """Er nimmt eine Änderung aus dem Verlauf zurück.
@@ -445,6 +451,14 @@ class MachineCommandService:
                 raise CommandRejectedError("confirmation_required", text)
         wanted = {name: value for name, value in params.items() if name != "at_mark"}
         await self._send("axis.home", wanted, sent_at)
+        if "z" in moving and self._homes_z_by_hand:
+            # SAFETY: Nobody stops twice at exactly the same mark. Half a millimetre beside it would
+            # be in every length measured from now on.
+            self._control.notes.change(length_reference=None)
+
+    @property
+    def _homes_z_by_hand(self) -> bool:
+        return not isinstance(self._profile.axes["z"].homing, SwitchHoming)
 
     @property
     def is_saving_tools(self) -> bool:
@@ -466,6 +480,7 @@ class MachineCommandService:
                 # measured one. The whole table replaces it, and he would not even see it (B-95).
                 raise CommandRejectedError("table_outdated")
             candidate = _checked_tool_table(store, params.get("tools"))
+            self._refuse_to_forget_measures(candidate)
             try:
                 # SAFETY: On the disk first, but not in force yet. If there is no room for the
                 # table, LinuxCNC never gets it.
@@ -479,6 +494,29 @@ class MachineCommandService:
                 raise CommandRejectedError("internal_error", str(error)) from error
             self._observe_tools()
         return self._tool_table_document()
+
+    def _refuse_to_forget_measures(self, wanted: ToolTableSnapshot) -> None:
+        """Lehne eine Tabelle ab, mit der nebenbei verschwände, was LinuxCNC anders hat.
+
+        SAFETY: A program had measured T2, and Z was zeroed with it. Then somebody added T5. The old
+        length of T2 came along with it, and the next program went 6 mm too deep (B-296). Whoever
+        sends the table unchanged has decided for its measures, and whoever sends all the other ones
+        in it for those, as far as it can hold them.
+        """
+        stored, found = self._tool_table_snapshot(), self._deviations()
+        if wanted.tools in (stored.tools, stored.with_measures(found).tools):
+            return
+        was, becomes = (
+            {tool.number: tool for tool in table.as_tool_data()} for table in (stored, wanted)
+        )
+        for tool in found:
+            if becomes.get(tool.number) == was.get(tool.number):
+                text = (
+                    f"LinuxCNC rechnet T{tool.number} gerade mit anderen Maßen als die Tabelle, "
+                    "vielleicht hat ein Programm es vermessen. Beim Speichern gingen sie verloren. "
+                    "Bitte zuerst „Vergleichen“."
+                )
+                raise CommandRejectedError("confirmation_required", text)
 
     async def _put_tools_in_force(
         self, table: ToolTableSnapshot, staged: StagedToolTable, sent_at: float | None
@@ -514,7 +552,7 @@ class MachineCommandService:
 
     # ---- Strecke messen ----------------------------------------------------------------------
 
-    def _measure_from_here(self) -> None:
+    def _measure_from_here(self) -> Mapping[str, object]:
         """Merke dir, wo die Achsen stehen. Kein Nullpunkt ändert sich, und kein Start fragt danach.
 
         Wer dafür „G92 X0“ in MDI schrieb, hatte danach eine Verschiebung, mit der nichts startet.
@@ -522,15 +560,17 @@ class MachineCommandService:
         basis = self._control.basis()
         _raise_if(check_command("position.measure_from_here", basis.state))
         self._measured_from = basis.start.position_mm
+        return dict(zip(AXES, self._measured_from, strict=True))
 
-    def _measured(self, position: Mapping[str, object]) -> dict[str, float] | None:
-        """Nenne den Weg seit der gemerkten Stelle."""
-        if self._measured_from is None or not self._control.read_state().all_homed:
-            return None
+    def _measured(self, position: Mapping[str, object]) -> dict[str, object]:
+        """Nenne den Weg seit der gemerkten Stelle, und diese Stelle."""
+        begin = self._measured_from
+        if begin is None or not self._control.read_state().all_homed:
+            return {"measured": None, "measured_from": None}
         machine = cast(Mapping[AxisName, float], position["machine"])
         return {
-            axis: machine[axis] - begin
-            for axis, begin in zip(AXES, self._measured_from, strict=True)
+            "measured": {axis: machine[axis] - at for axis, at in zip(AXES, begin, strict=True)},
+            "measured_from": dict(zip(AXES, begin, strict=True)),
         }
 
     # ---- Werkzeug in der Spindel und seine Länge ---------------------------------------------
@@ -544,7 +584,7 @@ class MachineCommandService:
         length_mm = 0.0 if entry is None else entry.length_mm
         await self._send("tool.set_in_spindle", {"tool": tool, "length_mm": length_mm}, sent_at)
 
-    def _set_length_reference(self, tool: int) -> None:
+    async def _set_length_reference(self, tool: int) -> None:
         """Merke dir die Höhe des festen Punkts, den die leere Spindel oder dieses Werkzeug berührt.
 
         SAFETY: In machine coordinates. Whatever zero point, shift or length is in force, it counts
@@ -570,8 +610,17 @@ class MachineCommandService:
             )
             raise CommandRejectedError("not_available", text)
         height_mm = basis.start.position_mm[2] - length_mm
-        reference = LengthReference(height_mm, tool, timestamp())
-        self._control.notes.change(length_reference=reference)
+        fits_mm = (length_mm,) if tool else ()
+        reference = LengthReference(height_mm, tool, timestamp(), fits_mm)
+        notes = self._control.notes
+        before = notes.now.length_reference
+        notes.change(length_reference=reference)
+        problem = await asyncio.to_thread(self._control.save_notes)
+        if problem is not None:
+            # SAFETY: After the next start the old one would be in force again, without a word.
+            notes.change(length_reference=before)
+            text = f"Die Bezugshöhe ließ sich nicht sichern und gilt nicht. {problem}"
+            raise CommandRejectedError("internal_error", text)
 
     def _length_from_position(self) -> Mapping[str, object]:
         """Nenne die Länge des Werkzeugs, das jetzt denselben festen Punkt berührt."""
@@ -579,9 +628,23 @@ class MachineCommandService:
         _raise_if(check_command("tool.length_from_position", basis.state))
         reference = self._control.notes.now.length_reference
         if reference is None:
+            why = " Z wird von Hand referenziert, danach gilt keine mehr." * self._homes_z_by_hand
             text = (
-                "Es gibt noch keine Bezugshöhe. Zuerst mit der leeren Spindel oder einem Werkzeug "
+                f"Es gibt keine Bezugshöhe.{why} Zuerst mit der leeren Spindel oder einem Werkzeug "
                 "bekannter Länge einen festen Punkt berühren und „Bezugshöhe merken“ drücken."
+            )
+            raise CommandRejectedError("not_available", text)
+        measured_with = basis.tools.get(reference.tool)
+        if measured_with is not None and not any(
+            abs(measured_with.length_mm - fits) <= _SAME_LENGTH_MM for fits in reference.fits_mm
+        ):
+            # SAFETY: Its length was wrong and is corrected. Then the height is wrong as well, and
+            # every tool measured against it goes too deep by that much.
+            was = decimal_text(reference.fits_mm[0])
+            text = (
+                f"Die Bezugshöhe ist mit T{reference.tool} gemerkt, als {was} mm in der Tabelle "
+                f"standen. Jetzt sind es {decimal_text(measured_with.length_mm)} mm. War das "
+                "vorher falsch, ist es die Bezugshöhe auch. Bitte neu merken."
             )
             raise CommandRejectedError("not_available", text)
         length_mm = round(basis.start.position_mm[2] - reference.height_mm, 4)
@@ -592,6 +655,10 @@ class MachineCommandService:
                 "wirklich denselben Punkt wie beim Merken der Bezugshöhe?"
             )
             raise CommandRejectedError("not_available", text)
+        if basis.start.tool == reference.tool != 0:
+            # Ein anderer Fräser unter derselben Nummer. Gegen sie gemessen, passt er auch zu ihr.
+            fits_mm = (reference.fits_mm[0], length_mm)
+            self._control.notes.change(length_reference=replace(reference, fits_mm=fits_mm))
         return {"length_mm": length_mm, "reference": reference.as_document()}
 
     async def _confirm_tool(self, event_id: str, tool: int, sent_at: float | None) -> None:
@@ -745,10 +812,12 @@ class MachineCommandService:
             deviating = deviations(found.tools, self._tool_table_snapshot().as_tool_data())
             if deviating != now.tool_deviations:
                 notes.change(tool_deviations=deviating)
-        if machine["tool_told"]:
-            # Nach einem abgebrochenen Wechsel weiß niemand, welches von beiden steckt.
+        is_doubtful = machine["aborted_change"] is not None
+        if machine["tool_told"] or is_doubtful:
+            # SAFETY: After an aborted change nobody knows which of the two is in, not even if
+            # nobody has said it since the start. The next start named the old one.
             number = cast(Mapping[str, int], machine["tool"])["number"]
-            known = number if machine["aborted_change"] is None else None
+            known = None if is_doubtful else number
             if known != now.tool_in_spindle:
                 notes.change(tool_in_spindle=known)
 
@@ -804,7 +873,7 @@ class MachineCommandService:
         notes = self._control.notes.now
         if "position" in snapshot:
             position = cast(Mapping[str, object], snapshot["position"])
-            snapshot["position"] = {**position, "measured": self._measured(position)}
+            snapshot["position"] = {**position, **self._measured(position)}
         if "tool" in snapshot:
             tool = cast(Mapping[str, object], snapshot["tool"])
             last = None if tool["confirmed"] else notes.tool_in_spindle

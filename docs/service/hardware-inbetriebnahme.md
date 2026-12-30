@@ -216,8 +216,11 @@ Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
    Dasselbe nach einem Neustart: Dafür zuerst „Was steckt?" beantworten.
 6. Im Profil die Geschwindigkeit einer Achse ändern, prüfen und aktivieren. Nullpunkte und Werkzeuge müssen dieselben sein,
    und der Startdialog darf nicht nach ihnen fragen. Danach die Schritte je mm einer Achse ändern: Jetzt muss er fragen.
-7. Ein Programm im höheren von zwei Teilen dicht darüber enden lassen und das für das flachere starten. Der Startdialog
-   muss fragen, ob das Werkzeug frei hinüberkommt.
+7. Zwei verschieden hohe Teile in G54 und G55. Das Programm am höheren laufen lassen, dann eines für das flachere laden,
+   das mit `G0 Z5` beginnt und erst danach X und Y fährt. Der Startdialog muss fragen, auch wenn Z ganz oben steht.
+   **Abbrechen**, Z ganz nach oben und X und Y von Hand über das flachere fahren, neu prüfen: Jetzt darf er nicht fragen.
+8. Nur wenn Z von Hand referenziert: Bezugshöhe merken, ausschalten, einschalten, neu referenzieren. „Länge aus
+   Z-Position" muss ablehnen, bis die Höhe neu gemerkt ist.
 
 ## Taster und Messtaster
 

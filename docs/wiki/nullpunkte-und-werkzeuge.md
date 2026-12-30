@@ -70,9 +70,15 @@ zurück.
 Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist.
 
 > [!CAUTION]
-> **Sind die Teile verschieden hoch,** steht das Werkzeug nach dem einen vielleicht noch über dem hohen, und das nächste
-> Programm fährt zuerst hinab: in das hohe Teil hinein. Der Startdialog fragt deshalb, solange Z seither nicht ganz oben
-> war. Am besten endet jedes Programm mit `G53 G0 Z0`. Dann fragt niemand.
+> **Sind die Teile verschieden hoch,** steht das Werkzeug nach dem einen vielleicht noch über dem hohen. Beginnt das
+> nächste Programm mit `G0 Z5`, kommt es genau dort herunter: mitten in das hohe Teil. Dass Z dazwischen ganz oben war,
+> hilft nicht. Sicher beginnt ein Programm mit `G53 G0 Z0`, dann `G0 X… Y…`, und erst danach `G0 Z5`.
+
+Der Startdialog fragt, wenn ein Programm zuerst herunterkommt und das Werkzeug zuletzt an einem anderen Teil war, das
+dafür zu hoch ist. Er weiß das auch am nächsten Morgen noch. Dann abbrechen, Z **ganz** nach oben fahren, X und Y über
+das Teil stellen, das jetzt dran ist, und neu prüfen. Wo ein Teil steht und wie hoch es ist, sieht er nur an den
+Programmen und am Nullen. Wer das Werkzeug danach selbst woanders hinfährt, muss selbst aufpassen, ebenso wer nur außen
+um ein Teil herum fräst, dessen Nullpunkt auf dem Tisch liegt.
 
 **Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu.
 
@@ -187,6 +193,10 @@ ausrechnen, wie der nächste Abschnitt es zeigt.
 Hat jemand die Tabelle an einem anderen Gerät geändert, während man selbst daran schreibt, lehnt die Steuerung das
 Speichern ab. Dann das Fenster schließen, neu öffnen und noch einmal ändern.
 
+Hat ein Programm ein Werkzeug mit `G10 L1` vermessen, steht über der Tabelle, dass LinuxCNC anders rechnet. Dann zuerst
+**„Vergleichen“** drücken und wählen, welche Maße gelten. Bis dahin lässt sich nichts anlegen, ändern oder löschen, sonst
+ginge die gemessene Länge dabei verloren.
+
 ## Z einrichten, Schritt für Schritt
 
 So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, den jedes Werkzeug berühren
@@ -202,8 +212,15 @@ kann, etwa ein Endmaß auf dem Tisch.
 Reicht die leere Spindel nicht so weit herunter, nimmt man statt ihrer ein Werkzeug, dessen Länge genau bekannt ist und
 schon in der Tabelle steht. Dann bei „Was steckt?“ dieses nennen.
 
-**Für jedes Werkzeug: die Länge.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug. Der feste Punkt
-darf inzwischen aber nicht verrutscht sein, sonst merkt man sich zuerst die Bezugshöhe neu.
+**Für jedes Werkzeug: die Länge.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug, solange die
+gemerkte Höhe stimmt. Neu zu merken ist sie,
+
+- wenn der feste Punkt verrutscht ist oder nicht mehr da liegt. Das merkt die Steuerung nicht,
+- wenn die Länge des Werkzeugs, mit dem sie gemerkt ist, falsch war und jemand sie berichtigt hat,
+- wenn Z **von Hand** referenziert: nach jeder Referenz, denn die Marke trifft man nie zweimal genau gleich,
+- wenn im Profil Schritte je mm, Richtung oder Referenz einer Achse geändert sind.
+
+Bei den letzten dreien lehnt die Steuerung ab, statt falsch zu rechnen.
 
 1. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
 2. Unter **„Werkzeuge“** das Werkzeug wählen und **„Bearbeiten“** drücken, ein neues mit **„Werkzeug anlegen“**.
@@ -261,6 +278,9 @@ dieser Name gleich bleibt. Ein anderer Name heißt: eine andere Maschine, und al
 dem Aktivieren, wessen Daten danach gelten.
 
 - Der Simulator und eine echte Maschine teilen sich nie etwas, auch nicht unter demselben Namen.
-- Ändert man im Profil Verfahrweg, Referenzfahrt oder Antrieb einer Achse, liegt dieselbe Stelle danach woanders. Der
-  Startdialog fragt dann in jedem Koordinatensystem einmal, und die Bezugshöhe ist neu zu merken.
+- Ändert man im Profil Schritte je mm, Richtung oder Referenz einer Achse, liegt dieselbe Stelle danach woanders. Der
+  Startdialog fragt dann in jedem Koordinatensystem einmal, zurücknehmen lässt sich nichts mehr von davor, und die
+  Bezugshöhe ist neu zu merken. Das steht schon vor dem Aktivieren da.
 - Die Dateien liegen unter `~/.xoriancnc/machines/`. Zum Sichern diesen Ordner kopieren, dazu `profiles` und `programs`.
+- Wer nach einem Update zur alten Fassung zurückgeht und damit weiterarbeitet, verliert nichts: Das nächste Update nimmt
+  den Stand der alten. Was die neue bis dahin hatte, liegt daneben in einem Ordner mit `.before-1` am Ende.

@@ -18,7 +18,7 @@ pytestmark = [
     pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
 ]
 
-DRILL = "G21 G90\nG0 Z5\nG0 X10 Y30\nG1 Z-2 F1200\nG0 Z20\nM2\n"
+DRILL = "G21 G90\nG53 G0 Z0\nG0 X10 Y30\nG0 Z5\nG1 Z-2 F1200\nG0 Z20\nM2\n"
 IN_LAYERS = (
     "G21 G90\nG0 Z20\no1 repeat [3]\nG91\nG10 L2 P1 Z[#5223 - 1]\nG90\nG0 X5\nG0 X0\no1 endrepeat\n"
     "M2\n"

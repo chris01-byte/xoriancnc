@@ -12,25 +12,36 @@ import os
 import re
 import shutil
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final
 
-from config.profile import MachineIdentity, MachineProfile, ProfileWarning
+from config.profile import (
+    AxisProfile,
+    MachineIdentity,
+    MachineProfile,
+    ProfileWarning,
+    SwitchHoming,
+)
 from core.configuration import PARAMETER_FILE_NAME
 from core.durable import sync_directory, sync_file
+from core.machine_notes import Notes
+from core.parameter_file import MEMORY, folder_in_memory, newest_copy
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_table import DEFAULT_TOOL_TABLE_FILENAME, ToolTableError, ToolTableStore
 from core.zero_points import ZeroPoints
 
 KNOWN_FILE_NAME: Final = "xoriancnc.known"
 """Was der Bediener davon kennt, siehe :mod:`core.zero_points`."""
+NOTES_FILE_NAME: Final = "xoriancnc.notes"
+"""Was sich der Service sonst zur Maschine merkt, siehe :mod:`core.machine_notes`."""
+_SETTLED_FILE_NAME: Final = "xoriancnc.taken-over.json"
+"""Steht im Ordner einer älteren Fassung, sobald davon nichts mehr zu übernehmen ist."""
 _MACHINES: Final = "machines"
 _KEPT: Final = (PARAMETER_FILE_NAME, KNOWN_FILE_NAME, DEFAULT_TOOL_TABLE_FILENAME)
 _SPELLED_OUT: Final = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
-_MOVES_NO_ZERO_POINT: Final = frozenset({"max_velocity_mm_min", "max_accel_mm_s2"})
 
 
 def folder_of(machine: MachineIdentity, root: Path) -> Path:
@@ -53,11 +64,24 @@ def measured_with(profile: MachineProfile) -> str:
     SAFETY: With other steps per millimetre or another reference the same spot has other
     coordinates, and every zero point and the reference height are off.
     """
-    axes = {
-        name: {key: value for key, value in asdict(axis).items() if key not in _MOVES_NO_ZERO_POINT}
-        for name, axis in profile.axes.items()
-    }
+    axes = {name: _what_places_it(axis) for name, axis in profile.axes.items()}
     return hashlib.sha256(json.dumps(axes, sort_keys=True).encode()).hexdigest()
+
+
+def _what_places_it(axis: AxisProfile) -> dict[str, object]:
+    """Nenne, was an einer Achse eine Stelle verschieben kann. Wer nur ihre Geschwindigkeit oder das
+    Ende ohne Referenzschalter ändert, soll nicht jeden Nullpunkt bestätigen müssen."""
+    homing, drive = axis.homing, axis.drive
+    if isinstance(homing, SwitchHoming):
+        ends = {"minus": axis.travel_min_mm, "plus": axis.travel_max_mm}
+        reference: object = [homing.direction, ends[homing.direction], homing.backoff_mm]
+    else:
+        reference = homing.at_mm
+    return {
+        "reference": reference,
+        "steps": None if drive is None else [drive.steps_per_mm, drive.reverse],
+        "switches": {name: asdict(switch) for name, switch in axis.switches.items()},
+    }
 
 
 @dataclass(frozen=True)
@@ -70,6 +94,8 @@ class MachineFacts:
     """So viele Werkzeuge stehen in der Tabelle, ``None``, wenn sie nicht zu lesen ist."""
     systems: tuple[str, ...] = ()
     """In diesen Nullpunktsystemen liegt ein Nullpunkt."""
+    measured_with: str | None = None
+    """Mit diesen Achswerten, ``None``, wenn das niemand festgehalten hat."""
 
     @property
     def is_new(self) -> bool:
@@ -96,7 +122,30 @@ def facts_about(machine: MachineIdentity, folder: Path) -> MachineFacts:
     with suppress(OSError):
         zero = ZeroPoints.read((folder / PARAMETER_FILE_NAME).read_bytes())
     systems = tuple(COORDINATE_SYSTEMS[system - 1] for system in zero.systems_in_use)
-    return MachineFacts(machine.name, machine.is_simulated, tools, systems)
+    notes = None
+    with suppress(OSError):
+        notes = Notes.from_text((folder / NOTES_FILE_NAME).read_bytes())
+    measured = None if notes is None else notes.measured_with
+    return MachineFacts(machine.name, machine.is_simulated, tools, systems, measured)
+
+
+def will_measure_otherwise(profile: MachineProfile, facts: MachineFacts) -> ProfileWarning | None:
+    """Warne, wenn die Nullpunkte einer Maschine mit anderen Achswerten gemessen sind.
+
+    SAFETY: The next start asks about each of them, and the reference height is gone. Whoever hears
+    of that only afterwards has already lost it.
+    """
+    now = measured_with(profile)
+    if not facts.systems or facts.measured_with in (None, now):
+        return None
+    return ProfileWarning(
+        "axes_changed",
+        "axes",
+        "Die Achsen zählen damit anders als bisher, also liegt vielleicht jeder Nullpunkt daneben. "
+        "Danach fragt der Start in jedem Koordinatensystem einmal nach, von davor lässt sich "
+        "nichts mehr zurücknehmen, und die Bezugshöhe ist neu zu merken.",
+        now[:12],
+    )
 
 
 def is_another_machine(new: MachineFacts, in_force: MachineFacts) -> ProfileWarning | None:
@@ -117,37 +166,102 @@ def is_another_machine(new: MachineFacts, in_force: MachineFacts) -> ProfileWarn
     )
 
 
-def take_over(folder: Path, sources: Iterable[Path], shared: Path | None = None) -> Path | None:
-    """Übernimm für eine Maschine ohne Daten, was eine ältere Fassung je Profil abgelegt hat.
+def older_data_for(folder: Path, old: Path, shared: Path | None = None) -> Path | None:
+    """Nenne den Ordner einer älteren Fassung, dessen Daten für diese Maschine zu übernehmen sind.
 
-    ``shared`` ist ein Ordner, den sich einmal alle Profile geteilt haben. Zurück kommt der Ordner,
-    aus dem etwas kam. Dort bleibt alles liegen: Geht das Update schief, läuft die alte Fassung
-    damit weiter.
+    ``old`` ist der Ordner, den bis LP-9 das Profil hatte, ``shared`` einer, den sich noch früher
+    alle Profile geteilt haben.
+
+    SAFETY: Each of them only once. After the second update the zero points of the first one were
+    in force again, and with another name for the machine those of the day of the update (B-298).
+    But if the older version has worked on since then, it is the one that knows where the part is.
+    """
+    for source in (old, *(() if shared is None else (shared,))):
+        found = _older_files(source, shared)
+        if not found or _settled(source) == _digests(found):
+            continue
+        if not folder.exists() or _last_change(found) > _last_change(_older_files(folder)):
+            return source
+    return None
+
+
+def take_over(
+    folder: Path, old: Path, shared: Path | None = None, memory: Path = MEMORY
+) -> Path | None:
+    """Übernimm für eine Maschine, was eine ältere Fassung zuletzt abgelegt hat, falls es zählt.
+
+    Zurück kommt der Ordner, aus dem etwas kam. Dort bleibt alles liegen: Geht das Update schief,
+    läuft die alte Fassung damit weiter. Hatte die Maschine schon Daten, liegen sie danach daneben.
 
     SAFETY: All of it or nothing. With the tools and without the zero points the first program would
     start from 0.
     """
-    if folder.exists():
-        return None
-    for source in (*sources, *(() if shared is None else (shared,))):
-        # SAFETY: Whose zero points those are nobody knows. Without the note about them the next
-        # start asks about each.
-        names = _KEPT if source != shared else tuple(n for n in _KEPT if n != KNOWN_FILE_NAME)
-        # SAFETY: Whatever stands there, even if it is not a file. Skipped, the machine would begin
-        # without a word as if nobody had ever set anything.
-        found = [source / name for name in names if os.path.lexists(source / name)]
-        if not found:
-            continue
+    source = older_data_for(folder, old, shared)
+    if source is not None:
         new = folder.with_name(f".{folder.name}.new")
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(mode=0o700, parents=True)
-        for file in found:
-            shutil.copyfile(file, new / file.name)
+        for file in _older_files(source, shared):
+            # Kam die alte Fassung nicht mehr zum Sichern, liegt ihr letzter Stand im Speicher.
+            shutil.copyfile(newest_copy(file, memory), new / file.name)
             sync_file(new / file.name)
         with suppress(OSError):  # Nicht jedes Dateisystem kann das.
             sync_directory(new)
+        if folder.exists():
+            # SAFETY: What is left of it in the memory would win over what comes in now.
+            left = folder_in_memory(folder / PARAMETER_FILE_NAME, memory)
+            shutil.rmtree(left, ignore_errors=True)
+            folder.rename(_free_name(folder))
         new.rename(folder)
         with suppress(OSError):
             sync_directory(folder.parent)
-        return source
+    # Ab jetzt zählt davon nur noch, was die alte Fassung daran ändert.
+    for each in (old, *(() if shared is None else (shared,))):
+        found = _older_files(each, shared)
+        if found and _settled(each) != _digests(found):
+            _settle(each, _digests(found))
+    return source
+
+
+def _older_files(folder: Path, shared: Path | None = None) -> list[Path]:
+    # SAFETY: Whose zero points those in the shared folder are nobody knows. Without the note about
+    # them the next start asks about each.
+    names = _KEPT if folder != shared else tuple(name for name in _KEPT if name != KNOWN_FILE_NAME)
+    # SAFETY: Whatever stands there, even if it is not a file. Skipped, the machine would begin
+    # without a word as if nobody had ever set anything.
+    return [folder / name for name in names if os.path.lexists(folder / name)]
+
+
+def _digests(files: Iterable[Path]) -> dict[str, str | None]:
+    digests: dict[str, str | None] = {}
+    for file in files:
+        digests[file.name] = None
+        with suppress(OSError):
+            digests[file.name] = hashlib.sha256(file.read_bytes()).hexdigest()
+    return digests
+
+
+def _last_change(files: Iterable[Path]) -> int:
+    return max((file.lstat().st_mtime_ns for file in files), default=0)
+
+
+def _settled(folder: Path) -> object:
+    """Nenne, was davon schon übernommen ist oder nicht mehr zählt."""
+    with suppress(OSError, ValueError):
+        return json.loads((folder / _SETTLED_FILE_NAME).read_bytes())
     return None
+
+
+def _settle(folder: Path, digests: Mapping[str, str | None]) -> None:
+    note, new = folder / _SETTLED_FILE_NAME, folder / f"{_SETTLED_FILE_NAME}.saving"
+    new.write_text(json.dumps(digests, indent=2) + "\n", encoding="utf-8")
+    sync_file(new)
+    new.replace(note)
+
+
+def _free_name(folder: Path) -> Path:
+    """Nenne einen Namen daneben, den es noch nicht gibt."""
+    number = 1
+    while (other := folder.with_name(f"{folder.name}.before-{number}")).exists():
+        number += 1
+    return other

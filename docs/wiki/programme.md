@@ -101,9 +101,18 @@ solange niemand `S0` eingibt.
 [Nullpunkten und Werkzeugen verstellt](nullpunkte-und-werkzeuge.md#was-ein-programm-verstellen-kann) hat. Rechnet das
 nächste Programm damit, fragt der Startdialog.
 
-**Auch nicht zurückgesetzt** wird, wo die Achsen stehen. Am besten beginnt und endet jedes Programm mit
-`G53 G0 Z0`: Damit fährt Z zuerst ganz nach oben. Sind zwei verschieden hohe Teile aufgespannt, liegen 15 mm über
-dem flachen vielleicht mitten im hohen, und das kann der Startdialog nicht wissen.
+**Auch nicht zurückgesetzt** wird, wo die Achsen stehen. Am besten beginnt jedes Programm so: erst ganz nach oben,
+dann über das Teil, dann hinab.
+
+```gcode
+G53 G0 Z0      (Z ganz nach oben)
+G0 X0 Y0       (über das eigene Teil)
+G0 Z5          (erst jetzt hinab)
+```
+
+Beginnt es stattdessen mit `G0 Z5`, kommt es dort herunter, wo das Werkzeug gerade steht. Sind zwei verschieden hohe
+Teile aufgespannt, ist das vielleicht mitten im hohen. Der Startdialog fragt dann, soweit er weiß,
+[wo das Werkzeug zuletzt war](nullpunkte-und-werkzeuge.md#mehrere-teile).
 
 > [!CAUTION]
 > Nach einem Neustart ist die Längenkorrektur aus, und LinuxCNC weiß nicht mehr, welches Werkzeug steckt. Der Nullpunkt
@@ -194,7 +203,7 @@ Am häufigsten kommen diese:
 | Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu. Mit einem einzigen Werkzeug ohne `G43` fragt der Dialog nur einmal nach jedem Neustart |
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
-| Das letzte Programm fuhr mit einem anderen Nullpunkt in Z, und Z war seither nicht ganz oben | Auf dem Tisch liegen verschieden hohe Teile, und das Werkzeug steht vielleicht noch über dem hohen. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Endet jedes Programm mit `G53 G0 Z0`, fragt der Dialog nicht |
+| Das Werkzeug war zuletzt an einem anderen Nullpunkt, oder: Wo das Werkzeug zuletzt war, ist nicht bekannt | Dieses Programm kommt zuerst herunter und fährt erst dann über sein eigenes. Steht das Werkzeug noch über einem höheren Teil, fährt es hinein, auch wenn Z ganz oben ist. Abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Beginnt das Programm mit `G53 G0 Z0` und dann `G0 X… Y…`, fragt der Dialog nie |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
@@ -203,7 +212,7 @@ Am häufigsten kommen diese:
 | Es gilt eine Verschiebung (G52 oder G92) | Der Start ist gesperrt. In MDI `G92.1` eingeben und neu prüfen. [Warum, und wie es ohne geht](nullpunkte-und-werkzeuge.md#programme-starten-nur-ohne-verschiebung) |
 | Es gilt eine Verschiebung. Dieses Programm fährt ohne sie | Nur ein Hinweis, der Start ist frei. Es nimmt sie selbst zurück, etwa mit `G92.1` am Anfang, oder setzt eine eigene. Andere Programme starten erst wieder, wenn sie weg ist |
 | In MDI oder von einem Programm ist eine Verschiebung gesetzt oder zurückgenommen worden | Dieses Programm fährt ohne sie, wie jedes. Liegt das Teil dort, wo der Nullpunkt gesetzt ist, bestätigen. Sonst neu setzen und neu prüfen. Die Frage kommt in jedem Koordinatensystem einmal |
-| Ein Nullpunkt ist verstellt | Ein früheres Programm oder eine Zeile in MDI hat ihn geändert. Stimmt er so, bestätigen. Sonst die Änderung unter **„Einrichten“**, **„Nullpunkte“** [zurücknehmen](nullpunkte-und-werkzeuge.md#verlauf-ansehen-und-zurücknehmen) oder den Nullpunkt neu setzen, dann neu prüfen |
+| Ein Nullpunkt ist verstellt | Der Dialog nennt, wodurch: ein Programm, eine Zeile in MDI oder „Zurücknehmen“. Stimmt er so, bestätigen. Sonst die Änderung unter **„Einrichten“**, **„Nullpunkte“** [zurücknehmen](nullpunkte-und-werkzeuge.md#verlauf-ansehen-und-zurücknehmen) oder den Nullpunkt neu setzen, dann neu prüfen |
 | Ein Nullpunkt liegt, wo er zuletzt genullt oder gefräst wurde | Dazwischen stand in einem Startdialog etwas anderes, oder jemand hat in MDI eine Zeile mit `G10` eingegeben. Wer mit etwas anderem rechnet, setzt ihn neu. Wer das alte Teil noch einmal fräst, bestätigt |
 | Ob ein Nullpunkt stimmt, ist unklar | Beim Nullen galt eine Verschiebung, eine Drehung aus einem Programm oder die Länge eines anderen Werkzeugs, oder es kam nicht bis zum Ende. Nach manchem Update fragt der Dialog das in jedem Koordinatensystem einmal. Den Nullpunkt mit den Knöpfen neu setzen und neu prüfen. Wer sicher ist, dass er stimmt, bestätigt |
 | Der Rechner ist ausgegangen, ohne dass die Steuerung beendet war | Vielleicht fehlt der Nullpunkt, der zuletzt gesetzt wurde. Mit dem Werkzeug an eine bekannte Stelle fahren und nachsehen. Stimmt er, bestätigen. Die Frage kommt in jedem Koordinatensystem einmal |

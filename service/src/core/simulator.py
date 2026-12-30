@@ -94,7 +94,6 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "aborted_change": None,
     "tool_told": False,
     "run_interrupted": False,
-    "left_low": False,
 }
 
 
@@ -216,6 +215,7 @@ class SimulatorRuntime:
             else:
                 self._control.start()
             self._control.wait_until_connected()
+            self._parameters.control_is_ready()
         except Exception as error:
             # Alles, sonst bliebe der Zustand für immer „startet".
             # Kennt die Aufsicht die Ursache, steht sie schon dort, samt Ausgabe von LinuxCNC.
@@ -500,6 +500,10 @@ class SimulatorRuntime:
         """Nenne, was sich der Service sonst zur Maschine merkt."""
         return self._parameters.notes
 
+    def save_notes(self) -> str | None:
+        """Sichere sie sofort und nenne, was dagegen spricht. Kann auf die Platte warten."""
+        return self._parameters.save_now()
+
     @property
     def machine(self) -> Mapping[str, object] | None:
         """Liefere, was der Maschinenprozess zuletzt über LinuxCNC sagte, ``None`` ohne ihn."""
@@ -543,7 +547,6 @@ class SimulatorRuntime:
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),
-            left_low=cast(bool, machine["left_low"]),
             finished_command=machine["finished_command"],
             tool_told=cast(bool, machine["tool_told"]),
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",

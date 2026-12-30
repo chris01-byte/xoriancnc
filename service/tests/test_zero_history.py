@@ -47,6 +47,17 @@ def test_every_change_says_what_it_was_and_where_it_comes_from() -> None:
     assert history.last_at("g59") is None
 
 
+def test_the_cause_belongs_to_what_holds_now() -> None:
+    """Der Startdialog nennt sie neben dem Nullpunkt. Hat ihn seither jemand anders gesetzt, wäre
+    die von davor falsch."""
+    history = _history()
+    history.begins(PART)
+    zeroed = ZeroPoints({X: 12.0})
+    history.follow(zeroed)
+    assert history.causes(zeroed) == {"g54": PART}
+    assert history.causes(ZeroPoints({X: 12.5})) == {}
+
+
 def test_only_zero_points_and_fixed_places_count() -> None:
     """Welches System gilt und eine Verschiebung stehen schon über den Istwerten."""
     history = _history()

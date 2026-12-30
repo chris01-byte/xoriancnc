@@ -482,10 +482,6 @@
           "type": "boolean",
           "description": "Seit dem Start steht fest, was in der Spindel steckt: Ein Wechsel ist zu Ende gekommen, oder jemand hat das Werkzeug genannt. LinuxCNC beginnt immer mit einer leeren Spindel."
         },
-        "left_low": {
-          "type": "boolean",
-          "description": "true, solange Z seit dem Ende des letzten Laufs nicht ganz oben war, gleich wie er endete."
-        },
         "run_interrupted": {
           "type": "boolean",
           "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das mit height_confirmed begann."
@@ -497,7 +493,7 @@
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs",
         "tool_offset", "offsets", "revision", "finished_command",
-        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "left_low", "active_gcodes",
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],
       "additionalProperties": false

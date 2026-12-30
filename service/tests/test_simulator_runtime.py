@@ -15,6 +15,7 @@ import pytest
 from config.profile import load_profile
 from core.errors import SimulatorRuntimeError
 from core.machine.control import Answer, Control, ControlUnavailableError
+from core.machine_notes import Notes
 from core.simulator import SimulatorRuntime
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
@@ -90,6 +91,23 @@ def runtime(repository_root: Path, tmp_path: Path, control: ReadyControl) -> Sim
     )
     runtime._control = control  # type: ignore[assignment]
     return runtime
+
+
+def test_linuxcnc_starts_with_the_length_a_program_has_measured(
+    runtime: SimulatorRuntime,
+) -> None:
+    """# SAFETY: Am nächsten Morgen galt ohne ein Wort wieder die alte aus der Tabelle (B-291)."""
+    notes = Notes(tool_deviations=(ToolData(1, 41.25, 6.0),))
+    file = runtime._parameters._stored.with_suffix(".notes")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(notes.as_text())
+
+    (line,) = [
+        line
+        for line in runtime.generate().tool_table_path.read_text("utf-8").splitlines()
+        if line.startswith("T1 ")
+    ]
+    assert "Z+41.250000" in line or "Z41.250000" in line
 
 
 def test_the_service_never_talks_to_linuxcnc_itself() -> None:

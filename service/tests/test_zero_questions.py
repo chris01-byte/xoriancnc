@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from core.machine.offsets import Vector
+from core.zero_history import Cause
 from core.zero_points import (
     FIXED_PLACES,
     SHIFTS,
@@ -443,6 +444,37 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
     # Dazu nennt er, was ein Programm in Y verstellt hat.
     now = _with(origin_x=9.0, origin_y=2.0)
     assert "verstellt: Y um 2 mm. Das war ein Programm oder eine Zeile" in _text(one, now, known)
+
+
+@pytest.mark.parametrize(
+    ("cause", "says"),
+    [
+        (Cause("program", "part.ngc"), "Zuletzt geändert vom Programm „part.ngc“."),
+        (Cause("mdi", "G10 L2 P1 Y2"), "Zuletzt geändert mit der Zeile „G10 L2 P1 Y2“ in MDI."),
+        (Cause("taken_back"), "Zuletzt geändert mit „Zurücknehmen“."),
+        (Cause("button"), "Zuletzt geändert von Hand, unter „Einrichten“."),
+        (Cause("unknown"), "Das war ein Programm oder eine Zeile in MDI (G10)."),
+        (None, "Das war ein Programm oder eine Zeile in MDI (G10)."),
+    ],
+)
+def test_the_dialog_says_what_has_moved_it(cause: Cause | None, says: str) -> None:
+    """Wer eben selbst etwas zurückgenommen hatte, las „ein Programm oder eine Zeile in MDI“."""
+    now, known = _with(origin_y=2.0), Known(_with())
+    causes = {"g55": Cause("mdi", "nicht hier"), **({} if cause is None else {"g54": cause})}
+    (one,) = _found(now, known)
+    text = explain(one, Scene(now, known, IN_G54, changed_by=causes))
+    assert text.startswith(f"Der Nullpunkt G54 ist verstellt: Y um 2 mm. {says} Stimmt er nicht")
+
+
+def test_the_dialog_says_what_has_moved_a_fixed_place() -> None:
+    now, known = ZeroPoints({FIXED_PLACES[28][0]: 5.0}), Known(ZeroPoints())
+    (one,) = _found(now, known)
+    typed = {"g28": Cause("mdi", "G28.1")}
+    assert "Zuletzt geändert mit der Zeile „G28.1“ in MDI." in explain(
+        one, Scene(now, known, IN_G54, changed_by=typed)
+    )
+    generic = "Das war ein Programm oder eine Zeile in MDI (G28.1)."
+    assert generic in explain(one, Scene(now, known, IN_G54))
 
 
 def test_in_a_rotated_system_x_and_y_are_unclear_together() -> None:

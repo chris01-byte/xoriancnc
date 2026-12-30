@@ -51,7 +51,7 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: service
@@ -157,7 +157,7 @@ jobs:
               tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 120
+            minimum: 121
           # Zwei Hälften einer Datei. Zusammen brauchten sie über eine halbe Stunde.
           - name: Nullpunkte und Verschiebungen
             platform-tests: false
@@ -170,7 +170,7 @@ jobs:
           - name: Werkzeugwechsel und Bahn
             platform-tests: false
             selection: tests/test_tool_change.py tests/test_checked_path.py
-            minimum: 195
+            minimum: 196
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
@@ -188,7 +188,7 @@ jobs:
               --ignore=tests/test_zero_history_live.py
               --ignore=tests/test_tool_change.py
               --ignore=tests/test_checked_path.py
-            minimum: 97
+            minimum: 100
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.04

@@ -94,7 +94,7 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 
 Zum Sichern genügt es, bei beendetem Service `machines/`, `profiles/` und `programs/` zu kopieren. In einer Fassung von
 vor dem 30.12.2026 lagen Nullpunkte und Werkzeuge unter `runtime/<Profil>/`. Der erste Start danach übernimmt sie und
-lässt die alten liegen. Danach zählen sie nicht mehr.
+lässt die alten liegen. Danach zählen sie nicht mehr, es sei denn, jemand arbeitet mit der alten Fassung weiter.
 
 Einstellungen, die nur root ändern darf, liegen unter `/etc/xoriancnc/`: Freigabe für das Netz und eigene
 HAL-Zeilen.

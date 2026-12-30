@@ -107,7 +107,6 @@ def _followed(moves: list[_Move], *, from_start: tuple[int, ...] = ()) -> Approa
             is_sideways=is_sideways,
             is_rapid=is_rapid,
             ends_on_top=ends >= _TOP_MM,
-            zero_mm=0.0,
             # Wer nur zur Seite fährt, nennt keine Höhe.
             is_own_height=partial(
                 bool, line not in from_start and (begins != ends or not is_sideways)
@@ -242,28 +241,6 @@ def test_a_tool_that_is_still_in_the_part(
 def test_after_a_stop_the_check_is_stricter(tmp_path: Path, text: str, found: int | None) -> None:
     summary = _summary(tmp_path, 5, text)
     assert (summary.low_start_line, summary.low_start_line_after_a_stop) == (None, found)
-
-
-@pytest.mark.parametrize(
-    ("text", "leaves", "last"),
-    [
-        ("G0 Z-90\nG0 X50\n", -40.0, -40.0),
-        # Zuerst über dem einen Teil, dann am anderen. Gefragt wird nach dem ersten, gemerkt das
-        # letzte.
-        ("G0 X50\nG52 Z-25\nG0 X9\n", -40.0, -65.0),
-        ("G52 Z-25\nG0 X50\n", -65.0, -65.0),
-        ("G53 G0 Z0\nG0 X50\n", None, -40.0),
-        ("G4 P1\n", None, None),  # Es bewegt nichts.
-    ],
-    ids=["down first", "two parts", "own shift", "to the top first", "nothing moves"],
-)
-def test_the_check_knows_from_which_height_a_program_counts(
-    tmp_path: Path, text: str, leaves: float | None, last: float | None
-) -> None:
-    """# SAFETY: „G0 Z5“ ist am flachen Teil 40 mm tiefer als am hohen. Steht das Werkzeug noch über
-    dem hohen, fährt es hinein (B-130)."""
-    summary = _summary(tmp_path, 5, text, offsets=Offsets(2, origin=(0.0, 0.0, -40.0)))
-    assert (summary.leaves_at_zero_mm, summary.last_zero_mm) == pytest.approx((leaves, last))
 
 
 @pytest.mark.parametrize(

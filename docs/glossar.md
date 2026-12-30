@@ -24,7 +24,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bekannter Nullpunkt      | `known`             | Dorthin hat der Bediener die Null selbst gelegt, oder er hat sie im Startdialog bestätigt. Führt ein anderer Stand das Programm woandershin, fragt die Startprüfung (ADR-0026). |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
-| Bezugshöhe               | `length_reference`  | Die gemerkte Höhe, in der die leere Spindel oder ein Werkzeug bekannter Länge einen festen Punkt berührt. Dagegen rechnet der Service jede andere Werkzeuglänge (ADR-0030). |
+| Bezugshöhe               | `length_reference`  | Die gemerkte Höhe, in der die leere Spindel oder ein Werkzeug bekannter Länge einen festen Punkt berührt. Dagegen rechnet der Service jede andere Werkzeuglänge, solange sie stimmt (ADR-0030). |
+| Arbeitsplatz             | `work_place`        | Wo das Werkzeug zuletzt war: an welchem Nullpunkt, ab welcher Höhe dort Luft war und wo gefräst wurde. Danach fragt die Startprüfung, ob ein Programm in ein anderes Teil fährt (ADR-0030). |
 | Daten der Maschine       | `machine_data`      | Nullpunkte, ihr Verlauf, Werkzeuge, Bezugshöhe und welches Werkzeug steckt. Sie gehören zum Namen der Maschine, nicht zum Profil (ADR-0030). |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
@@ -102,7 +103,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
 | Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
 | Tastenreihe              | `softkeys`          | Acht feste Plätze rechts am Rand für das, was sich in einer Ansicht tun lässt. Oben hält an, unten setzt in Gang (ADR-0035). |
-| Strecke                  | `measured`          | Weg je Achse, seit jemand „Ab hier messen“ gedrückt hat. Nullpunkte ändert das nicht (ADR-0030). |
+| Strecke                  | `measured`          | Weg je Achse, seit jemand „Strecke messen“ gedrückt hat. Nullpunkte ändert das nicht (ADR-0030). |
 | Verlauf der Nullpunkte   | `zero_history`      | Die letzten 50 Änderungen: wann, wodurch, davor und danach (ADR-0030). |
 | Versätze                 | `offsets`           | Nullpunktsystem, `G92` und Werkzeuglänge zusammen: alles zwischen Programm- und Maschinenkoordinaten. |
 | Umrichterfehler           | `drive_fault`       | Vom Spindelumrichter gemeldeter Fehlercode mit Klartext. |

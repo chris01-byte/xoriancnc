@@ -195,6 +195,25 @@ def test_another_machine_begins_from_zero_only_after_a_confirmation(
     assert manager.activate("neu", text, [warning.id]).status == "accepted"
 
 
+def test_with_other_axes_nothing_is_lost_without_a_word(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Danach fragt der Start nach jedem Nullpunkt, und die Bezugshöhe ist weg. Wer das
+    erst hinterher erfährt, hat sie schon verloren (B-299)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    activator.in_force = MachineFacts(
+        "Simulator", is_simulated=True, systems=("g54",), measured_with="other axes"
+    )
+    activator.already_there["Simulator"] = activator.in_force
+    text = manager.read("sim")
+    manager.put("neu", text)
+    (warning,) = manager.validate("neu").warnings
+    assert (warning.code, warning.path) == ("axes_changed", "axes")
+    assert manager.activate("neu", text).reason == "confirmation_required"
+    assert manager.activate("neu", text, [warning.id]).status == "accepted"
+
+
 @pytest.mark.parametrize(
     ("new", "in_force"),
     [
@@ -366,6 +385,11 @@ def test_what_somebody_has_confirmed_is_kept_with_what_he_has_read(
     activator.on_ready()
     listed = [(one.name, one.active, one.changed_by_hand) for one in manager.list()]
     assert listed == [("mine", True, True), ("sim", False, False)]
+    # Vergleichen lässt es sich mit dem, womit sie fährt. Sonst wäre kein Unterschied zu sehen.
+    assert (manager.read("mine"), manager.read_activated("mine")) == (changed, text)
+    with pytest.raises(ProfileStoreError, match="ist nicht bekannt") as refused:
+        manager.read_activated("sim")
+    assert refused.value.reason == "not_found"
 
 
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
@@ -524,6 +548,12 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             ApiSchemaValidator().validate_profile_list(initial_document)
             sim = {"name": "sim", "draft": False, "active": True, "changed_by_hand": False}
             assert initial_document["profiles"] == [sim]
+            activated = await session.get(f"{base_url}/sim/activated")
+            assert (activated.status, activated.content_type) == (200, "text/plain")
+            assert await activated.text() == sim_toml
+            unknown = await session.get(f"{base_url}/other/activated")
+            assert unknown.status == 404
+            ApiSchemaValidator().validate_profile_error(await unknown.json())
 
             stored = await session.put(
                 f"{base_url}/draft-machine",
