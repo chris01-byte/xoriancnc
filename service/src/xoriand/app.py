@@ -17,7 +17,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from api.access_key import (
     AccessKeyError,
@@ -34,6 +34,7 @@ from config.profile import MachineProfile, ProfileValidationError, load_profile
 from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
+from core.events import new_event
 from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
 from core.preview.service import PreviewService
 from core.profile_manager import (
@@ -55,6 +56,7 @@ from core.tool_table import ToolTableError, ToolTableStore
 from xoriand.lifesign import give_lifesigns
 
 _LOGGER = logging.getLogger("xoriand.supervisor")
+_Result = TypeVar("_Result")
 
 # So heißt der Platzhalter, solange niemand weiß, welches Profil gilt.
 _UNKNOWN_PROFILE = "unbekannt"
@@ -62,6 +64,9 @@ _UNKNOWN_PROFILE = "unbekannt"
 # Der Server schließt überzählige Verbindungen erst nach einem Takt. Bis dahin braucht jede eine
 # Dateinummer, und die üblichen 1024 reichten nicht.
 _OPEN_FILES = 4096
+
+# So lange darf die Frage dauern, ob jemand die Datei vom Start berichtigt hat.
+_LOOKS_AGAIN_FOR_SECONDS = 1.0
 
 
 async def run_service(
@@ -93,8 +98,7 @@ async def _run_with_log(
     lan_access_config_path: Path,
 ) -> None:
     profile_store = ProfileStore()
-    find_profile = partial(_active_profile, profile_store, profile_path)
-    profile = find_profile()
+    profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
     access_key = load_or_create_key(access_directory)
@@ -106,7 +110,7 @@ async def _run_with_log(
         runtime_directory=runtime_directory,
         program_store=program_store,
         preview_service=preview_service,
-        find_profile=find_profile,
+        look_again=partial(_profile_again, profile_store, profile_path),
     )
     profile_manager = ProfileManager(profile_store, supervisor)
     server = StatusWebSocketServer(
@@ -242,7 +246,8 @@ def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
     name = _UNKNOWN_PROFILE
     try:
         name = store.initialize(first)
-        return load_profile(store.path_for(name))
+        profile = load_profile(store.path_for(name))
+        return replace(profile, note=store.note_on(name, first))
     except ProfileStoreError as error:
         failure: Exception = error
         obstacle = f"{error} Unter „Konfiguration“ das richtige Profil aktivieren."
@@ -272,6 +277,17 @@ def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
         source_path=store.root / f"{name}.toml",
         obstacle=obstacle,
     )
+
+
+def _profile_again(store: ProfileStore, first: Path, before: MachineProfile) -> MachineProfile:
+    """Nenne das Profil, mit dem die Steuerung neu startet.
+
+    SAFETY: The same one, even if the store names another meanwhile. Nobody has confirmed that one.
+    Only if it never ran, somebody may have corrected the cause, as the screen asked for (B-228).
+    """
+    if before.obstacle is not None:
+        return _active_profile(store, first)
+    return replace(before, note=store.note_on(before.runtime_name, first))
 
 
 def _tell_whoever_started(*lines: str) -> None:
@@ -389,10 +405,10 @@ class RuntimeSupervisor:
         runtime_directory: Path | None,
         program_store: ProgramStore,
         preview_service: PreviewService,
-        find_profile: Callable[[], MachineProfile] | None = None,
+        look_again: Callable[[MachineProfile], MachineProfile] = lambda before: before,
     ) -> None:
-        """``find_profile`` sieht nach, welches Profil jetzt gilt, falls das erste nicht ging."""
-        self._find_profile = find_profile
+        """``look_again`` nennt vor einem Neustart, welches Profil jetzt gilt."""
+        self._look_again = look_again
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
@@ -508,19 +524,21 @@ class RuntimeSupervisor:
         return await self._bring_up(session)
 
     async def _renew(self, previous: _RuntimeSession) -> None:
-        """Starte dasselbe Profil neu. Ging es noch nie, sieh nach, ob inzwischen jemand die Ursache
-        behoben hat.
-
-        SAFETY: The message asks for exactly that. Somebody corrected the file, restarted, and the
-        old steps per millimetre were still waiting to be confirmed (B-228).
-        """
+        """Starte dasselbe Profil neu, oder das berichtigte, wenn es bisher keines gab."""
         profile = previous.profile
-        if profile.obstacle is not None and self._find_profile is not None:
-            profile = await asyncio.to_thread(self._find_profile)
+        had_none = profile.obstacle is not None
+        # Eine klemmende Platte hielte den Neustart sonst auf. Ohne Profil geht er ohnehin nicht.
+        with suppress(TimeoutError):
+            profile = await asyncio.wait_for(
+                _in_own_thread(partial(self._look_again, profile)),
+                None if had_none else _LOOKS_AGAIN_FOR_SECONDS,
+            )
         self._session = self._new_session(profile)
         ready = await self._replace(previous, self._session)
         activation = self._activation
-        if ready and activation is not None and activation["state"] == "failed":
+        if ready and had_none:
+            self._set_activation(profile.runtime_name, "ready")
+        elif ready and activation is not None and activation["state"] == "failed":
             # Jetzt läuft das vorherige Profil wieder. „Keine Steuerung aktiv" wäre falsch.
             self._set_activation(
                 str(activation["name"]), "rolled_back", cast(str | None, activation["message"])
@@ -554,7 +572,14 @@ class RuntimeSupervisor:
     def _set_activation(self, name: str, state: str, message: str | None = None) -> None:
         self._activation = {"name": name, "state": state, "message": message}
         severity, text = _ACTIVATION_LOG[state]
-        record("profile", severity, text.format(name=name), state=state, message=message)
+        severity = "error" if message is not None else severity
+        text = text.format(name=name)
+        record("profile", severity, text, state=state, message=message)
+        if state != "starting":
+            # SAFETY: Somebody who has left „Konfiguration“ meanwhile learns only here which profile
+            # the machine runs with (B-246).
+            told = f"{text} {message}" if message is not None else text
+            self._left_over.append(new_event("message", severity, told))
 
     # ---- Was API-Server und Oberfläche sehen ---------------------------------------------------
 
@@ -669,7 +694,7 @@ class RuntimeSupervisor:
         return configured / profile.runtime_name
 
 
-async def _in_own_thread(work: Callable[[], None]) -> None:
+async def _in_own_thread(work: Callable[[], _Result]) -> _Result:
     """Führe ``work`` aus, ohne die Ereignisschleife aufzuhalten.
 
     SAFETY: Never in the threads of ``asyncio.to_thread``. They may all be waiting for a hanging
@@ -677,7 +702,7 @@ async def _in_own_thread(work: Callable[[], None]) -> None:
     """
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="control")
     try:
-        await asyncio.get_running_loop().run_in_executor(executor, work)
+        return await asyncio.get_running_loop().run_in_executor(executor, work)
     finally:
         executor.shutdown(wait=False)
 
@@ -685,7 +710,7 @@ async def _in_own_thread(work: Callable[[], None]) -> None:
 _ACTIVATION_LOG: Mapping[str, tuple[Severity, str]] = {
     "starting": ("info", "Profil {name} wird aktiviert."),
     "ready": ("info", "Profil {name} ist aktiv."),
-    "rolled_back": ("warning", "Profil {name} startet nicht, das vorherige läuft wieder."),
+    "rolled_back": ("error", "Profil {name} startet nicht, das vorherige läuft wieder."),
     "failed": ("error", "Profil {name} startet nicht, und keine Steuerung ist aktiv."),
 }
 

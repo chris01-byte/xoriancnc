@@ -176,6 +176,8 @@ class ProfileStore:
         self.writing = threading.RLock()
         """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
         ein Aktivator schon während des Aufrufs fertig meldet."""
+        self._first: tuple[Path, str | None] | None = None
+        """Die Datei vom Start, und wie sie lautete, als zuletzt jemand nachsah."""
 
     @property
     def root(self) -> Path:
@@ -193,13 +195,14 @@ class ProfileStore:
         instead gets the corrected one, as long as nobody has changed the draft.
         """
         with self.writing:
-            return self._register(initial_profile_path)
+            first = initial_profile_path.expanduser().resolve()
+            self._first = first, _text_if_readable(first)
+            return self._register(first)
 
-    def _register(self, initial_profile_path: Path) -> str:
+    def _register(self, source: Path) -> str:
         state, known = self._read_state(), self._names()
         if isinstance(state["active"], str):
             return state["active"]
-        source = initial_profile_path.expanduser().resolve()
         name = profile_name_of(source)
         instead = self.what_counts_instead_of(source)
         if instead is not None:
@@ -239,6 +242,36 @@ class ProfileStore:
         return (
             f"{_NOBODY_CHOSE} {first} zählt nicht mehr, nur noch der Entwurf „{name}“, und der "
             "lautet anders."
+        )
+
+    @property
+    def corrected_file(self) -> Path | None:
+        """Nenne die Datei vom Start, wenn sie inzwischen anders lautet und noch kein Profil gilt.
+
+        SAFETY: Somebody has corrected it and is about to confirm the old values of the draft
+        (B-245).
+        """
+        if self._first is None or self._state()["active"] is not None:
+            return None
+        file, text = self._first
+        return file if _text_if_readable(file) not in (text, None) else None
+
+    def note_on(self, name: str, first: Path) -> str | None:
+        """Sage, dass die Datei vom Start nicht zählt, wenn sie anders lautet als dieses Profil.
+
+        SAFETY: Somebody lowers a limit in it, and the machine still drives with the old one (B-31).
+        How to take it over comes with the versions of a profile in LP-10.
+        """
+        file = first.expanduser().resolve()
+        try:
+            is_the_same = _text_if_readable(file) in (self.read(name), None)
+        except ProfileStoreError:
+            return None
+        return (
+            None
+            if is_the_same
+            else f"Es gilt das Profil „{name}“ unter „Konfiguration“. {file} lautet anders und "
+            "zählt nicht mehr."
         )
 
     def list(self) -> list[ProfileDescriptor]:
@@ -520,6 +553,15 @@ class ProfileManager:
 
     def _activate(self, name: str, confirmed: Collection[str]) -> ProfileActivationResult:
         path = self._store.path_for(name)
+        corrected = self._store.corrected_file
+        if corrected is not None:
+            return ProfileActivationResult(
+                name=name,
+                status="rejected",
+                reason="confirmation_required",
+                message=f"{corrected} lautet inzwischen anders. Zuerst die Steuerung neu starten: "
+                "Danach steht unter „Konfiguration“, was gilt.",
+            )
         try:
             profile = load_profile(path)
         except ProfileValidationError:
@@ -619,6 +661,13 @@ def _text_of(path: Path) -> str:
         raise ProfileStoreError(
             f"{path} lässt sich nicht lesen.", reason="internal_error"
         ) from error
+
+
+def _text_if_readable(path: Path) -> str | None:
+    try:
+        return _text_of(path)
+    except ProfileStoreError:
+        return None
 
 
 def _is_profile_name(name: object) -> bool:

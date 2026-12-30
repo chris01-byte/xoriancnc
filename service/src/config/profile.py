@@ -255,6 +255,8 @@ class MachineProfile:
     warnings: tuple[ProfileWarning, ...] = ()
     obstacle: str | None = None
     """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
+    note: str | None = None
+    """Was dazu noch zu sagen ist, wenn die Steuerung damit nicht startet."""
 
     @property
     def has_card(self) -> bool:

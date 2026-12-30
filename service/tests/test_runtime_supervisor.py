@@ -19,7 +19,7 @@ from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.operation_log import LOGGER_NAME
 from core.preview.service import PreviewService
-from core.profile_manager import ProfileManager, ProfileStore
+from core.profile_manager import ProfileManager, ProfileStore, ProfileStoreError
 from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
@@ -73,7 +73,7 @@ def test_a_restart_takes_what_has_been_corrected_meanwhile(
         runtime_directory=tmp_path / "runtime",
         program_store=ProgramStore(tmp_path / "programs"),
         preview_service=PreviewService(),
-        find_profile=lambda: found[-1],
+        look_again=lambda _before: found[-1],
     )
 
     async def restart() -> MachineProfile:
@@ -258,6 +258,7 @@ def test_state_changes_and_activations_reach_the_log(run, caplog) -> None:  # ty
         plant.manager.activate("neu")
         await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
         await asyncio.sleep(0.15)
+        assert [event["message"] for event in plant.events] == ["Profil neu ist aktiv."]
 
     run(scenario)
 
@@ -332,6 +333,25 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
     run(scenario)
 
 
+def test_a_profile_that_runs_but_is_not_kept_is_an_error(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Beim nächsten Einschalten liefe die Maschine wieder mit dem alten."""
+
+    async def scenario(plant: Plant) -> None:
+        def is_full() -> None:
+            raise ProfileStoreError("Es ist kein Platz mehr.", reason="internal_error")
+
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        mill = load_profile(plant.store.path_for("sim"))
+        assert plant.supervisor.activate_profile("neu", mill, is_full).status == "accepted"
+        await plant.until(lambda status: status["profile_activation"]["state"] == "ready")
+        plant.supervisor.drain_events()
+        assert plant.events[-1]["severity"] == "error"
+        assert "ist aber nicht als aktiv vermerkt" in str(plant.events[-1]["message"])
+        assert "kein Platz mehr." in str(plant.events[-1]["message"])
+
+    run(scenario)
+
+
 def test_an_activation_says_what_root_has_to_repair(  # type: ignore[no-untyped-def]
     run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,6 +399,8 @@ def test_a_hanging_disk_does_not_hold_up_a_restart(run) -> None:  # type: ignore
         await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         disk = threading.Event()
+        # Auch die Datei, in der vielleicht jemand etwas berichtigt hat, liegt dort.
+        plant.supervisor._look_again = lambda before: replace(before, note=str(disk.wait()))
         waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
         await asyncio.sleep(0.05)
         try:
@@ -444,8 +466,63 @@ def test_a_failed_activation_reports_what_is_running_now(run, recovers: bool) ->
         assert len(_starts(plant)) == 3
         # Jeder Ausfall steht auch in der Meldungsliste, obwohl es die Sitzung nicht mehr gibt.
         assert plant.event_names.count("control_failed") == (1 if recovers else 2)
+        # SAFETY: Hat er die Ansicht schon verlassen, erfährt er nur hier, womit die Maschine läuft.
+        (told,) = [event for event in plant.events if "Profil neu startet nicht" in str(event)]
+        assert (told["name"], told["severity"]) == ("message", "error")
+        assert "Pin fehlt." in str(told["message"])
+        assert ("das vorherige läuft wieder" in str(told["message"])) is recovers
 
     run(scenario)
+
+
+def test_after_an_obstacle_a_restart_activates_the_corrected_profile(run) -> None:  # type: ignore[no-untyped-def]
+    """Davor war auch die Aktivierung des Entwurfs gescheitert. Danach stand da, das vorherige
+    Profil laufe wieder, und gelaufen ist das berichtigte."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        mill, session = load_profile(plant.store.path_for("sim")), plant.supervisor._session
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+        session.profile = replace(mill, obstacle="Es ist noch kein Profil aktiviert.")
+        plant.supervisor._set_activation("neu", "failed", "Pin fehlt.")
+        plant.supervisor._look_again = lambda _before: replace(mill, runtime_name="berichtigt")
+
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        status = await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert status["profile_activation"] == {
+            "name": "berichtigt",
+            "state": "ready",
+            "message": None,
+        }
+        plant.supervisor.drain_events()
+        assert plant.events[-1]["message"] == "Profil berichtigt ist aktiv."
+
+    run(scenario, "broken")
+
+
+def test_a_failed_start_says_that_the_file_does_not_count(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Er berichtigt sie gerade, denn die Karte antwortet nicht (B-31). Fällt die
+    Steuerung im Betrieb aus, liegt es nicht am Profil."""
+
+    async def scenario(plant: Plant) -> None:
+        note = "Es gilt das Profil „sim“. /home/sim.toml zählt nicht mehr."
+        plant.supervisor._look_again = lambda before: replace(before, note=note)
+
+        def failed(status: dict) -> bool:
+            return status["link"]["linuxcnc"] == "failed"
+
+        assert note not in (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        assert (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"].endswith(note)
+
+        fake_linuxcnc.play(plant.fake, "ready\nwait 0.2\nfail milltask hat sich beendet.\nexit 4")
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        cause = (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+        assert cause == "milltask hat sich beendet."
+
+    run(scenario, "broken")
 
 
 def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_runs(run) -> None:  # type: ignore[no-untyped-def]

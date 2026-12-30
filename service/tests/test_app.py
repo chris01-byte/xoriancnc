@@ -20,7 +20,7 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
-from core.profile_manager import ProfileStore
+from core.profile_manager import ProfileActivationResult, ProfileManager, ProfileStore
 from tests import mesa_profiles
 from tests.visitors import load_setup, log_in
 from xoriand import app
@@ -538,6 +538,83 @@ def test_a_file_that_got_worse_does_not_cost_the_screen(home: Path) -> None:
     # Sonst bestätigt jemand unter „Konfiguration“ die Werte, die er gerade ändern wollte.
     assert "stehen noch die Werte von davor" in obstacle
     assert store.descriptor("mine").draft
+
+
+class _Accepts:
+    """Eine Steuerung, die jedes Profil nimmt."""
+
+    activating: str | None = None
+    uses_a_card = False
+
+    def activate_profile(self, name: str, *_: object) -> ProfileActivationResult:
+        return ProfileActivationResult(name, "accepted")
+
+
+def test_nobody_confirms_the_old_values_after_correcting_the_file(home: Path) -> None:
+    """# SAFETY: Er berichtigte darin die Schritte je Millimeter, startete nichts neu und aktivierte
+    den Entwurf, wie es die Meldung sagt. Die Fräse fuhr mit den alten (B-245)."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    manager = ProfileManager(store, _Accepts())
+    ids = [warning.id for warning in manager.validate("mine").warnings]
+    corrected = _risky(home, axes__x__drive__steps_per_mm=400)
+    first.write_text(corrected, encoding="utf-8")
+
+    for _ in range(2):
+        answer = manager.activate("mine", ids)
+        assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
+        assert str(first) in str(answer.message) and "neu starten" in str(answer.message)
+    # Nach dem Neustart steht im Entwurf, was in der Datei steht.
+    app._active_profile(store, first)
+    assert store.read("mine") == corrected
+    assert manager.activate("mine", ids).status == "accepted"
+
+    # Eine Datei, die es nicht mehr gibt, sagt auch nichts anderes.
+    first.unlink()
+    assert manager.activate("mine", ids).status == "accepted"
+    # Gilt erst eines, zählt sie nicht mehr. Die Steuerung ließe sich dafür auch nicht neu starten.
+    store.mark_active("mine")
+    first.write_text(_risky(home), encoding="utf-8")
+    store.put("other", corrected)
+    assert manager.activate("other", ids).status == "accepted"
+
+
+def test_a_file_that_does_not_count_any_more_is_named(home: Path) -> None:
+    """# SAFETY: Ohne Warnungen gilt die Datei sofort. Dann antwortete die Karte nicht, und er
+    berichtigte Adresse und Schritte darin. Es blieb bei den alten, ohne ein Wort dazu (B-31)."""
+    first = home / "mine.toml"
+    text = mesa_profiles.as_toml(mesa_profiles.document())
+    first.write_text(text, encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    profile = app._active_profile(store, first)
+    assert (profile.obstacle, profile.note) == (None, None)
+
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=400), encoding="utf-8")
+    for again in (
+        app._profile_again(store, first, profile),
+        app._active_profile(ProfileStore(home / "profiles"), first),
+    ):
+        assert again.axes == profile.axes
+        assert "Es gilt das Profil „mine“" in str(again.note) and str(first) in str(again.note)
+    first.write_text(text, encoding="utf-8")
+    assert app._profile_again(store, first, profile).note is None
+    first.unlink()
+    assert app._profile_again(store, first, profile).note is None
+
+
+def test_a_restart_looks_for_another_profile_only_if_none_ran(home: Path) -> None:
+    """# SAFETY: Bisher gab es keines, und die Meldung bat, die Datei zu berichtigen (B-228). Lief
+    schon eines, bleibt es dabei, was auch immer der Speicher inzwischen nennt: Das andere hat
+    niemand bestätigt."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    waiting = app._active_profile(store, first)
+    first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
+    running = app._profile_again(store, first, waiting)
+    assert (running.obstacle, running.runtime_name) == (None, "mine")
+
+    store.put("other", _risky(home, axes__x__drive__steps_per_mm=400))
+    store.mark_active("other")
+    assert app._active_profile(store, first).runtime_name == "other"
+    assert app._profile_again(store, first, running) == running
 
 
 def test_a_draft_corrected_by_hand_counts_as_well(home: Path) -> None:
