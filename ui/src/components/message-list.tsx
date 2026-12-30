@@ -1,6 +1,7 @@
-import { de, eventTitle, interpolate, rejectionText } from '../i18n/de';
+import { de, eventTitle } from '../i18n/de';
 import { formatMoment } from '../i18n/format';
 import type { Message, Rejection } from '../state/machine-store';
+import { rejectionLine } from '../state/messages';
 import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
@@ -24,7 +25,7 @@ export function MessageList({
       {commandError === null ? null : (
         <p className="note" data-tone="danger">
           <time dateTime={commandError.at}>{formatMoment(commandError.at, undefined, true)}</time>{' '}
-          {interpolate(de.event.rejected, { reason: rejectionText(commandError) })}
+          {rejectionLine(commandError)}
         </p>
       )}
       {messages.length === 0 ? <p>{de.event.noEvents}</p> : null}

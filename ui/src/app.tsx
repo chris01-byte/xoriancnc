@@ -260,7 +260,8 @@ export function App() {
                 api={profileApi}
                 draft={profileDraft}
                 onDraft={setProfileDraft}
-                onFailure={(message) => store.recordFailure(message)}
+                onAttempt={() => store.beginAttempt()}
+                onFailure={(message, profile) => store.recordFailure(message, profile)}
                 sendCommand={sendCommand}
                 status={machine}
               />

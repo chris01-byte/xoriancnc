@@ -3,6 +3,7 @@ import { useState, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ProfileApiError,
   mesaBoards,
   type ControllerDetection,
   type ProfileActivation,
@@ -1142,6 +1143,83 @@ ip = "10.0.0.5"
     });
   });
 
+  describe('SAFETY: sagt ohne Antwort nicht, das Profil sei nicht aktiviert', () => {
+    // Der Service holte es nach, und oben stand weiter das Gegenteil (B-256).
+    const pressed = async (cause: Error, onFailure = vi.fn()) => {
+      const api = fakeApi();
+      const view = (activation: ProfileActivationStatus | null) => (
+        <Page
+          activation={activation}
+          api={api}
+          onFailure={onFailure}
+          sendCommand={acceptedCommand}
+          status={baseStatus}
+        />
+      );
+      const { rerender } = render(view(null));
+      await screen.findByText('1/6');
+      fireEvent.click(button(de.configuration.expert));
+      fireEvent.click(button(de.configuration.validate));
+      await screen.findByText(de.configuration.valid);
+      api.activate.mockRejectedValueOnce(cause);
+      fireEvent.click(apply());
+      await screen.findByRole('alert');
+      return { onFailure, show: (now: ProfileActivationStatus) => rerender(view(now)) };
+    };
+
+    it.each([
+      ['es kam keine', new ProfileApiError('Keine Antwort.', 'internal_error', 0), 'ist offen'],
+      ['es kam eine Absage', new ProfileApiError('Belegt.', 'busy', 409), 'ist nicht aktiviert'],
+    ])('%s', async (_, cause, text) => {
+      const { onFailure } = await pressed(cause);
+      expect(screen.getByRole('alert')).toHaveTextContent(text);
+      expect(screen.getByRole('alert')).toHaveTextContent(cause.message);
+      expect(onFailure).toHaveBeenCalledWith(expect.stringContaining(text), 'draft-sim');
+    });
+
+    it('und nimmt es zurück, sobald es doch gilt', async () => {
+      const { show } = await pressed(new ProfileApiError('Keine Antwort.', 'internal_error', 0));
+      show({ name: 'anderes', state: 'ready', message: null });
+      expect(screen.getByRole('alert')).toHaveTextContent('ist offen');
+      show({ name: 'draft-sim', state: 'ready', message: null });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
+
+  it('SAFETY: zeigt neben der Taste, welches Profil gilt', async () => {
+    // Ob das Aktivieren ging, steht so auch da, wo er gerade hinsieht.
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false },
+      { name: 'alt', active: false, draft: false },
+    ]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await listed('alt');
+    fireEvent.click(button(de.configuration.reuse));
+    await screen.findByText('6/6');
+    const inForce = interpolate(de.configuration.inForce, { name: 'sim' });
+    expect(screen.getByText(inForce)).toBeInTheDocument();
+    fireEvent.click(button(de.configuration.expert));
+    expect(screen.getByText(inForce)).toBeInTheDocument();
+  });
+
+  it('sagt neben der Taste, dass noch keines gilt', async () => {
+    const api = fakeApi([{ name: 'neu', active: false, draft: true }]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await listed('neu');
+    fireEvent.click(button(de.configuration.expert));
+    expect(screen.getByText(de.configuration.noneInForce)).toBeInTheDocument();
+  });
+
+  it('meldet jeden neuen Versuch, damit ein alter Fehlschlag verschwindet', async () => {
+    const onAttempt = vi.fn();
+    const shared = { api: fakeApi(), onAttempt, sendCommand: acceptedCommand, status: baseStatus };
+    render(<Page {...shared} />);
+    await screen.findByText('1/6');
+    expect(onAttempt).not.toHaveBeenCalled();
+    fireEvent.click(button(de.configuration.saveDraft));
+    expect(onAttempt).toHaveBeenCalledTimes(1);
+  });
+
   it('lässt stehen, warum nichts aktiviert ist, auch wenn eine neue Liste kommt', async () => {
     const api = fakeApi();
     const view = (activation: ProfileActivationStatus | null) => (
@@ -1171,7 +1249,9 @@ ip = "10.0.0.5"
       target: { value: ' ' },
     });
     fireEvent.click(button(de.configuration.next));
-    await waitFor(() => expect(onFailure).toHaveBeenCalledWith(de.configuration.missing.names));
+    await waitFor(() =>
+      expect(onFailure).toHaveBeenCalledWith(de.configuration.missing.names, undefined),
+    );
     expect(screen.getByRole('alert')).toHaveTextContent(de.configuration.missing.names);
   });
 
@@ -1389,12 +1469,17 @@ ip = "10.0.0.5"
 function Page({
   isShown = true,
   ...props
-}: Omit<ComponentProps<typeof ConfigurationView>, 'draft' | 'onDraft' | 'onFailure'> & {
+}: Omit<
+  ComponentProps<typeof ConfigurationView>,
+  'draft' | 'onAttempt' | 'onDraft' | 'onFailure'
+> & {
   isShown?: boolean;
-  onFailure?: (message: string) => void;
+  onAttempt?: () => void;
+  onFailure?: (message: string, profile?: string) => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
-  const shown = { onFailure: () => undefined, ...props, draft, onDraft: setDraft };
+  const silent = { onAttempt: () => undefined, onFailure: () => undefined };
+  const shown = { ...silent, ...props, draft, onDraft: setDraft };
   return isShown ? <ConfigurationView {...shown} /> : null;
 }
 

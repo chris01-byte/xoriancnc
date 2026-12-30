@@ -11,6 +11,7 @@ import {
 
 import {
   mesaBoards,
+  ProfileApiError,
   type ControllerDetection,
   type MesaBoard,
   type ProfileApi,
@@ -26,6 +27,7 @@ import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { activationText, isActivatedAfterAll } from '../state/machine-store';
 import {
   readFields,
   writeField,
@@ -42,8 +44,13 @@ interface ConfigurationViewProps {
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
   activation?: ProfileActivationStatus | null;
-  /** Etwas Verlangtes ging nicht. In der Ansicht selbst steht es vielleicht außer Sicht. */
-  onFailure(message: string): void;
+  /** Der Bediener verlangt wieder etwas. */
+  onAttempt(): void;
+  /**
+   * Etwas Verlangtes ging nicht. In der Ansicht selbst steht es vielleicht außer Sicht. `profile`
+   * nennt das Profil, das dabei nicht aktiv geworden ist.
+   */
+  onFailure(message: string, profile?: string): void;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
@@ -121,6 +128,9 @@ const nothingChecked: Checks = {
   warnings: [],
 };
 
+/** Der Auftrag kam vielleicht an, nur die Antwort nicht. */
+class OutcomeIsOpen extends Error {}
+
 const wizardSteps = de.configuration.steps;
 const axesStep = 2;
 /** Spätestens dann steht im Status, dass die Steuerung wechselt. */
@@ -134,6 +144,7 @@ const switches = ['min', 'max', 'home'] as const;
 export function ConfigurationView({
   api,
   draft,
+  onAttempt,
   onDraft,
   onFailure,
   sendCommand,
@@ -155,7 +166,12 @@ export function ConfigurationView({
   const [activeToml, setActiveToml] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** Warum etwas nicht ging, das der Bediener verlangt hat. Es bleibt stehen, bis er weitermacht. */
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    /** Dieses Profil ist nicht aktiv geworden, und so sah die Aktivierung davor aus. */
+    profile?: string;
+    before?: string;
+  } | null>(null);
   /** Warum die Liste oder ein Text daraus fehlt. */
   const [listError, setListError] = useState<string | null>(null);
   const forgetErrors = () => {
@@ -227,19 +243,31 @@ export function ConfigurationView({
       hasLeft.current = true;
     };
   }, []);
-  /** Tut, was der Bediener verlangt, und sagt ihm, wo auch immer er ist, woran es scheitert. */
-  const ask = async (work: () => Promise<void>, describe?: (message: string) => string) => {
+  /**
+   * Tut, was der Bediener verlangt, und sagt ihm, wo auch immer er ist, woran es scheitert.
+   * `profile` soll dabei aktiv werden.
+   */
+  const ask = async (work: () => Promise<void>, profile?: string) => {
     if (isAsking) return;
     setIsAsking(true);
     forgetErrors();
+    onAttempt();
     try {
       await work();
     } catch (cause) {
-      const message = messageFrom(cause);
+      const reason = messageFrom(cause);
+      const { maybeActivated, notActivated } = de.configuration;
+      const outcome = cause instanceof OutcomeIsOpen ? maybeActivated : notActivated;
+      const message =
+        profile === undefined ? reason : interpolate(outcome, { message: reason, name: profile });
       // SAFETY: Here it stands above the list, and the key may be a page below. Whoever saw nothing
       // took the new profile for active (B-252).
-      onFailure(describe?.(message) ?? message);
-      setError(describe?.(message) ?? failed(message));
+      onFailure(message, profile);
+      setError(
+        profile === undefined
+          ? { message: failed(message) }
+          : { message, profile, before: activationText(activation) },
+      );
     } finally {
       setIsAsking(false);
     }
@@ -418,7 +446,7 @@ export function ConfigurationView({
       setNotice(null);
       forgetErrors();
     } catch (cause) {
-      setError(failed(messageFrom(cause)));
+      setError({ message: failed(messageFrom(cause)) });
     }
   };
   /** Fragt vorher, wenn dabei etwas verloren geht. */
@@ -440,11 +468,13 @@ export function ConfigurationView({
       if (!canActivate(result, checks.warnings)) {
         throw new Error(result.valid ? de.configuration.hasNewWarnings : de.configuration.invalid);
       }
-      const answer = await api.activate(
-        toProfileName(profileName),
-        toml,
-        result.warnings.map(({ id }) => id),
-      );
+      const confirmed = result.warnings.map(({ id }) => id);
+      const answer = await api
+        .activate(toProfileName(profileName), toml, confirmed)
+        .catch((cause: unknown) => {
+          const isUnanswered = cause instanceof ProfileApiError && cause.status === 0;
+          throw isUnanswered ? new OutcomeIsOpen(cause.message) : cause;
+        });
       isAccepted = answer.status === 'accepted';
       if (!isAccepted) {
         throw new Error(answer.message ?? '');
@@ -454,8 +484,10 @@ export function ConfigurationView({
       window.setTimeout(() => setActivatingSince(null), isAccepted ? showsActivationAfterMs : 0);
     }
   };
-  const notActivated = (message: string) =>
-    interpolate(de.configuration.notActivated, { message, name: toProfileName(profileName) });
+  const onActivate = () => void ask(activate, toProfileName(profileName));
+  const inForce = profiles?.find(({ active }) => active)?.name ?? null;
+  const isOvertaken = isActivatedAfterAll(error?.profile, error?.before ?? '', activation);
+  const shownError = (isOvertaken ? undefined : error?.message) ?? listError;
 
   const runDirectionTest = async () => {
     holdDirection({ subject: atTheMachine, value: false });
@@ -470,7 +502,7 @@ export function ConfigurationView({
       });
       setNotice(de.configuration.directionTest);
     } catch (cause) {
-      setError(failed(messageFrom(cause)));
+      setError({ message: failed(messageFrom(cause)) });
     }
   };
 
@@ -500,9 +532,9 @@ export function ConfigurationView({
       </Softkeys>
 
       {isLoading ? <p className="hint">{de.configuration.loading}</p> : null}
-      {error !== null || listError !== null ? (
+      {shownError !== null ? (
         <p className="note" data-tone="danger" role="alert">
-          {error ?? listError}
+          {shownError}
         </p>
       ) : null}
       {notice !== null ? <p className="note">{notice}</p> : null}
@@ -548,6 +580,7 @@ export function ConfigurationView({
           detection={detection}
           directionAllowed={testStepsAllowed}
           fields={fields}
+          inForce={inForce}
           isAsking={isAsking}
           isBusy={isBusy}
           onCheck={check}
@@ -561,7 +594,7 @@ export function ConfigurationView({
           onPrevious={() => edit(() => ({ step: Math.max(step - 1, 0) }))}
           onSave={() => void ask(async () => void (await save()))}
           onValidate={() => void ask(async () => void (await validate()))}
-          onActivate={() => void ask(activate, notActivated)}
+          onActivate={onActivate}
           profileName={profileName}
           setProfileName={editName}
           status={status}
@@ -572,9 +605,10 @@ export function ConfigurationView({
         <ExpertEditor
           checks={checks}
           diff={diff}
+          inForce={inForce}
           isAsking={isAsking}
           isBusy={isBusy}
-          onActivate={() => void ask(activate, notActivated)}
+          onActivate={onActivate}
           onCheck={check}
           onName={editName}
           onSave={() => void ask(async () => void (await save()))}
@@ -630,6 +664,8 @@ interface WizardProps {
   directionAllowed: boolean;
   /** `null`, wenn der Assistent sie nicht lesen kann. */
   fields: ProfileFields | null;
+  /** Mit diesem Profil arbeitet die Maschine, `null`, wenn es noch keines gibt. */
+  inForce: string | null;
   /** Eine Anfrage läuft schon. */
   isAsking: boolean;
   /** Ein Wechsel läuft schon, oder eine Anfrage. */
@@ -868,9 +904,19 @@ function SummaryStep(props: WizardProps) {
         onCheck={props.onCheck}
         validation={props.validation}
       />
+      <InForce name={props.inForce} />
       <ActivateButton {...props} />
     </div>
   );
+}
+
+/**
+ * SAFETY: Next to the key, and not a message but a state. Whatever becomes of the activation, here
+ * it says with which profile the machine works.
+ */
+function InForce({ name }: { name: string | null }) {
+  const { inForce, noneInForce } = de.configuration;
+  return <p className="hint">{name === null ? noneInForce : interpolate(inForce, { name })}</p>;
 }
 
 /** Nennt das Profil. Wer in der Liste danebengetippt hat, sieht es hier noch rechtzeitig. */
@@ -891,6 +937,7 @@ function ActivateButton(
 interface ExpertEditorProps {
   checks: Checks;
   diff: string[];
+  inForce: string | null;
   isAsking: boolean;
   isBusy: boolean;
   onActivate(): void;
@@ -921,6 +968,7 @@ function ExpertEditor(props: ExpertEditorProps) {
         spellCheck={false}
         value={props.toml}
       />
+      <InForce name={props.inForce} />
       <div className="actions">
         <TouchButton disabled={props.isAsking} onClick={props.onSave}>
           {de.configuration.saveDraft}

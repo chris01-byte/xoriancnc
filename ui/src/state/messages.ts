@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { de, interpolate, rejectionText } from '../i18n/de';
 import type { Message, Rejection } from './machine-store';
 
 /** So heißt im Speicher dieses Tabs, bis wohin jemand die Meldungen gelesen hat. */
@@ -34,6 +35,9 @@ export function mostImportant(
  *
  * SAFETY: A fault ends a held jog, and its next renewal is refused. „Kommando abgelehnt“ stood there
  * instead of „Der Antrieb der Achse X meldet eine Störung“.
+ *
+ * SAFETY: A profile that has not become active goes before every older fault. Behind one that the
+ * operator knew already, nobody saw it, and the new profile passed for active (B-257).
  */
 export function isOutrun(
   rejection: Rejection,
@@ -41,10 +45,17 @@ export function isOutrun(
   unread: readonly Message[],
 ): boolean {
   const since = unreadMessages(messages, rejection.after).length;
-  return unread.some(
-    ({ event }, index) =>
-      event.severity === 'error' || (index < since && event.severity === 'warning'),
+  const isAboutAProfile = rejection.failure?.profile !== undefined;
+  return unread.some(({ event }, index) =>
+    index < since ? event.severity !== 'info' : event.severity === 'error' && !isAboutAProfile,
   );
+}
+
+/** Sagt, was abgelehnt wurde oder sonst nicht ging. */
+export function rejectionLine(rejection: Rejection): string {
+  return rejection.failure === undefined
+    ? interpolate(de.event.rejected, { reason: rejectionText(rejection) })
+    : rejectionText(rejection);
 }
 
 /** Merkt sich, bis wohin gelesen ist, auch über ein Neuladen der Seite hinweg. */

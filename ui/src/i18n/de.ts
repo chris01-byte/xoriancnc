@@ -467,6 +467,9 @@ export const de = {
     },
     apply: 'Profil „{name}“ aktivieren',
     notActivated: 'Profil „{name}“ ist nicht aktiviert. {message}',
+    maybeActivated: 'Ob Profil „{name}“ jetzt gilt, ist offen. {message}',
+    inForce: 'Zurzeit gilt das Profil „{name}“.',
+    noneInForce: 'Zurzeit gilt noch kein Profil. Die Steuerung bleibt aus.',
     hasNewWarnings: 'Es gibt dazu Warnungen, die noch niemand bestätigt hat.',
     activation: {
       starting: 'Profil „{name}“ wird aktiviert, die Steuerung startet neu …',

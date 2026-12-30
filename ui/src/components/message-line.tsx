@@ -1,7 +1,7 @@
-import { de, interpolate, rejectionText } from '../i18n/de';
+import { de, interpolate } from '../i18n/de';
 import { formatMoment } from '../i18n/format';
 import type { Message, Rejection } from '../state/machine-store';
-import { isOutrun, mostImportant, unreadMessages } from '../state/messages';
+import { isOutrun, mostImportant, rejectionLine, unreadMessages } from '../state/messages';
 
 interface MessageLineProps {
   commandError: Rejection | null;
@@ -20,10 +20,7 @@ export function MessageLine({ commandError, messages, onOpen, readUntil }: Messa
   const isUnread = rejection !== null || (message !== null && unread.includes(message));
   const shown =
     rejection !== null
-      ? {
-          at: rejection.at,
-          text: interpolate(de.event.rejected, { reason: rejectionText(rejection) }),
-        }
+      ? { at: rejection.at, text: rejectionLine(rejection) }
       : message !== null
         ? { at: message.event.timestamp, text: message.event.message }
         : null;

@@ -90,6 +90,38 @@ describe('Ablehnungen', () => {
   });
 });
 
+describe('Ein Fehlschlag, der kein Kommando ist', () => {
+  const fault = apiEvent(1, {
+    message: 'Unter 10.0.0.5 antwortet keine Karte.',
+    severity: 'error',
+  });
+  const failure = (after: string, profile?: string): Rejection => ({
+    ...rejected(after, 'not_executed', 'Profil „neu“ ist nicht aktiviert.'),
+    failure: { profile, before: '' },
+  });
+
+  it('SAFETY: steht beim Aktivieren vor jeder älteren Störung', () => {
+    // Sie verdeckte ihn, und wer sie schon kannte, hielt das neue Profil für aktiv (B-257).
+    const { rerender } = render(line([fault], { error: failure(fault.event_id, 'neu') }));
+    expect(button()).toHaveTextContent('09:15:00Profil „neu“ ist nicht aktiviert.');
+    expect(button()).toHaveAttribute('data-severity', 'error');
+    // Eine neuere geht auch hier vor.
+    const later = apiEvent(2, { message: 'Der Antrieb der Achse X', severity: 'error' });
+    rerender(line([later, fault], { error: failure(fault.event_id, 'neu') }));
+    expect(button()).toHaveTextContent('Der Antrieb der Achse X');
+    // Und vor allem anderen bleibt die ältere stehen.
+    rerender(line([fault], { error: failure(fault.event_id) }));
+    expect(button()).toHaveTextContent('antwortet keine Karte');
+  });
+
+  it('heißt auch in der Liste nicht „Kommando abgelehnt“', () => {
+    const error = failure(fault.event_id, 'neu');
+    render(<MessageList commandError={error} messages={[]} onClose={vi.fn()} />);
+    expect(screen.getByText(/„neu“ ist nicht aktiviert/)).toBeInTheDocument();
+    expect(screen.queryByText(/abgelehnt/)).not.toBeInTheDocument();
+  });
+});
+
 describe('Meldungszeile', () => {
   const info = apiEvent(1, { message: 'eins' });
   const warning = apiEvent(2, { message: 'zwei', severity: 'warning' });

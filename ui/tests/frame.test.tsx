@@ -552,9 +552,11 @@ describe('Tastenreihen', () => {
         message: 'Erst ausschalten.',
       },
     };
+    let isFull = true;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (isFull && init?.method === 'PUT') throw new Error('Platte voll.');
         const document = Object.entries(documents).find(([end]) => url.endsWith(end));
         return new Response(document ? JSON.stringify({ v: 1, ...document[1] }) : '');
       }),
@@ -570,8 +572,14 @@ describe('Tastenreihen', () => {
     fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
     await answered();
     fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.saveDraft }));
+    await answered();
+    const inTheLine = () => document.querySelector('.message-line__text');
+    expect(inTheLine()).toHaveTextContent(de.localErrors.connectionLost);
+    isFull = false;
     fireEvent.click(screen.getByRole('button', { name: de.configuration.validate }));
     await answered();
+    expect(inTheLine()).not.toHaveTextContent(de.localErrors.connectionLost);
     fireEvent.click(
       screen.getByRole('button', {
         name: interpolate(de.configuration.apply, { name: 'draft-sim' }),
@@ -580,7 +588,12 @@ describe('Tastenreihen', () => {
     fireEvent.keyDown(document.body, { key: 'F1' });
     await answered();
     expect(region(names.setup)).toBeInTheDocument();
-    expect(screen.getByText(/„draft-sim“ ist nicht aktiviert\. Erst ausschalten\./)).toBeVisible();
+    const failure = /^Profil „draft-sim“ ist nicht aktiviert\. Erst ausschalten\./;
+    expect(screen.getByText(failure)).toBeVisible();
+    // Beim zweiten Versuch geht es.
+    const activation = { name: 'draft-sim', state: 'ready', message: null } as const;
+    act(() => service.receive(statusDelta((received += 1), { profile_activation: activation })));
+    expect(screen.queryByText(/ist nicht aktiviert/)).not.toBeInTheDocument();
   });
 
   it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])(
