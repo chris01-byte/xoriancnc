@@ -11,11 +11,27 @@ function jsonResponse(document: unknown, status = 200): Response {
 }
 
 describe('ProfileApi', () => {
+  it('löscht einen Entwurf und sagt, warum es nicht ging', async () => {
+    const deleted = jsonResponse({ v: 1, deleted: 'alt' });
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(deleted);
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+    await expect(api.remove('alt')).resolves.toBeUndefined();
+    expect(fetchFn).toHaveBeenCalledWith(
+      'http://service.test/api/v1/profiles/alt',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    const message = '„sim“ gilt oder galt schon einmal.';
+    fetchFn.mockResolvedValueOnce(
+      jsonResponse({ v: 1, status: 'rejected', reason: 'invalid_params', message }, 400),
+    );
+    await expect(api.remove('sim')).rejects.toThrow(message);
+  });
+
   it('speichert TOML als text/plain und URL-kodiert den Entwurfsnamen', async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({
         v: 1,
-        profile: { name: 'draft-sim', draft: true, active: false },
+        profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
       }),
     );
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
@@ -101,13 +117,23 @@ describe('ProfileApi', () => {
 
   it('SAFETY: hält ein Profil nicht für geprüft, wenn unklar ist, wovor es warnt', async () => {
     const warnings = [{ id: 'a:x', path: 'x', message: 'Folge' }];
-    const result = { v: 1, name: 'neu', valid: true, errors: [], warnings };
+    const machine = { name: 'Meine Fräse', new: false, tools: 12, systems: ['g54'] };
+    const result = { v: 1, name: 'neu', valid: true, errors: [], warnings, machine };
     const fetchFn = vi.fn<typeof fetch>();
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
     fetchFn.mockResolvedValueOnce(jsonResponse(result));
     await expect(api.validate('neu')).resolves.toMatchObject({ warnings });
     for (const broken of [undefined, null, ['Folge'], [{ path: 'x', message: 'Folge' }]]) {
       fetchFn.mockResolvedValueOnce(jsonResponse({ ...result, warnings: broken }));
+      await expect(api.validate('neu')).rejects.toThrow();
+    }
+    // Auch nicht, wenn unklar ist, wessen Nullpunkte danach gelten.
+    for (const broken of [
+      undefined,
+      { ...machine, tools: '12' },
+      { ...machine, systems: ['g53'] },
+    ]) {
+      fetchFn.mockResolvedValueOnce(jsonResponse({ ...result, machine: broken }));
       await expect(api.validate('neu')).rejects.toThrow();
     }
   });

@@ -148,6 +148,7 @@ const setupAvailability: SetupActionAvailability = {
   step: true,
   jogStop: true,
   wcs: true,
+  measure: true,
   override: true,
 };
 
@@ -168,6 +169,8 @@ function toolTable() {
     status: 'accepted' as const,
     data: {
       revision: 1,
+      checksum: 'c1',
+      deviations: [],
       tools: [
         {
           tool: 1,

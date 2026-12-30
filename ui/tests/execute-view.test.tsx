@@ -293,5 +293,6 @@ describe('ExecuteView: Bedienung', () => {
 });
 
 function tool(number: number): StatusData['tool'] {
-  return { number, length_offset_active: true, length_offset_mm: 50, doubtful_numbers: [] };
+  const offset = { length_offset_active: true, length_offset_mm: 50 };
+  return { ...baseStatus.tool, ...offset, number };
 }

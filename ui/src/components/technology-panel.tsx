@@ -89,6 +89,10 @@ function ToolFacts({
       {doubtful.length === 0 ? null : (
         <mark>{interpolate(de.technology.maybe, { tools: doubtful.join(de.technology.or) })}</mark>
       )}{' '}
+      {/* SAFETY: LinuxCNC begins with an empty spindle, whatever is in it. */}
+      {tool.last_number ? (
+        <mark>{interpolate(de.technology.before, { tool: tool.last_number })}</mark>
+      ) : null}{' '}
       {tool.number === 0
         ? de.technology.noTool
         : entry === undefined

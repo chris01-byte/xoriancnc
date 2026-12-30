@@ -124,9 +124,34 @@ export interface ToolEntry {
   comment: string;
 }
 
+/** Damit rechnet LinuxCNC. Einen Versatz zur Seite kennt die Werkzeugtabelle nicht. */
+export interface ToolMeasures {
+  tool: number;
+  length_mm: number;
+  diameter_mm: number;
+  x_mm: number;
+  y_mm: number;
+}
+
 export interface ToolTable {
   revision: number;
+  /** Nennt beim Speichern, welche Tabelle der Bediener vor sich hatte. */
+  checksum: string;
   tools: ToolEntry[];
+  /** Mit diesen Werkzeugen rechnet LinuxCNC anders, etwa nach `G10 L1` in einem Programm. */
+  deviations: ToolMeasures[];
+}
+
+/** Die gemerkte Höhe, gegen die der Service Werkzeuglängen rechnet. */
+export interface LengthReference {
+  /** Damit ist sie gesetzt, 0 für die leere Spindel. */
+  tool: number;
+  set_at: string;
+}
+
+export interface LengthFromPosition {
+  length_mm: number;
+  reference: LengthReference;
 }
 
 export interface Position {
@@ -163,6 +188,8 @@ export interface StatusFields {
     dtg: Position;
     /** Eine Verschiebung mit G52 oder G92 ist in `work` eingerechnet. */
     shifted: boolean;
+    /** Weg je Achse, seit jemand „Ab hier messen“ gedrückt hat, `null`, solange niemand misst. */
+    measured: Position | null;
   };
   active_wcs: Wcs;
   origins: Origins;
@@ -175,6 +202,10 @@ export interface StatusFields {
      * gibt keinen Zweifel.
      */
     doubtful_numbers: number[];
+    /** `false`, solange seit dem Start der Steuerung niemand gesagt hat, was steckt. */
+    confirmed: boolean;
+    /** Dieses steckte vor dem Start, 0 für keines. `null`, wenn es niemand weiß. */
+    last_number: number | null;
   };
   overrides: {
     feed: number;
@@ -253,6 +284,8 @@ export interface StatusFields {
   pending: PendingToolChange[];
   /** Ändert sie sich, ist die Werkzeugtabelle eine andere. */
   tool_table_checksum: string | null;
+  /** `null`, solange sich niemand eine Höhe gemerkt hat. */
+  length_reference: LengthReference | null;
   profile_activation: ProfileActivationStatus | null;
   /**
    * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
@@ -307,6 +340,7 @@ export type CommandAction =
   | 'wcs.zero_axis'
   | 'wcs.history.get'
   | 'wcs.take_back'
+  | 'position.measure_from_here'
   | 'mdi.execute'
   | 'override.set'
   | 'program.load'
@@ -318,6 +352,9 @@ export type CommandAction =
   | 'program.set_single_block'
   | 'tool.table.get'
   | 'tool.table.update'
+  | 'tool.set_in_spindle'
+  | 'tool.length_reference.set'
+  | 'tool.length_from_position'
   | 'tool_change.confirm'
   | 'probe.edge'
   | 'probe.corner'
@@ -603,6 +640,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   release: isRelease,
   pending: (value) => Array.isArray(value) && value.every(isPendingToolChange),
   tool_table_checksum: isTextOrNull,
+  length_reference: (value) => value === null || isLengthReference(value),
   profile_activation: (value) => value === null || isActivation(value),
   unavailable_functions: isStringArray,
   access: isAccess,
@@ -628,6 +666,35 @@ function isPendingToolChange(value: unknown): value is PendingToolChange {
 }
 
 /** Prüft einen Eintrag der Werkzeugtabelle. */
+/** Prüft die Antwort auf `tool.table.*`. */
+export function isToolTable(value: unknown): value is ToolTable {
+  return (
+    isRecord(value) &&
+    isCount(value.revision) &&
+    typeof value.checksum === 'string' &&
+    Array.isArray(value.tools) &&
+    value.tools.every(isToolEntry) &&
+    Array.isArray(value.deviations) &&
+    value.deviations.every(isToolMeasures)
+  );
+}
+
+function isToolMeasures(value: unknown): value is ToolMeasures {
+  return (
+    isRecord(value) &&
+    [value.tool, value.length_mm, value.diameter_mm, value.x_mm, value.y_mm].every(isNumber)
+  );
+}
+
+function isLengthReference(value: unknown): value is LengthReference {
+  return isRecord(value) && isCount(value.tool) && typeof value.set_at === 'string';
+}
+
+/** Prüft die Antwort auf `tool.length_from_position`. */
+export function isLengthFromPosition(value: unknown): value is LengthFromPosition {
+  return isRecord(value) && isNumber(value.length_mm) && isLengthReference(value.reference);
+}
+
 export function isToolEntry(value: unknown): value is ToolEntry {
   return (
     isRecord(value) &&
@@ -655,7 +722,8 @@ function isPositionGroup(value: unknown): value is StatusFields['position'] {
     isPosition(value.machine) &&
     isPosition(value.work) &&
     isPosition(value.dtg) &&
-    typeof value.shifted === 'boolean'
+    typeof value.shifted === 'boolean' &&
+    (value.measured === null || isPosition(value.measured))
   );
 }
 
@@ -698,7 +766,9 @@ function isTool(value: unknown): value is StatusFields['tool'] {
     typeof value.length_offset_active === 'boolean' &&
     isNumber(value.length_offset_mm) &&
     Array.isArray(value.doubtful_numbers) &&
-    value.doubtful_numbers.every(isNumber)
+    value.doubtful_numbers.every(isNumber) &&
+    typeof value.confirmed === 'boolean' &&
+    (value.last_number === null || isCount(value.last_number))
   );
 }
 
@@ -891,7 +961,7 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

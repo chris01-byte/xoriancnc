@@ -72,6 +72,7 @@ const rules = {
   'wcs.set_active': { during: idle, needsReference: true },
   'wcs.zero_axis': { during: idle, needsReference: true },
   'wcs.take_back': { during: idle, needsReference: true },
+  'position.measure_from_here': { during: idle, needsReference: true },
   'mdi.execute': { during: idle, needsReference: true },
   'override.set': { during: switchedOn },
   'program.load': { during: nothingMoves },
@@ -81,6 +82,9 @@ const rules = {
   'program.pause': { during: ['program'] },
   'program.resume': { during: ['program_paused'] },
   'tool.table.update': { during: nothingMoves },
+  'tool.set_in_spindle': { during: idle, needsReference: true },
+  'tool.length_reference.set': { during: idle, needsReference: true },
+  'tool.length_from_position': { during: idle, needsReference: true },
 } satisfies Record<string, Rule>;
 
 export type RuledAction = keyof typeof rules;
@@ -113,6 +117,7 @@ export interface SetupActionAvailability {
   step: boolean;
   jogStop: boolean;
   wcs: boolean;
+  measure: boolean;
   override: boolean;
 }
 
@@ -143,6 +148,7 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
     jogStop: true,
     // SAFETY: Which zero point is about to change must stand there.
     wcs: isAllowed(status, 'wcs.zero_axis') && status?.active_wcs !== undefined,
+    measure: isAllowed(status, 'position.measure_from_here'),
     override: isAllowed(status, 'override.set'),
   };
 }

@@ -7,6 +7,26 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['setup-view', 'unavailable-functions'],
     faults: [
       [
+        'Der Nullpunkt entsteht im geltenden System statt im gewählten',
+        "send('wcs.zero_axis', { ...zero });",
+        "send('wcs.zero_axis', { ...zero, wcs: activeWcs });",
+      ],
+      [
+        'Nullen geht nach der Rückfrage, auch wenn es nicht mehr darf',
+        'canZero={availability.wcs}',
+        'canZero',
+      ],
+      [
+        'Zurücknehmen geht, auch wenn es nicht darf',
+        'canTakeBack={availability.wcs}',
+        'canTakeBack',
+      ],
+      [
+        'Die Istwerte zeigen eine Strecke, die niemand misst',
+        "if (response.status === 'accepted') onMeasure?.();",
+        'onMeasure?.();',
+      ],
+      [
         'Referenzfahrt beginnt ohne Rückfrage',
         'onPress={() => setHoming(true)}',
         "onPress={() => home('all', [], [])}",
@@ -15,11 +35,6 @@ export const viewFaults: readonly FaultyFile[] = [
         'Nullpunkt setzen geht ohne Rückfrage',
         'onClick={() => setAxisToZero(axis)}',
         "onClick={() => send('wcs.zero_axis', { axis })}",
-      ],
-      [
-        'Rückfrage nennt immer G54',
-        'wcs: activeWcs?.toUpperCase() ?? de.common.unknown,',
-        "wcs: 'G54',",
       ],
       [
         'Fahrtasten: Schritt und „Dauernd“ verwechselt',
@@ -90,11 +105,6 @@ export const viewFaults: readonly FaultyFile[] = [
         'Niemand sagt, dass die Tasten der Tastatur fahren',
         'keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null',
         'null',
-      ],
-      [
-        'Setzt einen Nullpunkt, von dem niemand weiß, welcher es ist',
-        '          canConfirm={activeWcs !== undefined}\n',
-        '',
       ],
     ],
   },
@@ -369,6 +379,67 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['tools-view'],
     faults: [
       [
+        'Welches Werkzeug steckt, steht nicht in der Liste',
+        '  if (number === tool?.number) return <em>{de.tools.inSpindle}</em>;\n',
+        '',
+      ],
+      [
+        'Nach einem Neustart heißt es, das Werkzeug stecke noch',
+        'return number === tool?.last_number ? <em data-doubtful>{de.tools.lastInSpindle}</em> : null;',
+        'return number === tool?.last_number ? <em>{de.tools.inSpindle}</em> : null;',
+      ],
+      [
+        'Gespeichert wird gegen die neueste Tabelle statt gegen die gesehene',
+        'await replace(next, seen)',
+        'await replace(next, table ?? seen)',
+      ],
+      [
+        'Ein Werkzeug kommt zu den Einträgen von jetzt statt zu denen, die er sah',
+        'const others = seen?.tools.filter(',
+        'const others = tools.filter(',
+      ],
+      [
+        'Mit welcher Länge LinuxCNC rechnet, steht nicht in der Tabelle',
+        'inForce={deviating.find(({ tool }) => tool === entry.tool)?.length_mm}',
+        'inForce={undefined}',
+      ],
+      [
+        'Dass LinuxCNC anders rechnet, sagt niemand',
+        '{deviating.length === 0 ? null : (',
+        '{deviating.length >= 0 ? null : (',
+      ],
+      [
+        'Werkzeugtabelle: Länge und Durchmesser vertauscht',
+        'value={entry.diameter_mm}',
+        'value={entry.length_mm}',
+      ],
+      ['Niemand sagt, warum ein Werkzeug nicht gespeichert ist', '    setProblem(why);\n', ''],
+      [
+        'Ein spätes Speichern schließt den Dialog zu einem anderen Werkzeug',
+        '    if (own !== dialogs.current) return false;\n',
+        '',
+      ],
+      [
+        'Das abgelehnte Speichern schließt den Dialog',
+        '    if (why === null) show(null);\n',
+        '    show(null);\n',
+      ],
+      [
+        'Eine Länge lässt sich ohne Bezugshöhe übernehmen',
+        '  if (status?.length_reference === null) return de.tools.noHeight;\n',
+        '',
+      ],
+      [
+        'Eine Länge lässt sich ohne Referenz oder in der Fahrt übernehmen',
+        "return isAllowed(status, 'tool.length_from_position') ? null : de.tools.touchOffNotNow;",
+        'return null;',
+      ],
+      [
+        'Was in der Spindel steckt, lässt sich mitten im Programm sagen',
+        "canTell={isAllowed(status, 'tool.set_in_spindle')}",
+        'canTell',
+      ],
+      [
         'Anlegen löscht eine Werkzeugtabelle, die nicht geladen ist',
         "table !== null && isAllowed(status, 'tool.table.update')",
         "isAllowed(status, 'tool.table.update')",
@@ -384,33 +455,8 @@ export const viewFaults: readonly FaultyFile[] = [
         'tool !== undefined',
       ],
       [
-        'Welches Werkzeug steckt, steht nicht in der Liste',
-        '                    {entry.tool === activeNumber ? <em>{de.tools.inSpindle}</em> : null}\n',
-        '',
-      ],
-      [
         'Länge messen öffnet, obwohl es gesperrt ist',
         "  if (isFunctionUnavailable(status, 'probe')) return de.tools.measureLengthUnavailable;\n",
-        '',
-      ],
-      [
-        'Eine Länge lässt sich mit G43 übernehmen',
-        'return status.tool.length_offset_active ? de.tools.touchOffCorrected : null;',
-        'return null;',
-      ],
-      [
-        'Eine Länge lässt sich ohne Referenz übernehmen',
-        '  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n',
-        '',
-      ],
-      [
-        'Eine Länge lässt sich ohne bekannte Korrektur übernehmen',
-        'status.tool === undefined || status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  if (status.position.shifted) return de.tools.touchOffShifted;\n  return status.tool.length_offset_active ?',
-        'status.homed === undefined) {\n    return de.tools.touchOffUnknown;\n  }\n  if (!axes.every((axis) => status.homed?.[axis])) return de.commandReasons.not_homed;\n  if (status.position.shifted) return de.tools.touchOffShifted;\n  return status.tool?.length_offset_active === true ?',
-      ],
-      [
-        'Eine Länge lässt sich übernehmen, solange alles verschoben ist',
-        '  if (status.position.shifted) return de.tools.touchOffShifted;\n',
         '',
       ],
       [
@@ -418,27 +464,7 @@ export const viewFaults: readonly FaultyFile[] = [
         "taken={tools.filter((tool) => open !== 'edit' || tool !== selected)}",
         'taken={tools}',
       ],
-      [
-        'Werkzeugtabelle: Länge und Durchmesser vertauscht',
-        '<td>{formatMillimetres(entry.diameter_mm)}</td>\n                  <td>{formatMillimetres(entry.length_mm)}</td>',
-        '<td>{formatMillimetres(entry.length_mm)}</td>\n                  <td>{formatMillimetres(entry.diameter_mm)}</td>',
-      ],
       ['Ein neuer Dialog zeigt, was vorher nicht ging', '    setProblem(null);\n', ''],
-      [
-        'Niemand sagt, warum ein Werkzeug nicht gespeichert ist',
-        '    if (why !== null) return setProblem(why);\n',
-        '    if (why !== null) return;\n',
-      ],
-      [
-        'Ein spätes Speichern schließt den Dialog zu einem anderen Werkzeug',
-        '    if (own !== dialogs.current) return;\n',
-        '',
-      ],
-      [
-        'Ein spätes Löschen meldet seinen Fehler im falschen Dialog',
-        '    if (own === dialogs.current) setProblem(why);\n',
-        '    setProblem(why);\n',
-      ],
     ],
   },
   {
@@ -446,22 +472,21 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['tools-view'],
     faults: [
       [
-        'Eine Länge lässt sich ohne Position übernehmen',
-        '            disabled={touchOffProblem !== null}\n',
-        '',
+        'Eine Länge lässt sich ohne Bezugshöhe holen',
+        '<TouchButton disabled={touchOffProblem !== null} onClick={() => void measure()}>',
+        '<TouchButton onClick={() => void measure()}>',
       ],
       [
-        'Übernommen wird Z von jetzt statt der Wert, der dort steht',
-        'length_mm: String(touchOff)',
-        'length_mm: String(workZ)',
+        'Die Länge vom Service landet im falschen Feld',
+        'update({ length_mm: String(data.length_mm) });',
+        'update({ diameter_mm: String(data.length_mm) });',
+      ],
+      [
+        'Warum es keine Länge gibt, sagt niemand',
+        'const problem = measured?.problem ?? why;',
+        'const problem = why;',
       ],
       ['Ein Werkzeug ohne Durchmesser geht hinaus', '    diameter_mm > 0 &&\n', ''],
-      ['Ein Komma ergibt keine Zahl', "text.replace(',', '.')", 'text'],
-      [
-        'Eine leere Länge heißt 0',
-        "text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'))",
-        "Number(text.replace(',', '.'))",
-      ],
       ['Warum das Speichern nicht ging, steht nicht da', '{invalid ?? problem}', '{invalid}'],
       [
         'Eine Nummer gibt es zweimal',
@@ -473,10 +498,182 @@ export const viewFaults: readonly FaultyFile[] = [
         '  return owner === undefined\n',
         '  return owner === undefined || owner.pocket === pocket\n',
       ],
+    ],
+  },
+  {
+    file: 'features/tools/deviations-dialog.tsx',
+    tests: ['tools-view'],
+    faults: [
       [
-        'Eine unlesbare Position lässt die Rückfrage zur Länge offen',
-        'touchOff !== null && touchOffProblem === null',
-        'touchOff !== null',
+        '„Maße von LinuxCNC“ speichert die alte Länge',
+        'length_mm: measures.length_mm, diameter_mm',
+        'length_mm: entry.length_mm, diameter_mm',
+      ],
+      [
+        '„Maße der Tabelle“ übernimmt die von LinuxCNC',
+        'onClick={() => onSave(tools)}',
+        'onClick={() => onSave(withMeasures(tools, deviations))}',
+      ],
+      [
+        'Dass ein Versatz zur Seite wegfällt, sagt niemand',
+        '{hasSide ? (',
+        '{hasSide && deviations.length > 9 ? (',
+      ],
+    ],
+  },
+  {
+    file: 'features/tools/in-spindle-dialog.tsx',
+    tests: ['tools-view'],
+    faults: [
+      [
+        'Vorgewählt ist, was die Steuerung ohnehin glaubt',
+        'useState<number>();',
+        'useState<number | undefined>(tool.number);',
+      ],
+      [
+        'Gesagt wird das ausgewählte Werkzeug statt des angetippten',
+        '{ tool: chosen }',
+        '{ tool: selected ?? chosen }',
+      ],
+      [
+        'Dass der Wechsel abgebrochen ist, steht nicht da',
+        'if (doubtful_numbers.length > 0) {',
+        'if (doubtful_numbers.length > 9) {',
+      ],
+      [
+        'Nach einem Neustart heißt es, die Spindel sei leer',
+        '  if (confirmed) return interpolate(believed, { tool: number });\n',
+        '  if (confirmed || number === 0) return interpolate(believed, { tool: number });\n',
+      ],
+      [
+        'Was zuletzt steckte, steht nicht zur Wahl',
+        '[selected, tool.number, tool.last_number, ...tool.doubtful_numbers]',
+        '[selected, tool.number, ...tool.doubtful_numbers]',
+      ],
+      [
+        'Abgelehnt, und der Dialog ist trotzdem weg',
+        "      if (response.status === 'accepted') return onClose();\n",
+        '      if (response.status !== null) return onClose();\n',
+      ],
+    ],
+  },
+  {
+    file: 'features/tools/length-reference-dialog.tsx',
+    tests: ['tools-view'],
+    faults: [
+      [
+        'Die Bezugshöhe entsteht, ohne dass jemand weiß, was steckt',
+        'const isKnown = tool.confirmed && tool.doubtful_numbers.length === 0;',
+        'const isKnown = true;',
+      ],
+      [
+        'Nach einem abgebrochenen Wechsel entsteht die Bezugshöhe mit dem falschen Werkzeug',
+        'const isKnown = tool.confirmed && tool.doubtful_numbers.length === 0;',
+        'const isKnown = tool.confirmed;',
+      ],
+      [
+        'Die Bezugshöhe gilt immer als mit leerer Spindel gesetzt',
+        '{ tool: number });\n      if',
+        '{ tool: 0 });\n      if',
+      ],
+      [
+        'Welches Werkzeug den Punkt berühren muss, steht nicht da',
+        'const touches = number === 0 ? de.tools.touchesEmpty : de.tools.touches;',
+        'const touches = de.tools.touchesEmpty;',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/zero-dialog.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Bei mehreren Nullpunktsystemen ist das erste vorgewählt',
+        'useState<Wcs>();',
+        'useState<Wcs | undefined>(systems[0]?.wcs);',
+      ],
+      [
+        'Bei mehreren Nullpunktsystemen fragt niemand',
+        'const wcs = systems.length === 1 ? systems[0]?.wcs : chosen;',
+        'const wcs = systems[0]?.wcs ?? chosen;',
+      ],
+      [
+        'Welches Programm zuletzt darin gefräst hat, steht nicht da',
+        '{system.program === null ? null : <small>{system.program}</small>}',
+        '',
+      ],
+      [
+        'Der Nullpunkt entsteht bei 0, gleich was jemand eingibt',
+        'onConfirm({ axis, wcs, position_mm });',
+        'onConfirm({ axis, wcs, position_mm: 0 });',
+      ],
+      [
+        'Was keine Zahl ist, geht hinaus',
+        'canConfirm={canZero && wcs !== undefined && isNumber}',
+        'canConfirm={canZero && wcs !== undefined}',
+      ],
+      [
+        'Der Nullpunkt lässt sich setzen, obwohl es nicht mehr geht',
+        'canConfirm={canZero && wcs !== undefined && isNumber}',
+        'canConfirm={wcs !== undefined && isNumber}',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/origins-dialog.tsx',
+    tests: ['origins-dialog'],
+    faults: [
+      [
+        'Zurücknehmen geht ohne Rückfrage',
+        'onClick={() => setDoubted(change)}',
+        'onClick={() => void takeBack(change)}',
+      ],
+      [
+        'Die Rückfrage nennt, was jetzt gilt, statt was dann gilt',
+        'values: valuesText(doubted.before),',
+        'values: valuesText(doubted.after),',
+      ],
+      [
+        'Zurücknehmen steht auch, wo es nicht geht',
+        '{change.can_be_taken_back ? (',
+        '{change.id > 0 ? (',
+      ],
+      [
+        'Warum es nicht zurückging, sagt niemand',
+        "      if (response.status === 'rejected') setRefusal(rejectionText(response));\n",
+        '',
+      ],
+      [
+        'Dass sich gerade nichts festhalten lässt, sagt niemand',
+        'refusal ?? error ?? history?.problem ?? null',
+        'refusal ?? error ?? null',
+      ],
+      [
+        'Was sich geändert hat, steht verkehrt herum da',
+        'before: formatMillimetres(before[axis]),\n      after: formatMillimetres(after[axis]),',
+        'before: formatMillimetres(after[axis]),\n      after: formatMillimetres(before[axis]),',
+      ],
+      [
+        'Dass ein Nullpunkt gedreht ist, sagt niemand',
+        "  if (rotation_deg === 0) return '';\n",
+        "  if (rotation_deg !== null) return '';\n",
+      ],
+      [
+        'Nach dem Schließen der Rückfrage lässt sich trotz Sperre zurücknehmen',
+        '          canConfirm={canTakeBack}\n',
+        '',
+      ],
+    ],
+  },
+  {
+    file: 'state/use-zero-history.ts',
+    tests: ['origins-dialog'],
+    faults: [
+      ['Ein neuer Verlauf wird nicht geholt', '[refresh, checksum]', '[refresh]'],
+      [
+        'Ein unlesbarer Verlauf sieht aus wie ein leerer',
+        '      if (!isZeroHistory(response.data)) return setError(de.localErrors.invalidServiceResponse);\n',
+        '      if (!isZeroHistory(response.data)) return setHistory({ changes: [], problem: null });\n',
       ],
     ],
   },
@@ -758,6 +955,46 @@ export const viewFaults: readonly FaultyFile[] = [
     tests: ['configuration-view'],
     faults: [
       [
+        'Ein Entwurf ist weg, ohne dass jemand gefragt hat',
+        'onClick={() => setDoomed(profile.name)}',
+        'onClick={() => void ask(() => remove(profile.name))}',
+      ],
+      [
+        'Löschen lässt sich auch, was gilt oder galt',
+        '              {profile.draft ? (\n                <TouchButton',
+        "              {profile.name !== '' ? (\n                <TouchButton",
+      ],
+      [
+        'Dass jemand das aktive Profil von Hand geändert hat, steht nirgends',
+        '{profile.changed_by_hand ? <mark>',
+        '{profile.changed_by_hand && profile.draft ? <mark>',
+      ],
+      [
+        'Funktionstests gelten einer Fassung, mit der die Maschine nicht läuft',
+        'from.active && isRunning && !from.changed_by_hand',
+        'from.active && isRunning',
+      ],
+      [
+        'Neben der Taste steht, es gelte genau das hier, obwohl die Maschine mit anderem läuft',
+        'isChanged: isRegistered && registered?.changed_by_hand === true,',
+        'isChanged: false,',
+      ],
+      [
+        'Wessen Nullpunkte danach gelten, steht nirgends',
+        '{validation.machine === null ? null : (',
+        '{validation.machine === null || validation.valid ? null : (',
+      ],
+      [
+        'Eine unlesbare Werkzeugtabelle sieht aus wie eine leere',
+        '    tools === null\n',
+        '    tools === undefined\n',
+      ],
+      [
+        'Eine neue Maschine heißt eingerichtet',
+        '  if (isNew) return interpolate(de.configuration.machineIsNew, { name });\n',
+        '',
+      ],
+      [
         'Richtungstest fährt ohne das Häkchen zum Not-Aus',
         '<TouchButton disabled={!checks.estop} onClick={props.onDirectionTest} tone="danger">',
         '<TouchButton onClick={props.onDirectionTest} tone="danger">',
@@ -814,8 +1051,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: Funktionstests gibt es auch zu einem Text, der nicht läuft',
-        'const testStepsAllowed = isActive && toml === activeToml;',
-        'const testStepsAllowed = isActive;',
+        'isActive && toml === activeToml && !registered.changed_by_hand;',
+        'isActive && !registered.changed_by_hand;',
       ],
       [
         'Profil: wer die Ansicht wechselt, verliert alles Geschriebene',
@@ -915,7 +1152,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: läuft eines, das die Ablage nicht kennt, vergleicht die Ansicht mit dem falschen',
-        'const isHere = running === registered && running === toProfileName(profileName);',
+        'const isHere = isRegistered && running === toProfileName(profileName);',
         'const isHere = running === toProfileName(profileName);',
       ],
       [
@@ -945,17 +1182,17 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: neben der Taste gilt es auch, wenn die Steuerung gar nicht läuft',
-        '  const text = !isRunning\n    ? wasInForce\n    : sameText',
-        '  const text = sameText',
+        '  const text = !isRunning\n    ? wasInForce\n    : isChanged',
+        '  const text = isChanged',
       ],
       [
         'Profil: läuft ein Profil, das die Ablage nicht kennt, steht da noch das alte',
-        "const running = activation?.state === 'ready' ? activation.name : registered;",
-        'const running = registered;',
+        "const running = activation?.state === 'ready' ? activation.name : registered?.name;",
+        'const running = registered?.name;',
       ],
       [
         'Profil: läuft die Steuerung nicht, heißt das letzte das, was die Ablage nicht kennt',
-        'describeInForce(isRunning ? running : registered, {',
+        'describeInForce(isRunning ? running : registered?.name, {',
         'describeInForce(running, {',
       ],
       [
@@ -965,8 +1202,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: läuft die Steuerung nicht, lässt sich das bisherige nicht wieder aktivieren',
-        'from.active && isRunning\n',
-        'from.active\n',
+        'from.active && isRunning && !from.changed_by_hand\n',
+        'from.active && !from.changed_by_hand\n',
       ],
       [
         'Profil: ohne Steuerung ist die Taste für das bisherige gesperrt',
@@ -1110,8 +1347,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der Richtungstest geht auch, wenn niemand weiß, welcher Text gilt',
-        'const testStepsAllowed = isActive && toml === activeToml;',
-        'const testStepsAllowed = isActive && [null, toml].includes(activeToml);',
+        'isActive && toml === activeToml && !registered.changed_by_hand;',
+        'isActive && [null, toml].includes(activeToml) && !registered.changed_by_hand;',
       ],
       [
         'Profil: überschreibt einen anderen Entwurf mit dem Namen',

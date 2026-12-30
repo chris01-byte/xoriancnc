@@ -8,7 +8,7 @@ import {
 } from '../api/program-check';
 import { axes, type StatusFields } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
-import { commandReasonText, de, interpolate } from '../i18n/de';
+import { causeText, commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
 import { useSettled } from '../state/press-guard';
 import { Dialog } from './dialog';
@@ -278,7 +278,7 @@ function rangeText(from: number, to: number): string {
   return interpolate(de.start.range, { from: formatMillimetres(from), to: formatMillimetres(to) });
 }
 
-function originText({ wcs, position, rotation_deg, changed_at }: ProgramOrigin) {
+function originText({ wcs, position, rotation_deg, changed_at, changed_by }: ProgramOrigin) {
   const parts = [
     interpolate(de.start.originAt, {
       wcs: wcs.toUpperCase(),
@@ -286,9 +286,12 @@ function originText({ wcs, position, rotation_deg, changed_at }: ProgramOrigin) 
       y: formatMillimetres(position.y),
       z: formatMillimetres(position.z),
     }),
-    changed_at === null
+    changed_at === null || changed_by === null
       ? de.start.originUnchanged
-      : interpolate(de.start.originChanged, { moment: formatMoment(changed_at) }),
+      : interpolate(de.start.originChanged, {
+          moment: formatMoment(changed_at),
+          cause: causeText(changed_by),
+        }),
   ];
   if (rotation_deg !== 0) {
     parts.push(interpolate(de.start.originRotated, { angle: formatMillimetres(rotation_deg) }));

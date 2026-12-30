@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import { axes, type Axis, type Position, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { formatPosition } from '../i18n/format';
@@ -7,11 +5,23 @@ import { Choice } from './choice';
 import { Pane } from './pane';
 import { ReferenceMark } from './symbols';
 
-const modes = ['work', 'machine'] as const;
+const plainModes: readonly PositionMode[] = ['work', 'machine'];
+
+/** Was die Istwerte zählen: vom Nullpunkt aus, von der Maschine aus oder ab einer gemerkten Stelle. */
+export type PositionMode = 'work' | 'machine' | 'measured';
+
+interface PositionPanelProps {
+  chosen: PositionMode;
+  onChoose: (mode: PositionMode) => void;
+  status: StatusData | null;
+}
 
 /** Istwerte in jeder Ansicht, mit dem Restweg darunter und dem Zeichen für „referenziert“. */
-export function PositionPanel({ status }: { status: StatusData | null }) {
-  const [mode, setMode] = useState<(typeof modes)[number]>('work');
+export function PositionPanel({ chosen, onChoose, status }: PositionPanelProps) {
+  const measured = status?.position?.measured ?? null;
+  // Misst niemand mehr, gibt es keine Strecke. Dann gilt wieder das Übliche.
+  const mode = chosen === 'measured' && measured === null ? 'work' : chosen;
+  const modes = measured === null ? plainModes : [...plainModes, 'measured' as const];
   const position = status?.position?.[mode] ?? null;
   const rest = status?.position?.dtg ?? null;
   const wcs = status?.active_wcs?.toUpperCase() ?? de.common.unknown;
@@ -23,18 +33,24 @@ export function PositionPanel({ status }: { status: StatusData | null }) {
 
   return (
     <Pane
-      aside={isShifted ? <mark>{de.dro.shifted}</mark> : <span>{de.dro.unit}</span>}
+      aside={
+        // SAFETY: Nobody may take a distance for a position on the workpiece.
+        mode === 'measured' ? (
+          <mark data-tone="action">{de.dro.distanceOnly}</mark>
+        ) : isShifted ? (
+          <mark>{de.dro.shifted}</mark>
+        ) : (
+          <span>{de.dro.unit}</span>
+        )
+      }
       className="positions"
       label={de.dro.title}
       title={isSimulated ? de.dro.simulated : de.dro.title}
     >
       <Choice
         label={de.dro.system}
-        onChoose={setMode}
-        options={modes.map((name) => [
-          name,
-          name === 'work' ? interpolate(de.dro.work, { wcs }) : de.dro.machine,
-        ])}
+        onChoose={onChoose}
+        options={modes.map((name) => [name, interpolate(de.dro.modes[name], { wcs })])}
         value={mode}
       />
       {axes.map((axis) => (

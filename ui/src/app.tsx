@@ -12,7 +12,7 @@ import { MessageLine } from './components/message-line';
 import { MessageList } from './components/message-list';
 import { ModesPanel } from './components/modes-panel';
 import { Navigation, type ViewId } from './components/navigation';
-import { PositionPanel } from './components/position-panel';
+import { PositionPanel, type PositionMode } from './components/position-panel';
 import { ProgramBar } from './components/program-bar';
 import { SoftkeyBar } from './components/softkeys';
 import { StateField } from './components/state-field';
@@ -68,6 +68,7 @@ export function App() {
   const logApi = useMemo(() => createLogApi({ accessToken: () => client.accessToken }), [client]);
 
   const [activeView, setActiveView] = useState<ViewId>('setup');
+  const [positionMode, setPositionMode] = useState<PositionMode>('work');
   const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
   const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
   const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
@@ -201,7 +202,7 @@ export function App() {
 
         <div className="frame__body" inert={isBlocked}>
           <aside aria-label={de.dro.title} className="frame__side">
-            <PositionPanel status={machine} />
+            <PositionPanel chosen={positionMode} onChoose={setPositionMode} status={machine} />
             <TechnologyPanel
               canOverride={setupAvailability.override}
               onOverride={sendOverride}
@@ -227,6 +228,7 @@ export function App() {
                 availability={setupAvailability}
                 choice={jogChoice}
                 messages={state.messages}
+                onMeasure={() => setPositionMode('measured')}
                 sendCommand={sendCommand}
                 status={machine}
               />

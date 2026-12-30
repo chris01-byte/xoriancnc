@@ -23,6 +23,7 @@ const available: SetupActionAvailability = {
   step: true,
   jogStop: true,
   wcs: true,
+  measure: true,
   override: true,
 };
 
@@ -39,9 +40,11 @@ const sendCommand = vi.fn<CommandSender>();
 /** Die Ansicht mit ihrer Wahl, wie die App sie zusammensetzt. */
 function View({
   availability,
+  onMeasure,
   status,
 }: {
   availability: SetupActionAvailability;
+  onMeasure?: () => void;
   status: StatusData | null;
 }) {
   const choice = useJogChoice(status);
@@ -49,6 +52,7 @@ function View({
     <SetupView
       availability={availability}
       choice={choice}
+      onMeasure={onMeasure}
       sendCommand={sendCommand}
       status={status}
     />
@@ -787,23 +791,113 @@ describe('Einrichten', () => {
   });
 
   it('SAFETY: setzt einen Nullpunkt erst nach einer Rückfrage, die Achse und System nennt', () => {
-    render(view(available, { ...baseStatus, active_wcs: 'g57' }));
+    render(view());
     choose('Z auf 0 setzen');
     expect(sendCommand).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog')).toHaveTextContent('Achse Z in G57');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Danach hat Z hier in G54 den Wert 0.');
     choose(de.setup.zeroConfirm);
     expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', {
       axis: 'z',
-      wcs: 'g57',
+      wcs: 'g54',
+      position_mm: 0,
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: fragt bei mehreren jedes Mal, welches gemeint ist, und schlägt keines vor', () => {
+    // Nach jedem Programm gilt G54. Wer für das Teil in G55 nullte, verstellte es (B-176).
+    const zero = { x: 1, y: 2, z: 3 };
+    const systems = [
+      { wcs: 'g54' as const, zero, program: 'platte.ngc' },
+      { wcs: 'g55' as const, zero, program: null },
+    ];
+    const origins = { ...baseStatus.origins, systems };
+    render(view(available, { ...baseStatus, origins }));
+    choose('X auf 0 setzen');
+    const dialog = within(screen.getByRole('dialog'));
+    const choices = within(dialog.getByRole('group', { name: de.setup.zeroWhich }));
+    const keys = choices.getAllByRole('button');
+    expect(keys.map(({ textContent }) => textContent)).toEqual(['G54platte.ngc', 'G55']);
+    for (const key of keys) expect(key).toHaveAttribute('aria-pressed', 'false');
+    expect(button(de.setup.zeroConfirm)).toBeDisabled();
+    fireEvent.click(keys[1]!);
+    choose(de.setup.zeroConfirm);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', {
+      axis: 'x',
+      wcs: 'g55',
+      position_mm: 0,
     });
   });
+
+  it.each([
+    ['-3', -3],
+    [' 12,5 ', 12.5],
+    ['10000', 10000],
+  ])('SAFETY: legt ihn auch so, dass die Achse hier „%s“ hat', (text, position_mm) => {
+    // An einer Kante sind es die 3 mm vom Rand des Fräsers zu seiner Mitte.
+    render(view());
+    choose('X auf 0 setzen');
+    fireEvent.change(screen.getByLabelText('X ist hier (mm)'), { target: { value: text } });
+    choose(de.setup.zeroConfirm);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('wcs.zero_axis', {
+      axis: 'x',
+      wcs: 'g54',
+      position_mm,
+    });
+  });
+
+  it.each(['', '-', '3 mm', '1.2.3', '10001', 'Infinity'])(
+    'SAFETY: setzt keinen auf „%s“',
+    (text) => {
+      render(view());
+      choose('X auf 0 setzen');
+      fireEvent.change(screen.getByLabelText('X ist hier (mm)'), { target: { value: text } });
+      expect(screen.getByRole('dialog')).toHaveTextContent(de.setup.zeroNoNumber);
+      expect(button(de.setup.zeroConfirm)).toBeDisabled();
+    },
+  );
 
   it('SAFETY: setzt keinen, sobald niemand mehr weiß, welcher es wäre', () => {
     const rendered = render(view());
     choose('X auf 0 setzen');
-    rendered.rerender(view(available, withoutField('active_wcs')));
-    expect(screen.getByRole('dialog')).toHaveTextContent(`Achse X in ${de.common.unknown}`);
+    rendered.rerender(view(available, withoutField('origins')));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.setup.zeroUnknown);
     expect(button(de.setup.zeroConfirm)).toBeDisabled();
+    rendered.rerender(view({ ...available, wcs: false }));
+    expect(button(de.setup.zeroConfirm)).toBeDisabled();
+  });
+
+  it('SAFETY: nimmt eine Änderung an Nullpunkten nur zurück, wenn es gerade geht', async () => {
+    const zero = { x: 10, y: 20, z: -30, rotation_deg: 0 };
+    const change = {
+      id: 17,
+      at: '2026-12-30T08:15:00Z',
+      cause: { kind: 'button', detail: null },
+      place: 'g54',
+      before: zero,
+      after: { ...zero, x: 42.5 },
+      can_be_taken_back: true,
+    };
+    const history = { ...(await acceptedCommand()), data: { changes: [change], problem: null } };
+    sendCommand.mockResolvedValue(history);
+    const rendered = render(view());
+    choose('Nullpunkte');
+    expect(await screen.findByRole('button', { name: 'Zurücknehmen' })).toBeEnabled();
+    rendered.rerender(view({ ...available, wcs: false }));
+    expect(button('Zurücknehmen')).toBeDisabled();
+  });
+
+  it('misst eine Strecke ab hier und lässt die Istwerte sie zeigen', async () => {
+    const onMeasure = vi.fn();
+    render(<View availability={available} onMeasure={onMeasure} status={baseStatus} />);
+    sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy'));
+    choose('Strecke messen');
+    await act(async () => undefined);
+    expect(onMeasure).not.toHaveBeenCalled();
+    choose('Strecke messen');
+    await act(async () => undefined);
+    expect(onMeasure).toHaveBeenCalledOnce();
+    expect(actions()).toEqual(['position.measure_from_here', 'position.measure_from_here']);
   });
 
   it('schaltet ein und beim Drücken schon aus', () => {

@@ -185,6 +185,21 @@
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
 }
 
+/* Mit einem Namen unter der Kennung, etwa dem Programm unter dem Nullpunktsystem. */
+.choice--named {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.choice--named :is(span, small) {
+  display: block;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .field {
   display: grid;
   gap: 4px;
@@ -228,6 +243,11 @@
 /* Istwerte */
 .positions .choice {
   gap: var(--gap);
+}
+
+/* Misst jemand eine Strecke, sind es drei. „Werkstück G59.3“ braucht dann mehr Platz als die anderen. */
+.positions .choice:has(:nth-child(3)) {
+  grid-auto-columns: auto;
 }
 
 .positions .touch-button {
@@ -335,6 +355,7 @@
 }
 
 .technology mark,
+.tool-table mark,
 .modes mark {
   padding: 1px 6px;
   background: var(--color-caution);

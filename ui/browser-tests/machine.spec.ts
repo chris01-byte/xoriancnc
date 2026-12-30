@@ -141,6 +141,14 @@ async function goTo(page: Page, x: number, y: number, z: number): Promise<void> 
   await expect(state(page)).toContainText('Bereit', { timeout: slow });
 }
 
+/** Fahre dorthin und nenne, wo X dann am Werkstück steht. */
+async function goToOnPart(page: Page, x: number): Promise<number> {
+  await goTo(page, x, 20, -20);
+  await openView(page, 'Einrichten');
+  await page.getByRole('button', { name: /^Werkstück/ }).click();
+  return read(page, 'X');
+}
+
 /** Sie stehen, wenn sich vier Zehntelsekunden lang nichts ändert. */
 async function expectStandstill(page: Page): Promise<number[]> {
   const stopped = await places(page);
@@ -244,6 +252,101 @@ test('Nullpunkt setzen und eine MDI-Zeile fahren', async ({ page }) => {
   await page.getByLabel('MDI-Zeile').fill('G0 X12.5');
   await button(page, 'Zeile ausführen').click();
   await expect(axisValue(page, 'X')).toHaveText('12.500', { timeout: slow });
+});
+
+test('Eine Achse bekommt an einer Kante eine Zahl, und das lässt sich zurücknehmen', async ({
+  page,
+}) => {
+  await makeReady(page);
+  const before = await goToOnPart(page, 30);
+  await button(page, 'X auf 0 setzen').click();
+  await page.getByLabel('X ist hier (mm)').fill('-3');
+  await button(page, 'Nullpunkt setzen').click();
+  await expect(axisValue(page, 'X')).toHaveText('-3.000');
+
+  await button(page, 'Nullpunkte').click();
+  const latest = page.getByRole('dialog').getByRole('listitem').first();
+  await expect(latest).toContainText('am Bildschirm gesetzt');
+  await latest.getByRole('button', { name: 'Zurücknehmen' }).click();
+  await page
+    .getByRole('dialog', { name: 'Zurücknehmen' })
+    .getByRole('button', { name: 'Zurücknehmen' })
+    .click();
+  await expect(latest).toContainText('zurückgenommen');
+  await button(page, 'Schließen').click();
+  await expect(axisValue(page, 'X')).toHaveText(before.toFixed(3));
+});
+
+test('SAFETY: Bei zwei Nullpunkten sagt der Bediener, welcher gemeint ist', async ({ page }) => {
+  // Nach jedem Programm gilt G54. Wer für das Teil in G55 nullt, verstellte sonst das erste.
+  await makeReady(page);
+  await goToOnPart(page, 40);
+  await button(page, 'G55').click();
+  await expect(button(page, 'Werkstück G55')).toBeVisible();
+  await button(page, 'X auf 0 setzen').click();
+  const dialog = page.getByRole('dialog', { name: 'Nullpunkt setzen' });
+  const systems = dialog.getByRole('group', { name: 'In welchem Koordinatensystem?' });
+  if ((await systems.count()) > 0) await systems.getByRole('button', { name: /^G55/ }).click();
+  await button(page, 'Nullpunkt setzen').click();
+  await expect(axisValue(page, 'X')).toHaveText('0.000');
+
+  await button(page, 'G54').click();
+  await expect(button(page, 'Werkstück G54')).toBeVisible();
+  const inG54 = await read(page, 'X');
+  await button(page, 'X auf 0 setzen').click();
+  await expect(button(page, 'Nullpunkt setzen')).toBeDisabled();
+  await systems.getByRole('button', { name: /^G55/ }).click();
+  await page.getByLabel('X ist hier (mm)').fill('7,5');
+  await button(page, 'Nullpunkt setzen').click();
+  // Es gilt dann auch, und das andere ist geblieben, wie es war.
+  await expect(button(page, 'Werkstück G55')).toBeVisible();
+  await expect(axisValue(page, 'X')).toHaveText('7.500');
+  await button(page, 'G54').click();
+  await expect(axisValue(page, 'X')).toHaveText(inG54.toFixed(3));
+});
+
+test('Eine Strecke messen, ohne einen Nullpunkt anzurühren', async ({ page }) => {
+  await makeReady(page);
+  const before = await goToOnPart(page, 30);
+  await button(page, 'Strecke messen').click();
+  await expect(button(page, 'Strecke')).toHaveAttribute('aria-pressed', 'true');
+  await expect(axisValue(page, 'X')).toHaveText('0.000');
+  expect(await goToOnPart(page, 42.5)).toBeCloseTo(before + 12.5);
+  await button(page, 'Strecke').click();
+  await expect(axisValue(page, 'X')).toHaveText('12.500');
+});
+
+test('Eine Werkzeuglänge gegen die Bezugshöhe, und welches Werkzeug steckt', async ({ page }) => {
+  await makeReady(page);
+  await ensureTool(page);
+  const says = async (what: string) => {
+    await button(page, 'Was steckt?').click();
+    const dialog = page.getByRole('dialog', { name: 'Was steckt in der Spindel?' });
+    await dialog.getByRole('button', { name: what, exact: true }).click();
+    await dialog.getByRole('button', { name: 'So ist es' }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await openView(page, 'Werkzeuge');
+  await says('nichts');
+  // Mit der leeren Spindel an den festen Punkt, dann mit T5.
+  await goTo(page, 30, 20, -60);
+  await openView(page, 'Werkzeuge');
+  await button(page, 'Bezugshöhe').click();
+  await button(page, 'Höhe merken').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await goTo(page, 30, 20, -24.75);
+  await openView(page, 'Werkzeuge');
+  await button(page, 'T5').click();
+  await button(page, 'Bearbeiten').click();
+  await button(page, 'Länge aus Z-Position').click();
+  await expect(page.getByLabel('Länge (mm)')).toHaveValue('35.25');
+  await button(page, 'Werkzeug speichern').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Danach gelten Nummer und Länge zusammen.
+  await says('T5');
+  await expect(page.locator('.technology__tool')).toContainText('5');
+  await expect(page.locator('.technology__tool')).toContainText('Länge 35.250');
 });
 
 test('Eine unmögliche Fahrt lehnt LinuxCNC ab, und das steht auf Deutsch da', async ({ page }) => {

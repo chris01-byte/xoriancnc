@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { isToolEntry, type ToolEntry, type ToolTable } from '../api/protocol';
+import { isToolTable, type ToolEntry, type ToolTable } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, rejectionText } from '../i18n/de';
 
@@ -8,8 +8,11 @@ export interface ToolTableState {
   table: ToolTable | null;
   /** Warum sie sich nicht lesen ließ. */
   error: string | null;
-  /** Ersetzt die ganze Tabelle. Zurück kommt, warum es nicht ging, `null`, wenn es ging. */
-  replace: (tools: readonly ToolEntry[]) => Promise<string | null>;
+  /**
+   * Ersetzt die ganze Tabelle. `seen` ist die, die der Bediener vor sich hatte. Zurück kommt, warum es
+   * nicht ging, `null`, wenn es ging.
+   */
+  replace: (tools: readonly ToolEntry[], seen: ToolTable) => Promise<string | null>;
 }
 
 /**
@@ -46,9 +49,9 @@ export function useToolTable(
   }, [refresh, checksum, isOnline]);
 
   const replace = useCallback(
-    async (tools: readonly ToolEntry[]) => {
+    async (tools: readonly ToolEntry[], { checksum: based_on }: ToolTable) => {
       try {
-        const response = await sendCommand('tool.table.update', { tools });
+        const response = await sendCommand('tool.table.update', { tools, based_on });
         if (response.status === 'accepted' && isToolTable(response.data)) {
           setTable(response.data);
           setError(null);
@@ -63,15 +66,4 @@ export function useToolTable(
   );
 
   return { table, error, replace };
-}
-
-function isToolTable(value: unknown): value is ToolTable {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const document = value as Record<string, unknown>;
-  return (
-    Number.isInteger(document.revision) &&
-    (document.revision as number) >= 0 &&
-    Array.isArray(document.tools) &&
-    document.tools.every(isToolEntry)
-  );
 }

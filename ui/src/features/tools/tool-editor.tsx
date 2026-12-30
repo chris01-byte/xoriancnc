@@ -1,12 +1,19 @@
 import { useState, type FormEvent } from 'react';
 
-import { toolTypes, type ToolEntry, type ToolType } from '../../api/protocol';
+import {
+  isLengthFromPosition,
+  toolTypes,
+  type LengthReference,
+  type ToolEntry,
+  type ToolType,
+} from '../../api/protocol';
 import { Choice } from '../../components/choice';
-import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Dialog } from '../../components/dialog';
 import { TouchButton } from '../../components/touch-button';
-import { de, interpolate } from '../../i18n/de';
-import { formatMillimetres } from '../../i18n/format';
+import { de, interpolate, rejectionText } from '../../i18n/de';
+import { formatMillimetres, parseNumber } from '../../i18n/format';
+import type { CommandSender } from '../setup/use-continuous-jog';
+import { referenceText } from './reference-text';
 
 interface ToolEditorProps {
   /** `null`, um ein neues anzulegen. */
@@ -15,13 +22,15 @@ interface ToolEditorProps {
   onSave: (entry: ToolEntry) => void;
   /** Warum das letzte Speichern nicht ging. */
   problem: string | null;
+  sendCommand: CommandSender;
   /** Die anderen Werkzeuge. Nummer und Tasche gibt es nur einmal. */
   taken: readonly ToolEntry[];
-  /** Warum sich die Höhe gerade nicht übernehmen lässt, `null`, wenn es geht. */
+  /** Warum sich die Länge gerade nicht aus der Z-Position nehmen lässt, `null`, wenn es geht. */
   touchOffProblem: string | null;
-  /** Die jetzige Höhe über dem Nullpunkt, `undefined`, wenn sie nicht zu lesen ist. */
-  workZ: number | undefined;
 }
+
+/** Die Länge, die der Service eben genannt hat, oder warum nicht. */
+type Measured = { length_mm: number; reference: LengthReference } | { problem: string };
 
 type ToolDraft = Record<Exclude<keyof ToolEntry, 'type'>, string> & { type: ToolType };
 
@@ -31,14 +40,32 @@ export function ToolEditor({
   onCancel,
   onSave,
   problem,
+  sendCommand,
   taken,
   touchOffProblem,
-  workZ,
 }: ToolEditorProps) {
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
   const [invalid, setInvalid] = useState<string | null>(null);
-  /** Die Höhe beim Öffnen der Rückfrage. Bestätigt wird genau, was dort steht. */
-  const [touchOff, setTouchOff] = useState<number | null>(null);
+  const [measured, setMeasured] = useState<Measured | null>(null);
+  /**
+   * SAFETY: The service calculates it, in machine coordinates. This page once took the position in
+   * the chosen coordinate system, with whatever length was in force (B-41, B-118).
+   */
+  const measure = async () => {
+    setMeasured(null);
+    try {
+      const response = await sendCommand('tool.length_from_position', {});
+      if (response.status === 'rejected') return setMeasured({ problem: rejectionText(response) });
+      const { data } = response;
+      if (!isLengthFromPosition(data)) {
+        return setMeasured({ problem: de.localErrors.invalidServiceResponse });
+      }
+      setMeasured(data);
+      update({ length_mm: String(data.length_mm) });
+    } catch {
+      setMeasured({ problem: de.localErrors.connectionLost });
+    }
+  };
   const update = (change: Partial<ToolDraft>) => setDraft((current) => ({ ...current, ...change }));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -60,72 +87,68 @@ export function ToolEditor({
   );
 
   return (
-    <>
-      <Dialog
-        onCancel={onCancel}
-        title={entry === null ? de.tools.createTitle : de.tools.editTitle}
-      >
-        <form className="fields" onSubmit={submit}>
-          {field('tool', de.tools.number)}
-          {field('pocket', de.tools.pocket)}
-          <Choice
-            className="field--wide"
-            label={de.tools.type}
-            onChoose={(type) => update({ type })}
-            options={toolTypes.map((type) => [type, de.tools.types[type]])}
-            showsLabel
-            value={draft.type}
-          />
-          {field('diameter_mm', de.tools.diameter)}
-          {field('length_mm', de.tools.length)}
-          <TouchButton
-            disabled={touchOffProblem !== null}
-            onClick={() => {
-              if (workZ !== undefined) setTouchOff(workZ);
-            }}
-          >
-            {de.tools.touchOff}
-          </TouchButton>
-          {touchOffProblem === null ? null : (
-            <p className="note" data-tone="caution">
-              {interpolate(de.tools.touchOffLocked, { reason: touchOffProblem })}
-            </p>
-          )}
-          <label className="field field--wide">
-            <span>{de.tools.comment}</span>
-            <input
-              maxLength={120}
-              onChange={(event) => update({ comment: event.currentTarget.value })}
-              value={draft.comment}
-            />
-          </label>
-          {invalid !== null || problem !== null ? (
-            <p className="note" data-tone="danger" role="alert">
-              {invalid ?? problem}
-            </p>
-          ) : null}
-          <div className="dialog__actions">
-            <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
-            <TouchButton tone="primary" type="submit">
-              {de.tools.save}
-            </TouchButton>
-          </div>
-        </form>
-      </Dialog>
-      {/* SAFETY: Without a known position there is no length to take, least of all 0. */}
-      {touchOff !== null && touchOffProblem === null ? (
-        <ConfirmDialog
-          confirmLabel={de.tools.touchOffConfirm}
-          onCancel={() => setTouchOff(null)}
-          onConfirm={() => {
-            update({ length_mm: String(touchOff) });
-            setTouchOff(null);
-          }}
-          text={interpolate(de.tools.touchOffText, { z: formatMillimetres(touchOff) })}
-          title={de.tools.touchOffTitle}
+    <Dialog onCancel={onCancel} title={entry === null ? de.tools.createTitle : de.tools.editTitle}>
+      <form className="fields" onSubmit={submit}>
+        {field('tool', de.tools.number)}
+        {field('pocket', de.tools.pocket)}
+        <Choice
+          className="field--wide"
+          label={de.tools.type}
+          onChoose={(type) => update({ type })}
+          options={toolTypes.map((type) => [type, de.tools.types[type]])}
+          showsLabel
+          value={draft.type}
         />
-      ) : null}
-    </>
+        {field('diameter_mm', de.tools.diameter)}
+        {field('length_mm', de.tools.length)}
+        <TouchButton disabled={touchOffProblem !== null} onClick={() => void measure()}>
+          {de.tools.touchOff}
+        </TouchButton>
+        <MeasuredNote measured={measured} why={touchOffProblem} />
+        <label className="field field--wide">
+          <span>{de.tools.comment}</span>
+          <input
+            maxLength={120}
+            onChange={(event) => update({ comment: event.currentTarget.value })}
+            value={draft.comment}
+          />
+        </label>
+        {invalid !== null || problem !== null ? (
+          <p className="note" data-tone="danger" role="alert">
+            {invalid ?? problem}
+          </p>
+        ) : null}
+        <div className="dialog__actions">
+          <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
+          <TouchButton tone="primary" type="submit">
+            {de.tools.save}
+          </TouchButton>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Woher die Länge kommt, oder warum es gerade keine gibt. */
+function MeasuredNote({ measured, why }: { measured: Measured | null; why: string | null }) {
+  if (measured !== null && 'length_mm' in measured) {
+    const { length_mm, reference } = measured;
+    return (
+      <p className="note" data-tone="action" role="status">
+        {interpolate(de.tools.touchOffDone, {
+          length: formatMillimetres(length_mm),
+          reference: referenceText(reference),
+        })}
+      </p>
+    );
+  }
+  const problem = measured?.problem ?? why;
+  return problem === null ? (
+    <p className="hint">{de.tools.touchOffHint}</p>
+  ) : (
+    <p className="note" data-tone="caution">
+      {interpolate(de.tools.touchOffLocked, { reason: problem })}
+    </p>
   );
 }
 
@@ -154,8 +177,8 @@ function clash({ tool, pocket }: ToolEntry, taken: readonly ToolEntry[]): string
 function parseDraft({ comment, type, ...texts }: ToolDraft): ToolEntry | null {
   const tool = Number(texts.tool);
   const pocket = Number(texts.pocket);
-  const length_mm = toNumber(texts.length_mm);
-  const diameter_mm = toNumber(texts.diameter_mm);
+  const length_mm = parseNumber(texts.length_mm);
+  const diameter_mm = parseNumber(texts.diameter_mm);
   const isValid =
     [tool, pocket].every((number) => Number.isInteger(number) && number >= 1 && number <= 9999) &&
     Math.abs(length_mm) <= 1000 &&
@@ -164,9 +187,4 @@ function parseDraft({ comment, type, ...texts }: ToolDraft): ToolEntry | null {
     comment.length <= 120 &&
     !/[\r\n\0]/.test(comment);
   return isValid ? { tool, pocket, type, length_mm, diameter_mm, comment } : null;
-}
-
-/** Mit Komma oder Punkt. Was keine Zahl ist, erfüllt danach keine Bedingung. */
-function toNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'));
 }

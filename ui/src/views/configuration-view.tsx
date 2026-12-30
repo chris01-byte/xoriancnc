@@ -13,6 +13,7 @@ import {
   mesaBoards,
   ProfileApiError,
   type ControllerDetection,
+  type MachineFacts,
   type MesaBoard,
   type ProfileApi,
   type ProfileDescriptor,
@@ -206,10 +207,14 @@ export function ConfigurationView({
   const [activatingSince, setActivatingSince] = useState<number | null>(null);
   /** Was geöffnet wird, sobald der Bediener das Geschriebene aufgibt. */
   const [waiting, setWaiting] = useState<Opening | null>(null);
+  /** Der Entwurf, nach dessen Löschen gerade gefragt ist. */
+  const [doomed, setDoomed] = useState<string | null>(null);
 
-  const isActive = profiles?.find(({ name }) => name === profileName)?.active ?? false;
-  // SAFETY: The machine runs with the text that was activated, not with what somebody has typed since.
-  const testStepsAllowed = isActive && toml === activeToml;
+  const registered = profiles?.find(({ active }) => active);
+  const isActive = registered?.name === profileName;
+  // SAFETY: The machine runs with the text that was activated, not with what somebody has typed since,
+  // here or in the file itself.
+  const testStepsAllowed = isActive && toml === activeToml && !registered.changed_by_hand;
   const diff = useMemo(() => profileDiff(activeToml ?? '', toml), [activeToml, toml]);
   const fields = useMemo(() => readFields(toml), [toml]);
 
@@ -394,6 +399,13 @@ export function ConfigurationView({
     return () => window.clearTimeout(timer);
   }, [activated, failure, isReady, isRunning, readList]);
 
+  /** Löscht einen Entwurf. Was davon im Editor steht, bleibt dort und lässt sich neu speichern. */
+  const remove = async (name: string) => {
+    setDoomed(null);
+    await api.remove(name);
+    await readList();
+  };
+
   /** Speichert den Entwurf und nennt den Namen, unter dem er jetzt liegt. */
   const save = async () => {
     const name = toProfileName(profileName);
@@ -513,11 +525,12 @@ export function ConfigurationView({
     }
   };
   const onActivate = () => void ask(activate, toProfileName(profileName));
-  const registered = profiles?.find(({ active }) => active)?.name;
   // Ist die Platte voll, läuft ein Profil vielleicht, ohne dass die Ablage es weiß.
-  const running = activation?.state === 'ready' ? activation.name : registered;
-  const isHere = running === registered && running === toProfileName(profileName);
-  const inForce = describeInForce(isRunning ? running : registered, {
+  const running = activation?.state === 'ready' ? activation.name : registered?.name;
+  const isRegistered = running === registered?.name;
+  const isHere = isRegistered && running === toProfileName(profileName);
+  const inForce = describeInForce(isRunning ? running : registered?.name, {
+    isChanged: isRegistered && registered?.changed_by_hand === true,
     isRunning,
     sameText: isHere && activeToml !== null ? toml === activeToml : undefined,
   });
@@ -597,6 +610,7 @@ export function ConfigurationView({
               <div className="profiles__name">
                 <strong>{profile.name}</strong>
                 {profile.active ? <span>{de.configuration.active}</span> : null}
+                {profile.changed_by_hand ? <mark>{de.configuration.changedByHand}</mark> : null}
                 {profile.draft ? <span>{de.configuration.draft}</span> : null}
               </div>
               {waysToOpen(profile, profiles, isRunning).map(([label, opening]) => (
@@ -604,6 +618,11 @@ export function ConfigurationView({
                   {label}
                 </TouchButton>
               ))}
+              {profile.draft ? (
+                <TouchButton disabled={isBusy} onClick={() => setDoomed(profile.name)}>
+                  {de.configuration.delete}
+                </TouchButton>
+              ) : null}
             </div>
           ))}
         </div>
@@ -666,6 +685,15 @@ export function ConfigurationView({
           title={de.configuration.directionConfirmTitle}
         />
       ) : null}
+      {doomed !== null ? (
+        <ConfirmDialog
+          confirmLabel={de.configuration.deleteConfirm}
+          onCancel={() => setDoomed(null)}
+          onConfirm={() => void ask(() => remove(doomed))}
+          text={interpolate(de.configuration.deleteText, { name: doomed })}
+          title={de.configuration.deleteTitle}
+        />
+      ) : null}
       {waiting !== null ? (
         <ConfirmDialog
           confirmLabel={de.configuration.discard}
@@ -688,17 +716,24 @@ export function ConfigurationView({
  */
 function describeInForce(
   name: string | undefined,
-  { isRunning, sameText }: { isRunning: boolean; sameText: boolean | undefined },
+  {
+    isChanged,
+    isRunning,
+    sameText,
+  }: { isChanged: boolean; isRunning: boolean; sameText: boolean | undefined },
 ): string {
-  const { inForce, inForceAsHere, inForceButOther, noneInForce, wasInForce } = de.configuration;
+  const { inForce, inForceAsHere, inForceButOther, inForceChanged, noneInForce, wasInForce } =
+    de.configuration;
   if (name === undefined) return noneInForce;
   const text = !isRunning
     ? wasInForce
-    : sameText === undefined
-      ? inForce
-      : sameText
-        ? inForceAsHere
-        : inForceButOther;
+    : isChanged
+      ? inForceChanged
+      : sameText === undefined
+        ? inForce
+        : sameText
+          ? inForceAsHere
+          : inForceButOther;
   return interpolate(text, { name });
 }
 
@@ -716,7 +751,7 @@ function waysToOpen(
   const last = wizardSteps.length - 1;
   return [
     [de.configuration.newDraft, { from, name: nextDraftName(name, profiles), step: 0 }],
-    from.active && isRunning
+    from.active && isRunning && !from.changed_by_hand
       ? [de.configuration.functionTests, { from, mode: 'wizard', name, step: axesStep }]
       : [de.configuration.reuse, { from, name, step: last }],
   ];
@@ -816,13 +851,16 @@ function GroundData({ fields, onMachineName, profileName, setProfileName }: Wiza
       {fields === null ? (
         <Unreadable />
       ) : (
-        <label className="field">
-          <span>{de.configuration.machineName}</span>
-          <input
-            onChange={(event) => onMachineName(event.currentTarget.value)}
-            value={fields.machineName}
-          />
-        </label>
+        <>
+          <label className="field">
+            <span>{de.configuration.machineName}</span>
+            <input
+              onChange={(event) => onMachineName(event.currentTarget.value)}
+              value={fields.machineName}
+            />
+          </label>
+          <p className="hint field--wide">{de.configuration.machineNameHint}</p>
+        </>
       )}
     </div>
   );
@@ -1062,6 +1100,22 @@ function ExpertEditor(props: ExpertEditorProps) {
   );
 }
 
+/** Sagt, wessen Nullpunkte und Werkzeuge nach dem Aktivieren gelten (ADR-0030). */
+function machineText({ name, new: isNew, systems, tools }: MachineFacts): string {
+  if (isNew) return interpolate(de.configuration.machineIsNew, { name });
+  const parts = [
+    tools === null
+      ? de.configuration.machineToolsUnknown
+      : interpolate(de.configuration.machineTools, { count: tools }),
+    systems.length === 0
+      ? de.configuration.machineNoZeros
+      : interpolate(de.configuration.machineZeros, {
+          systems: systems.map((system) => system.toUpperCase()).join(', '),
+        }),
+  ];
+  return interpolate(de.configuration.machineKeeps, { name, parts: parts.join(', ') });
+}
+
 /** Ob ein geprüftes Profil gilt und jede seiner Warnungen bestätigt ist. */
 function canActivate(validation: ProfileValidation | null, confirmed: readonly string[]): boolean {
   return (
@@ -1080,28 +1134,35 @@ function ValidationResult({
     return null;
   }
   if (validation.valid) {
-    return validation.warnings.length === 0 ? (
-      <p className="note" data-tone="running">
-        {de.configuration.valid}
-      </p>
-    ) : (
-      // SAFETY: One by one. „Alle bestätigen“ would mean that nobody has read any of them.
-      <fieldset className="note" data-tone="caution">
-        <legend>{de.configuration.warnings}</legend>
-        <p>{de.configuration.warningsHint}</p>
-        {validation.warnings.map(({ id, message }) => (
-          <Check
-            isSet={checks.warnings.includes(id)}
-            key={id}
-            onChange={(isRead) => {
-              const others = checks.warnings.filter((other) => other !== id);
-              onCheck({ warnings: isRead ? [...others, id] : others });
-            }}
-          >
-            {message}
-          </Check>
-        ))}
-      </fieldset>
+    return (
+      <>
+        {validation.machine === null ? null : (
+          <p className="note">{machineText(validation.machine)}</p>
+        )}
+        {validation.warnings.length === 0 ? (
+          <p className="note" data-tone="running">
+            {de.configuration.valid}
+          </p>
+        ) : (
+          // SAFETY: One by one. „Alle bestätigen“ would mean that nobody has read any of them.
+          <fieldset className="note" data-tone="caution">
+            <legend>{de.configuration.warnings}</legend>
+            <p>{de.configuration.warningsHint}</p>
+            {validation.warnings.map(({ id, message }) => (
+              <Check
+                isSet={checks.warnings.includes(id)}
+                key={id}
+                onChange={(isRead) => {
+                  const others = checks.warnings.filter((other) => other !== id);
+                  onCheck({ warnings: isRead ? [...others, id] : others });
+                }}
+              >
+                {message}
+              </Check>
+            ))}
+          </fieldset>
+        )}
+      </>
     );
   }
   return (

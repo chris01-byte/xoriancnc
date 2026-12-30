@@ -23,11 +23,12 @@ afterEach(cleanup);
 /** Ein Service, der die Tabelle führt. */
 function toolService(tools: ToolEntry[] = [mill, drill]) {
   const service = {
-    table: { revision: 1, tools } as ToolTable,
+    table: { revision: 1, checksum: 'c1', tools, deviations: [] } as ToolTable,
     sendCommand: vi.fn<CommandSender>().mockImplementation((action, params) => {
       if (action === 'tool.table.update') {
         const next = params.tools as ToolEntry[];
-        service.table = { revision: service.table.revision + 1, tools: next };
+        const revision = service.table.revision + 1;
+        service.table = { revision, checksum: `c${revision}`, tools: next, deviations: [] };
       }
       const data = { ...service.table } as Record<string, unknown>;
       return Promise.resolve({ ...acceptedResponse('x'), data });
@@ -280,7 +281,8 @@ describe('Stand der Tabelle', () => {
     const service = toolService();
     const rendered = render(<View sendCommand={service.sendCommand} />);
     await loaded();
-    service.table = { revision: 2, tools: [{ ...mill, comment: 'Aktualisierter Fräser' }] };
+    const tools = [{ ...mill, comment: 'Aktualisierter Fräser' }];
+    service.table = { ...service.table, checksum: 'c2', tools };
 
     const status = { ...baseStatus, tool_table_checksum: 'd'.repeat(64) };
     rendered.rerender(<View sendCommand={service.sendCommand} status={status} />);
@@ -318,68 +320,240 @@ describe('Stand der Tabelle', () => {
   });
 });
 
-describe('Werkzeuglänge', () => {
-  it('SAFETY: übernimmt als Länge nur eine Position, die es gibt', async () => {
+describe('Womit LinuxCNC rechnet', () => {
+  const measured = { tool: 2, length_mm: 62, diameter_mm: 6, x_mm: 0, y_mm: 0 };
+  /** Ein Programm hat T2 mit `G10 L1` vermessen. */
+  const deviating = (change = {}) => {
+    const service = toolService();
+    service.table = { ...service.table, deviations: [{ ...measured, ...change }] };
+    return service;
+  };
+
+  it('SAFETY: steht neben der Tabelle, wenn es etwas anderes ist', async () => {
+    // Die Tabelle zeigte weiter 12,5 mm. Wer das nächste Werkzeug danach einstellte, lag 50 mm daneben.
+    render(<View sendCommand={deviating().sendCommand} />);
+    await loaded();
+    expect(screen.getByText(/rechnet bei T2 mit anderen Maßen/)).toBeInTheDocument();
+    const [, , row] = screen.getAllByRole('row');
+    expect(row).toHaveTextContent('T2Bohrer612,5 gilt: 624Bohrer');
+  });
+
+  it('lässt sich übernehmen, oder es gilt wieder die Tabelle', async () => {
+    const service = deviating();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press(de.tools.compare);
+    const [, row] = within(screen.getByRole('dialog')).getAllByRole('row');
+    expect(row).toHaveTextContent('T2Länge 12,5, Durchmesser 6Länge 62, Durchmesser 6');
+    expect(screen.queryByText(de.tools.sideDropped)).not.toBeInTheDocument();
+    press('Maße von LinuxCNC');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(service.updates()).toEqual([[mill, { ...drill, length_mm: 62 }]]);
+    expect(screen.queryByText(/mit anderen Maßen/)).not.toBeInTheDocument();
+    cleanup();
+
+    const other = deviating({ x_mm: 0.1 });
+    render(<View sendCommand={other.sendCommand} />);
+    await loaded();
+    press(de.tools.compare);
+    expect(screen.getByText(de.tools.sideDropped)).toBeInTheDocument();
+    press('Maße der Tabelle');
+    await waitFor(() => expect(other.updates()).toEqual([[mill, drill]]));
+  });
+});
+
+describe('Zwei Geräte', () => {
+  it('SAFETY: speichern gegen die Tabelle, die der Bediener vor sich hatte', async () => {
+    // Am anderen Gerät hat jemand T1 berichtigt. Wer hier T2 ändert, darf das nicht zurücksetzen.
+    const service = toolService();
+    const rendered = render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T2');
+    press(de.tools.edit);
+    service.table = {
+      ...service.table,
+      checksum: 'c9',
+      tools: [{ ...mill, length_mm: 60 }, drill],
+    };
+    const status = { ...baseStatus, tool_table_checksum: 'd'.repeat(64) };
+    rendered.rerender(<View sendCommand={service.sendCommand} status={status} />);
+    await screen.findByText('60');
+    const message = 'Die Werkzeugtabelle hat sich inzwischen geändert.';
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'table_outdated', message));
+    press(de.tools.save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    const params = () => service.sendCommand.mock.lastCall![1];
+    expect(params()).toMatchObject({ based_on: 'c1', tools: [mill, drill] });
+    // Noch einmal geöffnet, zählt die neue.
+    press(de.common.cancel);
+    press(de.tools.edit);
+    press(de.tools.save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(params()).toMatchObject({ based_on: 'c9' });
+    expect(service.table.tools[0]).toMatchObject({ tool: 1, length_mm: 60 });
+  });
+});
+
+describe('Was in der Spindel steckt', () => {
+  const tool = (change: Partial<NonNullable<StatusData['tool']>>) => ({
+    ...baseStatus,
+    tool: { ...baseStatus.tool, ...change },
+  });
+  const choices = () =>
+    within(screen.getByRole('group', { name: de.tools.lookedUp }))
+      .getAllByRole('button')
+      .map(({ textContent }) => textContent);
+
+  it('SAFETY: sagt der Bediener, ohne Vorschlag und mit einem Druck', async () => {
+    // In MDI waren es zwei Zeilen. Wer die zweite vergaß, fuhr um die ganze Länge zu tief.
     const { sendCommand } = toolService();
-    const rendered = render(<View sendCommand={sendCommand} />);
+    render(<View sendCommand={sendCommand} />);
+    await loaded();
+    press('T2');
+    press(de.tools.whatIsInKey);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Laut Steuerung steckt T1.');
+    expect(choices()).toEqual(['T2', 'T1', 'nichts']);
+    expect(button(de.tools.tell)).toBeDisabled();
+    // Gesagt wird, was er antippt, und nicht, was in der Tabelle ausgewählt ist.
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'T1' }));
+    sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'not_executed', 'Probe'));
+    press(de.tools.tell);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Probe');
+    press(de.tools.tell);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sendCommand).toHaveBeenLastCalledWith('tool.set_in_spindle', { tool: 1 });
+  });
+
+  it('nennt nach einem Neustart, was zuletzt steckte, und nach einem Abbruch alle', async () => {
+    const restarted = tool({ number: 0, confirmed: false, last_number: 2 });
+    const { sendCommand } = toolService();
+    const { rerender } = render(<View sendCommand={sendCommand} status={restarted} />);
+    await loaded();
+    expect(screen.getByText('zuletzt gesteckt').closest('tr')).toHaveTextContent('T2');
+    press(de.tools.whatIsInKey);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Zuletzt steckte T2.');
+    expect(choices()).toEqual(['T2', 'nichts']);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'nichts' }));
+    press(de.tools.tell);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sendCommand).toHaveBeenLastCalledWith('tool.set_in_spindle', { tool: 0 });
+
+    for (const [change, says] of [
+      [{ number: 0, confirmed: false }, de.tools.neverTold],
+      [{ number: 0 }, 'Laut Steuerung ist die Spindel leer.'],
+      [{ number: 1, doubtful_numbers: [2, 0] }, de.tools.changeAborted],
+    ] as const) {
+      rerender(<View sendCommand={sendCommand} status={tool({ ...change } as never)} />);
+      press(de.tools.whatIsInKey);
+      expect(screen.getByRole('dialog')).toHaveTextContent(says);
+      press(de.common.cancel);
+    }
+  });
+
+  it('lässt sich nur sagen, solange es geht', async () => {
+    const { sendCommand } = toolService();
+    const { rerender } = render(<View sendCommand={sendCommand} />);
+    await loaded();
+    press(de.tools.whatIsInKey);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'nichts' }));
+    rerender(<View sendCommand={sendCommand} status={{ ...baseStatus, activity: 'program' }} />);
+    expect(button(de.tools.tell)).toBeDisabled();
+    rerender(<View sendCommand={sendCommand} status={withoutField('tool')} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(button(de.tools.whatIsInKey)).toBeDisabled();
+  });
+});
+
+describe('Werkzeuglänge', () => {
+  const reference = { tool: 0, set_at: '2026-12-30T08:15:00Z' };
+  const answer = (length_mm: unknown) => ({
+    ...acceptedResponse('x'),
+    data: { length_mm, reference },
+  });
+
+  it('SAFETY: rechnet der Service, und die Oberfläche sagt, wogegen', async () => {
+    // Früher rechnete sie selbst, im gerade gewählten Koordinatensystem (B-41, B-118).
+    const { sendCommand } = toolService();
+    render(<View sendCommand={sendCommand} />);
     await loaded();
     press('T1');
     press(de.tools.edit);
+    const length = screen.getByLabelText(de.tools.length);
+    sendCommand.mockResolvedValueOnce(answer(45.2));
     press(de.tools.touchOff);
-    expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
+    await waitFor(() => expect(length).toHaveValue('45.2'));
+    expect(sendCommand).toHaveBeenLastCalledWith('tool.length_from_position', {});
+    const note = screen.getByRole('status');
+    expect(note).toHaveTextContent('45,2 mm, gerechnet gegen die Bezugshöhe von');
+    expect(note).toHaveTextContent('mit der leeren Spindel');
 
-    // Zittert die Achse um einen Mikrometer, ist trotzdem immer dasselbe zu bestätigen.
-    const { position } = baseStatus;
-    const work = { ...position.work, z: -0.501 };
-    const trembling = { ...baseStatus, position: { ...position, work } };
-    rendered.rerender(<View sendCommand={sendCommand} status={trembling} />);
-    expect(screen.getByText(/-0,5 mm als Werkzeuglänge/)).toBeInTheDocument();
-    press(de.tools.touchOffConfirm);
-    expect(screen.getByLabelText(de.tools.length)).toHaveValue('-0.5');
-
-    // Früher galt ohne Status einfach 0 mm.
+    // Kommt keine Länge, bleibt stehen, was dasteht.
+    for (const [response, says] of [
+      [rejectedResponse('x', 'not_available', 'Das ergäbe eine Länge von -3 mm.'), 'von -3 mm'],
+      [answer(null), de.localErrors.invalidServiceResponse],
+    ] as const) {
+      sendCommand.mockResolvedValueOnce(response);
+      press(de.tools.touchOff);
+      await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(says));
+      expect(length).toHaveValue('45.2');
+    }
+    sendCommand.mockRejectedValueOnce(new Error('weg'));
     press(de.tools.touchOff);
-    rendered.rerender(<View sendCommand={sendCommand} status={null} />);
-    expect(screen.queryByText(de.tools.touchOffTitle)).not.toBeInTheDocument();
-    expect(button(de.tools.touchOff)).toBeDisabled();
-    expect(screen.getByLabelText(de.tools.length)).toHaveValue('-0.5');
+    await screen.findByText(new RegExp(de.localErrors.connectionLost));
   });
 
   it.each([
-    [
-      'schon eine Länge verrechnet ist',
-      { tool: { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 60 } },
-      'G49',
-    ],
-    // Nach einem Programm mit „G92 Z0“ standen 10 statt 30 mm in der Tabelle (B-136).
-    ['alles verschoben ist', { position: { ...baseStatus.position, shifted: true } }, 'G92.1'],
+    ['es keine Bezugshöhe gibt', { length_reference: null }, de.tools.noHeight],
     [
       'eine Achse nicht referenziert ist',
       { homed: { x: true, y: true, z: false } },
-      de.commandReasons.not_homed,
+      de.tools.touchOffNotNow,
     ],
-  ])('SAFETY: übernimmt keine Höhe, wenn %s', async (_case, change, reason) => {
-    // Mit G43 stand für ein Werkzeug von 60 mm fast 0 in der Tabelle.
-    const status = { ...baseStatus, ...change };
-    render(<View sendCommand={toolService().sendCommand} status={status} />);
+    ['etwas fährt', { activity: 'moving' as const }, de.tools.touchOffNotNow],
+  ])('SAFETY: kommt nicht aus der Position, wenn %s', async (_case, change, reason) => {
+    const { sendCommand } = toolService();
+    const { rerender } = render(<View sendCommand={sendCommand} />);
     await loaded();
     press('T1');
     press(de.tools.edit);
+    expect(button(de.tools.touchOff)).toBeEnabled();
+    rerender(<View sendCommand={sendCommand} status={{ ...baseStatus, ...change }} />);
     expect(button(de.tools.touchOff)).toBeDisabled();
     expect(screen.getByRole('dialog')).toHaveTextContent(reason);
   });
 
-  it.each(['tool', 'homed', 'position'] as const)(
-    'SAFETY: übernimmt keine Höhe, solange %s nicht zu lesen ist',
-    async (name) => {
-      render(<View sendCommand={toolService().sendCommand} status={withoutField(name)} />);
-      await loaded();
-      press('T1');
-      press(de.tools.edit);
-      expect(button(de.tools.touchOff)).toBeDisabled();
-      expect(screen.getByRole('dialog')).toHaveTextContent(de.tools.touchOffUnknown);
-    },
-  );
+  it('SAFETY: braucht eine Bezugshöhe, die mit dem genannten Werkzeug gesetzt ist', async () => {
+    const { sendCommand } = toolService();
+    const { rerender } = render(<View sendCommand={sendCommand} />);
+    await loaded();
+    press(de.tools.heightKey);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Berührt T1 jetzt den festen Punkt?');
+    expect(screen.getByRole('dialog')).toHaveTextContent('mit der leeren Spindel');
+    sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'wrong_tool', 'Laut Steuerung T2.'));
+    press(de.tools.rememberHeight);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Laut Steuerung T2.');
+    press(de.tools.rememberHeight);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(sendCommand).toHaveBeenLastCalledWith('tool.length_reference.set', { tool: 1 });
+
+    // Weiß niemand, was steckt, wäre seine Länge in jeder gemessenen.
+    const empty = { ...baseStatus.tool, number: 0 };
+    for (const [tool, says] of [
+      [empty, 'Berührt die leere Spindel jetzt den festen Punkt?'],
+      [{ ...empty, confirmed: false }, de.tools.tellFirst],
+      [{ ...empty, doubtful_numbers: [2] }, de.tools.tellFirst],
+    ] as const) {
+      const status = { ...baseStatus, length_reference: null, tool } as StatusData;
+      rerender(<View sendCommand={sendCommand} status={status} />);
+      press(de.tools.heightKey);
+      expect(screen.getByRole('dialog')).toHaveTextContent(says);
+      expect(screen.getByRole('dialog')).toHaveTextContent(de.tools.noHeight);
+      expect(button(de.tools.rememberHeight).hasAttribute('disabled')).toBe(
+        says === de.tools.tellFirst,
+      );
+      press(de.common.cancel);
+    }
+  });
 
   it.each([
     ['kein Messtaster da ist', { toolsetter_configured: false }, de.probe.noToolsetter],

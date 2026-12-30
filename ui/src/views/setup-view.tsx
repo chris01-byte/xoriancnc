@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 
 import { axes, wcsValues, type Axis, type StatusData } from '../api/protocol';
 import { Choice } from '../components/choice';
-import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
@@ -12,6 +11,7 @@ import type { HomingTarget } from '../features/setup/homing-steps';
 import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jog-choices';
 import { JogPad } from '../features/setup/jog-pad';
 import { LeaveLimitDialog } from '../features/setup/leave-limit-dialog';
+import { OriginsDialog } from '../features/setup/origins-dialog';
 import { ProbeChoice } from '../features/setup/probe-choice';
 import {
   useContinuousJog,
@@ -20,6 +20,7 @@ import {
 } from '../features/setup/use-continuous-jog';
 import type { JogChoice } from '../features/setup/use-jog-choice';
 import { useKeyJog } from '../features/setup/use-key-jog';
+import { ZeroDialog } from '../features/setup/zero-dialog';
 import { de, interpolate } from '../i18n/de';
 import { formatWhole } from '../i18n/format';
 import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
@@ -30,6 +31,8 @@ interface SetupViewProps {
   availability: SetupActionAvailability;
   choice: JogChoice;
   messages?: readonly Message[];
+  /** Ab jetzt misst jemand eine Strecke. Die Istwerte zeigen sie dann. */
+  onMeasure?: () => void;
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -39,12 +42,14 @@ export function SetupView({
   availability,
   choice: { setSpeed, setStep, speed, step },
   messages = [],
+  onMeasure,
   sendCommand,
   status,
 }: SetupViewProps) {
   const [isHoming, setHoming] = useState(false);
   const [isLeavingLimit, setLeavingLimit] = useState(false);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
+  const [showsOrigins, setShowsOrigins] = useState(false);
   const [probing, setProbing] = useState<'locked' | 'open' | null>(null);
   const jog = useContinuousJog(sendCommand);
 
@@ -81,6 +86,14 @@ export function SetupView({
     onRelease: jog.stop,
   });
   const activeWcs = status?.active_wcs;
+  const measure = async () => {
+    try {
+      const response = await sendCommand('position.measure_from_here', {});
+      if (response.status === 'accepted') onMeasure?.();
+    } catch {
+      // Eine unterbrochene Verbindung zeigt schon das Zustandsfeld.
+    }
+  };
   const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
   const home = (target: HomingTarget, onSwitch: readonly Axis[], atMark: readonly Axis[]) => {
     setHoming(false);
@@ -159,6 +172,9 @@ export function SetupView({
         >
           {de.setup.disable}
         </Softkey>
+        <Softkey disabled={!availability.measure} onPress={() => void measure()} slot={2}>
+          {de.setup.measure}
+        </Softkey>
         <Softkey
           detail={isFunctionUnavailable(status, 'probe') ? de.locked.short : undefined}
           disabled={status === null}
@@ -173,6 +189,9 @@ export function SetupView({
           {...keyJog.buttonProps}
         >
           {de.setup.keyJog}
+        </Softkey>
+        <Softkey disabled={status === null} onPress={() => setShowsOrigins(true)} slot={5}>
+          {de.origins.title}
         </Softkey>
         <Softkey disabled={!availability.home} onPress={() => setHoming(true)} slot={6}>
           {de.setup.home}
@@ -215,22 +234,26 @@ export function SetupView({
         />
       ) : null}
       {axisToZero === null ? null : (
-        <ConfirmDialog
-          // SAFETY: Which zero point is about to change must stand there, to the end.
-          canConfirm={activeWcs !== undefined}
-          confirmLabel={de.setup.zeroConfirm}
+        <ZeroDialog
+          axis={axisToZero}
+          canZero={availability.wcs}
           onCancel={() => setAxisToZero(null)}
-          onConfirm={() => {
-            send('wcs.zero_axis', { axis: axisToZero, wcs: activeWcs });
+          onConfirm={(zero) => {
+            send('wcs.zero_axis', { ...zero });
             setAxisToZero(null);
           }}
-          text={interpolate(de.setup.zeroText, {
-            axis: de.axis[axisToZero],
-            wcs: activeWcs?.toUpperCase() ?? de.common.unknown,
-          })}
-          title={de.setup.zeroTitle}
+          origins={status?.origins}
         />
       )}
+      {showsOrigins ? (
+        <OriginsDialog
+          active={activeWcs}
+          canTakeBack={availability.wcs}
+          onClose={() => setShowsOrigins(false)}
+          origins={status?.origins}
+          sendCommand={sendCommand}
+        />
+      ) : null}
       {probing === 'locked' ? (
         <LockedDialog
           onClose={() => setProbing(null)}

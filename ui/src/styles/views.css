@@ -311,7 +311,8 @@
   min-width: 76px;
 }
 
-.tool-table em {
+.tool-table em,
+.origins em {
   padding: 3px 8px;
   background: var(--color-action);
   color: var(--color-state-text);
@@ -319,6 +320,28 @@
   font-style: normal;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.origins em {
+  margin-left: 8px;
+}
+
+.tool-table em[data-doubtful] {
+  background: var(--color-caution);
+  color: var(--color-caution-text);
+}
+
+.tool-table mark {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.tool-table__deviates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 /* Diagnose. Reicht die Höhe nicht, rollt die ganze Ansicht: Nichts wird still abgeschnitten. */
@@ -417,8 +440,17 @@
 
 .profiles__name {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: center;
   margin-right: auto;
+}
+
+.profiles__name mark {
+  padding: 1px 8px;
+  background: var(--color-caution);
+  color: var(--color-caution-text);
+  font-weight: 600;
 }
 
 .wizard,

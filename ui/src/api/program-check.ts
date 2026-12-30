@@ -1,4 +1,5 @@
-import { axes, isCount, wcsValues, type Axis, type Position, type Wcs } from './protocol';
+import { axes, isCount, isRecord, wcsValues, type Axis, type Position, type Wcs } from './protocol';
+import { isZeroCause, type ZeroCause } from './zero-history';
 
 /** Ergebnis von `program.check`, siehe `program.schema.json#/$defs/program_check`. */
 export interface ProgramCheck {
@@ -41,8 +42,9 @@ export interface ProgramOrigin {
   wcs: Wcs;
   position: Position;
   rotation_deg: number;
-  /** `null`, wenn er sich seit dem Start der Steuerung nicht geändert hat. */
+  /** Beide `null`, wenn dazu nichts im Verlauf steht. */
   changed_at: string | null;
+  changed_by: ZeroCause | null;
 }
 
 /**
@@ -110,12 +112,9 @@ function isOrigin(value: unknown): value is ProgramOrigin {
     wcsValues.includes(value.wcs as Wcs) &&
     axes.every((axis) => isNumber(position[axis])) &&
     isNumber(value.rotation_deg) &&
-    (value.changed_at === null || typeof value.changed_at === 'string')
+    (value.changed_at === null || typeof value.changed_at === 'string') &&
+    (value.changed_by === null || isZeroCause(value.changed_by))
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isNumber(value: unknown): value is number {

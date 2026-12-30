@@ -294,7 +294,7 @@ describe('Das eine „Stopp“', () => {
       expect(names.filter((name) => name !== de.access.submit)).toEqual([
         expect.stringContaining(de.event.title),
         expect.stringMatching(/^Werkstück /),
-        de.dro.machine,
+        de.dro.modes.machine,
         de.theme.toDark,
       ]);
       expect(screen.getByText(de.stop.observer)).toBeInTheDocument();

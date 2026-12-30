@@ -138,6 +138,11 @@ describe('SAFETY: Stilvorlage', () => {
     );
   });
 
+  it('SAFETY: lässt nichts aus dem unteren Dialog durch den oberen scheinen', () => {
+    // In der Rückfrage vor „Zurücknehmen“ stand eine Taste der Liste darunter mitten im Satz.
+    expect(rule('.dialog-layer')).toContain('isolation: isolate;');
+  });
+
   it('legt den Knopf in jedem Werkzeugwechsel an dieselbe Stelle', () => {
     // Der nächste Wechsel kann sofort folgen, und wird der Satz zur Spindel kürzer, rutschte der Knopf
     // sonst unter dem Finger weg.

@@ -1,4 +1,5 @@
 import { de } from '../i18n/de';
+import { isCount, wcsValues, type Wcs } from './protocol';
 import { serviceHttpBaseUrl } from './program-api';
 
 /** Werte aus common.schema.json#/$defs/mesa_board. */
@@ -10,6 +11,8 @@ export interface ProfileDescriptor {
   name: string;
   draft: boolean;
   active: boolean;
+  /** Die Datei des aktiven Profils lautet anders als das, womit die Maschine arbeitet. */
+  changed_by_hand: boolean;
 }
 
 export interface ProfileValidationError {
@@ -27,11 +30,23 @@ export interface ProfileWarning {
   message: string;
 }
 
+/** Was an einer Maschine schon eingerichtet ist. Es gehört zu ihr und nicht zum Profil. */
+export interface MachineFacts {
+  name: string;
+  /** Noch hat niemand etwas eingerichtet. */
+  new: boolean;
+  /** `null`, wenn die Werkzeugtabelle nicht zu lesen ist. */
+  tools: number | null;
+  systems: Wcs[];
+}
+
 export interface ProfileValidation {
   name: string;
   valid: boolean;
   errors: ProfileValidationError[];
   warnings: ProfileWarning[];
+  /** Deren Nullpunkte und Werkzeuge nach dem Aktivieren gelten, `null` bei Fehlern. */
+  machine: MachineFacts | null;
 }
 
 /** Antwort auf den Auftrag. Verlauf und Ergebnis stehen im Status, `profile_activation`. */
@@ -58,6 +73,8 @@ export interface ProfileApi {
   list(): Promise<ProfileDescriptor[]>;
   read(name: string): Promise<string>;
   save(name: string, content: string): Promise<ProfileDescriptor>;
+  /** Löscht einen Entwurf, auch einen, der sich nicht mehr öffnen lässt. */
+  remove(name: string): Promise<void>;
   validate(name: string): Promise<ProfileValidation>;
   /**
    * `content` ist der Text, den der Bediener geprüft hat, `confirmed` nennt die Warnungen, die er
@@ -122,6 +139,10 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         const document = await jsonDocument(await ask(pathOf(name), init));
         if (!isProfilePut(document)) throw invalidResponse(200);
         return document.profile;
+      }),
+    remove: (name) =>
+      answered(async (signal) => {
+        await ask(pathOf(name), { method: 'DELETE', signal });
       }),
     validate: (name) =>
       answered(async (signal) => {
@@ -242,7 +263,8 @@ function isProfile(value: unknown): value is ProfileDescriptor {
     isRecord(value) &&
     typeof value.name === 'string' &&
     typeof value.draft === 'boolean' &&
-    typeof value.active === 'boolean'
+    typeof value.active === 'boolean' &&
+    typeof value.changed_by_hand === 'boolean'
   );
 }
 
@@ -255,7 +277,19 @@ function isValidation(value: unknown): value is ProfileValidation {
     Array.isArray(value.errors) &&
     value.errors.every(isValidationError) &&
     Array.isArray(value.warnings) &&
-    value.warnings.every(isWarning)
+    value.warnings.every(isWarning) &&
+    (value.machine === null || isMachineFacts(value.machine))
+  );
+}
+
+function isMachineFacts(value: unknown): value is MachineFacts {
+  return (
+    isRecord(value) &&
+    typeof value.name === 'string' &&
+    typeof value.new === 'boolean' &&
+    (value.tools === null || isCount(value.tools)) &&
+    Array.isArray(value.systems) &&
+    value.systems.every((system) => wcsValues.includes(system as Wcs))
   );
 }
 

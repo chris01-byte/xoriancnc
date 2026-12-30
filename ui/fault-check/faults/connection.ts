@@ -480,8 +480,14 @@ export const connectionFaults: readonly FaultyFile[] = [
   },
   {
     file: 'api/protocol.ts',
-    tests: ['protocol'],
+    tests: ['protocol', 'tools-view'],
     faults: [
+      [
+        'Eine Länge, die keine Zahl ist, landet in der Tabelle',
+        'isRecord(value) && isNumber(value.length_mm) && isLengthReference(value.reference)',
+        'isRecord(value) && isLengthReference(value.reference)',
+      ],
+      ['Eine Tabelle ohne Stand gilt als eine', "    typeof value.checksum === 'string' &&\n", ''],
       [
         'Unverständliches Feld fällt nicht auf',
         '      ...known.filter((name) => !(name in patch)),\n',

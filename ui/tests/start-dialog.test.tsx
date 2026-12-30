@@ -113,7 +113,9 @@ describe('StartDialog', () => {
 
   it('zeigt Fahrbereich, Nullpunkt, Werkzeuge und Dauer in Zahlen', async () => {
     const changed_at = '2026-07-11T08:15:00.000Z';
-    answer({ origin: { ...programCheck.origin, changed_at, rotation_deg: 7.5 } });
+    // Ob er es selbst war, sagt erst, wodurch er sich geändert hat.
+    const changed_by = { kind: 'program' as const, detail: 'platte.ngc' };
+    answer({ origin: { ...programCheck.origin, changed_at, changed_by, rotation_deg: 7.5 } });
     render(dialog());
     await screen.findByRole('row', { name: /^Z/ });
 
@@ -124,7 +126,7 @@ describe('StartDialog', () => {
     expect(table[0]).toEqual(['Achse', 'Programm fährt', 'Erlaubt']);
     expect(table.at(-1)).toEqual(['Z', '-30,25 bis 0 mm', '-120 bis 0 mm']);
     expect(screen.getByText(/^G54 bei X 12,5, Y 20, Z -60/)).toHaveTextContent(
-      `zuletzt geändert ${formatMoment(changed_at)}, um 7,5° gedreht`,
+      `zuletzt geändert ${formatMoment(changed_at)}, vom Programm platte.ngc, um 7,5° gedreht`,
     );
     expect(screen.getByText('T5 (50 mm lang), T9 (nicht in der Tabelle)')).toBeInTheDocument();
     expect(screen.getByText('etwa 13 min')).toBeInTheDocument();

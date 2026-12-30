@@ -73,6 +73,11 @@ export const dialogFaults: readonly FaultyFile[] = [
     tests: ['start-dialog'],
     faults: [
       [
+        'Wodurch sich der Nullpunkt geändert hat, steht nicht da',
+        'cause: causeText(changed_by),',
+        "cause: '',",
+      ],
+      [
         'Doppelklick startet das Programm',
         'check === null || !isSettled || ',
         'check === null || ',

@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { TouchButton } from './touch-button';
 
 interface ChoiceProps<Value extends number | string | null> {
@@ -5,7 +7,7 @@ interface ChoiceProps<Value extends number | string | null> {
   disabled?: boolean;
   label: string;
   onChoose: (value: Value) => void;
-  options: readonly (readonly [value: Value, text: string])[];
+  options: readonly (readonly [value: Value, text: ReactNode])[];
   /** Ob die Beschriftung darüber zu lesen ist oder nur vorgelesen wird. */
   showsLabel?: boolean;
   /** Was gerade gilt, `undefined`, wenn es nicht zu lesen ist. */

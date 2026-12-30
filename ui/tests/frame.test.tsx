@@ -1,9 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { activities, type CommandResponse, type StatusFields } from '../src/api/protocol';
+import {
+  activities,
+  type CommandResponse,
+  type StatusData,
+  type StatusFields,
+} from '../src/api/protocol';
 import { ModesPanel } from '../src/components/modes-panel';
-import { PositionPanel } from '../src/components/position-panel';
+import { PositionPanel, type PositionMode } from '../src/components/position-panel';
 import { ProgramBar } from '../src/components/program-bar';
 import { StateField } from '../src/components/state-field';
 import { TechnologyPanel } from '../src/components/technology-panel';
@@ -229,11 +235,17 @@ describe('Zustandsfeld', () => {
   });
 });
 
+/** Die Istwerte mit ihrer Wahl, wie die App sie zusammensetzt. */
+function Positions({ status }: { status: StatusData | null }) {
+  const [chosen, setChosen] = useState<PositionMode>('work');
+  return <PositionPanel chosen={chosen} onChoose={setChosen} status={status} />;
+}
+
 describe('Istwerte', () => {
   it('zeigen Werkstück oder Maschine, immer mit Restweg und Referenz', () => {
     const position = { ...baseStatus.position, dtg: { x: 5, y: 0, z: -1.5 } };
     const homed = { x: true, y: false, z: true };
-    render(<PositionPanel status={{ ...baseStatus, position, homed, active_wcs: 'g55' }} />);
+    render(<Positions status={{ ...baseStatus, position, homed, active_wcs: 'g55' }} />);
     const value = (axis: string) => screen.getByRole('status', { name: `Istwert ${axis}` });
     expect(value('X')).toHaveTextContent('1.000');
     expect(value('X').parentElement).toHaveTextContent('Restweg 5.000');
@@ -246,35 +258,58 @@ describe('Istwerte', () => {
       'true',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: de.dro.machine }));
+    fireEvent.click(screen.getByRole('button', { name: de.dro.modes.machine }));
     expect(value('X')).toHaveTextContent('10.000');
     expect(value('Z').parentElement).toHaveTextContent('Restweg -1.500');
   });
 
   it('SAFETY: sagen, wenn sich nichts Wirkliches bewegt', () => {
     // Er wollte gefahrlos probieren und bewegte die echte Maschine (B-263).
-    const { rerender } = render(<PositionPanel status={baseStatus} />);
+    const { rerender } = render(<Positions status={baseStatus} />);
     const title = () => screen.getByRole('heading').textContent;
     expect(title()).toBe('Istwerte im Simulator');
     for (const status of [cardStatus, null]) {
-      rerender(<PositionPanel status={status} />);
+      rerender(<Positions status={status} />);
       expect(title()).toBe('Istwerte');
     }
   });
 
   it('sagen, dass eine Verschiebung im Werkstück eingerechnet ist, nicht in der Maschine', () => {
     const position = { ...baseStatus.position, shifted: true };
-    const { rerender } = render(<PositionPanel status={{ ...baseStatus, position }} />);
+    const { rerender } = render(<Positions status={{ ...baseStatus, position }} />);
     expect(screen.getByText('verschoben (G52, G92)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: de.dro.machine }));
+    fireEvent.click(screen.getByRole('button', { name: de.dro.modes.machine }));
     expect(screen.queryByText(de.dro.shifted)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Werkstück G54' }));
-    rerender(<PositionPanel status={baseStatus} />);
+    rerender(<Positions status={baseStatus} />);
     expect(screen.queryByText(de.dro.shifted)).not.toBeInTheDocument();
   });
 
+  it('SAFETY: zeigen eine Strecke nie wie eine Stelle am Werkstück', () => {
+    // Wer sie dafür hält, fährt um den Abstand daneben.
+    const measured = { x: 50.5, y: 0, z: -1 };
+    const status = { ...baseStatus, position: { ...baseStatus.position, measured } };
+    const { rerender } = render(<Positions status={baseStatus} />);
+    expect(screen.queryByRole('button', { name: 'Strecke' })).not.toBeInTheDocument();
+    rerender(<Positions status={status} />);
+    const value = () => screen.getByRole('status', { name: 'Istwert X' });
+    expect(value()).toHaveTextContent('1.000');
+    fireEvent.click(screen.getByRole('button', { name: 'Strecke' }));
+    expect(value()).toHaveTextContent('50.500');
+    expect(screen.getByText('Strecke in mm')).toBeInTheDocument();
+
+    // Ohne Referenz ist die gemerkte Stelle nirgends. Dann steht dort wieder das Werkstück.
+    rerender(<Positions status={baseStatus} />);
+    expect(value()).toHaveTextContent('1.000');
+    expect(screen.queryByText('Strecke in mm')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Werkstück G54' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
   it('SAFETY: zeigen nichts, wo nichts zu lesen ist, auch keine Referenz', () => {
-    render(<PositionPanel status={null} />);
+    render(<Positions status={null} />);
     for (const value of screen.getAllByRole('status')) {
       expect(value).toHaveTextContent(de.common.unknown);
     }
@@ -296,12 +331,8 @@ describe('Werkzeug, Vorschub, Spindel', () => {
 
   it('nennen Nummer, Art, Durchmesser und Länge, ohne Punkt nach den Tausendern', () => {
     // Daneben stehen Istwerte mit Dezimalpunkt. „1.800“ läse sich dort wie 1,8.
-    const tool = {
-      number: 2,
-      length_offset_active: true,
-      length_offset_mm: 20,
-      doubtful_numbers: [],
-    };
+    const offset = { length_offset_active: true, length_offset_mm: 20 };
+    const tool = { ...baseStatus.tool, ...offset, number: 2 };
     const spindle = { ...baseStatus.spindle, rpm_actual: 11980 };
     render(panel({ status: { ...baseStatus, tool, spindle, feed_rate_set: 1800 } }));
     expect(fact('Werkzeug')).toHaveTextContent('2 Bohrer 4 mmLänge 20.000');
@@ -344,6 +375,19 @@ describe('Werkzeug, Vorschub, Spindel', () => {
     expect(see(0, 5)).toMatch(/^0 vielleicht T5 /);
     expect(see(1, 0)).toMatch(/^1 vielleicht leer /);
     expect(see(5, 3, 1)).toMatch(/^5 vielleicht T3 oder T1 /);
+  });
+
+  it('SAFETY: sagen nach einem Neustart, was zuletzt steckte, und nicht, dass es noch so ist', () => {
+    // LinuxCNC beginnt immer mit einer leeren Spindel, gleich was steckt.
+    const see = (last_number: number | null) => {
+      const tool = { ...baseStatus.tool, number: 0, confirmed: false, last_number };
+      render(panel({ status: { ...baseStatus, tool } }));
+      const { textContent } = fact(de.technology.tool);
+      cleanup();
+      return textContent;
+    };
+    expect(see(3)).toMatch(/^0 +zuletzt T3\? kein Werkzeug/);
+    for (const nothing of [null, 0]) expect(see(nothing)).not.toContain('zuletzt');
   });
 
   it('SAFETY: sagen nicht „0“, wo niemand gemessen hat', () => {
@@ -533,7 +577,10 @@ describe('Tastenreihen', () => {
   });
 
   it('heben auf, was jemand in ein Profil geschrieben hat', async () => {
-    const list = { v: 1, profiles: [{ name: 'sim', draft: false, active: true }] };
+    const list = {
+      v: 1,
+      profiles: [{ name: 'sim', draft: false, active: true, changed_by_hand: false }],
+    };
     const answer = (url: string) =>
       Promise.resolve(new Response(url.endsWith('/profiles') ? JSON.stringify(list) : ''));
     vi.stubGlobal('fetch', vi.fn(answer));
@@ -553,7 +600,7 @@ describe('Tastenreihen', () => {
 
   it('SAFETY: zeigen in der offenen Liste das Profil, das eine Störung nennt', async () => {
     // Dort stand nur das alte, und wer es für seine berichtigte Datei hielt, aktivierte es (B-275).
-    const profiles = [{ name: 'sim', draft: false, active: true }];
+    const profiles = [{ name: 'sim', draft: false, active: true, changed_by_hand: false }];
     const answer = async (url: string) =>
       new Response(url.endsWith('/profiles') ? JSON.stringify({ v: 1, profiles }) : '');
     vi.stubGlobal('fetch', vi.fn(answer));
@@ -562,13 +609,30 @@ describe('Tastenreihen', () => {
     fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
     await pass(1000);
     expect(screen.getByText('sim')).toBeInTheDocument();
-    profiles.push({ name: 'sim-2', draft: true, active: false });
+    profiles.push({ name: 'sim-2', draft: true, active: false, changed_by_hand: false });
     const cause = 'Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.';
     const linuxcnc_failure = { cause, during: 'start' as const, output: [] };
     const link = { ...baseStatus.link, linuxcnc: 'failed' as const, linuxcnc_failure };
     service.receive(statusDelta(1, { activity: 'failed', link }));
     await pass(1000);
     expect(screen.getByText('sim-2')).toBeInTheDocument();
+  });
+
+  it('SAFETY: „Strecke messen“ zeigt danach die Strecke, und die Istwerte beginnen am Werkstück', async () => {
+    service.open();
+    const shown = () =>
+      within(screen.getByRole('group', { name: de.dro.system }))
+        .getAllByRole('button')
+        .filter((key) => key.getAttribute('aria-pressed') === 'true')
+        .map(({ textContent }) => textContent);
+    expect(shown()).toEqual(['Werkstück G54']);
+    fireEvent.click(screen.getByRole('button', { name: 'Strecke messen' }));
+    const { id } = service.commands().at(-1)!;
+    service.receive(acceptedResponse(id));
+    await pass(1);
+    const measured = { x: 0, y: 0, z: 0 };
+    service.receive(statusDelta(1, { position: { ...baseStatus.position, measured } }));
+    expect(shown()).toEqual(['Strecke']);
   });
 
   describe('SAFETY: sagen oben, wenn ein Profil nicht aktiv geworden ist', () => {
@@ -580,9 +644,13 @@ describe('Tastenreihen', () => {
     /** Öffnet den Expertenmodus. `answers` nennt, was der Service zu jedem Weg sagt. */
     const openEditor = async (answers: Record<string, object | null>) => {
       const documents: Record<string, object | null> = {
-        '/profiles': { profiles: [{ name: 'sim', draft: false, active: true }] },
-        '/draft-sim': { profile: { name: 'draft-sim', draft: true, active: false } },
-        '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [] },
+        '/profiles': {
+          profiles: [{ name: 'sim', draft: false, active: true, changed_by_hand: false }],
+        },
+        '/draft-sim': {
+          profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
+        },
+        '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [], machine: null },
         ...answers,
       };
       vi.stubGlobal(
@@ -611,7 +679,9 @@ describe('Tastenreihen', () => {
     };
 
     it('auch wenn danach etwas anderes nicht geht, bis der Service einen Auftrag annimmt', async () => {
-      const saved = { profile: { name: 'draft-sim', draft: true, active: false } };
+      const saved = {
+        profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
+      };
       const { answered, documents } = await openEditor({
         '/draft-sim': null,
         '/activate': {

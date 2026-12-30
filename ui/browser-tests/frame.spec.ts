@@ -1,8 +1,14 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import type { Activity, StatusFields } from '../src/api/protocol';
-import { activities } from '../src/api/protocol';
-import { baseStatus, toolChangeStatus, withProgram } from '../tests/status-fixtures';
+import { activities, wcsValues } from '../src/api/protocol';
+import {
+  acceptedResponse,
+  baseStatus,
+  toolChangeStatus,
+  toolTable,
+  withProgram,
+} from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
 import { button, openView, stopButton, views } from './pages';
 
@@ -20,6 +26,23 @@ const screens = {
 type Screen = (typeof screens)[keyof typeof screens];
 
 const loaded = withProgram({ name: 'halterung.ngc' });
+
+const measures = { length_mm: 48.123, diameter_mm: 5.987, x_mm: 0.1, y_mm: 0 };
+const zero = { x: -212.345, y: 123.456, z: -61.254, rotation_deg: 12.5 };
+/** Alle neun benutzt, und jedes Programm heißt so lang, wie es Leute eben nennen. */
+const manyOrigins: StatusFields['origins'] = {
+  history_checksum: 'e'.repeat(64),
+  systems: wcsValues.map((wcs) => ({ wcs, zero, program: `grundplatte-oben-${wcs}-v3-neu.ngc` })),
+};
+const longHistory = Array.from({ length: 50 }, (_, index) => ({
+  id: 50 - index,
+  at: '2026-12-29T14:20:00Z',
+  cause: { kind: 'program', detail: 'grundplatte-oben-mit-allen-bohrungen-v3-neu.ngc' },
+  place: wcsValues[index % wcsValues.length],
+  before: { x: 0, y: 0, z: 0, rotation_deg: 0 },
+  after: zero,
+  can_be_taken_back: true,
+}));
 
 /** Alles, was sich über die Seite legen kann. */
 const covers: Record<string, (page: Page) => Promise<FakeService>> = {
@@ -39,6 +62,46 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
   'Nullpunkt setzen': async (page) => {
     const service = await FakeService.open(page);
     await button(page, 'X auf 0 setzen').click();
+    return service;
+  },
+  'Nullpunkt in einem von neun': async (page) => {
+    const service = await FakeService.open(page, { ...baseStatus, origins: manyOrigins });
+    await button(page, 'X auf 0 setzen').click();
+    await expect(page.getByText('In welchem Koordinatensystem?')).toBeVisible();
+    return service;
+  },
+  'Nullpunkte mit langem Verlauf': async (page) => {
+    const service = await FakeService.open(page, { ...baseStatus, origins: manyOrigins });
+    service.answers['wcs.history.get'] = ({ id }) => ({
+      ...acceptedResponse(id),
+      data: { changes: longHistory, problem: null },
+    });
+    await button(page, 'Nullpunkte').click();
+    await expect(button(page, 'Zurücknehmen').first()).toBeVisible();
+    return service;
+  },
+  'Maße in LinuxCNC': async (page) => {
+    const service = await FakeService.open(page);
+    const deviations = toolTable.tools.map(({ tool }) => ({ ...measures, tool }));
+    service.answers['tool.table.get'] = ({ id }) => ({
+      ...acceptedResponse(id),
+      data: { ...toolTable, deviations },
+    });
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Vergleichen').click();
+    return service;
+  },
+  'Was in der Spindel steckt': async (page) => {
+    const tool = { ...baseStatus.tool, number: 0, confirmed: false, last_number: 2 };
+    const service = await FakeService.open(page, { ...baseStatus, tool });
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Was steckt?').click();
+    return service;
+  },
+  Bezugshöhe: async (page) => {
+    const service = await FakeService.open(page);
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Bezugshöhe').click();
     return service;
   },
   'Startdialog mit vielen Befunden': async (page) => {

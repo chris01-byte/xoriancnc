@@ -6,6 +6,7 @@ import {
   formatMoment,
   formatPosition,
   formatWaiting,
+  parseNumber,
 } from '../src/i18n/format';
 
 describe('Zahlen und Zeiten', () => {
@@ -59,3 +60,18 @@ it.each([
 ])('nennt nach %s Sekunden ohne Werte „%s“', (seconds, text) => {
   expect(formatWaiting(seconds)).toBe(text);
 });
+
+it.each([
+  ['-3', -3],
+  [' 8,25 ', 8.25],
+  ['8.25', 8.25],
+])('liest „%s“ als Zahl', (text, value) => {
+  expect(parseNumber(text)).toBe(value);
+});
+
+it.each(['', ' ', '-', 'acht', '3 mm', '1,2,3'])(
+  'SAFETY: hält „%s“ für keine Zahl, auch nicht für 0',
+  (text) => {
+    expect(parseNumber(text)).toBeNaN();
+  },
+);

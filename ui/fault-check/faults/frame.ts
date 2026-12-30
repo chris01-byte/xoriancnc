@@ -7,6 +7,16 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
+        'Istwerte beginnen mit Maschinenkoordinaten',
+        "useState<PositionMode>('work')",
+        "useState<PositionMode>('machine')",
+      ],
+      [
+        'Nach „Strecke messen“ stehen weiter die Werte am Werkstück da',
+        "onMeasure={() => setPositionMode('measured')}",
+        "onMeasure={() => setPositionMode('work')}",
+      ],
+      [
         'Profil: die offene Ansicht erfährt nicht, warum die Steuerung steht',
         'failure={visible?.link?.linuxcnc_failure?.cause ?? null}',
         'failure={null}',
@@ -542,6 +552,21 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['frame'],
     faults: [
       [
+        'Eine Strecke sieht aus wie eine Stelle am Werkstück',
+        "mode === 'measured' ? (",
+        "chosen === 'work' && mode === 'measured' ? (",
+      ],
+      [
+        'Ohne Strecke stehen keine Istwerte da',
+        "chosen === 'measured' && measured === null ? 'work' : chosen",
+        'chosen',
+      ],
+      [
+        'Eine Strecke steht zur Wahl, obwohl niemand misst',
+        'measured === null ? plainModes :',
+        'measured === null && status === null ? plainModes :',
+      ],
+      [
         'Dass sich nur der Simulator bewegt, steht nirgends',
         "status?.link?.hostmot2 === 'sim'",
         'false',
@@ -572,11 +597,6 @@ export const frameFaults: readonly FaultyFile[] = [
         'status?.position?.shifted === true',
       ],
       [
-        'Istwerte beginnen mit Maschinenkoordinaten',
-        "useState<(typeof modes)[number]>('work')",
-        "useState<(typeof modes)[number]>('machine')",
-      ],
-      [
         'Eine unlesbare Referenz sieht aus wie eine gültige',
         '  if (homed === undefined) return <span />;\n',
         '  if (homed === undefined) return <span className="position__homed" data-homed />;\n',
@@ -587,6 +607,11 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'components/technology-panel.tsx',
     tests: ['frame'],
     faults: [
+      [
+        'Nach einem Neustart steht nur „kein Werkzeug“ da',
+        '{tool.last_number ? (',
+        '{tool.last_number && tool.confirmed ? (',
+      ],
       [
         'Ein gezogener Regler überflutet LinuxCNC',
         '      if (underway.current.has(target)) {\n',
@@ -771,6 +796,7 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'styles/dialogs.css',
     tests: ['safety-styles'],
     faults: [
+      ['Tasten des unteren Dialogs scheinen durch den oberen', '  isolation: isolate;\n', ''],
       [
         'Die Knöpfe eines Dialogs rollen aus dem Bild',
         '.dialog__actions {\n  position: sticky;\n  bottom: 0;\n',
@@ -904,6 +930,12 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'i18n/format.ts',
     tests: ['format'],
     faults: [
+      ['Ein Komma ergibt keine Zahl', "text.replace(',', '.')", 'text'],
+      [
+        'Ein leeres Feld heißt 0',
+        "text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'))",
+        "Number(text.replace(',', '.'))",
+      ],
       [
         'Unterbrechung immer in Sekunden',
         '  if (seconds < 120) return interpolate(de.connectionLost.seconds',

@@ -26,6 +26,7 @@ export const baseStatus: StatusFields = {
     work: { x: 1, y: 2, z: -0.5 },
     dtg: { x: 0, y: 0, z: 0 },
     shifted: false,
+    measured: null,
   },
   active_wcs: 'g54',
   origins: {
@@ -37,6 +38,8 @@ export const baseStatus: StatusFields = {
     length_offset_active: false,
     length_offset_mm: 0,
     doubtful_numbers: [],
+    confirmed: true,
+    last_number: null,
   },
   overrides: { feed: 100, rapid: 100, spindle: 100 },
   spindle: {
@@ -121,6 +124,7 @@ export const baseStatus: StatusFields = {
   release: { granted: true, heartbeat: true, card: null, drives: null, estop_chain: true },
   pending: [],
   tool_table_checksum: 'c'.repeat(64),
+  length_reference: { tool: 0, set_at: '2026-12-30T08:15:00Z' },
   profile_activation: null,
   unavailable_functions: [],
   access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
@@ -267,6 +271,7 @@ export const programCheck: ProgramCheck = {
     position: { x: 12.5, y: 20, z: -60 },
     rotation_deg: 0,
     changed_at: null,
+    changed_by: null,
   },
   tool_changes: 0,
   estimated_seconds: 754,
@@ -286,6 +291,8 @@ export const preview: ProgramPreview = {
 
 export const toolTable: ToolTable = {
   revision: 1,
+  checksum: 'c'.repeat(64),
+  deviations: [],
   tools: [
     {
       tool: 1,
