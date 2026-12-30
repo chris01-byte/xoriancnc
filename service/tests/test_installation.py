@@ -186,9 +186,13 @@ def test_a_program_in_a_new_folder_names_the_file_there(computer: Computer, name
         assert _named(computer) == ("xorian", computer.program / "profiles/sim.toml")
     else:
         assert result.returncode != 0
-        told = f"{place}/profiles/mine.toml liegt im Ordner eines Benutzers. Bitte nach /opt/"
-        assert told in result.stderr
+        assert f"{place}/profiles/mine.toml liegt im Ordner eines Benutzers" in result.stderr
         assert unit.read_text("utf-8") == before
+        # Wer tut, was da steht, ist fertig.
+        (place / "profiles/mine.toml").write_text("mine\n", encoding="utf-8")
+        (place / "profiles/mine.toml").rename(computer.program / "profiles/mine.toml")
+        computer.types(next(line for line in result.stderr.splitlines() if "sudo env" in line))
+        assert _named(computer) == ("xorian", computer.program / "profiles/mine.toml")
 
 
 def test_an_old_installation_moves_with_its_data(computer: Computer) -> None:

@@ -186,11 +186,18 @@ Gibt es sie dort nicht mehr, main statt claude/hopeful-maxwell-tedi6s einsetzen.
   # Git selbst zu fragen scheitert, solange der Ordner noch jemand anderem gehört als root.
   [[ -e "$repository_root/.git" ]] || die "In $repository_root fehlt .git. $unreadable"
   # Der Dienst sieht die Ordner der Benutzer nicht (ProtectHome).
-  for path in "$repository_root" "$(realpath "$profile_path")"; do
-    case "$path" in
-      /home/*|/root/*|/run/user/*) die "$path liegt im Ordner eines Benutzers. Bitte nach /opt/xoriancnc." ;;
+  belongs_to_somebody() {
+    case "$1" in
+      /home/*|/root/*|/run/user/*) return 0 ;;
     esac
-  done
+    return 1
+  }
+  ! belongs_to_somebody "$repository_root" \
+    || die "$repository_root liegt im Ordner eines Benutzers. Bitte nach /opt/xoriancnc."
+  ! belongs_to_somebody "$(realpath "$profile_path")" \
+    || die "$profile_path liegt im Ordner eines Benutzers, und den sieht der Dienst nicht. Die Datei nach
+$repository_root/profiles verschieben und sie dann einmal nennen:
+sudo env XORIAN_PROFILE=$repository_root/profiles/${profile_path##*/} $script_directory/install.sh"
   python3 -c 'import ensurepip' 2>/dev/null || die 'Voraussetzung fehlt: das Paket python3-venv'
   [[ -f /etc/gdm3/custom.conf ]] || die 'GDM-Konfiguration /etc/gdm3/custom.conf fehlt.'
   # Von einem Stick kopiert, fehlt den Skripten vielleicht das Recht dazu. Der Kiosk startete dann nie.

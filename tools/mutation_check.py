@@ -1504,6 +1504,18 @@ FAULTS: tuple[Mutation, ...] = (
         'profile_path="$moved_to"',
     ),
     Mutation(
+        "Liegt die Profildatei bei einem Benutzer, merkt es der Installer nicht",
+        INSTALL_SCRIPT,
+        '  ! belongs_to_somebody "$(realpath "$profile_path")" \\\n',
+        "  true \\\n",
+    ),
+    Mutation(
+        "Wohin mit der Profildatei eines Benutzers, steht da, aber nicht, wie es weitergeht",
+        INSTALL_SCRIPT,
+        "sudo env XORIAN_PROFILE=$repository_root/profiles/",
+        "sudo env XORIAN_PROFILE=/profiles/",
+    ),
+    Mutation(
         "Der Installer verschweigt, welche Profildatei er nimmt",
         INSTALL_SCRIPT,
         "printf 'Profildatei: %s\\n' \"$profile_path\"\n",
