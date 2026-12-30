@@ -1,0 +1,286 @@
+"""Was die Startprüfung über die Spindel sagt, gegen das, was LinuxCNC wirklich täte.
+
+``rs274`` ist der Interpreter von LinuxCNC als eigenes Programm. Er nennt jeden Befehl an die
+Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
+Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Zweimal ließ die Startprüfung
+gerade dort einen stehenden Fräser ohne Frage durch (B-235, B-241).
+"""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import random
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from core.preview.interpreter import interpret
+from core.preview.job import (
+    PARAMETER_FILE,
+    PROGRAM_FILE,
+    Dynamics,
+    PreviewError,
+    PreviewJob,
+    StartState,
+    Summary,
+)
+from core.simulator import linuxcnc_available
+from core.tool_data import ToolData
+
+pytestmark = [
+    pytest.mark.linuxcnc,
+    pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
+]
+
+_PROGRAMS = 800
+_TOOLS = (1, 5, 7)
+_START = (5.0, 5.0, -5.0)
+_CALL = re.compile(r"^\s*\d+ +N\S* +([A-Z_]+)\((.*)\)\s*$")
+_COMMENT = re.compile(r'"L(\d+) ?(S(\d+))?')
+
+
+class _Writer:
+    """Würfelt ein Programm: Fahrten, Spindel, Werkzeuge, Schleifen, Unterprogramme und Radius-
+    korrektur, bunt gemischt. Jedes ``S`` ist anders, damit klar ist, woher eine Drehzahl kommt."""
+
+    def __init__(self, seed: int) -> None:
+        self._dice = dice = random.Random(seed)
+        self.lines: list[tuple[str, int | None]] = [("G21 G90 F500", None)]
+        """Jede Zeile und die Drehzahl, die sie nennt."""
+        self._names = 0
+        self._speed = 900
+        self._compensates = False
+        self._keeps_modes = dice.random() < 0.4
+        self._subs: list[str] = []
+        for number in range(dice.randint(0, 2)):
+            self._write(f"o<sub{number}> sub")
+            if dice.random() < 0.6:
+                self._write("M73")
+            self._body(dice.randint(1, 6), depth=1, is_sub=True)
+            self._end_compensation()
+            self._write(f"o<sub{number}> endsub")
+            self._subs.append(f"o<sub{number}> call")
+        if dice.random() < 0.7:
+            self._name_speed("M3")
+        self._body(dice.randint(4, 14), depth=0)
+        self._end_compensation()
+        self._write("M2")
+
+    def _write(self, code: str, speed: int | None = None) -> None:
+        self.lines.append((code, speed))
+
+    def _body(self, count: int, *, depth: int, is_sub: bool = False) -> None:
+        dice = self._dice
+        for _ in range(count):
+            chance = dice.random()
+            if chance < 0.45:
+                self._move()
+            elif chance < 0.68:
+                self._switch()
+            elif chance < 0.74:
+                self._write(dice.choice(["M0", "M8", "G4 P0.1"]))
+            elif chance < 0.80 and not self._compensates:
+                self._write(dice.choice(["G41.1 D1", "G42.1 D1"]))
+                self._compensates = True
+                self._write(f"G1 {self._place()}")
+            elif chance < 0.85:
+                self._end_compensation()
+            elif chance < 0.90 and not self._compensates:
+                self._change_tool()
+            elif chance < 0.95 and depth < 2:
+                self._loop(depth, is_sub=is_sub)
+            elif self._compensates or is_sub:
+                self._move()
+            elif self._subs and dice.random() < 0.7:
+                self._write(dice.choice(self._subs))
+            elif self._keeps_modes:
+                self._write("M70")
+                self._switch()
+                self._write("M72")
+
+    def _place(self) -> str:
+        return f"X{self._dice.randrange(0, 100, 10)} Y{self._dice.randrange(0, 100, 10)}"
+
+    def _move(self) -> None:
+        depth = f"Z-{self._dice.randint(6, 40)}"
+        choices = [f"G1 {self._place()}"] * 4 + [f"G1 {depth}", f"G1 {self._place()} {depth}"]
+        self._write(self._dice.choice([*choices, f"G0 {self._place()}", f"G0 {depth}"]))
+
+    def _switch(self) -> None:
+        dice, chance = self._dice, self._dice.random()
+        if chance < 0.4:
+            self._name_speed(dice.choice(["M3", "M4", ""]))
+        elif chance < 0.5:
+            self._write("S0", 0)
+        elif chance < 0.7:
+            self._write(dice.choice(["M3", "M4"]))
+        else:
+            self._write(dice.choice(["M5", "M5", f"M5 G1 {self._place()}"]))
+
+    def _name_speed(self, switch: str) -> None:
+        self._speed += 1
+        is_calculated = self._dice.random() < 0.2
+        word = f"S[{self._speed - 1}+1]" if is_calculated else f"S{self._speed}"
+        self._write(f"{word} {switch}".strip(), self._speed)
+
+    def _change_tool(self) -> None:
+        tool = self._dice.choice(_TOOLS)
+        if self._dice.random() < 0.2:
+            self._speed += 1
+            self._write(f"T{tool} M6 S{self._speed}", self._speed)
+        else:
+            self._write(f"T{tool} M6")
+
+    def _loop(self, depth: int, *, is_sub: bool) -> None:
+        self._names += 1
+        name, before = f"o{100 + self._names}", self._compensates
+        self._write(f"{name} repeat [{self._dice.randint(2, 3)}]")
+        self._body(self._dice.randint(1, 5), depth=depth + 1, is_sub=is_sub)
+        if not before:
+            self._end_compensation()
+        self._write(f"{name} endrepeat")
+
+    def _end_compensation(self) -> None:
+        if self._compensates:
+            self._write("G40")
+            self._compensates = False
+
+
+@dataclass
+class _Truth:
+    """Was die Maschine täte. Zu jeder Frage die Zeilen, in denen es so ist."""
+
+    off: set[int] = field(default_factory=set)
+    off_from_start: set[int] = field(default_factory=set)
+    standing: set[int] = field(default_factory=set)
+    carried: set[int] = field(default_factory=set)
+
+
+def _truth(lines: list[tuple[str, int | None]], directory: Path) -> _Truth | None:
+    """Lass ``rs274`` das Programm lesen, ``None``, wenn es fehlerhaft ist.
+
+    Ein Kommentar in jeder Zeile sagt, welche gerade dran ist. Auch ihn hält LinuxCNC zurück.
+    """
+    program = directory / "program.ngc"
+    marked = [
+        code
+        if code.startswith("o")
+        else f"{code} (L{number} {'' if speed is None else f'S{speed}'})"
+        for number, (code, speed) in enumerate(lines, start=1)
+    ]
+    program.write_text("G0 X5 Y5 Z-5\n" + "\n".join(marked) + "\n", encoding="utf-8")
+    table = directory / "tool.tbl"
+    table.write_text("".join(f"T{tool} P{n} Z0 D6 ;\n" for n, tool in enumerate(_TOOLS, start=1)))
+    output = subprocess.run(
+        ["rs274", "-g", "-t", str(table), str(program)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "HOME": str(directory)},
+    ).stdout
+    if "PROGRAM_END" not in output:
+        return None
+    calls = [call.groups() for call in map(_CALL.match, output.splitlines()) if call is not None]
+    return _follow(calls)
+
+
+def _follow(calls: list[tuple[str, ...]]) -> _Truth:
+    truth, line, place = _Truth(), 0, _START
+    is_on = has_switched = has_cut = False
+    speed, named, tool, selected = 0.0, None, 0, 0
+    named_for: dict[float, set[int]] = {}
+    for name, arguments in calls:
+        if name == "COMMENT":
+            comment = _COMMENT.match(arguments)
+            if comment is not None:
+                line = int(comment[1])
+                if comment[3] is not None:
+                    named, has_cut = float(comment[3]), False
+                    named_for.setdefault(named, set()).add(tool)
+        elif name == "SET_SPINDLE_SPEED":
+            speed = float(arguments.split(",")[1])
+        elif name.startswith("START_SPINDLE"):
+            is_on = has_switched = True
+        elif name == "STOP_SPINDLE_TURNING":
+            is_on, has_switched = False, True
+        elif name == "SELECT_TOOL":
+            selected = int(arguments)
+        elif name == "CHANGE_TOOL":
+            tool, is_on, has_switched = selected, False, True
+            if named is not None and not has_cut:
+                named_for[named].add(tool)
+        elif name in {"STRAIGHT_FEED", "ARC_FEED", "STRAIGHT_TRAVERSE"}:
+            numbers = [float(number) for number in arguments.split(",")]
+            is_arc, begin = name == "ARC_FEED", place
+            place = (numbers[0], numbers[1], numbers[5 if is_arc else 2])
+            sideways = is_arc or max(abs(place[0] - begin[0]), abs(place[1] - begin[1])) > 1e-3
+            rises = place[2] - begin[2]
+            if line == 0 or not (sideways or abs(rises) > 1e-3):
+                continue  # Die Fahrt zum Start, oder es bewegt sich nichts.
+            feeds = name != "STRAIGHT_TRAVERSE"
+            if not is_on:
+                if feeds and (sideways or rises < 0):
+                    (truth.off if has_switched else truth.off_from_start).add(line)
+                continue
+            has_cut = has_cut or (feeds and speed == named)
+            if speed in named_for:
+                if speed == 0.0 and feeds:
+                    truth.standing.add(line)
+                elif speed != 0.0 and tool not in named_for[speed]:
+                    truth.carried.add(line)
+    return truth
+
+
+def _summary(text: str) -> Summary | None:
+    """Rechne die Vorschau wie der Service, aber ohne eigenen Dienst. Jede braucht einen neuen
+    Prozess, denn LinuxCNC legt seine Werkzeugdaten darin nur einmal an."""
+    job = PreviewJob(
+        "part.ngc",
+        text.encode(),
+        start=StartState(_START),
+        tools=tuple(ToolData(tool, 0.0, 6.0) for tool in _TOOLS),
+        dynamics=Dynamics(),
+    )
+    with tempfile.TemporaryDirectory() as name:
+        directory = Path(name)
+        (directory / PROGRAM_FILE).write_bytes(job.program)
+        (directory / PARAMETER_FILE).write_bytes(job.parameters)
+        try:
+            return interpret(job, directory)[1]
+        except PreviewError:
+            return None
+
+
+def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> None:
+    """# SAFETY: Hier kommt es auf jede einzelne an. Eine Frage zu viel darf dagegen vorkommen: In
+    einer Schleife zählt für eine Zeile alles, was in irgendeinem Durchgang galt."""
+    assert shutil.which("rs274"), "Der Interpreter gehört zum Paket von LinuxCNC."
+    programs = [_Writer(seed).lines for seed in range(_PROGRAMS)]
+    texts = ["\n".join(code for code, _ in lines) + "\n" for lines in programs]
+    with multiprocessing.get_context("fork").Pool(maxtasksperchild=1) as pool:
+        summaries = pool.map(_summary, texts, chunksize=1)
+    compared, needless = 0, []
+    for lines, text, summary in zip(programs, texts, summaries, strict=True):
+        truth = _truth(lines, tmp_path)
+        if truth is None:
+            continue  # Etwa ein Weg in eine Ecke, in die der Fräser nicht passt.
+        assert summary is not None, text
+        compared += 1
+        carried = summary.carried_speed
+        for found, true_lines in (
+            (summary.spindle_off_line, truth.off),
+            (summary.spindle_off_from_start_line, truth.off_from_start),
+            (summary.standing_spindle_line, truth.standing),
+            (None if carried is None else carried.line, truth.carried),
+        ):
+            assert found is not None or not true_lines, f"{sorted(true_lines)}\n{text}"
+            if found is not None and not true_lines:
+                needless.append(text)
+    assert compared > 0.9 * _PROGRAMS
+    assert len(needless) < 0.01 * _PROGRAMS, "\n\n".join(needless)

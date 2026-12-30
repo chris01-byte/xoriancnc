@@ -1010,27 +1010,95 @@ def test_the_preview_knows_when_linuxcnc_holds_a_move_back(in_a_loop: bool) -> N
 def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
     """Mit Fräserradiuskorrektur kommt eine Fahrt erst, wenn LinuxCNC die nächsten gelesen hat, auch
     ein M5. Das Beispiel von Gmoccapy hätte sonst ohne Grund gefragt."""
-    text, watch = ProgramText(b"S900 M3\nG1 X9\nS0\nG1 X8\nM5\nG40"), SpindleWatch()
-
-    def reads(line: int, code: int, rpm: float, *, is_ahead: bool) -> None:
-        block = text.block(line)
-        assert block is not None
-        watch.read(line, block, code, rpm, is_ahead=is_ahead)
-
-    def cuts(line: int, code: int, rpm: float) -> None:
-        watch.feed(may_cut=True)
-        watch.end_line(line, code, rpm)
-
-    reads(1, 5, 0.0, is_ahead=False)
-    reads(3, 3, 900.0, is_ahead=True)
+    watch, reads, cuts = _watching(b"S900 M3\nG1 X9\nS0\nG1 X8\nM5\nG40")
+    reads(1, 5, 0.0)
+    reads(3, 3, 900.0)
     cuts(2, 3, 0.0)
     assert (watch.standing_line, watch.slowest) == (None, SpindleSpeed(900.0, 1))
-    reads(5, 3, 0.0, is_ahead=True)
+    reads(5, 3, 0.0)
     cuts(4, 5, 0.0)
     assert (watch.standing_line, watch.off_line) == (4, None)
     watch.catch_up()
     cuts(4, 5, 0.0)
     assert watch.off_line == 4
+
+
+@pytest.mark.parametrize("passes", [1, 2])
+def test_a_loop_reads_the_same_line_with_another_spindle(passes: int) -> None:
+    """# SAFETY: „G41“, dann eine Schleife mit Kontur und „M5“ am Ende. Der zweite Durchgang fuhr
+    mit stehender Spindel durch das Teil, denn seine Nummer liegt vor der des M5 (B-241)."""
+    watch, reads, cuts = _watching(b"S900 M3\nG1 X1\nG1 X9\nG1 X8\nM5\nG40")
+    reads(1, 5, 0.0)
+    code = 3
+    for _ in range(passes):
+        reads(3, code, 900.0)
+        reads(4, code, 900.0)
+        cuts(3, code, 900.0)
+        reads(5, code, 900.0)
+        code = 5
+    reads(6, 5, 900.0)
+    cuts(4, 5, 900.0)
+    assert watch.off_line == (None if passes == 1 else 3)
+
+
+@pytest.mark.parametrize("waits_for_all", [False, True])
+def test_every_pass_of_a_loop_counts_with_its_own_spindle(waits_for_all: bool) -> None:
+    """# SAFETY: Im ersten Durchgang lief sie, im zweiten nicht mehr. Die Fahrten aus beiden kommen
+    vielleicht erst danach an, oder die zweite, während LinuxCNC noch bei ihrer Zeile ist."""
+    watch, reads, cuts = _watching(b"S900 M3\nG41\nG1 X9\nG1 X8\nM5\nG40")
+    reads(1, 5, 0.0)
+    for line in (3, 4, 5):
+        reads(line, 3, 900.0)
+    reads(3, 5, 900.0)
+    if waits_for_all:
+        reads(4, 5, 900.0)
+    cuts(3, 5, 900.0)
+    assert watch.off_line == 3
+
+
+def test_in_a_loop_of_one_line_only_the_interpreter_knows_the_spindle() -> None:
+    """# SAFETY: Das Modul nennt den Stand nur, wenn die Zeile wechselt. Hier hält der erste
+    Durchgang die Spindel mit S0 an, und der letzte schaltet sie wieder ein."""
+    view = View()
+    text = b"S900 M3\nG41 D1\no1 repeat [2]\nG1 X#1 S#2\no1 endrepeat\nG40"
+    recorder = make_recorder(text=ProgramText(text), view=view)
+    begin_line(recorder, 1)
+    begin_line(recorder, 2, spindle=3, speed=900.0)
+    view.is_compensating = True
+    begin_line(recorder, 4, spindle=3, speed=900.0)
+    view.turns = 3, 0.0
+    recorder.message(MARK)
+    recorder.straight_feed(*inches(9.0, 0.0, -1.0), *(0.0,) * 6)
+    begin_line(recorder, 6, spindle=3, speed=900.0)
+    assert recorder.finish().standing_spindle_line == 4
+
+
+def test_what_held_before_the_last_release_is_over() -> None:
+    """Im ersten Durchgang fährt der Satz im Eilgang, und die Spindel steht noch. Danach läuft sie.
+    Sonst fragte der Startdialog ohne Grund."""
+    watch, reads, cuts = _watching(b"#1=0\nG41\nG#1 X9\n#1=1\nS900 M3\nG40")
+    reads(3, 5, 0.0)
+    reads(5, 5, 0.0)
+    watch.end_line(3, 5, 0.0)
+    reads(3, 3, 900.0)
+    reads(5, 3, 900.0)
+    cuts(3, 3, 900.0)
+    assert (watch.off_from_start_line, watch.off_line) == (None, None)
+
+
+def _watching(text: bytes) -> tuple[SpindleWatch, Callable[..., None], Callable[..., None]]:
+    """Eine Spindelwache in einem Programm mit Radiuskorrektur, und was LinuxCNC ihr meldet: Es hat
+    eine Zeile gelesen, und die Fahrt einer Zeile kommt an."""
+    program, watch = ProgramText(text), SpindleWatch()
+
+    def reads(line: int, code: int, rpm: float) -> None:
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=True)
+
+    def cuts(line: int, code: int, rpm: float) -> None:
+        watch.feed(may_cut=True)
+        watch.end_line(line, code, rpm)
+
+    return watch, reads, cuts
 
 
 @pytest.mark.parametrize(
@@ -1104,15 +1172,19 @@ def test_an_arc_may_dip_between_its_ends(plane: int, turns: int, line: int | Non
     [
         ("S900 M3\nG1 X9\nT5 M6\nM3\nG0 X8", (900, 4)),
         ("S900 M3\nG1 X9\nT5 M6\nG0 X8\nM4\nG4 P1", (900, 5)),
-        ("S900 M3\nG1 X9\nT5 M6\nS500 M3\nG1 X8\nT5 M6\nM3\nG1 X7", (500, 7)),
+        ("S900 M3\nG1 X9\nT5 M6\nS500 M3\nG1 X8\nT7 M6\nM3\nG1 X7", (500, 7)),
+        ("T5 M6\nS900 M3\nG1 X9\nT7 M6\nS500 M3\nG1 X8\nT5 M6\nM3\nG1 X7", (500, 8)),
         # Neu genannt, bevor sich etwas bewegt, wo auch immer.
         ("S900 M3\nG1 X9\nT5 M6\nM3\nS500\nG0 X8", None),
         ("S900 M3\nG1 X9\nT5 M6 S500\nM3\nG0 X8", None),
         ("S900 M3\nG1 X9\nM5\nS500\nT5 M6\nM3\nG0 X8", None),
         ("S900 M3\nG1 X9\nS500\nT5 M6\nM3\nG0 X8", None),
         ("S900\nT5 M6\nM3\nG1 X9", None),
-        # Dasselbe Werkzeug darf so schnell weiterlaufen.
+        # Dasselbe Werkzeug darf so schnell weiterlaufen, auch wenn es noch einmal verlangt wird.
         ("S900 M3\nG1 X9\nM5\nM3\nG1 X8", None),
+        ("T5 M6\nS500 M3\nG1 X8\nT5 M6\nM3\nG1 X7", None),
+        # Und was für dieses schon einmal galt.
+        ("T5 M6\nS900 M3\nG1 X9\nT7 M6\nS900 M3\nG1 X8\nT5 M6\nM3\nG1 X7", None),
         ("S900 M3\nG1 X9\nT5 M6\nG0 X8", None),
     ],
 )
@@ -1123,6 +1195,67 @@ def test_the_speed_of_the_tool_before_is_noticed(
     LinuxCNC sagt nichts (B-237)."""
     summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
     assert summary.carried_speed == (None if carried is None else SpindleSpeed(*carried))
+
+
+@pytest.mark.parametrize(("speed", "line"), [("S500", 4), ("S#1", 9)])
+def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
+    speed: str, line: int
+) -> None:
+    """# SAFETY: Mit M73 gilt an seinem Ende wieder das S von davor. T5 hatte dort sein eigenes
+    bekommen und schnitt danach mit der Drehzahl von T7, ohne Frage (B-242)."""
+    text = f"S900 M3\nG1 X9\no1 call\nG1 X8\nM2\no1 sub\nM73\nT5 M6\n{speed} M3\no1 endsub"
+    program = ProgramText(text.encode())
+    recorder = make_recorder(text=program, tools={1: TOOLS[0]}, start=_holding(7, 0.0))
+    for number, spindle, rpm in ((1, 5, 0.0), (2, 3, 900.0), (7, 3, 900.0), (8, 3, 900.0)):
+        begin_line(recorder, number, spindle=spindle, speed=rpm)
+        if number == 2:
+            recorder.straight_feed(*inches(9.0, 0.0, -1.0), *(0.0,) * 6)
+    recorder.change_tool(1)
+    begin_line(recorder, 9, spindle=5, speed=900.0)
+    begin_line(recorder, 4, spindle=3, speed=900.0)
+    recorder.straight_feed(*inches(8.0, 0.0, -1.0), *(0.0,) * 6)
+    assert recorder.finish().carried_speed == SpindleSpeed(900.0, line)
+
+
+@pytest.mark.parametrize("brings_back", [True, False])
+def test_a_calculated_speed_is_maybe_the_old_one(brings_back: bool) -> None:
+    """# SAFETY: Welche Drehzahl „S#1“ war, zeigt erst der Stand danach. Benutzt das Programm M73,
+    ist das vielleicht schon wieder die alte."""
+    program = ProgramText(b"S900 M3\nG1 X9\nT5 M6\nS#1 M3\nG1 X8")
+    watch = SpindleWatch(7, brings_speeds_back=brings_back)
+    for line, code, rpm in ((1, 5, 0.0), (3, 3, 900.0), (4, 5, 900.0)):
+        block = program.block(line)
+        assert block is not None
+        watch.read(line, block, code, rpm, is_ahead=False)
+        if line == 1:
+            watch.feed(may_cut=True)
+            watch.end_line(2, 3, 900.0)
+        elif line == 3:
+            watch.change_tool(5)
+    watch.end_line(5, 3, 900.0)
+    assert (watch.carried_speed is not None) is brings_back
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("S0\nG1 X9\nM3 S900\nG1 X8", 2),
+        ("S0\nG0 X9\nG1 Z9", 3),
+        ("S0\nG0 X9", None),
+        ("G1 X9", None),
+        ("S900\nG1 X9", None),
+        ("S0\nM5\nG1 X9", None),
+        ("S900 M3\nG1 X9\nS0\nG1 X8", None),
+        # Es ist schon da und fährt nirgends hin. Der Eilgang danach wartet auf nichts.
+        ("S0\nG1 X5\nG0 X9", None),
+    ],
+)
+def test_a_spindle_that_somebody_has_switched_on_is_told_to_stand(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: Läuft sie schon beim Start, bleibt sie mit S0 stehen, und der Vorschub wartet ohne
+    Ende (B-243)."""
+    assert _interpret(tmp_path, f"F99 {text}\nM2\n")[1].standing_from_start_line == line
 
 
 @pytest.mark.parametrize(
@@ -1442,6 +1575,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         spindle_speed_line=44,
         spindle_speed_feed_line=58,
         standing_spindle_line=50,
+        standing_from_start_line=57,
         carried_speed=SpindleSpeed(60.0, 61),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
@@ -2234,17 +2368,22 @@ def test_an_end_with_compensation_still_on_is_noticed() -> None:
 
 @pytest.mark.parametrize("compensation", [b"G41 D1", b"G 042.1 D8", b"G[40+1]", b"G#1"])
 def test_every_arc_of_a_compensated_program_is_watched(compensation: bytes) -> None:
-    """Davor und danach fragt der Aufzeichner, wo das Programm steht. Hinter „%“ darf nichts
-    stehen, sonst erkennt LinuxCNC es nicht."""
-    plain = b"%\nG1 X1\nG2 X5 I2\nX9\no1 call\nX3\nX4\nM2\no1 sub\nX7\nX8\no1 endsub\nG3 I1\n%\n"
+    """Davor und danach fragt der Aufzeichner, wo das Programm steht. Springt es, zählt jeder Satz.
+    Hinter „%“ darf nichts stehen, sonst erkennt LinuxCNC es nicht."""
 
     def watched(program: bytes) -> list[bytes]:
         lines = ProgramText(program).with_marks().split(b"\n")
         return [line.partition(b"(")[0] for line in lines if MARK.encode() in line]
 
+    plain = b"%\nG1 X1\nG2 X5 I2\nX9\nX4\n\nX3\nM2\nG3 I1\n%\n"
     assert watched(plain) == [b"M2"]
-    assert watched(plain.replace(b"X4", compensation)) == [
-        *(b"G2 X5 I2", b"X9", b"X3", compensation, b"M2", b"X7", b"G3 I1")
+    compensated = plain.replace(b"X4", compensation)
+    assert watched(compensated) == [b"G2 X5 I2", b"X9", compensation, b"M2", b"G3 I1"]
+    everything = [b"G1 X1", b"G2 X5 I2", b"X9", compensation, b"X3", b"M2", b"G3 I1"]
+    for jump in (b"o1 call", b"/N5 O<a> repeat [2]"):
+        assert watched(compensated.replace(b"G3", jump + b"\nG3")) == everything
+    assert watched(compensated.replace(b"X3", b"M98 P5")) == [
+        *(b"G1 X1", b"G2 X5 I2", b"X9", compensation, b"M98 P5", b"M2", b"G3 I1")
     ]
 
 

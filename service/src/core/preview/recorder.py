@@ -112,6 +112,10 @@ class InterpreterView(Protocol):
     def is_compensating(self) -> bool:
         """Melde, ob die Fräserradiuskorrektur gerade eingeschaltet ist."""
 
+    @property
+    def spindle(self) -> tuple[int, float]:
+        """Nenne 3, 4 oder 5 für ``M3``, ``M4`` oder ``M5`` und die Drehzahl."""
+
     def tell_position(self, line: int, position: Vector) -> None:
         """Hier steht die Spitze, wenn er danach fragt."""
 
@@ -322,7 +326,9 @@ class Recorder:
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
-        self._spindle = SpindleWatch()
+        self._spindle = SpindleWatch(
+            self._tools[0].number, brings_speeds_back=text.brings_modes_back
+        )
         self._surface_speed_line: int | None = None
         self._orient_line: int | None = None
         self._reverse_line: int | None = None
@@ -381,6 +387,7 @@ class Recorder:
             spindle_speed_line=self._spindle.unnamed_speed_line,
             spindle_speed_feed_line=self._spindle.unnamed_feed_line,
             standing_spindle_line=self._spindle.standing_line,
+            standing_from_start_line=self._spindle.standing_from_start_line,
             carried_speed=self._spindle.carried_speed,
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
@@ -532,6 +539,7 @@ class Recorder:
             self._tool_changes += 1
         self._zero_height.tool_changed(tool.length_mm - self._tools[0].length_mm)
         self._tools[0] = tool
+        self._spindle.change_tool(tool.number)
         self._tool_noted = self._length_noted = False
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
@@ -616,8 +624,8 @@ class Recorder:
             self._reverse_line = self.line
         if block.has("m", 19.0) and self._orient_line is None:
             self._orient_line = self.line
-        state, is_ahead = self._state, self._text.compensates and self._view.is_compensating
-        self._spindle.read(self.line, block, state.spindle, state.speed, is_ahead=is_ahead)
+        is_ahead = self._text.compensates
+        self._spindle.read(self.line, block, *self._view.spindle, is_ahead=is_ahead)
         if block.has("g", *_SPLINES):
             # SAFETY: LinuxCNC leaves straight ones out and begins the next rapid at their start,
             # 9.5 mm beside the checked path. Points of a G5.2 without G5.3 go into the next
@@ -978,8 +986,9 @@ class Recorder:
         begins_mm, ends_mm = self._height(start), self._height(end)
         # Ein voller Kreis endet, wo er beginnt.
         is_sideways = is_arc or math.dist(end[:2], start[:2]) > _SAME_PLACE_MM
-        if not (is_rapid or is_probe):
-            goes_on = is_sideways or ends_mm < begins_mm - _SAME_PLACE_MM
+        rises_mm = ends_mm - begins_mm
+        if not (is_rapid or is_probe) and (is_sideways or abs(rises_mm) > _SAME_PLACE_MM):
+            goes_on = is_sideways or rises_mm < 0
             # Ganz oben, wo Werkzeuge gewechselt werden, ist nichts. Ein Bogen taucht vielleicht
             # zwischen seinen Enden ein.
             stays_on_top = self._is_on_top(start) and all(map(self._is_on_top, points))

@@ -172,6 +172,10 @@ class FakeGcode:
         return False
 
     @property
+    def spindle(self) -> tuple[int, float]:
+        return int(self._state["spindle"]), self._state["speed"]
+
+    @property
     def tool_offset(self) -> tuple[float, ...]:
         return tuple(self._offset[axis] for axis in "XYZ")
 

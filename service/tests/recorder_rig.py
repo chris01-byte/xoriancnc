@@ -26,6 +26,8 @@ class View:
         self.programmed: tuple[float, ...] | None = None
         """Nur bei Fräserradiuskorrektur: So steht es im Programm."""
         self.is_compensating = False
+        self.turns: tuple[int, float] | None = None
+        """So steht es um die Spindel, wenn die gemeldete Zeile noch die von vorher ist."""
         # So weit ist er doch daneben.
         self.position_error = self.tool_offset_error = (0.0, 0.0, 0.0)
 
@@ -37,6 +39,12 @@ class View:
     @property
     def programmed_position(self) -> tuple[float, ...]:
         return self.programmed or self.position
+
+    @property
+    def spindle(self) -> tuple[int, float]:
+        assert self.recorder is not None
+        state = self.recorder._state
+        return self.turns or (state.spindle, state.speed)
 
     @property
     def tool_offset(self) -> tuple[float, ...]:

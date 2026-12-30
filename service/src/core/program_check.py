@@ -476,6 +476,9 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
     spindle = situation.spindle
     if preview.standing_spindle_line is not None:
         yield Finding("spindle_unable", SPINDLE_WOULD_STAND, preview.standing_spindle_line)
+    elif preview.standing_from_start_line is not None and situation.spindle_is_on:
+        # Jemand hat sie von Hand eingeschaltet, und ein S0 im Programm hält sie an.
+        yield Finding("spindle_unable", SPINDLE_WOULD_STAND, preview.standing_from_start_line)
     if preview.spindle_off_from_start_line is not None and not situation.spindle_is_on:
         yield Finding(
             "spindle_off",
@@ -542,9 +545,9 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
     if preview.carried_speed is not None:
         yield Finding(
             "spindle_speed_unset",
-            "Nach dem Werkzeugwechsel schaltet das Programm die Spindel ein, ohne eine neue "
-            "Drehzahl (S) zu nennen. Sie dreht dann so schnell wie mit dem Werkzeug davor, "
-            f"{_rpm(preview.carried_speed.rpm)}.",
+            "Hier dreht die Spindel so schnell wie mit dem Werkzeug davor, "
+            f"{_rpm(preview.carried_speed.rpm)}. Für das neue nennt das Programm keine Drehzahl "
+            "(S), oder M72 oder M73 holt die alte zurück.",
             preview.carried_speed.line,
         )
     if situation.rpm_word != 0.0 and preview.spindle_speed_line is not None:
@@ -709,7 +712,7 @@ def _missing(tools: Iterable[UsedTool]) -> Iterator[Finding]:
 
 
 def _without_preview(error: PreviewError) -> Finding:
-    message = f"Verfahrweg und Werkzeuge sind nicht geprüft. {error}"
+    message = f"Verfahrweg, Werkzeuge und Spindel sind nicht geprüft. {error}"
     return Finding("preview_failed", message, error.line)
 
 

@@ -370,9 +370,11 @@ class Summary:
     """Ebenso, und so fährt es im Vorschub. Er wartet ohne Ende, wenn beim Start keine gilt."""
     standing_spindle_line: int | None = None
     """Hier fährt es im Vorschub, und sie soll mit ``S0`` laufen."""
+    standing_from_start_line: int | None = None
+    """Ebenso, aber eingeschaltet hat es sie bis dahin nicht selbst."""
     carried_speed: SpindleSpeed | None = None
-    """Hier schaltet es sie nach einem Werkzeugwechsel ein, ohne eine neue Drehzahl zu nennen. Sie
-    läuft so schnell wie mit dem Werkzeug davor."""
+    """Hier läuft sie so schnell wie mit dem Werkzeug davor. Für dieses hat es die Drehzahl nie
+    genannt."""
     slowest_speed: SpindleSpeed | None = None
     """Die kleinste Drehzahl, die es selbst verlangt,"""
     fastest_speed: SpindleSpeed | None = None
@@ -448,6 +450,7 @@ class Summary:
             spindle_speed_line=document["spindle_speed_line"],  # type: ignore[arg-type]
             spindle_speed_feed_line=document["spindle_speed_feed_line"],  # type: ignore[arg-type]
             standing_spindle_line=document["standing_spindle_line"],  # type: ignore[arg-type]
+            standing_from_start_line=document["standing_from_start_line"],  # type: ignore[arg-type]
             carried_speed=_spindle_speed(document["carried_speed"]),
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),

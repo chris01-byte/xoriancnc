@@ -585,6 +585,11 @@ def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> Non
         assert words in finding.message
     # Nennt es die Drehzahl noch vor dem ersten Vorschub, wartet nichts (B-226).
     assert not _find(profile, Summary(INSIDE, spindle_speed_line=2))
+    # Von Hand eingeschaltet, hält ein S0 im Programm sie an. Steht sie schon, ändert es nichts.
+    by_hand = Summary(INSIDE, standing_from_start_line=3)
+    (finding,) = _find(profile, by_hand, spindle_is_on=True)
+    assert (finding.code, finding.line, finding.severity) == ("spindle_unable", 3, "block")
+    assert not _find(profile, by_hand)
 
 
 @pytest.mark.parametrize(
@@ -718,7 +723,7 @@ def test_without_a_preview_nothing_is_checked_and_that_must_be_confirmed(
     (finding,) = _find(profile, PreviewError("Probe.", line=12))
 
     assert (finding.code, finding.line, finding.blocks) == ("preview_failed", 12, False)
-    assert finding.message == "Verfahrweg und Werkzeuge sind nicht geprüft. Probe."
+    assert finding.message == "Verfahrweg, Werkzeuge und Spindel sind nicht geprüft. Probe."
     assert finding.text == f"Zeile 12: {finding.message}"
 
 

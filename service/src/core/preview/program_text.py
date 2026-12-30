@@ -51,6 +51,7 @@ _REMEMBERED_BLOCKS: Final = 10_000
 _CALL: Final = re.compile(rb"^/?(?:n[\d.]*)?o.*call|m0*98(?!\d)")
 _O_WORD: Final = re.compile(rb"/?(?:n[\d.]*)?o")
 _CONTROL: Final = re.compile(rb"/?(?:n[\d.]*)?(?:o|m9[89])")
+_JUMP: Final = re.compile(rb"^/?(?:n[\d.]*)?o|m0*9[89](?!\d)")
 _BRACKETS: Final = re.compile(rb"\[[^\[\]]*\]")
 _PARAMETERS: Final = re.compile(rb"#+(?:<[^>]*>|\d+|@)")
 _FUNCTIONS: Final = re.compile(
@@ -248,8 +249,10 @@ class ProgramText:
         repeats = bool(zeroes) and any(_CONTROL.match(code) for code in self._codes)
         self.zeroes_until = len(self._codes) if repeats else max(zeroes, default=0)
         """Danach setzt kein Satz mehr einen Nullpunkt dorthin, wo die Achsen gerade stehen."""
+        self.brings_modes_back = any(_RESTORES_MODES.search(line) for line in self._codes)
+        """Es benutzt ``M72`` oder ``M73``. Danach gelten auch Spindel und Drehzahl von vorher."""
         if self.compensates:
-            self._watch_arcs()
+            self._watch_what_waits()
 
     def line_that_prevents_opening(self) -> int | None:
         """Nenne eine überlange Zeile am Anfang.
@@ -273,17 +276,22 @@ class ProgramText:
             )
         )
 
-    def _watch_arcs(self) -> None:
-        """Markiere auch jeden Bogen und was nach ihm an die Reihe kommt.
+    def _watch_what_waits(self) -> None:
+        """Markiere mehr Sätze: Mit Fräserradiuskorrektur kommt eine Fahrt erst, wenn LinuxCNC die
+        nächsten gelesen hat.
 
-        Das ist die nächste Zeile, oder nach einem Sprung eine, vor der ein O-Wort steht.
+        Das sind jeder Bogen und der Satz nach ihm, und jeder Satz eines Programms, das springt. Nur
+        so steht dort fest, in welcher Reihenfolge es sie liest. Bei allen anderen steigen die
+        Nummern, und jede Marke kostet Zeit.
         """
-        before = False
+        jumps = any(_JUMP.search(line) for line in self._codes)
+        after_arc = False
         for index, line in enumerate(self._codes):
             is_arc = _ARC.search(line) is not None
-            if (is_arc or before) and not line.startswith(b"%") and _O_WORD.match(line) is None:
+            matters = jumps or is_arc or after_arc
+            if matters and line and not line.startswith(b"%") and _O_WORD.match(line) is None:
                 self._watched[index] = 1
-            before = is_arc or _CONTROL.match(line) is not None
+            after_arc = is_arc
 
     @property
     def coarsest_restored_mm(self) -> float:
@@ -291,7 +299,7 @@ class ProgramText:
 
         Das Vorschaumodul meldet davon nichts.
         """
-        if not any(_RESTORES_MODES.search(line) for line in self._codes):
+        if not self.brings_modes_back:
             return 0.0
         found = [self.block(n) for n, line in enumerate(self._codes, start=1) if b"64" in line]
         coarsest = max((block.straightens_below for block in found if block is not None), default=0)

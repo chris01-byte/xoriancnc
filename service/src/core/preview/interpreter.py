@@ -156,6 +156,16 @@ class ModuleView:
         return bool(self._interpreter.cutter_comp_side)
 
     @property
+    def spindle(self) -> tuple[int, float]:
+        """Nenne 3, 4 oder 5 für ``M3``, ``M4`` oder ``M5`` und die Drehzahl.
+
+        Es ist der Stand nach dem letzten Satz. Das Modul nennt ihn nur, wenn die Zeile wechselt. In
+        einer Schleife aus einem einzigen Satz wäre er veraltet.
+        """
+        him = self._interpreter
+        return him.active_m_codes[2], him.active_settings[2]
+
+    @property
     def tool_offset(self) -> Vector:
         """Nenne die Längenkorrektur, mit der er rechnet."""
         offset = self._interpreter.tool_offset
