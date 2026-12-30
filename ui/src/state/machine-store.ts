@@ -22,13 +22,8 @@ export interface Rejection extends RejectedCommandResponse {
   at: string;
   /** Die neueste Meldung von damals, `null`, wenn es noch keine gab. */
   after: string | null;
-  /** Nur, wenn es kein Kommando war. */
-  failure?: {
-    /** Dieses Profil ist nicht aktiv geworden. */
-    profile?: string;
-    /** Welche Aktivierung der Status zeigte, als der Bediener es verlangte. */
-    before: string;
-  };
+  /** Nur, wenn es kein Kommando war: Ein Profil ist nicht aktiv geworden, oder etwas anderes. */
+  about?: 'activation' | 'other';
 }
 
 /** Was der Service zur Anmeldung verlangt und woran die letzte scheiterte. */
@@ -66,6 +61,13 @@ export interface MachineStoreState {
   /** Die neueste zuerst. */
   messages: readonly Message[];
   commandError: Rejection | null;
+  /**
+   * Ein Profil, das der Bediener von hier aus wollte, ist nicht aktiv geworden.
+   *
+   * SAFETY: In a place of its own. The next rejection pushed it out, and once that was settled
+   * nothing said any more that the machine works with other values (B-267).
+   */
+  activationError: Rejection | null;
   stopNotice: StopNotice | null;
   /** Ein Stopp ist verlangt, und noch weiß niemand, was daraus wurde. */
   isStopUnderway: boolean;
@@ -88,6 +90,7 @@ export const initialState: MachineStoreState = {
   lastSeq: null,
   messages: [],
   commandError: null,
+  activationError: null,
   stopNotice: null,
   isStopUnderway: false,
 };
@@ -98,23 +101,29 @@ export function activationText(activation: ProfileActivationStatus | null): stri
   return activation === null ? '' : `${activation.name} ${activation.state} ${activation.message}`;
 }
 
+/** Auf diesen Auftrag kam keine Antwort. Vielleicht holt der Service ihn noch nach. */
+export interface OpenActivation {
+  profile: string;
+  /** Welche Aktivierung der Status zeigte, als der Bediener es verlangte. */
+  before: string;
+}
+
 /**
- * Ob dieses Profil doch noch gilt oder gerade startet, und das nicht schon, als der Bediener es
- * verlangte.
+ * Ob der Service den Auftrag nachgeholt hat: Dieses Profil gilt oder startet gerade, und das nicht
+ * schon, als der Bediener es verlangte.
  *
- * SAFETY: „ist nicht aktiviert“ stood there after the second attempt had worked, and also when the
- * service had only been slow. The machine then has other steps than the operator thinks (B-256).
+ * SAFETY: Only for an order without an answer. A refusal stays: Another window may have activated a
+ * profile of this name with other values, and the refusal was gone (B-265).
  */
-export function isActivatedAfterAll(
-  profile: string | undefined,
-  before: string,
+export function isMadeUpFor(
+  open: OpenActivation | undefined,
   now: ProfileActivationStatus | null,
 ): boolean {
   return (
-    now !== null &&
-    now.name === profile &&
+    open !== undefined &&
+    now?.name === open.profile &&
     (now.state === 'starting' || now.state === 'ready') &&
-    activationText(now) !== before
+    activationText(now) !== open.before
   );
 }
 
@@ -127,6 +136,7 @@ export class MachineStore {
   /** Die letzte Aktivierung aus dem Status. Sie übersteht auch einen Abriss der Verbindung. */
   private activation: ProfileActivationStatus | null = null;
   private activationAtLastAttempt = '';
+  private open: OpenActivation | undefined;
   private readonly listeners = new Set<Listener>();
 
   public subscribe = (listener: Listener): (() => void) => {
@@ -143,7 +153,8 @@ export class MachineStore {
 
   /** Ohne Anmeldung gibt es weder Status noch Meldungen, auch keine alten. */
   public markLoginRequired(login: LoginState): void {
-    this.setState({ connection: 'login', login, status: null, messages: [], commandError: null });
+    this.setState({ connection: 'login', login, status: null, messages: [] });
+    this.clearRejections();
   }
 
   public showAge(freshness: Freshness, measuredAt: number | null): void {
@@ -177,19 +188,17 @@ export class MachineStore {
     }
     const recovered =
       status.link?.linuxcnc === 'connected' && before?.link?.linuxcnc !== 'connected';
-    const { commandError, stopNotice } = this.state;
+    const { activationError, commandError, stopNotice } = this.state;
     this.activation = status.profile_activation ?? this.activation;
-    const { profile, before: asked = '' } = commandError?.failure ?? {};
-    const outdated =
-      (recovered && controlReasons.has(commandError?.reason)) ||
-      isActivatedAfterAll(profile, asked, this.activation);
+    const isOutdated = recovered && controlReasons.has(commandError?.reason);
     // Nach dem Neustart steht die Maschine im Not-Aus. Anzuhalten gibt es nichts mehr.
     this.setState({
       connection: 'online',
       status,
       wasLoggedIn: true,
       lastSeq: seq,
-      commandError: outdated ? null : commandError,
+      commandError: isOutdated ? null : commandError,
+      activationError: isMadeUpFor(this.open, this.activation) ? null : activationError,
       stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,
     });
     return 'accepted';
@@ -207,45 +216,47 @@ export class MachineStore {
     this.setState({ messages: [{ event, afterGap }, ...messages].slice(0, keptMessages) });
   }
 
-  public recordCommandRejection(
-    response: RejectedCommandResponse & Pick<Rejection, 'failure'>,
-  ): void {
-    const after = this.state.messages[0]?.event.event_id ?? null;
-    this.setState({ commandError: { ...response, at: new Date().toISOString(), after } });
+  public recordCommandRejection(response: RejectedCommandResponse): void {
+    this.setState({ commandError: this.rejectionNow(response) });
   }
 
-  /**
-   * Etwas Verlangtes ging nicht, das kein Kommando ist. Es steht trotzdem in der Meldungszeile.
-   * `profile` nennt das Profil, das dabei nicht aktiv geworden ist.
-   */
-  public recordFailure(message: string, profile?: string): void {
+  /** Etwas Verlangtes ging nicht, das kein Kommando ist. Es steht trotzdem in der Meldungszeile. */
+  public recordFailure(message: string): void {
+    this.setState({ commandError: this.failureNow('other', message) });
+  }
+
+  /** Ein Profil ist nicht aktiv geworden. `open` nennt es, wenn der Service nicht geantwortet hat. */
+  public recordActivationError(message: string, open?: string): void {
     const before = this.activationAtLastAttempt;
-    if (isActivatedAfterAll(profile, before, this.activation)) return; // Nur die Antwort fehlte.
-    this.recordCommandRejection({
-      v: 1,
-      type: 'command.response',
-      id: '',
-      status: 'rejected',
-      reason: 'not_executed',
-      message,
-      failure: { profile, before },
-    });
+    this.open = open === undefined ? undefined : { profile: open, before };
+    if (isMadeUpFor(this.open, this.activation)) return; // Nur die Antwort fehlte.
+    this.setState({ activationError: this.failureNow('activation', message) });
   }
 
-  /**
-   * Der Bediener verlangt wieder etwas. Was davor nicht ging, ist überholt.
-   *
-   * SAFETY: That a profile is not in force stays until it is. Whoever saves a draft first and has
-   * not read it yet would take it for active.
-   */
+  /** Der Service nimmt einen Auftrag dieser Seite an. Wie der ausgeht, sagt er selbst. */
+  public acceptActivation(): void {
+    this.setState({ activationError: null });
+  }
+
+  /** Der Bediener verlangt wieder etwas. Was davor nicht ging, ist überholt. */
   public beginAttempt(): void {
     this.activationAtLastAttempt = activationText(this.activation);
-    const failure = this.state.commandError?.failure;
-    if (failure !== undefined && failure.profile === undefined) this.clearCommandError();
+    if (this.state.commandError?.about !== undefined) this.setState({ commandError: null });
   }
 
-  public clearCommandError(): void {
-    this.setState({ commandError: null });
+  /** Der Bediener hat sie gelesen, oder er ist abgemeldet. */
+  public clearRejections(): void {
+    this.setState({ activationError: null, commandError: null });
+  }
+
+  private rejectionNow(response: RejectedCommandResponse): Rejection {
+    const after = this.state.messages[0]?.event.event_id ?? null;
+    return { ...response, at: new Date().toISOString(), after };
+  }
+
+  private failureNow(about: Rejection['about'], message: string): Rejection {
+    const response = { v: 1, type: 'command.response', id: '', status: 'rejected' } as const;
+    return { ...this.rejectionNow({ ...response, reason: 'not_executed', message }), about };
   }
 
   private setState(change: Partial<MachineStoreState>): void {

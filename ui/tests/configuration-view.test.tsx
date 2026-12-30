@@ -1024,17 +1024,17 @@ ip = "10.0.0.5"
   });
 
   describe('nach „aktivieren“', () => {
-    const view = (api: ReturnType<typeof fakeApi>, onFailure = vi.fn(), isShown = true) => (
+    const view = (api: ReturnType<typeof fakeApi>, onNotActivated = vi.fn(), isShown = true) => (
       <Page
         api={api}
         isShown={isShown}
-        onFailure={onFailure}
+        onNotActivated={onNotActivated}
         sendCommand={acceptedCommand}
         status={baseStatus}
       />
     );
-    const readyToActivate = async (api: ReturnType<typeof fakeApi>, onFailure = vi.fn()) => {
-      const page = render(view(api, onFailure));
+    const readyToActivate = async (api: ReturnType<typeof fakeApi>, onNotActivated = vi.fn()) => {
+      const page = render(view(api, onNotActivated));
       await screen.findByText('1/6');
       fireEvent.click(button(de.configuration.expert));
       fireEvent.click(button(de.configuration.validate));
@@ -1131,27 +1131,27 @@ ip = "10.0.0.5"
       ])('SAFETY: sagt die Meldungszeile, wenn %s', async (_, prepare, reason) => {
         // Unter der Liste und dem ganzen Text war die Ablehnung selbst in der Ansicht nicht zu sehen.
         const api = fakeApi();
-        const onFailure = vi.fn();
-        const { unmount } = await readyToActivate(api, onFailure);
+        const onNotActivated = vi.fn();
+        const { unmount } = await readyToActivate(api, onNotActivated);
         prepare(api);
         fireEvent.click(apply());
         if (leaves) unmount();
-        await waitFor(() => expect(onFailure).toHaveBeenCalledTimes(1));
-        expect(onFailure.mock.calls[0]?.[0]).toContain('draft-sim');
-        expect(onFailure.mock.calls[0]?.[0]).toContain(reason);
+        await waitFor(() => expect(onNotActivated).toHaveBeenCalledTimes(1));
+        expect(onNotActivated.mock.calls[0]?.[0]).toContain('draft-sim');
+        expect(onNotActivated.mock.calls[0]?.[0]).toContain(reason);
       });
     });
   });
 
   describe('SAFETY: sagt ohne Antwort nicht, das Profil sei nicht aktiviert', () => {
     // Der Service holte es nach, und oben stand weiter das Gegenteil (B-256).
-    const pressed = async (cause: Error, onFailure = vi.fn()) => {
+    const pressed = async (cause: Error, onNotActivated = vi.fn()) => {
       const api = fakeApi();
       const view = (activation: ProfileActivationStatus | null) => (
         <Page
           activation={activation}
           api={api}
-          onFailure={onFailure}
+          onNotActivated={onNotActivated}
           sendCommand={acceptedCommand}
           status={baseStatus}
         />
@@ -1164,50 +1164,136 @@ ip = "10.0.0.5"
       api.activate.mockRejectedValueOnce(cause);
       fireEvent.click(apply());
       await screen.findByRole('alert');
-      return { onFailure, show: (now: ProfileActivationStatus) => rerender(view(now)) };
+      return { onNotActivated, show: (now: ProfileActivationStatus) => rerender(view(now)) };
     };
+    const unanswered = new ProfileApiError('Keine Antwort.', 'internal_error', 0);
+    const refused = new ProfileApiError('Belegt.', 'busy', 409);
+    const ready = (name: string) => ({ name, state: 'ready', message: null }) as const;
 
     it.each([
-      ['es kam keine', new ProfileApiError('Keine Antwort.', 'internal_error', 0), 'ist offen'],
-      ['es kam eine Absage', new ProfileApiError('Belegt.', 'busy', 409), 'ist nicht aktiviert'],
-    ])('%s', async (_, cause, text) => {
-      const { onFailure } = await pressed(cause);
+      ['es kam keine', unanswered, 'ist offen', 'draft-sim'],
+      ['es kam eine Absage', refused, 'ist nicht aktiviert', undefined],
+    ])('%s', async (_, cause, text, open) => {
+      const { onNotActivated } = await pressed(cause);
       expect(screen.getByRole('alert')).toHaveTextContent(text);
       expect(screen.getByRole('alert')).toHaveTextContent(cause.message);
-      expect(onFailure).toHaveBeenCalledWith(expect.stringContaining(text), 'draft-sim');
+      expect(onNotActivated).toHaveBeenCalledWith(expect.stringContaining(text), open);
     });
 
     it('und nimmt es zurück, sobald es doch gilt', async () => {
-      const { show } = await pressed(new ProfileApiError('Keine Antwort.', 'internal_error', 0));
-      show({ name: 'anderes', state: 'ready', message: null });
+      const { show } = await pressed(unanswered);
+      show(ready('anderes'));
       expect(screen.getByRole('alert')).toHaveTextContent('ist offen');
-      show({ name: 'draft-sim', state: 'ready', message: null });
+      show(ready('draft-sim'));
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('SAFETY: eine Absage nimmt es nicht zurück', async () => {
+      // Das andere Fenster hat unter diesem Namen vielleicht andere Werte aktiviert (B-265).
+      const { show } = await pressed(refused);
+      show(ready('draft-sim'));
+      expect(screen.getByRole('alert')).toHaveTextContent('ist nicht aktiviert');
     });
   });
 
-  it('SAFETY: zeigt neben der Taste, welches Profil gilt', async () => {
-    // Ob das Aktivieren ging, steht so auch da, wo er gerade hinsieht.
-    const api = fakeApi([
-      { name: 'sim', active: true, draft: false },
-      { name: 'alt', active: false, draft: false },
-    ]);
-    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
-    await listed('alt');
-    fireEvent.click(button(de.configuration.reuse));
-    await screen.findByText('6/6');
-    const inForce = interpolate(de.configuration.inForce, { name: 'sim' });
-    expect(screen.getByText(inForce)).toBeInTheDocument();
-    fireEvent.click(button(de.configuration.expert));
-    expect(screen.getByText(inForce)).toBeInTheDocument();
+  it('meldet, dass der Service einen Auftrag angenommen hat', async () => {
+    // Was davor abgelehnt war, ist damit überholt, auch zu einem anderen Profil.
+    const api = fakeApi();
+    const [onAccepted, onNotActivated] = [vi.fn(), vi.fn()];
+    const shared = { api, onAccepted, onNotActivated, sendCommand: acceptedCommand };
+    render(<Page {...shared} status={baseStatus} />);
+    await screen.findByText('1/6');
+    api.activate.mockRejectedValueOnce(new Error('Belegt.'));
+    await activateDraft(api);
+    await waitFor(() => expect(onNotActivated).toHaveBeenCalledTimes(1));
+    expect(onAccepted).not.toHaveBeenCalled();
+    fireEvent.click(apply());
+    await waitFor(() => expect(onAccepted).toHaveBeenCalledTimes(1));
   });
 
-  it('sagt neben der Taste, dass noch keines gilt', async () => {
-    const api = fakeApi([{ name: 'neu', active: false, draft: true }]);
-    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
-    await listed('neu');
-    fireEvent.click(button(de.configuration.expert));
-    expect(screen.getByText(de.configuration.noneInForce)).toBeInTheDocument();
+  describe('SAFETY: sagt neben der Taste, womit die Maschine arbeitet', () => {
+    // Ob das Aktivieren ging, steht so auch da, wo er gerade hinsieht.
+    const both = [
+      { name: 'sim', active: true, draft: false },
+      { name: 'alt', active: false, draft: false },
+    ];
+    const says = (text: string, name = 'sim') =>
+      expect(screen.getByText(interpolate(text, { name }))).toBeInTheDocument();
+    const { inForce, inForceAsHere, inForceButOther, noneInForce, wasInForce } = de.configuration;
+
+    it('im Assistenten wie im Expertenmodus', async () => {
+      render(<Page api={fakeApi(both)} sendCommand={acceptedCommand} status={baseStatus} />);
+      await listed('alt');
+      fireEvent.click(button(de.configuration.reuse));
+      await screen.findByText('6/6');
+      says(inForce);
+      fireEvent.click(button(de.configuration.expert));
+      says(inForce);
+    });
+
+    it('auch dass es gerade nicht läuft oder dass noch keines gilt', async () => {
+      const api = fakeApi(both);
+      const { unmount } = render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
+      await listed('alt');
+      fireEvent.click(button(de.configuration.expert));
+      says(wasInForce);
+      unmount();
+      const first = fakeApi([{ name: 'neu', active: false, draft: true }]);
+      render(<Page api={first} sendCommand={acceptedCommand} status={baseStatus} />);
+      await listed('neu');
+      fireEvent.click(button(de.configuration.expert));
+      says(noneInForce);
+    });
+
+    it('und ob es dieselben Werte hat wie das im Editor', async () => {
+      // Zwei Fenster, ein Name: Im Editor standen 801 Schritte, es liefen 640 (B-265).
+      const api = fakeApi(both);
+      render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+      await listed('alt');
+      fireEvent.click(button(de.configuration.functionTests));
+      await screen.findByText('3/6');
+      fireEvent.click(button(de.configuration.expert));
+      says(inForceAsHere);
+      fireEvent.click(button(de.configuration.validate));
+      await screen.findByText(de.configuration.valid);
+      // Bei eingeschalteter Maschine hieße es sonst, genau dieses Profil sei nicht aktiviert.
+      expect(apply('sim')).toBeDisabled();
+      fireEvent.change(screen.getByRole('textbox', { name: de.configuration.expert }), {
+        target: { value: `${profileToml}# 801\n` },
+      });
+      says(inForceButOther);
+    });
+
+    it('auch wenn die Ablage es nicht weiß', async () => {
+      // Die Platte war voll, als das neue schon lief.
+      const activation = { name: 'alt', state: 'ready', message: 'Platte voll.' } as const;
+      const shared = { activation, api: fakeApi(both), sendCommand: acceptedCommand };
+      const { rerender } = render(<Page {...shared} status={baseStatus} />);
+      await listed('alt');
+      fireEvent.click(button(de.configuration.functionTests));
+      await screen.findByText('3/6');
+      fireEvent.click(button(de.configuration.expert));
+      says(inForce, 'alt');
+      rerender(<Page {...shared} status={null} />);
+      says(wasInForce, 'sim');
+    });
+  });
+
+  it('SAFETY: lässt auch das bisherige Profil wieder aktivieren, wenn die Steuerung nicht läuft', async () => {
+    // Nach einer geänderten Datei muss jemand entscheiden, ob es noch gilt (B-263).
+    const api = fakeApi();
+    render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
+    await listed('sim');
+    expect(
+      screen.queryByRole('button', { name: de.configuration.functionTests }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(button(de.configuration.reuse));
+    await screen.findByText('6/6');
+    fireEvent.click(button(de.configuration.validate));
+    await screen.findByText(de.configuration.valid);
+    fireEvent.click(apply('sim'));
+    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('sim', profileToml, []));
+    expect(api.save).not.toHaveBeenCalled();
   });
 
   it('meldet jeden neuen Versuch, damit ein alter Fehlschlag verschwindet', async () => {
@@ -1249,9 +1335,7 @@ ip = "10.0.0.5"
       target: { value: ' ' },
     });
     fireEvent.click(button(de.configuration.next));
-    await waitFor(() =>
-      expect(onFailure).toHaveBeenCalledWith(de.configuration.missing.names, undefined),
-    );
+    await waitFor(() => expect(onFailure).toHaveBeenCalledWith(de.configuration.missing.names));
     expect(screen.getByRole('alert')).toHaveTextContent(de.configuration.missing.names);
   });
 
@@ -1471,14 +1555,22 @@ function Page({
   ...props
 }: Omit<
   ComponentProps<typeof ConfigurationView>,
-  'draft' | 'onAttempt' | 'onDraft' | 'onFailure'
+  'draft' | 'onAccepted' | 'onAttempt' | 'onDraft' | 'onFailure' | 'onNotActivated'
 > & {
   isShown?: boolean;
+  onAccepted?: () => void;
   onAttempt?: () => void;
-  onFailure?: (message: string, profile?: string) => void;
+  onFailure?: (message: string) => void;
+  onNotActivated?: (message: string, open?: string) => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
-  const silent = { onAttempt: () => undefined, onFailure: () => undefined };
+  const nothing = () => undefined;
+  const silent = {
+    onAccepted: nothing,
+    onAttempt: nothing,
+    onFailure: nothing,
+    onNotActivated: nothing,
+  };
   const shown = { ...silent, ...props, draft, onDraft: setDraft };
   return isShown ? <ConfigurationView {...shown} /> : null;
 }

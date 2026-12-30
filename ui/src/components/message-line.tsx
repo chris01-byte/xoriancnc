@@ -4,18 +4,18 @@ import type { Message, Rejection } from '../state/machine-store';
 import { isOutrun, mostImportant, rejectionLine, unreadMessages } from '../state/messages';
 
 interface MessageLineProps {
-  commandError: Rejection | null;
   messages: readonly Message[];
   onOpen: () => void;
   readUntil: string | null;
+  /** Die neueste zuerst. */
+  rejections: readonly Rejection[];
 }
 
 /** Zeile in der Kopfzeile mit dem, was gerade am wichtigsten ist. Ein Druck öffnet die Liste. */
-export function MessageLine({ commandError, messages, onOpen, readUntil }: MessageLineProps) {
+export function MessageLine({ messages, onOpen, readUntil, rejections }: MessageLineProps) {
   const unread = unreadMessages(messages, readUntil);
   const message = mostImportant(messages, unread);
-  const rejection =
-    commandError !== null && !isOutrun(commandError, messages, unread) ? commandError : null;
+  const rejection = rejections.find((one) => !isOutrun(one, messages, unread)) ?? null;
   const severity = rejection === null ? (message?.event.severity ?? 'info') : 'error';
   const isUnread = rejection !== null || (message !== null && unread.includes(message));
   const shown =

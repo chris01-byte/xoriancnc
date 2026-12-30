@@ -829,13 +829,33 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: dass nichts aktiviert ist, steht nur über der Liste',
-        '      onFailure(message, profile);\n',
+        '      onNotActivated(message, isOpen ? profile : undefined);\n',
+        '',
+      ],
+      [
+        'Profil: warum es sonst nicht weitergeht, steht nur über der Liste',
+        '        onFailure(reason);\n',
+        '',
+      ],
+      [
+        'Profil: eine Absage gilt als offen, bis der Status etwas anderes zeigt',
+        'onNotActivated(message, isOpen ? profile : undefined);',
+        'onNotActivated(message, profile);',
+      ],
+      [
+        'Profil: in der Ansicht nimmt ein anderes Fenster die Absage zurück',
+        'setError(isOpen ? { message, open } : { message });',
+        'setError({ message, open });',
+      ],
+      [
+        'Profil: dass der Service den Auftrag angenommen hat, sagt die Ansicht niemandem',
+        '      onAccepted();\n',
         '',
       ],
       ['Profil: dass jemand es noch einmal versucht, erfährt niemand', '    onAttempt();\n', ''],
       [
         'Profil: ohne Antwort heißt es, es sei nicht aktiviert',
-        'cause instanceof OutcomeIsOpen ? maybeActivated : notActivated',
+        'isOpen ? maybeActivated : notActivated',
         'notActivated',
       ],
       [
@@ -845,23 +865,63 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: es gilt doch, und in der Ansicht steht noch das Gegenteil',
-        '(isOvertaken ? undefined : error?.message)',
+        '(isMadeUpFor(error?.open, activation) ? undefined : error?.message)',
         '(error?.message)',
       ],
       [
         'Profil: neben der Taste steht nicht, welches gilt',
-        '<InForce name={props.inForce} />\n      <div className="actions">',
+        '<p className="hint">{props.inForce}</p>\n      <div className="actions">',
         '<div className="actions">',
       ],
       [
         'Profil: im Assistenten steht neben der Taste nicht, welches gilt',
-        '<InForce name={props.inForce} />\n      <ActivateButton',
+        '<p className="hint">{props.inForce}</p>\n      <ActivateButton',
         '<ActivateButton',
       ],
       [
         'Profil: neben der Taste steht nicht, dass noch keines gilt',
-        '{name === null ? noneInForce : ',
-        "{name === null ? '' : ",
+        'if (name === undefined) return noneInForce;',
+        "if (name === undefined) return '';",
+      ],
+      [
+        'Profil: hat ein anderes Fenster unter diesem Namen andere Werte aktiviert, sieht man es nicht',
+        'sameText: isHere ? toml === activeToml : undefined,',
+        'sameText: isHere ? true : undefined,',
+      ],
+      [
+        'Profil: zu einem ganz anderen heißt es, es stehe so im Editor',
+        'sameText: isHere ? toml === activeToml : undefined,',
+        'sameText: toml === activeToml,',
+      ],
+      [
+        'Profil: neben der Taste gilt es auch, wenn die Steuerung gar nicht läuft',
+        '  const text = !isRunning\n    ? wasInForce\n    : sameText',
+        '  const text = sameText',
+      ],
+      [
+        'Profil: läuft ein Profil, das die Ablage nicht kennt, steht da noch das alte',
+        "const running = activation?.state === 'ready' ? activation.name : registered;",
+        'const running = registered;',
+      ],
+      [
+        'Profil: läuft die Steuerung nicht, heißt das letzte das, was die Ablage nicht kennt',
+        'describeInForce(isRunning ? running : registered, {',
+        'describeInForce(running, {',
+      ],
+      [
+        'Profil: was schon gilt, lässt sich noch einmal aktivieren',
+        'props.isBusy || props.isInForce || !isPossible',
+        'props.isBusy || !isPossible',
+      ],
+      [
+        'Profil: läuft die Steuerung nicht, lässt sich das bisherige nicht wieder aktivieren',
+        'from.active && isRunning\n',
+        'from.active\n',
+      ],
+      [
+        'Profil: ohne Steuerung ist die Taste für das bisherige gesperrt',
+        'isInForce={isRunning && testStepsAllowed}\n          onCheck={check}\n          onController',
+        'isInForce={testStepsAllowed}\n          onCheck={check}\n          onController',
       ],
       [
         'Profil: eine neue Liste löscht den Grund, warum nichts aktiviert ist',
@@ -905,8 +965,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: die Meldungszeile nennt den Grund nicht',
-        '{ message: reason, name: profile }',
-        "{ message: '', name: profile }",
+        '        message: reason,\n        name: profile,\n',
+        "        message: '',\n        name: profile,\n",
       ],
       [
         'Profil: nach einem Neustart der Steuerung nennt die Liste noch das alte',

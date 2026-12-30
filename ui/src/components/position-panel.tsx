@@ -17,12 +17,16 @@ export function PositionPanel({ status }: { status: StatusData | null }) {
   const wcs = status?.active_wcs?.toUpperCase() ?? de.common.unknown;
   // Sie bleibt nach einem „Stopp“ stehen und gilt für alles, was danach kommt.
   const isShifted = mode === 'work' && status?.position?.shifted === true;
+  // SAFETY: Whoever wants to try something without danger has to see whether a real machine moves.
+  // They had named the simulator at the start, and the last profile was in force (B-263).
+  const isSimulated = status?.link?.hostmot2 === 'sim';
 
   return (
     <Pane
       aside={isShifted ? <mark>{de.dro.shifted}</mark> : <span>{de.dro.unit}</span>}
       className="positions"
-      title={de.dro.title}
+      label={de.dro.title}
+      title={isSimulated ? de.dro.simulated : de.dro.title}
     >
       <Choice
         label={de.dro.system}

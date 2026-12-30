@@ -8,13 +8,23 @@ export const frameFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Profil: was nicht ging, kommt nicht in die Meldungszeile',
-        'onFailure={(message, profile) => store.recordFailure(message, profile)}',
+        'onFailure={(message) => store.recordFailure(message)}',
         'onFailure={() => undefined}',
       ],
       [
-        'Profil: oben fehlt, um welches es ging',
-        'store.recordFailure(message, profile)',
-        'store.recordFailure(message)',
+        'Profil: oben bleibt „ist offen“ stehen, auch wenn es längst gilt',
+        'store.recordActivationError(message, open)',
+        'store.recordActivationError(message)',
+      ],
+      [
+        'Profil: dass es nicht aktiviert ist, kommt nicht in die Meldungszeile',
+        'onNotActivated={(message, open) => store.recordActivationError(message, open)}',
+        'onNotActivated={() => undefined}',
+      ],
+      [
+        'Profil: dass der Service den Auftrag angenommen hat, erfährt die Meldungszeile nicht',
+        'onAccepted={() => store.acceptActivation()}',
+        'onAccepted={() => undefined}',
       ],
       [
         'Profil: ein neuer Versuch räumt den alten Fehlschlag nicht weg',
@@ -160,7 +170,7 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein abgelehntes Kommando bleibt nach dem Lesen stehen',
-        '    store.clearCommandError();\n',
+        '    store.clearRejections();\n',
         '',
       ],
       [
@@ -401,8 +411,13 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein Fehlschlag, der kein Kommando ist, heißt „Kommando abgelehnt“',
-        '  return rejection.failure === undefined\n',
+        '  return rejection.about === undefined\n',
         '  return rejection.id !== undefined\n',
+      ],
+      [
+        'Eine ältere Ablehnung steht vor der neueren',
+        'other.at.localeCompare(one.at)',
+        'one.at.localeCompare(other.at)',
       ],
     ],
   },
@@ -417,7 +432,7 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein abgelehntes Kommando steht nirgends',
-        'commandError !== null && !isOutrun(commandError, messages, unread) ? commandError : null',
+        'rejections.find((one) => !isOutrun(one, messages, unread)) ?? null',
         'null as Rejection | null',
       ],
       [
@@ -432,8 +447,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine alte Ablehnung verdeckt neue Störungen',
-        ' && !isOutrun(commandError, messages, unread)',
-        '',
+        'rejections.find((one) => !isOutrun(one, messages, unread)) ?? null',
+        'rejections[0] ?? null',
       ],
       [
         'Eine Ablehnung nennt keine Zeit',
@@ -521,6 +536,16 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'components/position-panel.tsx',
     tests: ['frame'],
     faults: [
+      [
+        'Dass sich nur der Simulator bewegt, steht nirgends',
+        "status?.link?.hostmot2 === 'sim'",
+        'false',
+      ],
+      [
+        'Auch eine echte Maschine heißt „Simulator“',
+        "status?.link?.hostmot2 === 'sim'",
+        'status !== null',
+      ],
       [
         'Eine unlesbare Position heißt 0',
         'position === null ? de.common.unknown : formatPosition(position[axis])',

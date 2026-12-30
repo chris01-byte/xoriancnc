@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { de, interpolate, rejectionText } from '../i18n/de';
-import type { Message, Rejection } from './machine-store';
+import type { MachineStoreState, Message, Rejection } from './machine-store';
 
 /** So heißt im Speicher dieses Tabs, bis wohin jemand die Meldungen gelesen hat. */
 export const readKey = 'xorian.read-until';
@@ -45,15 +45,25 @@ export function isOutrun(
   unread: readonly Message[],
 ): boolean {
   const since = unreadMessages(messages, rejection.after).length;
-  const isAboutAProfile = rejection.failure?.profile !== undefined;
+  const isAboutAProfile = rejection.about === 'activation';
   return unread.some(({ event }, index) =>
     index < since ? event.severity !== 'info' : event.severity === 'error' && !isAboutAProfile,
   );
 }
 
+/** Nennt alles, was abgelehnt ist oder sonst nicht ging, das Neueste zuerst. */
+export function rejectionsOf({
+  activationError,
+  commandError,
+}: Pick<MachineStoreState, 'activationError' | 'commandError'>): readonly Rejection[] {
+  return [commandError, activationError]
+    .filter((one) => one !== null)
+    .sort((one, other) => other.at.localeCompare(one.at));
+}
+
 /** Sagt, was abgelehnt wurde oder sonst nicht ging. */
 export function rejectionLine(rejection: Rejection): string {
-  return rejection.failure === undefined
+  return rejection.about === undefined
     ? interpolate(de.event.rejected, { reason: rejectionText(rejection) })
     : rejectionText(rejection);
 }

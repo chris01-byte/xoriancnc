@@ -176,6 +176,7 @@ export const de = {
   },
   dro: {
     title: 'Istwerte',
+    simulated: 'Istwerte im Simulator',
     system: 'Koordinaten',
     work: 'Werkstück {wcs}',
     machine: 'Maschine',
@@ -469,6 +470,9 @@ export const de = {
     notActivated: 'Profil „{name}“ ist nicht aktiviert. {message}',
     maybeActivated: 'Ob Profil „{name}“ jetzt gilt, ist offen. {message}',
     inForce: 'Zurzeit gilt das Profil „{name}“.',
+    inForceAsHere: 'Zurzeit gilt das Profil „{name}“, genau wie es hier steht.',
+    inForceButOther: 'Zurzeit gilt das Profil „{name}“, aber mit anderen Werten als hier.',
+    wasInForce: 'Zuletzt galt das Profil „{name}“. Die Steuerung läuft gerade nicht.',
     noneInForce: 'Zurzeit gilt noch kein Profil. Die Steuerung bleibt aus.',
     hasNewWarnings: 'Es gibt dazu Warnungen, die noch niemand bestätigt hat.',
     activation: {

@@ -6,7 +6,7 @@ import { MessageLine } from '../src/components/message-line';
 import { MessageList } from '../src/components/message-list';
 import { de } from '../src/i18n/de';
 import type { Message, Rejection } from '../src/state/machine-store';
-import { readKey } from '../src/state/messages';
+import { readKey, rejectionsOf } from '../src/state/messages';
 import { apiEvent, message, rejectedResponse, statusDelta } from './fixtures';
 import { ServiceStub } from './service';
 
@@ -14,13 +14,21 @@ afterEach(cleanup);
 
 const line = (
   events: readonly ApiEvent[],
-  { error = null, readUntil = null }: { error?: Rejection | null; readUntil?: string | null } = {},
+  {
+    activationError = null,
+    error = null,
+    readUntil = null,
+  }: {
+    activationError?: Rejection | null;
+    error?: Rejection | null;
+    readUntil?: string | null;
+  } = {},
 ) => (
   <MessageLine
-    commandError={error}
     messages={events.map(message)}
     onOpen={vi.fn()}
     readUntil={readUntil}
+    rejections={rejectionsOf({ activationError, commandError: error })}
   />
 );
 const button = () => screen.getByRole('button');
@@ -95,29 +103,51 @@ describe('Ein Fehlschlag, der kein Kommando ist', () => {
     message: 'Unter 10.0.0.5 antwortet keine Karte.',
     severity: 'error',
   });
-  const failure = (after: string, profile?: string): Rejection => ({
+  const failure = (about: Rejection['about'], after: string | null = fault.event_id) => ({
     ...rejected(after, 'not_executed', 'Profil „neu“ ist nicht aktiviert.'),
-    failure: { profile, before: '' },
+    about,
   });
 
   it('SAFETY: steht beim Aktivieren vor jeder älteren Störung', () => {
     // Sie verdeckte ihn, und wer sie schon kannte, hielt das neue Profil für aktiv (B-257).
-    const { rerender } = render(line([fault], { error: failure(fault.event_id, 'neu') }));
+    const activationError = failure('activation');
+    const { rerender } = render(line([fault], { activationError }));
     expect(button()).toHaveTextContent('09:15:00Profil „neu“ ist nicht aktiviert.');
     expect(button()).toHaveAttribute('data-severity', 'error');
     // Eine neuere geht auch hier vor.
     const later = apiEvent(2, { message: 'Der Antrieb der Achse X', severity: 'error' });
-    rerender(line([later, fault], { error: failure(fault.event_id, 'neu') }));
+    rerender(line([later, fault], { activationError }));
     expect(button()).toHaveTextContent('Der Antrieb der Achse X');
     // Und vor allem anderen bleibt die ältere stehen.
-    rerender(line([fault], { error: failure(fault.event_id) }));
+    rerender(line([fault], { error: failure('other') }));
     expect(button()).toHaveTextContent('antwortet keine Karte');
   });
 
+  it('SAFETY: steht wieder da, sobald eine neuere Ablehnung erledigt ist', () => {
+    const activationError = failure('activation', null);
+    const error = { ...rejected(null), at: '2026-12-24T09:16:00' };
+    const { rerender } = render(line([], { activationError, error }));
+    expect(button()).toHaveTextContent(de.commandReasons.busy);
+    rerender(line([], { activationError }));
+    expect(button()).toHaveTextContent('Profil „neu“ ist nicht aktiviert.');
+    // Eine ältere geht ihr nicht vor.
+    rerender(line([], { activationError, error: { ...error, at: '2026-12-24T09:14:00' } }));
+    expect(button()).toHaveTextContent('Profil „neu“ ist nicht aktiviert.');
+    // Und verdeckt eine Störung die neuere, bleibt sie trotzdem zu sehen.
+    const newer = { ...error, after: fault.event_id };
+    rerender(line([fault], { activationError: failure('activation'), error: newer }));
+    expect(button()).toHaveTextContent('Profil „neu“ ist nicht aktiviert.');
+  });
+
   it('heißt auch in der Liste nicht „Kommando abgelehnt“', () => {
-    const error = failure(fault.event_id, 'neu');
-    render(<MessageList commandError={error} messages={[]} onClose={vi.fn()} />);
-    expect(screen.getByText(/„neu“ ist nicht aktiviert/)).toBeInTheDocument();
+    const rejections = [rejected(null), failure('activation')];
+    const { rerender } = render(
+      <MessageList messages={[]} onClose={vi.fn()} rejections={rejections} />,
+    );
+    // Dort stehen alle.
+    expect(screen.getByText(/„neu“ ist nicht aktiviert/)).not.toHaveTextContent('abgelehnt');
+    expect(screen.getByText(new RegExp(de.commandReasons.busy))).toHaveTextContent('abgelehnt');
+    rerender(<MessageList messages={[]} onClose={vi.fn()} rejections={[failure('other')]} />);
     expect(screen.queryByText(/abgelehnt/)).not.toBeInTheDocument();
   });
 });
@@ -187,7 +217,7 @@ describe('Meldungsliste', () => {
       apiEvent(1, { severity: 'warning', timestamp: at('23T17:04:59') }),
     ];
     const messages: Message[] = events.map((event, index) => ({ event, afterGap: index === 1 }));
-    render(<MessageList commandError={null} messages={messages} onClose={vi.fn()} />);
+    render(<MessageList messages={messages} onClose={vi.fn()} rejections={[]} />);
     vi.useRealTimers();
     expect(screen.queryByText(de.event.gapFromAfar)).not.toBeInTheDocument();
 
@@ -200,13 +230,13 @@ describe('Meldungsliste', () => {
 
   it('schickt niemanden, der nur zusieht, nach „Diagnose“', () => {
     const messages: Message[] = [{ event: apiEvent(1), afterGap: true }];
-    render(<MessageList commandError={null} messages={messages} onClose={vi.fn()} readOnly />);
+    render(<MessageList messages={messages} onClose={vi.fn()} readOnly rejections={[]} />);
     expect(screen.getByRole('listitem')).toHaveTextContent('im Protokoll an der Maschine');
     expect(screen.getByRole('listitem')).not.toHaveTextContent('Diagnose');
   });
 
   it('nennt auch das letzte abgelehnte Kommando und sagt, wenn es keine Meldung gibt', () => {
-    render(<MessageList commandError={rejected(null)} messages={[]} onClose={vi.fn()} />);
+    render(<MessageList messages={[]} onClose={vi.fn()} rejections={[rejected(null)]} />);
     expect(screen.getByText(new RegExp(de.commandReasons.busy))).toHaveTextContent('09:15:00');
     expect(screen.getByText(de.event.noEvents)).toBeInTheDocument();
   });

@@ -6,28 +6,24 @@ import { Dialog } from './dialog';
 import { TouchButton } from './touch-button';
 
 interface MessageListProps {
-  commandError: Rejection | null;
   messages: readonly Message[];
   onClose: () => void;
   /** Wer nur zusieht, kommt nicht an das Protokoll. */
   readOnly?: boolean;
+  /** Die neueste zuerst. */
+  rejections: readonly Rejection[];
 }
 
 /** Alle Meldungen des Service, die neueste zuerst. */
-export function MessageList({
-  commandError,
-  messages,
-  onClose,
-  readOnly = false,
-}: MessageListProps) {
+export function MessageList({ messages, onClose, readOnly = false, rejections }: MessageListProps) {
   return (
     <Dialog className="message-list" onCancel={onClose} title={de.event.title}>
-      {commandError === null ? null : (
-        <p className="note" data-tone="danger">
-          <time dateTime={commandError.at}>{formatMoment(commandError.at, undefined, true)}</time>{' '}
-          {rejectionLine(commandError)}
+      {rejections.map((rejection) => (
+        <p className="note" data-tone="danger" key={rejection.about ?? 'command'}>
+          <time dateTime={rejection.at}>{formatMoment(rejection.at, undefined, true)}</time>{' '}
+          {rejectionLine(rejection)}
         </p>
-      )}
+      ))}
       {messages.length === 0 ? <p>{de.event.noEvents}</p> : null}
       <ul className="message-list__items">
         {messages.map(({ afterGap, event }) => (

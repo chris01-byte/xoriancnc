@@ -302,13 +302,13 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Überholter Fehler bleibt nach dem Neustart stehen',
-        'commandError: outdated ? null : commandError,',
+        'commandError: isOutdated ? null : commandError,',
         'commandError,',
       ],
       [
-        'Profil: es gilt längst, und oben steht noch „ist nicht aktiviert“',
-        '      isActivatedAfterAll(profile, asked, this.activation);\n',
-        '      false;\n',
+        'Profil: der Service hat es nachgeholt, und oben steht noch „ist offen“',
+        'activationError: isMadeUpFor(this.open, this.activation) ? null : activationError,',
+        'activationError,',
       ],
       [
         'Profil: solange es startet, steht oben noch die alte Absage',
@@ -316,18 +316,18 @@ export const connectionFaults: readonly FaultyFile[] = [
         "now.state === 'ready'",
       ],
       [
-        'Profil: ein altes „aktiv“ nimmt eine neue Absage zurück',
-        '    activationText(now) !== before\n',
+        'Profil: ein altes „aktiv“ gilt als Antwort auf einen neuen Auftrag',
+        '    activationText(now) !== open.before\n',
         '    true\n',
       ],
       [
-        'Profil: gilt ein anderes, verschwindet die Absage',
-        '    now.name === profile &&\n',
-        '    profile !== undefined &&\n',
+        'Profil: gilt ein anderes, verschwindet „ist offen“',
+        '    now?.name === open.profile &&\n',
+        '    now !== null &&\n',
       ],
       [
-        'Profil: eine verspätete Absage steht da, obwohl es schon gilt',
-        '    if (isActivatedAfterAll(profile, before, this.activation)) return; // Nur die Antwort fehlte.\n',
+        'Profil: „ist offen“ steht da, obwohl es schon gilt',
+        '    if (isMadeUpFor(this.open, this.activation)) return; // Nur die Antwort fehlte.\n',
         '',
       ],
       [
@@ -337,13 +337,33 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: wer nach einer Absage den Entwurf speichert, sieht sie nicht mehr',
-        'if (failure !== undefined && failure.profile === undefined)',
-        'if (failure !== undefined)',
+        "this.setState({ activationError: this.failureNow('activation', message) });",
+        "this.setState({ commandError: this.failureNow('activation', message) });",
       ],
       [
         'Ein Fehlschlag bleibt stehen, auch wenn der nächste Versuch gelingt',
-        'if (failure !== undefined && failure.profile === undefined) this.clearCommandError();',
+        '    if (this.state.commandError?.about !== undefined) this.setState({ commandError: null });\n',
         '',
+      ],
+      [
+        'Ein neuer Versuch räumt auch ein abgelehntes Kommando weg',
+        'if (this.state.commandError?.about !== undefined) this.setState',
+        'this.setState',
+      ],
+      [
+        'Profil: aktiviert ein anderes Fenster eines dieses Namens, verschwindet die Absage',
+        'this.open = open === undefined ? undefined : { profile: open, before };',
+        "this.open = { profile: open ?? 'neu', before };",
+      ],
+      [
+        'Profil: ist der nächste Auftrag angenommen, steht oben noch die alte Absage',
+        '  public acceptActivation(): void {\n    this.setState({ activationError: null });\n',
+        '  public acceptActivation(): void {\n',
+      ],
+      [
+        'Profil: ist die Absage gelesen, steht sie weiter oben',
+        'this.setState({ activationError: null, commandError: null });',
+        'this.setState({ commandError: null });',
       ],
       [
         'Eine Ablehnung weiß nicht, nach welcher Meldung sie kam',

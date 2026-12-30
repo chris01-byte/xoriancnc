@@ -34,7 +34,7 @@ import { keepFromBrowser } from './state/browser-keys';
 import { FrameContext, type Frame } from './state/frame';
 import { MachineStore } from './state/machine-store';
 import { describeMachine } from './state/machine-view';
-import { useReadUntil } from './state/messages';
+import { rejectionsOf, useReadUntil } from './state/messages';
 import { useMachineStore } from './state/use-machine-store';
 import { useToolTable } from './state/use-tool-table';
 import {
@@ -146,7 +146,7 @@ export function App() {
   }, [markRead, newest, showsMessages]);
   const closeMessages = () => {
     setShowsMessages(false);
-    store.clearCommandError();
+    store.clearRejections();
   };
   // Ein Werkzeugwechsel geht vor. Danach käme die Liste sonst ungefragt wieder.
   if (showsMessages && pendingChange !== undefined) setShowsMessages(false);
@@ -180,10 +180,10 @@ export function App() {
           <div className="frame__info" inert={isBlocked}>
             <ProgramBar program={machine?.program ?? null} />
             <MessageLine
-              commandError={state.commandError}
               messages={state.messages}
               onOpen={() => setShowsMessages(true)}
               readUntil={readUntil}
+              rejections={rejectionsOf(state)}
             />
           </div>
           {/* SAFETY: Only where it works. A „Stopp“ without effect is worse than none. */}
@@ -260,8 +260,10 @@ export function App() {
                 api={profileApi}
                 draft={profileDraft}
                 onDraft={setProfileDraft}
+                onAccepted={() => store.acceptActivation()}
                 onAttempt={() => store.beginAttempt()}
-                onFailure={(message, profile) => store.recordFailure(message, profile)}
+                onFailure={(message) => store.recordFailure(message)}
+                onNotActivated={(message, open) => store.recordActivationError(message, open)}
                 sendCommand={sendCommand}
                 status={machine}
               />
@@ -279,7 +281,7 @@ export function App() {
         <div className="frame__layer" inert={isCovered} ref={setLayer} />
         {showsMessages ? (
           <MessageList
-            commandError={state.commandError}
+            rejections={rejectionsOf(state)}
             messages={state.messages}
             onClose={closeMessages}
             readOnly={isObserver}

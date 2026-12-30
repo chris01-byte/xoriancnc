@@ -27,7 +27,7 @@ import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
-import { activationText, isActivatedAfterAll } from '../state/machine-store';
+import { activationText, isMadeUpFor, type OpenActivation } from '../state/machine-store';
 import {
   readFields,
   writeField,
@@ -44,13 +44,14 @@ interface ConfigurationViewProps {
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
   activation?: ProfileActivationStatus | null;
+  /** Der Service hat den Auftrag zum Aktivieren angenommen. */
+  onAccepted(): void;
   /** Der Bediener verlangt wieder etwas. */
   onAttempt(): void;
-  /**
-   * Etwas Verlangtes ging nicht. In der Ansicht selbst steht es vielleicht außer Sicht. `profile`
-   * nennt das Profil, das dabei nicht aktiv geworden ist.
-   */
-  onFailure(message: string, profile?: string): void;
+  /** Etwas Verlangtes ging nicht. In der Ansicht selbst steht es vielleicht außer Sicht. */
+  onFailure(message: string): void;
+  /** Ein Profil ist nicht aktiv geworden. `open` nennt es, wenn die Antwort fehlt. */
+  onNotActivated(message: string, open?: string): void;
 }
 
 type ConfigurationMode = 'wizard' | 'expert';
@@ -144,9 +145,11 @@ const switches = ['min', 'max', 'home'] as const;
 export function ConfigurationView({
   api,
   draft,
+  onAccepted,
   onAttempt,
   onDraft,
   onFailure,
+  onNotActivated,
   sendCommand,
   status,
   activation = null,
@@ -168,9 +171,8 @@ export function ConfigurationView({
   /** Warum etwas nicht ging, das der Bediener verlangt hat. Es bleibt stehen, bis er weitermacht. */
   const [error, setError] = useState<{
     message: string;
-    /** Dieses Profil ist nicht aktiv geworden, und so sah die Aktivierung davor aus. */
-    profile?: string;
-    before?: string;
+    /** Nur, wenn auf „aktivieren“ keine Antwort kam. */
+    open?: OpenActivation;
   } | null>(null);
   /** Warum die Liste oder ein Text daraus fehlt. */
   const [listError, setListError] = useState<string | null>(null);
@@ -256,18 +258,22 @@ export function ConfigurationView({
       await work();
     } catch (cause) {
       const reason = messageFrom(cause);
-      const { maybeActivated, notActivated } = de.configuration;
-      const outcome = cause instanceof OutcomeIsOpen ? maybeActivated : notActivated;
-      const message =
-        profile === undefined ? reason : interpolate(outcome, { message: reason, name: profile });
       // SAFETY: Here it stands above the list, and the key may be a page below. Whoever saw nothing
       // took the new profile for active (B-252).
-      onFailure(message, profile);
-      setError(
-        profile === undefined
-          ? { message: failed(message) }
-          : { message, profile, before: activationText(activation) },
-      );
+      if (profile === undefined) {
+        onFailure(reason);
+        setError({ message: failed(reason) });
+        return;
+      }
+      const { maybeActivated, notActivated } = de.configuration;
+      const isOpen = cause instanceof OutcomeIsOpen;
+      const message = interpolate(isOpen ? maybeActivated : notActivated, {
+        message: reason,
+        name: profile,
+      });
+      onNotActivated(message, isOpen ? profile : undefined);
+      const open = { profile, before: activationText(activation) };
+      setError(isOpen ? { message, open } : { message });
     } finally {
       setIsAsking(false);
     }
@@ -479,15 +485,23 @@ export function ConfigurationView({
       if (!isAccepted) {
         throw new Error(answer.message ?? '');
       }
+      onAccepted();
     } finally {
       // Bis der Status den Wechsel zeigt, vergeht ein Augenblick.
       window.setTimeout(() => setActivatingSince(null), isAccepted ? showsActivationAfterMs : 0);
     }
   };
   const onActivate = () => void ask(activate, toProfileName(profileName));
-  const inForce = profiles?.find(({ active }) => active)?.name ?? null;
-  const isOvertaken = isActivatedAfterAll(error?.profile, error?.before ?? '', activation);
-  const shownError = (isOvertaken ? undefined : error?.message) ?? listError;
+  const registered = profiles?.find(({ active }) => active)?.name;
+  // Ist die Platte voll, läuft ein Profil vielleicht, ohne dass die Ablage es weiß.
+  const running = activation?.state === 'ready' ? activation.name : registered;
+  const isHere = running === registered && running === toProfileName(profileName);
+  const inForce = describeInForce(isRunning ? running : registered, {
+    isRunning,
+    sameText: isHere ? toml === activeToml : undefined,
+  });
+  const shownError =
+    (isMadeUpFor(error?.open, activation) ? undefined : error?.message) ?? listError;
 
   const runDirectionTest = async () => {
     holdDirection({ subject: atTheMachine, value: false });
@@ -564,7 +578,7 @@ export function ConfigurationView({
                 {profile.active ? <span>{de.configuration.active}</span> : null}
                 {profile.draft ? <span>{de.configuration.draft}</span> : null}
               </div>
-              {waysToOpen(profile, profiles).map(([label, opening]) => (
+              {waysToOpen(profile, profiles, isRunning).map(([label, opening]) => (
                 <TouchButton key={label} onClick={() => askToOpen(opening)}>
                   {label}
                 </TouchButton>
@@ -583,6 +597,7 @@ export function ConfigurationView({
           inForce={inForce}
           isAsking={isAsking}
           isBusy={isBusy}
+          isInForce={isRunning && testStepsAllowed}
           onCheck={check}
           onController={(value) => editField('controller', value)}
           onDetect={() => void ask(detect)}
@@ -608,6 +623,7 @@ export function ConfigurationView({
           inForce={inForce}
           isAsking={isAsking}
           isBusy={isBusy}
+          isInForce={isRunning && testStepsAllowed}
           onActivate={onActivate}
           onCheck={check}
           onName={editName}
@@ -642,17 +658,43 @@ export function ConfigurationView({
   );
 }
 
-/** Was sich mit einem Profil der Liste anfangen lässt. */
+/**
+ * Sagt, womit die Maschine arbeitet. `sameText` gibt es nur, wenn es das Profil im Editor ist.
+ *
+ * SAFETY: Next to the key, and not a message but a state. Another window may have activated a
+ * profile of the same name with other values (B-265).
+ */
+function describeInForce(
+  name: string | undefined,
+  { isRunning, sameText }: { isRunning: boolean; sameText: boolean | undefined },
+): string {
+  const { inForce, inForceAsHere, inForceButOther, noneInForce, wasInForce } = de.configuration;
+  if (name === undefined) return noneInForce;
+  const text = !isRunning
+    ? wasInForce
+    : sameText === undefined
+      ? inForce
+      : sameText
+        ? inForceAsHere
+        : inForceButOther;
+  return interpolate(text, { name });
+}
+
+/**
+ * Was sich mit einem Profil der Liste anfangen lässt. Läuft die Steuerung nicht, muss vielleicht
+ * erst jemand entscheiden, ob das bisherige noch gilt.
+ */
 function waysToOpen(
   from: ProfileDescriptor,
   profiles: ProfileDescriptor[],
+  isRunning: boolean,
 ): readonly (readonly [label: string, Opening])[] {
   const { name } = from;
   if (from.draft) return [[de.configuration.resume, { from, name, step: 0 }]];
   const last = wizardSteps.length - 1;
   return [
     [de.configuration.newDraft, { from, name: nextDraftName(name, profiles), step: 0 }],
-    from.active
+    from.active && isRunning
       ? [de.configuration.functionTests, { from, mode: 'wizard', name, step: axesStep }]
       : [de.configuration.reuse, { from, name, step: last }],
   ];
@@ -664,12 +706,14 @@ interface WizardProps {
   directionAllowed: boolean;
   /** `null`, wenn der Assistent sie nicht lesen kann. */
   fields: ProfileFields | null;
-  /** Mit diesem Profil arbeitet die Maschine, `null`, wenn es noch keines gibt. */
-  inForce: string | null;
+  /** Womit die Maschine arbeitet. */
+  inForce: string;
   /** Eine Anfrage läuft schon. */
   isAsking: boolean;
   /** Ein Wechsel läuft schon, oder eine Anfrage. */
   isBusy: boolean;
+  /** Die Maschine arbeitet genau mit dem, was im Editor steht. */
+  isInForce: boolean;
   onCheck(change: Partial<Checks>): void;
   onController(value: ControllerType): void;
   onDetect(): void;
@@ -904,28 +948,28 @@ function SummaryStep(props: WizardProps) {
         onCheck={props.onCheck}
         validation={props.validation}
       />
-      <InForce name={props.inForce} />
+      <p className="hint">{props.inForce}</p>
       <ActivateButton {...props} />
     </div>
   );
 }
 
 /**
- * SAFETY: Next to the key, and not a message but a state. Whatever becomes of the activation, here
- * it says with which profile the machine works.
+ * Nennt das Profil. Wer in der Liste danebengetippt hat, sieht es hier noch rechtzeitig.
+ *
+ * SAFETY: What is in force already cannot be activated again. With the machine switched on that was
+ * refused, and „ist nicht aktiviert“ stood there about the very profile it worked with (B-265).
  */
-function InForce({ name }: { name: string | null }) {
-  const { inForce, noneInForce } = de.configuration;
-  return <p className="hint">{name === null ? noneInForce : interpolate(inForce, { name })}</p>;
-}
-
-/** Nennt das Profil. Wer in der Liste danebengetippt hat, sieht es hier noch rechtzeitig. */
 function ActivateButton(
-  props: Pick<WizardProps, 'checks' | 'isBusy' | 'onActivate' | 'profileName' | 'validation'>,
+  props: Pick<
+    WizardProps,
+    'checks' | 'isBusy' | 'isInForce' | 'onActivate' | 'profileName' | 'validation'
+  >,
 ) {
+  const isPossible = canActivate(props.validation, props.checks.warnings);
   return (
     <TouchButton
-      disabled={props.isBusy || !canActivate(props.validation, props.checks.warnings)}
+      disabled={props.isBusy || props.isInForce || !isPossible}
       onClick={props.onActivate}
       tone="primary"
     >
@@ -937,9 +981,10 @@ function ActivateButton(
 interface ExpertEditorProps {
   checks: Checks;
   diff: string[];
-  inForce: string | null;
+  inForce: string;
   isAsking: boolean;
   isBusy: boolean;
+  isInForce: boolean;
   onActivate(): void;
   onCheck(change: Partial<Checks>): void;
   onName(value: string): void;
@@ -968,7 +1013,7 @@ function ExpertEditor(props: ExpertEditorProps) {
         spellCheck={false}
         value={props.toml}
       />
-      <InForce name={props.inForce} />
+      <p className="hint">{props.inForce}</p>
       <div className="actions">
         <TouchButton disabled={props.isAsking} onClick={props.onSave}>
           {de.configuration.saveDraft}

@@ -13,6 +13,7 @@ import type { MachineStoreState } from '../src/state/machine-store';
 import {
   acceptedResponse,
   baseStatus,
+  cardStatus,
   statusDelta,
   storeState,
   toolTable,
@@ -248,6 +249,17 @@ describe('Istwerte', () => {
     fireEvent.click(screen.getByRole('button', { name: de.dro.machine }));
     expect(value('X')).toHaveTextContent('10.000');
     expect(value('Z').parentElement).toHaveTextContent('Restweg -1.500');
+  });
+
+  it('SAFETY: sagen, wenn sich nichts Wirkliches bewegt', () => {
+    // Er wollte gefahrlos probieren und bewegte die echte Maschine (B-263).
+    const { rerender } = render(<PositionPanel status={baseStatus} />);
+    const title = () => screen.getByRole('heading').textContent;
+    expect(title()).toBe('Istwerte im Simulator');
+    for (const status of [cardStatus, null]) {
+      rerender(<PositionPanel status={status} />);
+      expect(title()).toBe('Istwerte');
+    }
   });
 
   it('sagen, dass eine Verschiebung im Werkstück eingerechnet ist, nicht in der Maschine', () => {
@@ -539,61 +551,100 @@ describe('Tastenreihen', () => {
     expect(name()).toHaveValue('meine-fraese');
   });
 
-  it('SAFETY: sagen oben, wenn ein Profil hinter der Ansicht nicht aktiv geworden ist', async () => {
-    // Bis B-246 erfuhr es niemand, und es galt still das alte weiter.
-    const documents: Record<string, object> = {
-      '/profiles': { profiles: [{ name: 'sim', draft: false, active: true }] },
-      '/draft-sim': { profile: { name: 'draft-sim', draft: true, active: false } },
-      '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [] },
-      '/activate': {
-        name: 'draft-sim',
-        status: 'rejected',
-        reason: 'wrong_mode',
-        message: 'Erst ausschalten.',
-      },
-    };
-    let isFull = true;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        if (isFull && init?.method === 'PUT') throw new Error('Platte voll.');
-        const document = Object.entries(documents).find(([end]) => url.endsWith(end));
-        return new Response(document ? JSON.stringify({ v: 1, ...document[1] }) : '');
-      }),
-    );
-    let received = 0;
-    const answered = async () => {
-      await pass(1000);
-      service.receive(statusDelta((received += 1)));
-    };
-    service.open();
-    fireEvent.keyDown(document.body, { key: 'F6' });
-    await answered();
-    fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
-    await answered();
-    fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
-    fireEvent.click(screen.getByRole('button', { name: de.configuration.saveDraft }));
-    await answered();
+  describe('SAFETY: sagen oben, wenn ein Profil nicht aktiv geworden ist', () => {
+    // Bis B-246 erfuhr es hinter einer anderen Ansicht niemand, und es galt still das alte weiter.
     const inTheLine = () => document.querySelector('.message-line__text');
-    expect(inTheLine()).toHaveTextContent(de.localErrors.connectionLost);
-    isFull = false;
-    fireEvent.click(screen.getByRole('button', { name: de.configuration.validate }));
-    await answered();
-    expect(inTheLine()).not.toHaveTextContent(de.localErrors.connectionLost);
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: interpolate(de.configuration.apply, { name: 'draft-sim' }),
-      }),
-    );
-    fireEvent.keyDown(document.body, { key: 'F1' });
-    await answered();
-    expect(region(names.setup)).toBeInTheDocument();
-    const failure = /^Profil „draft-sim“ ist nicht aktiviert\. Erst ausschalten\./;
-    expect(screen.getByText(failure)).toBeVisible();
-    // Beim zweiten Versuch geht es.
-    const activation = { name: 'draft-sim', state: 'ready', message: null } as const;
-    act(() => service.receive(statusDelta((received += 1), { profile_activation: activation })));
-    expect(screen.queryByText(/ist nicht aktiviert/)).not.toBeInTheDocument();
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const activate = () => press(interpolate(de.configuration.apply, { name: 'draft-sim' }));
+
+    /** Öffnet den Expertenmodus. `answers` nennt, was der Service zu jedem Weg sagt. */
+    const openEditor = async (answers: Record<string, object | null>) => {
+      const documents: Record<string, object | null> = {
+        '/profiles': { profiles: [{ name: 'sim', draft: false, active: true }] },
+        '/draft-sim': { profile: { name: 'draft-sim', draft: true, active: false } },
+        '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [] },
+        ...answers,
+      };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          const [end, answer] =
+            Object.entries(documents).find(([path]) => url.endsWith(path)) ?? [];
+          if (answer === null && (end !== '/draft-sim' || init?.method === 'PUT')) {
+            throw new Error('Platte voll.');
+          }
+          return new Response(answer ? JSON.stringify({ v: 1, ...answer }) : '');
+        }),
+      );
+      let received = 0;
+      const answered = async (status = {}) => {
+        await pass(1000);
+        service.receive(statusDelta((received += 1), status));
+      };
+      service.open();
+      fireEvent.keyDown(document.body, { key: 'F6' });
+      await answered();
+      press(de.configuration.accessConfirm);
+      await answered();
+      press(de.configuration.expert);
+      return { answered, documents };
+    };
+
+    it('auch wenn danach etwas anderes nicht geht, bis der Service einen Auftrag annimmt', async () => {
+      const saved = { profile: { name: 'draft-sim', draft: true, active: false } };
+      const { answered, documents } = await openEditor({
+        '/draft-sim': null,
+        '/activate': {
+          name: 'draft-sim',
+          status: 'rejected',
+          reason: 'wrong_mode',
+          message: 'Erst ausschalten.',
+        },
+      });
+      press(de.configuration.saveDraft);
+      await answered();
+      expect(inTheLine()).toHaveTextContent(de.localErrors.connectionLost);
+      documents['/draft-sim'] = saved;
+      press(de.configuration.validate);
+      await answered();
+      expect(inTheLine()).not.toHaveTextContent(de.localErrors.connectionLost);
+      activate();
+      fireEvent.keyDown(document.body, { key: 'F1' });
+      await answered();
+      expect(region(names.setup)).toBeInTheDocument();
+      const failure = /Profil „draft-sim“ ist nicht aktiviert\. Erst ausschalten\./;
+      expect(inTheLine()).toHaveTextContent(failure);
+
+      // Speichern geht danach nicht und dann doch. Aktiviert ist deshalb noch nichts (B-267).
+      fireEvent.keyDown(document.body, { key: 'F6' });
+      await answered();
+      documents['/draft-sim'] = null;
+      press(de.configuration.saveDraft);
+      await answered();
+      expect(inTheLine()).toHaveTextContent(de.localErrors.connectionLost);
+      documents['/draft-sim'] = saved;
+      press(de.configuration.validate);
+      await answered();
+      expect(inTheLine()).toHaveTextContent(failure);
+
+      documents['/activate'] = { name: 'draft-sim', status: 'accepted' };
+      activate();
+      await answered();
+      expect(inTheLine()).not.toHaveTextContent(failure);
+    });
+
+    it('oder wenn es offen ist, weil keine Antwort kam, bis der Status es zeigt', async () => {
+      const { answered } = await openEditor({ '/activate': null });
+      press(de.configuration.validate);
+      await answered();
+      activate();
+      await answered();
+      expect(inTheLine()).toHaveTextContent(/Ob Profil „draft-sim“ jetzt gilt, ist offen\./);
+      await answered({
+        profile_activation: { name: 'draft-sim', state: 'starting', message: null },
+      });
+      expect(inTheLine()).not.toHaveTextContent('ist offen');
+    });
   });
 
   it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])(

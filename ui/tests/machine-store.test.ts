@@ -80,6 +80,7 @@ describe('Status', () => {
       connection: 'login',
       status: null,
       messages: [],
+      activationError: null,
       commandError: null,
     });
   });
@@ -101,41 +102,52 @@ describe('Status', () => {
     const activation = (name: string, state: 'starting' | 'ready' | 'rolled_back') => ({
       profile_activation: { name, state, message: null },
     });
-    const failed = (store: MachineStore) => store.getSnapshot().commandError?.message;
+    const failed = (store: MachineStore) => store.getSnapshot().activationError?.message;
 
     it.each(['starting', 'ready'] as const)(
-      'SAFETY: verschwindet der Fehlschlag, sobald es doch gilt: %s',
+      'SAFETY: verschwindet „ist offen“, sobald der Service es nachgeholt hat: %s',
       (state) => {
-        // Beim zweiten Versuch ging es, und oben stand weiter „ist nicht aktiviert“ (B-256).
+        // Oben stand weiter „ist nicht aktiviert“, und die Maschine arbeitete damit (B-256).
         const store = connected();
-        store.recordFailure('Nicht aktiviert.', 'neu');
+        store.recordActivationError('Ist offen.', 'neu');
         store.receiveStatus(parsed(statusDelta(1)));
-        expect(failed(store)).toBe('Nicht aktiviert.');
+        expect(failed(store)).toBe('Ist offen.');
         store.receiveStatus(parsed(statusDelta(2, activation('neu', state))));
-        expect(store.getSnapshot().commandError).toBeNull();
+        expect(failed(store)).toBeUndefined();
       },
     );
 
-    it('SAFETY: bleibt er stehen, solange nur ein anderes gilt oder schon vorher dieses', () => {
+    it('SAFETY: bleibt eine Absage stehen, auch wenn ein Profil dieses Namens gilt', () => {
+      // Ein anderes Fenster hatte unter demselben Namen andere Werte aktiviert (B-265).
       const store = connected();
-      store.receiveStatus(parsed(statusDelta(1, activation('neu', 'ready'))));
-      // Es gilt schon, und in der Ansicht steht ein anderer Text dazu.
       store.beginAttempt();
-      store.recordFailure('Schreibgeschützt.', 'neu');
-      store.receiveStatus(parsed(statusDelta(2, activation('neu', 'ready'))));
-      expect(failed(store)).toBe('Schreibgeschützt.');
-      store.receiveStatus(parsed(statusDelta(3, activation('anderes', 'ready'))));
-      expect(failed(store)).toBe('Schreibgeschützt.');
+      store.recordActivationError('Lautet inzwischen anders.');
+      store.receiveStatus(parsed(statusDelta(1, activation('neu', 'ready'))));
+      expect(failed(store)).toBe('Lautet inzwischen anders.');
+      // Erst ein Auftrag von hier überholt sie, auch einer zu einem anderen Profil.
+      store.acceptActivation();
+      expect(failed(store)).toBeUndefined();
     });
 
-    it('SAFETY: bleibt er stehen, wenn die Aktivierung nur kurz nicht lesbar war', () => {
+    it('SAFETY: bleibt „ist offen“ stehen, solange ein anderes gilt oder schon vorher dieses', () => {
+      const store = connected();
+      store.receiveStatus(parsed(statusDelta(1, activation('neu', 'ready'))));
+      store.beginAttempt();
+      store.recordActivationError('Ist offen.', 'neu');
+      store.receiveStatus(parsed(statusDelta(2, activation('neu', 'ready'))));
+      expect(failed(store)).toBe('Ist offen.');
+      store.receiveStatus(parsed(statusDelta(3, activation('anderes', 'ready'))));
+      expect(failed(store)).toBe('Ist offen.');
+    });
+
+    it('SAFETY: bleibt es stehen, wenn die Aktivierung nur kurz nicht lesbar war', () => {
       const store = connected();
       store.receiveStatus(parsed(statusDelta(1, activation('neu', 'ready'))));
       store.receiveStatus(parsed(statusDelta(2, { invalid: ['profile_activation'] })));
       store.beginAttempt();
-      store.recordFailure('Schreibgeschützt.', 'neu');
+      store.recordActivationError('Ist offen.', 'neu');
       store.receiveStatus(parsed(statusDelta(3, { invalid: [], ...activation('neu', 'ready') })));
-      expect(failed(store)).toBe('Schreibgeschützt.');
+      expect(failed(store)).toBe('Ist offen.');
     });
 
     it('SAFETY: glaubt er nach einem Abriss nicht, dass ein altes „aktiv“ neu ist', () => {
@@ -144,35 +156,41 @@ describe('Status', () => {
       store.markInterrupted();
       store.receiveStatus(parsed(statusDelta(7)));
       store.beginAttempt();
-      store.recordFailure('Ist offen.', 'neu');
+      store.recordActivationError('Ist offen.', 'neu');
       const again = (state: 'rolled_back' | 'ready') =>
         store.receiveStatus(parsed(fullStatus({ ...baseStatus, ...activation('neu', state) })));
       again('rolled_back');
       expect(failed(store)).toBe('Ist offen.');
       again('ready');
-      expect(store.getSnapshot().commandError).toBeNull();
+      expect(failed(store)).toBeUndefined();
     });
 
-    it('SAFETY: kommt eine Absage gar nicht erst an, wenn es inzwischen gilt', () => {
+    it('kommt „ist offen“ gar nicht erst an, wenn es inzwischen gilt', () => {
       // Der Status war schneller als die Antwort.
       const store = connected();
       store.beginAttempt();
       store.receiveStatus(parsed(statusDelta(1, activation('neu', 'ready'))));
-      store.recordFailure('Ist offen.', 'neu');
-      expect(store.getSnapshot().commandError).toBeNull();
+      store.recordActivationError('Ist offen.', 'neu');
+      expect(failed(store)).toBeUndefined();
+      // Eine Absage kommt immer an.
+      store.recordActivationError('Lautet inzwischen anders.');
+      expect(failed(store)).toBe('Lautet inzwischen anders.');
     });
 
-    it('räumt der nächste Versuch nur weg, was kein Profil betrifft', () => {
+    it('SAFETY: verdrängt keine andere Ablehnung die Absage', () => {
+      // „Speichern“ ging danach nicht und dann doch. Oben stand „Keine Meldungen“ (B-267).
       const store = connected();
-      store.recordFailure('Platte voll.');
+      const refused = () => store.getSnapshot().commandError?.message;
+      store.recordActivationError('Nicht aktiviert.');
+      store.recordFailure('Schreibgeschützt.');
+      expect([failed(store), refused()]).toEqual(['Nicht aktiviert.', 'Schreibgeschützt.']);
       store.beginAttempt();
-      expect(store.getSnapshot().commandError).toBeNull();
-      store.recordFailure('Nicht aktiviert.', 'neu');
-      store.beginAttempt();
-      expect(failed(store)).toBe('Nicht aktiviert.');
+      expect([failed(store), refused()]).toEqual(['Nicht aktiviert.', undefined]);
       store.recordCommandRejection(rejectedResponse('x', 'busy'));
       store.beginAttempt();
       expect(store.getSnapshot().commandError?.reason).toBe('busy');
+      store.clearRejections();
+      expect(store.getSnapshot()).toMatchObject({ activationError: null, commandError: null });
     });
   });
 
