@@ -67,15 +67,28 @@ _OPEN_FILES = 4096
 
 # Länger hält eine klemmende Platte die Steuerung nicht auf.
 _WAITS_FOR_THE_DISK_SECONDS = 1.0
+# Vor einem Neustart sieht der Service nach, ob noch feststeht, was gilt. Die Datei vom Start liest
+# er dabei vielleicht zweimal, und jedes Mal wartet er auf sie.
+_LOOKS_AGAIN_FOR_SECONDS = 10.0
+_NOBODY_KNOWS_WHAT_COUNTS = (
+    "Ob das Profil noch gelten soll, ließ sich nicht feststellen, denn die Festplatte antwortet "
+    "nicht. „Steuerung neu starten“ versucht es noch einmal."
+)
 
 
 async def run_service(
-    profile_path: Path,
+    profile_path: Path | None,
     runtime_directory: Path | None = None,
     ui_directory: Path | None = None,
     lan_access_config_path: Path = DEFAULT_CONFIGURATION,
+    *,
+    is_typed: bool = False,
 ) -> None:
-    """Starte API und UI, danach im Hintergrund die Steuerung."""
+    """Starte API und UI, danach im Hintergrund die Steuerung.
+
+    ``profile_path`` ist die genannte Profildatei. ``is_typed`` heißt, dass jemand den Befehl im
+    Terminal eingegeben hat und nicht der Dienst.
+    """
     operation_log = OperationLog(default_log_directory())
     operation_log.start()
     try:
@@ -85,6 +98,7 @@ async def run_service(
             runtime_directory,
             ui_directory,
             lan_access_config_path,
+            is_typed,
         )
     finally:
         operation_log.close()
@@ -92,12 +106,13 @@ async def run_service(
 
 async def _run_with_log(
     operation_log: OperationLog,
-    profile_path: Path,
+    profile_path: Path | None,
     runtime_directory: Path | None,
     ui_directory: Path | None,
     lan_access_config_path: Path,
+    is_typed: bool,
 ) -> None:
-    profile_store = ProfileStore(program_file=_default_profile_path())
+    profile_store = ProfileStore(program_file=_default_profile_path(), is_typed=is_typed)
     profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
     access_directory = default_access_directory()
@@ -139,11 +154,11 @@ async def _run_with_log(
         except AccessKeyError as error:
             # SAFETY: A full disk must not cost the machine its screen.
             record("access", "error", str(error))
-        named, active_name = profile_path.stem, profile.runtime_name
+        active_name = profile.runtime_name
         applies = f"Es gilt das Profil „{active_name}“."
-        if active_name != named:
+        if profile_path is not None and profile_path.stem != active_name:
             applies = f"Achtung: Es gilt das zuletzt aktivierte Profil „{active_name}“, "
-            applies += f"nicht „{named}“."
+            applies += f"nicht „{profile_path.stem}“."
         if profile.obstacle is not None:
             applies = f"Die Steuerung startet nicht. {profile.obstacle}"
         link = operator_link(server.address, access_key)
@@ -163,7 +178,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--profile",
         type=Path,
         help="Machine profile for the very first start (default: profiles/sim.toml). Afterwards "
-        "the profile that was activated last applies.",
+        "the profile that was activated last applies. If this file then says something else, the "
+        "control stays off until somebody decides.",
     )
     parser.add_argument(
         "--generate-only",
@@ -204,20 +220,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.show_link:
             print(operator_link(LOCAL_URL, read_key(default_access_directory())))
             return 0
-        profile_path = arguments.profile or _default_profile_path()
         if arguments.check:
-            _check(profile_path)
+            _check(arguments.profile)
             return 0
         if arguments.generate_only:
+            profile_path = arguments.profile or _default_profile_path()
             _generate_only(profile_path, arguments.runtime_directory)
             return 0
         _allow_open_files(_OPEN_FILES)
         asyncio.run(
             run_service(
-                profile_path,
+                arguments.profile,
                 arguments.runtime_directory,
                 arguments.ui_directory,
                 arguments.lan_access_config,
+                is_typed=_is_typed(),
             )
         )
     except (
@@ -238,7 +255,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
+def _is_typed() -> bool:
+    """Melde, ob jemand den Service im Terminal gestartet hat, auch mit umgeleiteter Ausgabe."""
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    return any(stream is not None and stream.isatty() for stream in streams)
+
+
+def _active_profile(store: ProfileStore, first: Path | None) -> MachineProfile:
     """Lade das aktive Profil. Gilt es nicht mehr, fehlt es oder steht nicht fest, ob es noch gilt,
     bleibt nur die Steuerung aus.
 
@@ -294,13 +317,14 @@ def _tell_whoever_started(*lines: str) -> None:
         print("", *lines, "", sep="\n", flush=True)
 
 
-def _check(first_profile: Path) -> None:
+def _check(first_profile: Path | None) -> None:
     """Sage, ob diese Fassung mit dem gespeicherten Profil starten kann, etwa vor einem Update."""
     store = ProfileStore(program_file=_default_profile_path())
     active = store.remembered_name()
+    path = first_profile or _default_profile_path()
     if active is None:
-        profile_name_of(first_profile)  # Lieber jetzt ablehnen, als später ohne Profil dastehen.
-    profile = load_profile(first_profile if active is None else store.path_for(active))
+        profile_name_of(path)  # Lieber jetzt ablehnen, als später ohne Profil dastehen.
+    profile = load_profile(path if active is None else store.path_for(active))
     tools = ToolTableStore(default_runtime_directory(profile))
     with tempfile.TemporaryDirectory() as directory:
         SimulatorRuntime(profile, Path(directory), tool_table_store=tools).generate()
@@ -406,7 +430,7 @@ class RuntimeSupervisor:
         is_settled: Callable[[], bool] = lambda: True,
     ) -> None:
         """``look_again`` nennt vor einem Neustart, welches Profil jetzt gilt. Gefragt wird es nur,
-        wenn es bisher keines gab oder ``is_settled`` sagt, dass es nicht mehr feststeht."""
+        wenn es bisher keines gab oder ``is_settled`` nicht sagt, dass es noch feststeht."""
         self._look_again = look_again or (lambda: profile)
         self._is_settled = is_settled
         self._configured_runtime_directory = runtime_directory
@@ -537,12 +561,16 @@ class RuntimeSupervisor:
 
         SAFETY: The same one, even if the store names another meanwhile. Nobody has confirmed that
         one. Only if it never ran, somebody may have corrected the cause, as the screen asked for
-        (B-228). And if it is not settled any more what is in force, nothing starts.
+        (B-228). And if it is not settled any more what is in force, nothing starts. Neither if
+        nobody can tell: After one second it went on with the old values (B-274).
         """
         profile = previous.profile
         had_none = profile.obstacle is not None
-        if had_none or not await self._is_still_settled():
-            profile = await _in_own_thread(self._look_again)
+        looking = _in_own_thread(partial(self._what_counts_now, profile))
+        try:
+            profile = await asyncio.wait_for(looking, _LOOKS_AGAIN_FOR_SECONDS)
+        except TimeoutError:
+            profile = replace(profile, obstacle=_NOBODY_KNOWS_WHAT_COUNTS)
         self._session = self._new_session(profile)
         ready = await self._replace(previous, self._session)
         activation = self._activation
@@ -554,12 +582,12 @@ class RuntimeSupervisor:
                 str(activation["name"]), "rolled_back", cast(str | None, activation["message"])
             )
 
-    async def _is_still_settled(self) -> bool:
-        try:
-            looking = _in_own_thread(self._is_settled)
-            return await asyncio.wait_for(looking, _WAITS_FOR_THE_DISK_SECONDS)
-        except (TimeoutError, ProfileStoreError):
-            return True  # Dann läuft wieder, was zuletzt lief.
+    def _what_counts_now(self, profile: MachineProfile) -> MachineProfile:
+        if profile.obstacle is None:
+            with suppress(ProfileStoreError):  # Dann nennt ``look_again`` den Grund.
+                if self._is_settled():
+                    return profile
+        return self._look_again()
 
     async def _switch(
         self,

@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import os
+import queue
 import re
 import stat
 import tempfile
@@ -13,7 +14,7 @@ import threading
 import tomllib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
 from typing import Final, Literal, Protocol
@@ -36,6 +37,8 @@ MAX_PROFILE_BYTES: Final[int] = 256 * 1024
 TOO_LONG: Final = f"Der Profiltext ist länger als {MAX_PROFILE_BYTES // 1024} KiB."
 _SPELLED_OUT: Final[Mapping[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
 _NOBODY_CHOSE: Final = "Es ist noch kein Profil aktiviert."
+_WAITS_FOR_THE_FILE_SECONDS: Final = 3.0
+"""So lange darf ein Datenträger brauchen, bis er anläuft. Klemmt er, hinge sonst der Service."""
 _NOTHING_KNOWN: Final[Mapping[str, object]] = {
     "active": None,
     "drafts": [],
@@ -44,7 +47,8 @@ _NOTHING_KNOWN: Final[Mapping[str, object]] = {
     "activating": None,
 }
 """So beginnt der Stand der Ablage. ``settled_file`` ist die Datei vom Start, wie sie war, als
-zuletzt feststand, was gilt. ``activating`` nennt das Profil, auf das die Steuerung wechselt."""
+zuletzt feststand, was gilt: wo sie liegt, was darin stand, und ob sie da schon fehlte.
+``activating`` nennt das Profil, auf das die Steuerung wechselt."""
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 ProfileReason = Literal[
     "invalid_params",
@@ -195,32 +199,67 @@ class _FirstFile:
 
     path: Path
     content: bytes | None
+    """``None`` heißt: Sie fehlt oder ist nicht zu lesen."""
+    is_named: bool
+    """Jemand hat sie beim Start genannt. Sonst ist es die, mit der ein neuer Rechner beginnt."""
     is_part_of_the_program: bool
 
     @property
-    def record(self) -> dict[str, str | None]:
-        """So steht sie in den Metadaten. Es zählen ihre Werte, nicht, wie sie geschrieben sind."""
+    def place(self) -> str | None:
+        """Nenne, wo sie liegt. ``None`` heißt: beim Programm, gleich in welchem Ordner."""
+        return None if self.is_part_of_the_program else str(self.path)
+
+    @property
+    def digest(self) -> str | None:
+        """Es zählen ihre Werte. Steht noch ein TODO darin, gilt sie nicht, und ohne ist sie eine
+        andere."""
+        if self.content is None:
+            return None
+        is_unfinished = b"TODO" in self.content
+        return _sha256(self.content) if is_unfinished else _digest_of_values(self.content)
+
+    def says(self, values: bytes) -> bool:
+        """Melde, ob darin dieselben Werte stehen."""
+        return self.content is not None and _digest_of_values(self.content) == _digest_of_values(
+            values
+        )
+
+    def record(self, before: Mapping[str, object] | None) -> dict[str, object]:
+        """So steht sie in den Metadaten, sobald nichts zu entscheiden ist. Fehlt sie, bleibt
+        stehen, was zuletzt darin stand: Unverändert wieder da, ist sie dieselbe."""
+        is_known = self.content is None and before is not None and before["path"] == self.place
         return {
-            "path": None if self.is_part_of_the_program else str(self.path),
-            "sha256": None if self.content is None else _digest_of_values(self.content),
+            "path": self.place,
+            "sha256": before["sha256"] if before is not None and is_known else self.digest,
+            "is_missing": self.content is None,
         }
 
 
 class ProfileStore:
     """Speichere TOML-Profile und Entwurfsmetadaten atomar in einer Ablage."""
 
-    def __init__(self, root: Path | None = None, *, program_file: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        program_file: Path | None = None,
+        is_typed: bool = False,
+    ) -> None:
         """``program_file`` ist das Profil, das zum Programm gehört. Es ändert sich mit manchem
-        Update und nicht, weil jemand etwas will."""
+        Update und nicht, weil jemand etwas will. ``is_typed`` heißt, dass jemand den Service im
+        Terminal gestartet hat."""
         self._root = (root or DEFAULT_PROFILE_DIRECTORY).expanduser().resolve()
         self._program_file = None if program_file is None else program_file.expanduser().resolve()
         self._state_path = self._root / ".profiles.json"
         self.writing = threading.RLock()
         """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
         ein Aktivator schon während des Aufrufs fertig meldet."""
+        self._is_typed = is_typed
         self._first: _FirstFile | None = None
         self._awaits_a_decision = False
         """Welches Profil gilt, steht nicht fest, obwohl schon eines galt."""
+        self._has_decided = False
+        """Seit dem Start hat jemand ein Profil aktiviert."""
         self._interrupted: object = None
         """Dieses Aktivieren war vor dem jetzigen schon nicht zu Ende gekommen."""
 
@@ -229,8 +268,9 @@ class ProfileStore:
         """Gib das kanonische Profilverzeichnis zurück."""
         return self._root
 
-    def initialize(self, initial_profile_path: Path) -> str:
-        """Registriere genau einmal das beim Dienststart übergebene aktive Profil.
+    def initialize(self, first: Path | None) -> str:
+        """Registriere genau einmal das beim Dienststart übergebene aktive Profil. ``None`` heißt:
+        Niemand hat eines genannt.
 
         Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
 
@@ -240,19 +280,20 @@ class ProfileStore:
         instead gets the corrected one, as long as nobody has changed the draft.
         """
         with self.writing:
-            self._first = self._look_at(initial_profile_path)
+            self._first = self._look_at(first)
             return self._register(self._first)
 
-    def _look_at(self, first: Path) -> _FirstFile:
-        path = first.expanduser().resolve()
-        return _FirstFile(path, _bytes_if_there(path), path == self._program_file)
+    def _look_at(self, first: Path | None) -> _FirstFile:
+        path = self._program_file if first is None else first.expanduser().resolve()
+        assert path is not None, "Ohne --profile braucht es die Datei, die zum Programm gehört."
+        return _FirstFile(path, _bytes_in_time(path), first is not None, path == self._program_file)
 
     def _register(self, first: _FirstFile) -> str:
         state, known, source = self._read_state(), self._names(), first.path
         if isinstance(state["active"], str):
             return state["active"]
         name = profile_name_of(source)
-        instead = self.what_counts_instead_of(source)
+        instead = self.what_counts_instead_of(source if first.is_named else None)
         if instead is not None:
             raise ProfileStoreError(instead, reason="confirmation_required")
         warnings, text = load_profile(source).warnings, _text_of(source)
@@ -269,19 +310,23 @@ class ProfileStore:
                 f"Das Profil „{name}“ ist erst ein Entwurf. {_unread(warnings)}",
                 reason="confirmation_required",
             )
-        self._write_state(active=name, drafts=set(), settled_file=first.record, activating=None)
+        settled = first.record(None)
+        self._write_state(active=name, drafts=set(), settled_file=settled, activating=None)
         return name
 
-    def what_counts_instead_of(self, first: Path) -> str | None:
+    def what_counts_instead_of(self, first: Path | None) -> str | None:
         """Sage, was statt der Datei vom ersten Start zählt, ``None``, wenn sie noch zählt.
 
         SAFETY: It may name other limits or other steps per millimetre than the draft that somebody
         is about to confirm (B-228).
         """
         state, known = self._read_state(), self._names()
+        if state["active"] is not None or set(known).isdisjoint(state["drafts"]):
+            return None
+        if first is None:
+            return _NOBODY_CHOSE
         name = profile_name_of(first)
-        counts = state["active"] is not None or state["from_file"] == name
-        if counts or set(known).isdisjoint(state["drafts"]):
+        if state["from_file"] == name:
             return None
         if name not in known:
             return f"{_NOBODY_CHOSE} {first} zählt nicht, denn es gibt schon andere Entwürfe."
@@ -303,15 +348,16 @@ class ProfileStore:
         file = self._first
         if file is None or not (self._awaits_a_decision or self._state()["active"] is None):
             return None
-        return file.path if _bytes_if_there(file.path) not in (file.content, None) else None
+        return file.path if _bytes_in_time(file.path) not in (file.content, None) else None
 
-    def what_is_undecided(self, first: Path) -> list[str]:
+    def what_is_undecided(self, first: Path | None) -> list[str]:
         """Nenne, warum nicht feststeht, dass das aktive Profil noch gilt.
 
         SAFETY: The file named at the start counts only once. Whoever changed a limit in it or named
         the simulator, to try something without danger, moved the machine with the old values (B-31,
         B-263). To say so was not enough: The message got lost, it came without a reason, or an
-        activation of something else silenced it (B-258, B-264).
+        activation of something else silenced it (B-258, B-264). And a file that cannot be read may
+        have changed as well (B-274).
         """
         return self._reasons_to_ask(self._look_at(first))
 
@@ -325,30 +371,43 @@ class ProfileStore:
             # active, and the old one would start (B-266).
             reasons.append(f"Das Aktivieren von „{begun}“ ist nicht zu Ende gekommen.")
         if self._says_something_else(file, state):
-            is_the_same = file.record["path"] == state["settled_file"]["path"]
-            reasons.append(
-                f"Die Profildatei {file.path} ist geändert."
-                if is_the_same
-                else f"Beim Start ist eine andere Profildatei genannt als bisher: {file.path}."
-            )
-            if file.content is None:
-                reasons.append("Sie fehlt oder ist nicht zu lesen.")
+            settled, is_missing = state["settled_file"], file.content is None
+            if settled is not None and settled["path"] != file.place:
+                reasons.append(
+                    f"Beim Start ist eine andere Profildatei genannt als bisher: {file.path}."
+                )
+                reasons += ["Sie fehlt oder ist nicht zu lesen."] if is_missing else []
+            elif is_missing:
+                reasons.append(f"Die Profildatei {file.path} fehlt oder ist nicht zu lesen.")
+            elif settled is None or settled["sha256"] in (file.digest, None):
+                reasons.append(
+                    f"Die Profildatei {file.path} lautet anders als das Profil, das gilt."
+                )
+            else:
+                reasons.append(f"Die Profildatei {file.path} ist geändert.")
         return reasons
 
     def _says_something_else(self, file: _FirstFile, state: Mapping[str, object]) -> bool:
         """Melde, ob mit der Datei etwas gemeint ist, wozu noch niemand etwas gesagt hat."""
-        settled, now = state["settled_file"], file.record
-        if settled is None:
-            # Die Ablage ist von vor dem Update. Ob die Datei geändert ist oder das Profil
-            # weiterentwickelt, weiß niemand mehr.
+        if not file.is_named:
             return False
-        if file.content is None:
-            return now["path"] != settled["path"]
-        if now["path"] is None and settled["path"] is None and _is_for_the_simulator(file.content):
-            return False  # Das Programm bringt sie mit, und manches Update ändert sie.
         in_force = _bytes_if_there(self._path_for(str(state["active"])))
-        known = {settled["sha256"], None if in_force is None else _digest_of_values(in_force)}
-        return now["sha256"] not in known
+        if in_force is not None and file.says(in_force):
+            return False
+        moves_a_machine = in_force is None or not _is_for_the_simulator(in_force)
+        if self._is_typed and moves_a_machine and not self._has_decided:
+            # SAFETY: Whoever types a file means it now, whatever somebody decided last week. When
+            # the simulator was named again, the real machine moved without a word (B-276).
+            return True
+        settled = state["settled_file"]
+        is_as_before = file.is_part_of_the_program and (settled is None or settled["path"] is None)
+        if is_as_before and (file.content is None or _is_for_the_simulator(file.content)):
+            return False  # Das Programm bringt sie mit, und manches Update ändert sie.
+        if settled is None or settled["path"] != file.place:
+            return True
+        if file.content is None:
+            return not settled["is_missing"]
+        return file.digest != settled["sha256"]
 
     def open_question(self) -> str | None:
         """Steht nach ``initialize`` nicht fest, welches Profil gilt, sage, was zu tun ist, und lege
@@ -358,31 +417,57 @@ class ProfileStore:
         with self.writing:
             reasons, state = self._reasons_to_ask(file), self._read_state()
             self._awaits_a_decision = bool(reasons)
-            settled = state["settled_file"]
+            self._keep_for_the_next_look(file, state, is_settled=not reasons)
             if not reasons:
-                is_new = file.record != settled and (file.content is not None or settled is None)
-                if is_new:
-                    with suppress(ProfileStoreError):
-                        self._write_state(**state | {"settled_file": file.record})
                 return None
-            has_offer = file.content is not None and self._says_something_else(file, state)
+            is_about_the_file = self._says_something_else(file, state)
             return " ".join(
                 [
                     *reasons,
                     "Die Steuerung startet erst, wenn jemand entschieden hat, welches Profil gilt.",
                     f"Bisher galt „{state['active']}“.",
-                    *([self._offer(file)] if has_offer else []),
+                    *([self._offer(file)] if is_about_the_file else []),
                     "Unter „Konfiguration“ das richtige prüfen und aktivieren.",
                 ]
             )
 
+    def _keep_for_the_next_look(
+        self, file: _FirstFile, state: Mapping[str, object], *, is_settled: bool
+    ) -> None:
+        """Halte fest, womit der nächste Start die Datei vergleicht."""
+        before = state["settled_file"]
+        now = before
+        if file.is_named and is_settled:
+            now = file.record(before)
+        elif file.is_named and file.content is not None and before is not None:
+            # SAFETY: The question stays, even if the file is gone again at the next start (B-274).
+            now = before | {"is_missing": before["is_missing"] and before["path"] != file.place}
+        if now != before:
+            with suppress(ProfileStoreError):
+                self._write_state(**state | {"settled_file": now})
+
     def _offer(self, file: _FirstFile) -> str:
-        """Lege den Inhalt der Datei als Entwurf ab, und sage, unter welchem Namen."""
+        """Sage, in welchem Profil der Inhalt der Datei steht. Gibt es keines, lege einen Entwurf
+        an."""
+        if file.content is None:
+            return "Ist sie wieder da, sieht „Steuerung neu starten“ noch einmal nach."
         try:
-            name = self._draft_of(file)
+            name = self._same_as(file) or self._draft_of(file)
+            is_draft = self.descriptor(name).draft
         except ProfileStoreError as error:
             return f"Der Inhalt der Datei ließ sich nicht als Entwurf ablegen. {error}"
-        return f"Der Inhalt der Datei liegt als Entwurf „{name}“ bereit."
+        if is_draft:
+            return f"Der Inhalt der Datei liegt als Entwurf „{name}“ bereit."
+        return f"Dasselbe steht schon im Profil „{name}“."
+
+    def _same_as(self, file: _FirstFile) -> str | None:
+        """Nenne ein Profil mit denselben Werten. Unter einem neuen Namen fehlten seine Werkzeuge
+        und Nullpunkte."""
+        for name in sorted(self._names(), key=lambda name: (name != file.path.stem.lower(), name)):
+            there = replace(file, content=_bytes_if_there(self._path_for(name)))
+            if there.digest == file.digest:
+                return name
+        return None
 
     def _draft_of(self, file: _FirstFile) -> str:
         assert file.content is not None
@@ -393,9 +478,6 @@ class ProfileStore:
                 "Sie ist nicht in UTF-8 gespeichert.", reason="invalid_params"
             ) from error
         state, known, wanted = self._read_state(), self._names(), profile_name_of(file.path)
-        for name in state["drafts"]:
-            if name in known and self.read(name) == text:
-                return name
         name = state["from_file"]
         if name is None or re.fullmatch(rf"{wanted}(-\d+)?", name) is None:
             name = _free_name(wanted, known)  # Unter dem eigenen steht meist, was bisher galt.
@@ -463,9 +545,11 @@ class ProfileStore:
         state = self._state()
         drafts = set(state["drafts"])
         drafts.discard(name)
-        file = None if self._first is None else self._first.record
-        self._write_state(active=name, drafts=drafts, settled_file=file, activating=None)
-        self._awaits_a_decision = False
+        settled = state["settled_file"]
+        if self._first is not None and self._first.is_named:
+            settled = self._first.record(settled)
+        self._write_state(active=name, drafts=drafts, settled_file=settled, activating=None)
+        self._awaits_a_decision, self._has_decided = False, True
         return self.descriptor(name)
 
     def begin_activation(self, name: str) -> None:
@@ -587,7 +671,7 @@ class ProfileStore:
             "active": active,
             "drafts": list(dict.fromkeys(drafts)),
             "from_file": name if is_untouched else None,
-            "settled_file": settled if _is_file_record(settled) else None,
+            "settled_file": _file_record(settled),
             "activating": begun if _is_profile_name(begun) else None,
         }
 
@@ -604,7 +688,7 @@ class ProfileStore:
         active: str | None,
         drafts: Collection[str],
         from_file: str | None = None,
-        settled_file: Mapping[str, str | None] | None = None,
+        settled_file: Mapping[str, object] | None = None,
         activating: str | EllipsisType | None = ...,
     ) -> None:
         """Ohne ``settled_file`` und ``activating`` bleibt es bei dem, was dazu schon dasteht."""
@@ -631,11 +715,12 @@ class ProfileStore:
 
     def _atomic_write(self, path: Path, text: str) -> None:
         self._ensure_root()
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=self._root
-        )
-        temporary_path = Path(temporary_name)
+        temporary_path: Path | None = None
         try:
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=f".{path.name}.", suffix=".tmp", dir=self._root
+            )
+            temporary_path = Path(temporary_name)
             with os.fdopen(descriptor, "wb", closefd=True) as temporary_file:
                 os.fchmod(temporary_file.fileno(), 0o600)
                 temporary_file.write(text.encode("utf-8"))
@@ -645,12 +730,13 @@ class ProfileStore:
             with suppress(OSError):
                 sync_directory(self._root)
         except OSError as error:
+            text = "Das Maschinenprofil konnte nicht sicher gespeichert werden."
             raise ProfileStoreError(
-                "Das Maschinenprofil konnte nicht sicher gespeichert werden.",
-                reason="internal_error",
+                f"{text} {plain_reason(error)}", reason="internal_error"
             ) from error
         finally:
-            temporary_path.unlink(missing_ok=True)
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
 
 
 class ProfileManager:
@@ -877,10 +963,12 @@ def _digest_of_values(content: bytes) -> str:
     """Zwei Dateien mit denselben Werten haben dieselbe Prüfsumme, auch wenn Kommentare,
     Reihenfolge oder Zeilenenden anders sind. Was kein TOML ist, zählt Zeichen für Zeichen."""
     with suppress(ValueError):  # Auch falsches UTF-8 und falsches TOML sind solche.
-        text = content.decode("utf-8")
-        if "TODO" not in text:  # Damit gilt sie nicht, ohne schon.
-            values = _with_plain_numbers(tomllib.loads(text))
-            content = json.dumps(values, sort_keys=True, default=str).encode()
+        values = _with_plain_numbers(tomllib.loads(content.decode("utf-8")))
+        content = json.dumps(values, sort_keys=True, default=str).encode()
+    return _sha256(content)
+
+
+def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
@@ -893,10 +981,16 @@ def _with_plain_numbers(value: object) -> object:
     return float(value) if type(value) is int else value
 
 
-def _is_file_record(value: object) -> bool:
-    return isinstance(value, dict) and all(
-        value.get(key, 0) is None or isinstance(value.get(key), str) for key in ("path", "sha256")
-    )
+def _file_record(value: object) -> dict[str, object] | None:
+    """Gib zurück, was in den Metadaten zur Datei vom Start steht, wenn es zu gebrauchen ist."""
+    if not isinstance(value, dict):
+        return None
+    for key in ("path", "sha256"):
+        if value.get(key, 0) is not None and not isinstance(value[key], str):
+            return None
+    return {key: value.get(key) for key in ("path", "sha256")} | {
+        "is_missing": value.get("is_missing") is True
+    }
 
 
 def _bytes_if_there(path: Path) -> bytes | None:
@@ -904,6 +998,20 @@ def _bytes_if_there(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
     except OSError:
+        return None
+
+
+def _bytes_in_time(path: Path) -> bytes | None:
+    """Lies eine Datei, die sonst wo liegt, etwa auf einem Stick oder im Netz.
+
+    SAFETY: With a medium that hangs the service would wait for ever, and nobody would see a screen.
+    """
+    found: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+    # Der Thread bleibt dann übrig. Er darf niemanden daran hindern, den Service zu beenden.
+    threading.Thread(target=lambda: found.put(_bytes_if_there(path)), daemon=True).start()
+    try:
+        return found.get(timeout=_WAITS_FOR_THE_FILE_SECONDS)
+    except queue.Empty:
         return None
 
 

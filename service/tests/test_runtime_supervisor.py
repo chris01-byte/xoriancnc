@@ -33,7 +33,7 @@ from tests.fakes import process_event, validate_snapshot
 from tests.hal import fake_linuxcnc
 from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY
-from xoriand.app import RuntimeSupervisor
+from xoriand.app import RuntimeSupervisor, _active_profile
 
 _TOOL = {
     "tool": 1,
@@ -406,30 +406,61 @@ def test_a_hanging_disk_does_not_keep_the_machine_running(run) -> None:  # type:
     run(scenario)
 
 
-@pytest.mark.parametrize("is_broken", [True, False])
-def test_a_hanging_disk_does_not_hold_up_a_restart(run, is_broken: bool) -> None:  # type: ignore[no-untyped-def]
-    """Nach einem Ausfall muss die Steuerung wieder zu haben sein, auch wenn die Platte klemmt oder
-    die Ablage der Profile beschädigt ist."""
+def test_nothing_starts_as_long_as_nobody_can_tell_what_counts(  # type: ignore[no-untyped-def]
+    run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Er hatte die Datei berichtigt, und sein Stick brauchte etwas länger. Nach einer
+    Sekunde startete die Steuerung mit den alten Werten (B-274)."""
+    monkeypatch.setattr("xoriand.app._LOOKS_AGAIN_FOR_SECONDS", 0.3)
 
     async def scenario(plant: Plant) -> None:
-        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+        def failed(status: dict) -> bool:
+            return status["link"]["linuxcnc"] == "failed"
+
+        await plant.until(failed)
         fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
         disk = threading.Event()
-        # Auch die Datei, in der vielleicht jemand etwas berichtigt hat, liegt dort.
-        plant.supervisor._is_settled = lambda: disk.wait() and False
-        if is_broken:
-            (plant.store.root / ".profiles.json").write_text("{", encoding="utf-8")
-            plant.supervisor._is_settled = lambda: not plant.store.what_is_undecided(Path("x"))
+        plant.supervisor._is_settled = disk.wait
         waiting = [asyncio.create_task(asyncio.to_thread(disk.wait)) for _ in range(64)]
         await asyncio.sleep(0.05)
         try:
-            assert (await plant.command("control.restart"))["status"] == "accepted"
-            await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+            for _ in range(2):
+                assert (await plant.command("control.restart"))["status"] == "accepted"
+                await asyncio.wait_for(plant.settled(), 5.0)
+                cause = (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+                assert "Ob das Profil noch gelten soll, ließ sich nicht feststellen" in cause
+                plant.supervisor._look_again = lambda: disk.wait() and pytest.fail("zu spät")
         finally:
             disk.set()
             await asyncio.gather(*waiting)
+        # Antwortet sie wieder, genügt ein Druck auf dieselbe Taste.
+        plant.supervisor._look_again = lambda: load_profile(plant.store.path_for("sim"))
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
 
     run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
+
+
+def test_a_restart_checks_the_same_as_a_start_of_the_service(run) -> None:  # type: ignore[no-untyped-def]
+    """Ist die Ablage beschädigt, sagt sie es, und jemand kann ein Profil aktivieren."""
+
+    async def scenario(plant: Plant) -> None:
+        def failed(status: dict) -> bool:
+            return status["link"]["linuxcnc"] == "failed"
+
+        await plant.until(failed)
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        (plant.store.root / ".profiles.json").write_text("{", encoding="utf-8")
+        plant.supervisor._is_settled = lambda: not plant.store.what_is_undecided(Path("x"))
+        plant.supervisor._look_again = lambda: _active_profile(plant.store, Path("x"))
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        await plant.settled()
+        cause = (await plant.until(failed))["link"]["linuxcnc_failure"]["cause"]
+        assert "Welches Profil gilt, steht in" in cause and "nicht zu lesen" in cause
+        assert plant.activate("sim").status == "accepted"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+    run(scenario, "broken")
 
 
 def test_a_hanging_disk_does_not_hide_that_an_activation_has_failed(run) -> None:  # type: ignore[no-untyped-def]

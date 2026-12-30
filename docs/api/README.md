@@ -409,9 +409,10 @@ aktiviert. Bis dieser Entwurf anders lautet oder ein weiterer dazukommt, nimmt j
 neu, auch `control.restart`.
 
 Gilt schon ein Profil, startet die Steuerung damit, solange feststeht, dass es noch gelten soll. Nennt die Datei
-aus `--profile` andere Werte als zuletzt, ist eine andere genannt oder kam das letzte Aktivieren nicht zu Ende,
-bleibt sie aus (`linuxcnc: failed`), bis jemand ein Profil aktiviert, auch das bisherige (ADR-0018).
-`linuxcnc_failure.cause` nennt den Grund und den Entwurf, in dem der Inhalt der Datei liegt.
+aus `--profile` andere Werte als zuletzt, ist eine andere genannt, fehlt sie auf einmal oder kam das letzte Aktivieren
+nicht zu Ende, bleibt sie aus (`linuxcnc: failed`), bis jemand ein Profil aktiviert, auch das bisherige (ADR-0018).
+`linuxcnc_failure.cause` nennt den Grund und das Profil, in dem der Inhalt der Datei steht. Es ist dann schon da, eine
+offene Liste muss die UI also neu laden (B-275).
 
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer

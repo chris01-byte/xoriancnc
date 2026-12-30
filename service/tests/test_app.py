@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import functools
 import json
 import os
@@ -11,8 +12,10 @@ import resource
 import socket
 import ssl
 import stat
+import threading
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +61,7 @@ def refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @asynccontextmanager
 async def _service(
-    home: Path, monkeypatch: pytest.MonkeyPatch, profile: Path, **options: object
+    home: Path, monkeypatch: pytest.MonkeyPatch, profile: Path | None, **options: object
 ) -> AsyncIterator[tuple[str, str]]:
     """Der ganze Service auf freien Ports. Adresse und Schlüssel stehen auf der Startseite."""
     (home / "ui").mkdir(exist_ok=True)
@@ -597,7 +600,7 @@ def test_nobody_confirms_the_old_values_after_correcting_the_file(home: Path) ->
     assert manager.activate("other", store.read("other"), ids).status == "accepted"
 
 
-def _asks(home: Path, first: Path, **options: Path) -> str | None:
+def _asks(home: Path, first: Path | None, **options: Any) -> str | None:
     """Zwei Starts nacheinander, jeder mit frischem Gedächtnis. Was muss jemand entscheiden?"""
     one, two = (
         app._active_profile(ProfileStore(home / "profiles", **options), first).obstacle
@@ -607,7 +610,7 @@ def _asks(home: Path, first: Path, **options: Path) -> str | None:
     return one
 
 
-def _running(home: Path, **options: Path) -> tuple[ProfileStore, Path, str]:
+def _running(home: Path, **options: Any) -> tuple[ProfileStore, Path, str]:
     """Eine Fräse ohne Warnungen, die schon beim ersten Start läuft."""
     first, text = home / "mine.toml", mesa_profiles.as_toml(mesa_profiles.document())
     first.write_text(text, encoding="utf-8")
@@ -642,6 +645,13 @@ def test_with_a_changed_file_nothing_starts_until_somebody_decides(home: Path) -
     store.put("mine-2", corrected)
     assert "als Entwurf „mine-3“" in str(_asks(home, first))
     assert (store.read("mine-2"), store.read("mine-3")) == (corrected, again)
+    # Den Entwurf aus einer Datei mit ähnlichem Namen lässt er in Ruhe.
+    longer = home / "mine-3-tall.toml"
+    longer.write_text(_risky(home, axes__z__travel_min_mm=-200), encoding="utf-8")
+    assert "als Entwurf „mine-3-tall“" in str(_asks(home, longer))
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=1600), encoding="utf-8")
+    assert "als Entwurf „mine-4“" in str(_asks(home, first))
+    assert store.read("mine-3-tall") == longer.read_text(encoding="utf-8")
 
     # Nimmt er es zurück, ist nichts mehr zu entscheiden.
     first.write_text(text, encoding="utf-8")
@@ -649,8 +659,9 @@ def test_with_a_changed_file_nothing_starts_until_somebody_decides(home: Path) -
 
 
 def test_whoever_activates_a_profile_has_decided(home: Path) -> None:
-    store, first, text = _running(home)
-    first.write_text(_risky(home, axes__x__drive__steps_per_mm=400), encoding="utf-8")
+    store, first, _text = _running(home)
+    decided = _risky(home, axes__x__drive__steps_per_mm=400)
+    first.write_text(decided, encoding="utf-8")
     assert app._active_profile(store, first).obstacle is not None
     store.mark_active("mine")  # Auch das bisherige.
     assert _asks(home, first) is None
@@ -662,11 +673,24 @@ def test_whoever_activates_a_profile_has_decided(home: Path) -> None:
     running.put("other", _risky(home))
     running.mark_active("other")
     assert "Bisher galt „other“." in str(_asks(home, first))
-    # Trägt er in der Datei ein, was ohnehin gilt, bleibt nichts offen.
+    # Trägt er in der Datei ein, was ohnehin gilt, bleibt nichts offen. Danach meint auch der alte
+    # Inhalt wieder etwas anderes.
     first.write_text(_risky(home), encoding="utf-8")
     assert _asks(home, first) is None
-    first.write_text(text, encoding="utf-8")
+    first.write_text(decided, encoding="utf-8")
     assert _asks(home, first) is not None
+
+
+def test_a_decision_holds_as_long_as_the_service_runs(home: Path) -> None:
+    """Ändert danach jemand die Datei, hält das niemanden auf. Der nächste Start fragt."""
+    store, first, _text = _running(home)
+    manager = ProfileManager(store, _Accepts())
+    first.write_text(_risky(home), encoding="utf-8")
+    assert app._active_profile(store, first).obstacle is not None
+    store.mark_active("mine")
+    first.write_text(_risky(home, axes__x__drive__steps_per_mm=160), encoding="utf-8")
+    store.put("other", store.read("mine"))
+    assert manager.activate("other", store.read("other")).status == "accepted"
 
 
 def test_whoever_names_the_simulator_never_moves_the_mill(
@@ -690,28 +714,209 @@ def test_whoever_names_the_simulator_never_moves_the_mill(
     question = str(_asks(home, home / "mein.toml", program_file=simulator))
     assert "genannt als bisher" in question and "Sie fehlt oder ist nicht zu lesen." in question
     assert "Entwurf" not in question
-    # Fehlt nur die bisherige, etwa auf einem Stick, meint niemand etwas anderes.
+
+
+@pytest.fixture
+def cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Path, str], None]]:
+    """Macht eine Datei unlesbar. Rechte allein genügen nicht, die Tests laufen auch als root."""
+    monkeypatch.setattr("core.profile_manager._WAITS_FOR_THE_FILE_SECONDS", 0.2)
+    waiting, is_over = list[Path](), threading.Event()
+
+    def let_go() -> None:
+        """Lass nach 6 s jeden los, der noch wartet. Sonst hinge der ganze Test."""
+        is_over.wait(6.0)
+        while not is_over.wait(0.05):
+            for path in waiting:
+                with suppress(OSError):  # Es wartet niemand.
+                    if path.is_fifo():
+                        os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+
+    def make(path: Path, how: str) -> None:
+        path.unlink()
+        if how == "locked":
+            path.mkdir()
+        elif how == "hangs":
+            # Wer eine Warteschlange liest, wartet, bis jemand hineinschreibt, so wie bei einer
+            # Platte, die klemmt.
+            os.mkfifo(path)
+            waiting.append(path)
+
+    helper = threading.Thread(target=let_go)
+    helper.start()
+    yield make
+    is_over.set()
+    helper.join()
+
+
+@pytest.mark.parametrize("how", ["gone", "locked", "hangs"])
+def test_a_file_that_cannot_be_read_may_have_changed(
+    home: Path, cannot_be_read: Callable[[Path, str], None], how: str
+) -> None:
+    """# SAFETY: Er hatte darin die Schritte berichtigt, und die Frage stand schon da. Dann zog er
+    den Stick ab und startete neu. Die Fräse lief still mit den alten Werten (B-274)."""
+    store, first, text = _running(home)
+    first.write_text(_risky(home), encoding="utf-8")
+    assert "ist geändert" in str(_asks(home, first))
+    for _ in range(2):
+        cannot_be_read(first, how)
+        begin = time.monotonic()
+        question = str(_asks(home, first))
+        assert time.monotonic() - begin < 5.0
+        assert f"Die Profildatei {first} fehlt oder ist nicht zu lesen." in question
+        assert "Ist sie wieder da, sieht „Steuerung neu starten“ noch einmal nach." in question
+        assert "Bisher galt „mine“." in question
+        assert "Entwurf" not in question
+        first.rmdir() if how == "locked" else first.unlink(missing_ok=how == "gone")
+        # Kommt sie unverändert wieder, ist nichts zu entscheiden.
+        first.write_text(text, encoding="utf-8")
+        assert _asks(home, first) is None
+    assert store.read("mine") == text
+
+
+def test_a_missing_file_counts_once_somebody_has_decided(home: Path) -> None:
+    """Sonst müsste er bei jedem Start entscheiden, der die Datei nach dem Installieren löscht."""
+    _store, first, text = _running(home)
+
+    def start() -> tuple[ProfileStore, str | None]:
+        store = ProfileStore(home / "profiles")
+        return store, app._active_profile(store, first).obstacle
+
     first.unlink()
-    assert _asks(home, first, program_file=simulator) is None
+    store, question = start()
+    assert question is not None
+    store.mark_active("mine")
+    assert store.what_is_undecided(first) == []
+    assert _asks(home, first) is None
+    # Auch nicht, wenn jemand dazwischen eine andere genannt und es sich anders überlegt hat.
+    elsewhere = home / "elsewhere.toml"
+    elsewhere.write_text(_risky(home), encoding="utf-8")
+    assert _asks(home, elsewhere) is not None
+    assert _asks(home, first) is None
+    # Unverändert ist sie dieselbe wie davor, geändert nicht.
+    store.put("other", _risky(home, axes__x__drive__steps_per_mm=640))
+    first.write_text(_risky(home), encoding="utf-8")
+    assert "ist geändert" in str(_asks(home, first))
+    # SAFETY: Die Frage bleibt offen, auch wenn der Stick wieder weg ist (B-274).
+    first.unlink()
+    assert "fehlt oder ist nicht zu lesen" in str(_asks(home, first))
+    store, _ = start()
+    store.mark_active("other")
+    first.write_text(text, encoding="utf-8")
+    assert _asks(home, first) is None
+    # Seit sie wieder da war, ist es auch neu, wenn sie fehlt.
+    first.unlink()
+    assert "fehlt oder ist nicht zu lesen" in str(_asks(home, first))
+
+
+def test_whoever_types_a_file_means_it_every_time(home: Path, repository_root: Path) -> None:
+    """# SAFETY: Beim ersten Mal wählte er das Profil der Karte. Beim nächsten Mal tippte er
+    dasselbe, um zu probieren, und die echte Maschine fuhr, ohne ein Wort (B-276)."""
+    simulator = repository_root / "profiles/sim.toml"
+    _store, first, text = _running(home, program_file=simulator)
+    typed = {"program_file": simulator, "is_typed": True}
+    other = home / "other.toml"
+    other.write_text(_risky(home), encoding="utf-8")
+    for file in (simulator, simulator, other, other, home / "nowhere.toml", home / "nowhere.toml"):
+        assert "Bisher galt „mine“." in str(_asks(home, file, **typed)), file
+        store = ProfileStore(home / "profiles", **typed)
+        app._active_profile(store, file)
+        store.mark_active("mine")
+        # Bis der Service endet, gilt die Entscheidung. Sonst bliebe sie nach jedem Ausfall aus.
+        assert store.what_is_undecided(file) == []
+        assert app._active_profile(store, file).obstacle is None
+    assert _asks(home, first, **typed) is None  # Sie lautet wie das, was gilt.
+
+    # Nennt sie der Dienst, hat es jemand so eingerichtet und einmal entschieden.
+    assert _asks(home, simulator, program_file=simulator) is not None
+    store = ProfileStore(home / "profiles", program_file=simulator)
+    app._active_profile(store, simulator)
+    store.mark_active("mine")
+    assert _asks(home, simulator, program_file=simulator) is None
+
+    # Zwei Simulatoren bewegen nichts. Nach manchem Update lauten sie anders.
+    app._active_profile(store, simulator)
+    store.put("sim", text := simulator.read_text(encoding="utf-8").replace("400.0", "500.0"))
+    assert text != simulator.read_text(encoding="utf-8")
+    store.mark_active("sim")
+    assert _asks(home, simulator, **typed) is None
+
+
+def test_without_a_file_there_is_nothing_to_ask_about(home: Path, repository_root: Path) -> None:
+    """Beim Update hieß es, eine andere Profildatei sei genannt und die Steuerung starte nicht.
+    Beides stimmte nicht (B-277)."""
+    simulator = repository_root / "profiles/sim.toml"
+    store, first, text = _running(home, program_file=simulator)
+    for typed in (False, True):
+        assert _asks(home, None, program_file=simulator, is_typed=typed) is None
+    first.write_text(_risky(home), encoding="utf-8")
+    assert _asks(home, None, program_file=simulator) is None
+    # Was mit der eigenen ist, bleibt offen, auch wenn dazwischen jemand etwas aktiviert.
+    store = ProfileStore(home / "profiles", program_file=simulator)
+    app._active_profile(store, None)
+    store.put("other", text)
+    store.mark_active("other")
+    assert "ist geändert" in str(_asks(home, first, program_file=simulator))
 
 
 def test_only_the_values_of_the_file_count(home: Path) -> None:
     """Sonst bliebe die Steuerung aus, weil ein Editor die Zeilen anders beendet."""
     _store, first, text = _running(home)
+    turned = _turned_around(mesa_profiles.document())
     moved = home / "elsewhere" / "mine.toml"
     moved.parent.mkdir()
     for file, same in (
         (first, f"{text}# eins\n"),
         (first, text.replace("\n", "\r\n")),
         (first, re.sub(r"= (\d+)\n", r"= \1.0\n", text)),
+        (first, mesa_profiles.as_toml(turned)),
+        (first, f"{text}# TODO: nachmessen\n"),
         (moved, text),
     ):
         assert file == moved or same != text
         file.write_text(same, encoding="utf-8", newline="")
         assert _asks(home, file) is None, same[:80]
-    # Mit einem TODO gilt sie nicht. Ohne ist sie eine andere.
-    moved.write_text(f"{text}# TODO\n", encoding="utf-8")
+    # „true“ und „1“ sind verschiedene Werte.
+    as_number = text.replace("= false\n", "= 0\n")
+    assert as_number != text
+    moved.write_text(as_number, encoding="utf-8")
     assert _asks(home, moved) is not None
+
+
+def _turned_around(node: Mapping[str, Any]) -> dict[str, Any]:
+    """Dieselben Werte, aber jeder Abschnitt steht an einer anderen Stelle."""
+    return {
+        key: _turned_around(value) if isinstance(value, dict) else value
+        for key, value in reversed(node.items())
+    }
+
+
+def test_a_finished_file_is_another_one(home: Path) -> None:
+    """Mit einem TODO gilt sie nicht. Ist es weg, hat sie jemand fertig ausgefüllt."""
+    store, first, _text = _running(home)
+    first.write_text(f"{_risky(home)}# TODO\n", encoding="utf-8")
+    assert app._active_profile(store, first).obstacle is not None
+    store.mark_active("mine")
+    assert _asks(home, first) is None
+    first.write_text(_risky(home), encoding="utf-8")
+    assert "ist geändert" in str(_asks(home, first))
+
+
+def test_the_same_values_keep_their_profile(home: Path, repository_root: Path) -> None:
+    """Bei jedem Wechsel zwischen Maschine und Simulator entstand sonst ein weiteres Profil, ohne
+    die Werkzeuge und Nullpunkte des ersten (B-277)."""
+    simulator = repository_root / "profiles/sim.toml"
+    store, first, text = _running(home, program_file=simulator)
+    for file, name in ((simulator, "sim"), (first, "mine")) * 2:
+        assert f"„{name}“" in str(_asks(home, file, program_file=simulator))
+        store = ProfileStore(home / "profiles", program_file=simulator)
+        app._active_profile(store, file)
+        store.mark_active(name)
+    assert sorted(one.name for one in store.list()) == ["mine", "sim"]
+    # Gibt es mehrere, heißt es am besten wie die Datei.
+    store.put("a-copy", simulator.read_text(encoding="utf-8"))
+    question = str(_asks(home, simulator, program_file=simulator))
+    assert "Dasselbe steht schon im Profil „sim“." in question and "Entwurf" not in question
+    assert store.read("mine") == text
 
 
 def test_an_update_of_the_program_decides_nothing(home: Path, repository_root: Path) -> None:
@@ -733,8 +938,16 @@ def test_an_update_of_the_program_decides_nothing(home: Path, repository_root: P
         assert _asks(home, shipped, program_file=shipped) is None, active
         shipped.write_text(_risky(home), encoding="utf-8")
         assert "ist geändert" in str(_asks(home, shipped, program_file=shipped)), active
+        # Auch darüber entscheidet er nur einmal.
+        app._active_profile(store, shipped)
+        store.mark_active(active)
+        assert _asks(home, shipped, program_file=shipped) is None, active
         shipped.write_text(simulator, encoding="utf-8")
         assert _asks(home, shipped, program_file=shipped) is None, active
+    # Fehlt sie, hat das Programm einen Schaden. Gemeint hat damit niemand etwas.
+    placeholder = home / "placeholder.toml"
+    shipped.rename(placeholder)
+    assert _asks(home, shipped, program_file=shipped) is None
 
 
 def test_nobody_is_asked_about_an_untouched_file(home: Path) -> None:
@@ -749,11 +962,11 @@ def test_nobody_is_asked_about_an_untouched_file(home: Path) -> None:
 
 
 @pytest.mark.parametrize("is_there", [True, False])
-def test_a_store_from_before_knows_nothing_of_an_older_change(
-    home: Path, monkeypatch: pytest.MonkeyPatch, is_there: bool
+def test_a_store_from_before_asks_once(
+    home: Path, monkeypatch: pytest.MonkeyPatch, repository_root: Path, is_there: bool
 ) -> None:
-    """Ob die Datei geändert ist oder das Profil weiterentwickelt, weiß dann niemand. Ist die Platte
-    voll, startet die Steuerung trotzdem."""
+    """# SAFETY: Er hatte die Datei vor dem Update geändert. Ob sie seitdem anders ist oder das
+    Profil weiterentwickelt, weiß niemand mehr, und gefragt hat auch niemand (B-276)."""
     first = home / "mine.toml"
     if is_there:
         first.write_text(_risky(home), encoding="utf-8")
@@ -763,12 +976,21 @@ def test_a_store_from_before_knows_nothing_of_an_older_change(
     state = {"active": "mine", "drafts": [], "from_file": None, "file_seen": "0" * 64}
     (home / "profiles" / ".profiles.json").write_text(json.dumps(state), encoding="utf-8")
 
+    # Der Dienst nennt meist die vom Programm. Dann ist nichts zu entscheiden, auch nicht, wenn sich
+    # das auf einer vollen Platte nicht vermerken lässt.
+    simulator = repository_root / "profiles/sim.toml"
     with monkeypatch.context() as patch:
-        patch.setattr(store, "_atomic_write", _is_full)
-        assert app._active_profile(store, first).obstacle is None
+        patch.setattr(ProfileStore, "_atomic_write", _is_full)
+        assert _asks(home, simulator, program_file=simulator) is None
+        assert "Bisher galt „mine“." in str(app._active_profile(store, first).obstacle)
+    question = str(_asks(home, first))
+    assert ("lautet anders als das Profil, das gilt." if is_there else "fehlt oder ist") in question
+    app._active_profile(store, first)
+    store.mark_active("mine")
     assert _asks(home, first) is None
     first.write_text(_risky(home, axes__x__drive__steps_per_mm=160), encoding="utf-8")
-    assert _asks(home, first) is not None
+    # Was in der fehlenden stand, wusste nie jemand.
+    assert ("ist geändert" if is_there else "lautet anders als") in str(_asks(home, first))
 
 
 def _is_full(*_: object) -> None:
@@ -805,6 +1027,30 @@ def test_a_full_disk_leaves_the_question_open(home: Path, monkeypatch: pytest.Mo
     assert "ließ sich nicht als Entwurf ablegen. Es ist kein Platz mehr." in question
 
 
+@pytest.mark.parametrize(
+    ("step", "number", "reason"),
+    [
+        ("tempfile.mkstemp", errno.EACCES, "Die Rechte reichen dafür nicht."),
+        ("tempfile.mkstemp", errno.EROFS, "Die Festplatte lässt sich nur lesen."),
+        ("os.fsync", errno.ENOSPC, "Die Festplatte ist voll."),
+    ],
+)
+def test_a_store_that_cannot_be_written_does_not_cost_the_screen(
+    home: Path, monkeypatch: pytest.MonkeyPatch, step: str, number: int, reason: str
+) -> None:
+    """# SAFETY: Der Service endete mit einem Fehler, und der Bildschirm blieb schwarz (B-277)."""
+    store, first, _text = _running(home)
+    first.write_text(_risky(home), encoding="utf-8")
+
+    def fails(*_: object, **__: object) -> None:
+        raise OSError(number, os.strerror(number))
+
+    monkeypatch.setattr(f"core.profile_manager.{step}", fails)
+    question = str(app._active_profile(store, first).obstacle)
+    assert "ist geändert" in question and "ließ sich nicht als Entwurf ablegen" in question
+    assert reason in question
+
+
 def test_nobody_confirms_the_draft_of_a_file_that_has_changed_again(home: Path) -> None:
     """# SAFETY: Im Entwurf stehen die Werte von davor (B-245)."""
     store, first, _text = _running(home)
@@ -833,7 +1079,8 @@ def test_an_interrupted_activation_is_not_forgotten(home: Path) -> None:
     assert manager.activate("neu", text).status == "accepted"
     question = str(_asks(home, first))
     assert "Das Aktivieren von „neu“ ist nicht zu Ende gekommen." in question
-    assert "Bisher galt „mine“." in question and "Entwurf" not in question
+    assert "Bisher galt „mine“." in question
+    assert "Entwurf" not in question and "Dasselbe" not in question
 
     # Scheitert danach ein drittes, ist das noch immer nicht entschieden.
     store.put("drittes", text)
@@ -913,6 +1160,11 @@ def test_another_file_counts_only_as_long_as_there_is_no_draft(home: Path) -> No
     obstacle = str(app._active_profile(store, other).obstacle)
     assert f"{other} zählt nicht, denn es gibt schon andere Entwürfe" in obstacle
     assert [profile.name for profile in store.list()] == ["mine"]
+    # Ohne eine Datei gilt erst recht keine, auch nicht die vom Programm.
+    shipped = ProfileStore(home / "profiles", program_file=other)
+    obstacle = str(app._active_profile(shipped, None).obstacle)
+    assert obstacle.startswith("Es ist noch kein Profil aktiviert. Unter")
+    assert [profile.name for profile in store.list()] == ["mine"]
     # Die eigene zählt danach weiter.
     first.write_text(mesa_profiles.as_toml(mesa_profiles.document()), encoding="utf-8")
     assert app._active_profile(store, first).obstacle is None
@@ -971,7 +1223,7 @@ def test_the_named_release_is_the_one_that_counts(
 ) -> None:
     given: list[object] = []
 
-    async def noted(*arguments: object) -> None:
+    async def noted(*arguments: object, **_options: object) -> None:
         given.extend(arguments)
 
     monkeypatch.setattr(app, "run_service", noted)
@@ -1005,7 +1257,7 @@ def test_who_starts_the_service_reads_which_profile_applies(
     monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
     monkeypatch.setattr("sys.stdout.isatty", lambda: True)
 
-    async def output(path: Path) -> str:
+    async def output(path: Path | None) -> str:
         async with _service(home, monkeypatch, path):
             await asyncio.sleep(0.1)
         return capsys.readouterr().out
@@ -1016,6 +1268,29 @@ def test_who_starts_the_service_reads_which_profile_applies(
     store.mark_active("mill")
     said = asyncio.run(output(profile))
     assert "Achtung: Es gilt das zuletzt aktivierte Profil „mill“, nicht „sim“." in said
+    # Wer keines nennt, hat auch kein anderes gemeint.
+    said = asyncio.run(output(None))
+    assert "Es gilt das Profil „mill“." in said and "Achtung" not in said
+
+
+@pytest.mark.parametrize("typed_into", ["stdin", "stdout", "stderr", None])
+def test_the_service_knows_whether_somebody_has_typed_the_command(
+    monkeypatch: pytest.MonkeyPatch, typed_into: str | None
+) -> None:
+    """# SAFETY: Leitet er die Ausgabe in eine Datei um, hat er den Simulator trotzdem gemeint."""
+    started = list[tuple[object, object]]()
+
+    async def start(profile_path: object, *_: object, is_typed: bool) -> None:
+        started.append((profile_path, is_typed))
+
+    monkeypatch.setattr(app, "run_service", start)
+    monkeypatch.setattr(app, "_allow_open_files", lambda _count: None)
+    for name in ("stdin", "stdout", "stderr"):
+        monkeypatch.setattr(f"sys.{name}.isatty", lambda name=name: name == typed_into)
+    assert main(["--profile", "mine.toml"]) == 0
+    assert main([]) == 0
+    is_typed = typed_into is not None
+    assert started == [(Path("mine.toml"), is_typed), (None, is_typed)]
 
 
 def test_the_service_knows_which_file_belongs_to_the_program(
@@ -1059,6 +1334,10 @@ def test_an_update_can_ask_whether_the_stored_profile_still_fits(
     before = {path: path.read_bytes() for path in home.rglob("*") if path.is_file()}
     assert main(["--check", "--profile", "/nowhere.toml"]) == 0
     assert {path: path.read_bytes() for path in home.rglob("*") if path.is_file()} == before
+    capsys.readouterr()
+    # Ein Update nennt keine Datei, und dann ist auch keine andere genannt (B-277).
+    assert main(["--check"]) == 0
+    assert capsys.readouterr().out == "Das Profil „sim“ passt zu dieser Fassung.\n"
 
     # Bleibt danach die Steuerung aus, steht das schon hier.
     app._active_profile(ProfileStore(home / "profiles"), Path(simulator))

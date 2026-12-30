@@ -1952,14 +1952,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist der Entwurf geändert, zählt beim nächsten Start trotzdem die Datei",
         PROFILE_MANAGER,
-        '        if counts or set(known).isdisjoint(state["drafts"]):\n',
+        '        if state["active"] is not None or set(known).isdisjoint(state["drafts"]):\n',
         "        if True:\n",
     ),
     Mutation(
         "Wer die Datei berichtigt, bestätigt trotzdem den Entwurf davor",
         PROFILE_MANAGER,
-        'state["active"] is not None or state["from_file"] == name\n',
-        'state["active"] is not None\n',
+        '        if state["from_file"] == name:\n',
+        "        if False:\n",
     ),
     Mutation(
         "Dass die Datei anders lautet als der Entwurf, sagt niemand",
@@ -1983,32 +1983,44 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer beim Installieren sein Profil nicht nennt, bekommt den Simulator",
         PROFILE_MANAGER,
-        'state["from_file"] == name\n',
-        'state["from_file"] is not None\n',
+        '        if state["from_file"] == name:\n',
+        '        if state["from_file"] is not None:\n',
+    ),
+    Mutation(
+        "Nennt beim Start niemand ein Profil, gilt der Simulator statt des Entwurfs",
+        PROFILE_MANAGER,
+        "            return _NOBODY_CHOSE\n        name = profile_name_of(first)\n",
+        "            return None\n        name = profile_name_of(first)\n",
     ),
     Mutation(
         "„Steuerung neu starten“ übersieht, dass jemand die Datei berichtigt hat",
         APP,
-        "        if had_none or not await self._is_still_settled():\n",
-        "        if not await self._is_still_settled():\n",
+        "        if profile.obstacle is None:\n",
+        "        if True:\n",
     ),
     Mutation(
         "Nach einem Neustart gilt ungefragt, was der Speicher inzwischen nennt",
         APP,
-        "        if had_none or not await self._is_still_settled():\n",
-        "        if True:\n",
+        "                if self._is_settled():\n",
+        "                if False:\n",
     ),
     Mutation(
         "Eine klemmende Platte hält den Neustart auf",
         APP,
-        "asyncio.wait_for(looking, _WAITS_FOR_THE_DISK_SECONDS)",
+        "asyncio.wait_for(looking, _LOOKS_AGAIN_FOR_SECONDS)",
         "asyncio.wait_for(looking, None)",
     ),
     Mutation(
-        "Ist die Ablage beschädigt, lässt sich die Steuerung nicht neu starten",
+        "Ist die Ablage beschädigt, sagt nach „Steuerung neu starten“ niemand, was fehlt",
         APP,
-        "        except (TimeoutError, ProfileStoreError):\n",
-        "        except TimeoutError:\n",
+        "            with suppress(ProfileStoreError):  # Dann nennt",
+        "            with suppress(KeyError):  # Dann nennt",
+    ),
+    Mutation(
+        "Lässt sich nicht nachsehen, was gilt, startet die Steuerung mit den alten Werten",
+        APP,
+        "            profile = replace(profile, obstacle=_NOBODY_KNOWS_WHAT_COUNTS)\n",
+        "            pass\n",
     ),
     Mutation(
         "„--check“ verschweigt, dass die Steuerung danach ausbleibt",
@@ -2019,8 +2031,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Dienst weiß nicht, welche Datei zum Programm gehört",
         APP,
-        "    profile_store = ProfileStore(program_file=_default_profile_path())\n",
-        "    profile_store = ProfileStore()\n",
+        "ProfileStore(program_file=_default_profile_path(), is_typed=is_typed)",
+        'ProfileStore(program_file=Path("sim.toml"), is_typed=is_typed)',
     ),
     Mutation(
         "„--check“ weiß nicht, welche Datei zum Programm gehört",
@@ -2073,8 +2085,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„Steuerung neu starten“ startet mit den alten Werten, obwohl die Datei geändert ist",
         APP,
-        "        if had_none or not await self._is_still_settled():\n",
-        "        if had_none:\n",
+        "                if self._is_settled():\n",
+        "                if True:\n",
     ),
     Mutation(
         "Dass ein Aktivieren gescheitert ist, erfährt die Ablage nicht",
@@ -2103,8 +2115,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine gelöschte Datei vom Start sperrt das Aktivieren",
         PROFILE_MANAGER,
-        "_bytes_if_there(file.path) not in (file.content, None) else None",
-        "_bytes_if_there(file.path) != file.content else None",
+        "_bytes_in_time(file.path) not in (file.content, None) else None",
+        "_bytes_in_time(file.path) != file.content else None",
     ),
     Mutation(
         "Aktiv wird, was gerade gespeichert ist, und nicht, was jemand geprüft hat",
@@ -2140,62 +2152,128 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist die Platte voll, startet die Steuerung nach einem Update nicht",
         PROFILE_MANAGER,
-        "                if is_new:\n                    with suppress(ProfileStoreError):\n",
-        "                if is_new:\n                    if True:\n",
+        "            with suppress(ProfileStoreError):\n                "
+        'self._write_state(**state | {"settled_file": now})\n',
+        "            if True:\n                self._write_state(**state | "
+        '{"settled_file": now})\n',
     ),
     Mutation(
         "Auch nach dem Neustart gilt die Datei noch als geändert",
         PROFILE_MANAGER,
-        "            self._first = self._look_at(initial_profile_path)\n",
-        "            self._first = self._first or self._look_at(initial_profile_path)\n",
+        "            self._first = self._look_at(first)\n",
+        "            self._first = self._first or self._look_at(first)\n",
     ),
     Mutation(
         "Eine geänderte Datei vom Start fällt nicht auf",
         PROFILE_MANAGER,
-        '        return now["sha256"] not in known\n',
+        '        return file.digest != settled["sha256"]\n',
         "        return False\n",
     ),
     Mutation(
         "Ist beim Start eine Datei genannt, die es nicht gibt, gilt still das alte Profil",
         PROFILE_MANAGER,
-        '            return now["path"] != settled["path"]\n',
+        '        if settled is None or settled["path"] != file.place:\n            return True\n',
+        '        if settled is None or settled["path"] != file.place:\n            '
+        "return file.content is not None\n",
+    ),
+    Mutation(
+        "Fehlt die Datei auf einmal, startet die Steuerung still mit den alten Werten",
+        PROFILE_MANAGER,
+        '            return not settled["is_missing"]\n',
         "            return False\n",
     ),
     Mutation(
-        "Fehlt nur der Stick mit der Datei, startet nichts",
+        "Wer die Datei nach dem Installieren löscht, muss bei jedem Start entscheiden",
         PROFILE_MANAGER,
-        '            return now["path"] != settled["path"]\n',
+        '            return not settled["is_missing"]\n',
         "            return True\n",
+    ),
+    Mutation(
+        "Geht der Stick wieder ab, ist die offene Frage vergessen",
+        PROFILE_MANAGER,
+        "        elif file.is_named and file.content is not None and before is not None:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Wer eine andere Datei nennt und es sich anders überlegt, muss trotzdem entscheiden",
+        PROFILE_MANAGER,
+        'before["is_missing"] and before["path"] != file.place',
+        "False",
+    ),
+    Mutation(
+        "Kommt der Stick unverändert zurück, gilt die Datei als geändert",
+        PROFILE_MANAGER,
+        "        is_known = self.content is None and before is not None and "
+        'before["path"] == self.place\n',
+        "        is_known = False\n",
+    ),
+    Mutation(
+        "Ein Datenträger, der nicht antwortet, hält den ganzen Service auf",
+        PROFILE_MANAGER,
+        "found.get(timeout=_WAITS_FOR_THE_FILE_SECONDS)",
+        "found.get()",
+    ),
+    Mutation(
+        "Fehlt die Datei, sagt niemand, dass sie nur wieder da sein muss",
+        PROFILE_MANAGER,
+        '            return "Ist sie wieder da, sieht „Steuerung neu starten“ noch einmal nach."\n',
+        '            return ""\n',
+    ),
+    Mutation(
+        "Trägt jemand das geltende Profil in die Datei ein, zählt danach noch der alte Stand",
+        PROFILE_MANAGER,
+        "            now = file.record(before)\n",
+        "            now = before or file.record(before)\n",
     ),
     Mutation(
         "Ein Kommentar in der Datei hält die Steuerung auf",
         PROFILE_MANAGER,
-        '        if "TODO" not in text:',
-        "        if False:",
+        '        values = _with_plain_numbers(tomllib.loads(content.decode("utf-8")))\n '
+        "       content = json.dumps(values, sort_keys=True, default=str).encode()\n",
+        "        pass\n",
     ),
     Mutation(
         "Ob in der Datei noch ein TODO steht, ist gleich",
         PROFILE_MANAGER,
-        '        if "TODO" not in text:',
-        "        if True:",
+        'is_unfinished = b"TODO" in self.content',
+        "is_unfinished = False",
     ),
     Mutation(
         "320 und 320.0 gelten als verschieden",
         PROFILE_MANAGER,
-        "            values = _with_plain_numbers(tomllib.loads(text))\n",
-        "            values = tomllib.loads(text)\n",
+        '_with_plain_numbers(tomllib.loads(content.decode("utf-8")))',
+        'tomllib.loads(content.decode("utf-8"))',
+    ),
+    Mutation(
+        "„true“ und „1“ gelten in der Datei als gleich",
+        PROFILE_MANAGER,
+        "float(value) if type(value) is int else value",
+        "float(value) if isinstance(value, int) else value",
+    ),
+    Mutation(
+        "Stehen die Abschnitte der Datei anders herum, bleibt die Steuerung aus",
+        PROFILE_MANAGER,
+        "sort_keys=True, ",
+        "",
+    ),
+    Mutation(
+        "Ein TODO in einem Kommentar hält die Steuerung auf, obwohl jeder Wert gilt",
+        PROFILE_MANAGER,
+        "        return self.content is not None and _digest_of_values(self.content) "
+        "== _digest_of_values(\n            values\n        )\n",
+        "        return self.digest == _digest_of_values(values)\n",
     ),
     Mutation(
         "Den Inhalt der geänderten Datei muss jemand abtippen",
         PROFILE_MANAGER,
-        "                    *([self._offer(file)] if has_offer else []),\n",
+        "                    *([self._offer(file)] if is_about_the_file else []),\n",
         "",
     ),
     Mutation(
         "Auch wo es nicht um die Datei geht, liegt sie als Entwurf da",
         PROFILE_MANAGER,
-        "file.content is not None and self._says_something_else(file, state)",
-        "file.content is not None",
+        "if is_about_the_file else []",
+        "if True else []",
     ),
     Mutation(
         "Jede Berichtigung der Datei legt einen weiteren Entwurf an",
@@ -2212,8 +2290,32 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Kommt ein Entwurf dazu, liegt der Inhalt der Datei bei jedem Start noch einmal da",
         PROFILE_MANAGER,
-        "            if name in known and self.read(name) == text:\n                return name\n",
-        "            pass\n",
+        "name = self._same_as(file) or self._draft_of(file)",
+        "name = self._draft_of(file)",
+    ),
+    Mutation(
+        "Jeder Wechsel zwischen Maschine und Simulator kostet Werkzeuge und Nullpunkte",
+        PROFILE_MANAGER,
+        "        for name in sorted(self._names(), key",
+        '        for name in sorted(self._state()["drafts"], key',
+    ),
+    Mutation(
+        "Von zwei gleichen Profilen nennt die Frage nicht das mit dem Namen der Datei",
+        PROFILE_MANAGER,
+        "key=lambda name: (name != file.path.stem.lower(), name)",
+        "key=str",
+    ),
+    Mutation(
+        "Ein Profil, das schon galt, heißt in der Frage ein Entwurf",
+        PROFILE_MANAGER,
+        "            is_draft = self.descriptor(name).draft\n",
+        "            is_draft = True\n",
+    ),
+    Mutation(
+        "Der Inhalt der Datei landet im Entwurf aus einer anderen mit ähnlichem Namen",
+        PROFILE_MANAGER,
+        're.fullmatch(rf"{wanted}(-\\d+)?", name) is None',
+        "not name.startswith(wanted)",
     ),
     Mutation(
         "Der Entwurf aus der Datei heißt nach einer ganz anderen",
@@ -2248,8 +2350,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch nach einem Erfolg heißt es, das Aktivieren sei nicht zu Ende gekommen",
         PROFILE_MANAGER,
-        "settled_file=file, activating=None)",
-        "settled_file=file)",
+        "self._write_state(active=name, drafts=drafts, settled_file=settled, activating=None)",
+        "self._write_state(active=name, drafts=drafts, settled_file=settled)",
     ),
     Mutation(
         "Scheitert das nächste Aktivieren, ist das abgebrochene vergessen",
@@ -2272,8 +2374,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Galt noch gar kein Profil, fragt der nächste Start nach einem abgebrochenen",
         PROFILE_MANAGER,
-        "settled_file=first.record, activating=None)",
-        "settled_file=first.record)",
+        "self._write_state(active=name, drafts=set(), settled_file=settled, activating=None)",
+        "self._write_state(active=name, drafts=set(), settled_file=settled)",
     ),
     Mutation(
         "Ist die Ablage beschädigt, lässt sich nichts mehr aktivieren",
@@ -2282,34 +2384,41 @@ FAULTS: tuple[Mutation, ...] = (
         "        except ZeroDivisionError:\n            return  # Nach einem Abbruch",
     ),
     Mutation(
-        "Nach einem Update bleibt die Steuerung aus, obwohl niemand etwas geändert hat",
+        "Nach einem Update bleibt die Steuerung aus, obwohl der Dienst nur den Simulator nennt",
         PROFILE_MANAGER,
-        '        settled, now = state["settled_file"], file.record\n',
-        '        settled, now = state["settled_file"] or {"path": "", "sha256": ""}, file.record\n',
+        '(settled is None or settled["path"] is None)',
+        '(settled is not None and settled["path"] is None)',
+    ),
+    Mutation(
+        "Was jemand vor dem Update in der Datei geändert hat, sagt niemand",
+        PROFILE_MANAGER,
+        '        if settled is None or settled["path"] != file.place:\n            return True\n',
+        "        if settled is None:\n            return False\n        if "
+        'settled["path"] != file.place:\n            return True\n',
     ),
     Mutation(
         "Ein neuer Simulator gilt als Änderung an der Fräse",
         PROFILE_MANAGER,
-        " is None and _is_for_the_simulator(file.content)",
-        " is None and False",
+        "        if is_as_before and (file.content",
+        "        if False and (file.content",
     ),
     Mutation(
         "Wird aus der mitgelieferten Datei von Hand eine für die Karte, fragt niemand",
         PROFILE_MANAGER,
-        " is None and _is_for_the_simulator(file.content)",
-        " is None",
+        "is_as_before and (file.content is None or _is_for_the_simulator(file.content))",
+        "is_as_before",
     ),
     Mutation(
         "Auch wenn jemand entschieden hat, bleibt die Steuerung aus",
         PROFILE_MANAGER,
-        "settled_file=file, activating=None)\n",
-        "activating=None)\n",
+        "            settled = self._first.record(settled)\n",
+        "            pass\n",
     ),
     Mutation(
         "Was jemand kurz vor dem Aktivieren in der Datei ändert, gilt als gelesen",
         PROFILE_MANAGER,
-        "        file = None if self._first is None else self._first.record\n",
-        "        file = self._first and self._look_at(self._first.path).record\n",
+        "settled = self._first.record(settled)",
+        "settled = self._look_at(self._first.path).record(settled)",
     ),
     Mutation(
         "Ein Profil lässt sich speichern, aber nicht mehr aktivieren",
@@ -2320,8 +2429,68 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch wenn die Datei lautet wie das Profil, bleibt die Steuerung aus",
         PROFILE_MANAGER,
-        '{settled["sha256"], None if in_force is None else _digest_of_values(in_force)}',
-        '{settled["sha256"]}',
+        "        if in_force is not None and file.says(in_force):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Wer den Simulator zum zweiten Mal eintippt, bewegt still die echte Maschine",
+        PROFILE_MANAGER,
+        "        if self._is_typed and moves_a_machine and not self._has_decided:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Wer im Terminal gestartet hat, muss nach jedem Ausfall wieder entscheiden",
+        PROFILE_MANAGER,
+        "moves_a_machine and not self._has_decided",
+        "moves_a_machine",
+    ),
+    Mutation(
+        "Im Terminal hält auch ein Simulator den anderen auf",
+        PROFILE_MANAGER,
+        "self._is_typed and moves_a_machine and",
+        "self._is_typed and",
+    ),
+    Mutation(
+        "Ohne --profile fragt der Start nach einer Datei, die niemand genannt hat",
+        PROFILE_MANAGER,
+        "        if not file.is_named:\n            return False\n",
+        "",
+    ),
+    Mutation(
+        "Ein Start ohne --profile vergisst, wonach noch gefragt war",
+        PROFILE_MANAGER,
+        "        if file.is_named and is_settled:\n",
+        "        if is_settled:\n",
+    ),
+    Mutation(
+        "Wer ohne --profile etwas aktiviert, hat damit auch über die Datei entschieden",
+        PROFILE_MANAGER,
+        "        if self._first is not None and self._first.is_named:\n",
+        "        if self._first is not None:\n",
+    ),
+    Mutation(
+        "Hat jemand entschieden, sperrt eine neue Änderung an der Datei trotzdem das Aktivieren",
+        PROFILE_MANAGER,
+        "self._awaits_a_decision, self._has_decided = False, True",
+        "self._has_decided = True",
+    ),
+    Mutation(
+        "Klemmt die Platte, kommt „Stopp“ beim Aktivieren erst nach Sekunden an",
+        PROFILE_MANAGER,
+        "        if refusal is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine Ablage ohne Schreibrecht kostet den Bildschirm",
+        PROFILE_MANAGER,
+        "        temporary_path: Path | None = None\n",
+        "        temporary_path: Path | None = Path(tempfile.mkstemp(dir=self._root)[1])\n",
+    ),
+    Mutation(
+        "Scheitert das Speichern eines Profils, steht nicht da, woran",
+        PROFILE_MANAGER,
+        'f"{text} {plain_reason(error)}"',
+        "text",
     ),
     Mutation(
         "Dass im Entwurf noch die alten Werte stehen, sagt niemand",
@@ -2338,8 +2507,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass der Dateiname nicht passt, fällt erst nach dem Installieren auf",
         APP,
-        "        profile_name_of(first_profile)  # Lieber jetzt ablehnen, als später "
-        "ohne Profil dastehen.\n",
+        "        profile_name_of(path)  # Lieber jetzt ablehnen, als später ohne "
+        "Profil dastehen.\n",
         "        pass\n",
     ),
     Mutation(
@@ -2411,14 +2580,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Niemand erfährt, dass ein anderes Profil gilt als das genannte",
         APP,
-        "        if active_name != named:\n",
+        "        if profile_path is not None and profile_path.stem != active_name:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Der Service weiß nicht, dass jemand den Befehl selbst eingegeben hat",
+        APP,
+        "is_typed=_is_typed(),",
+        "is_typed=False,",
+    ),
+    Mutation(
+        "Mit umgeleiteter Ausgabe gilt der Befehl nicht als eingegeben",
+        APP,
+        "streams = (sys.stdin, sys.stdout, sys.stderr)",
+        "streams = (sys.stdout,)",
     ),
     Mutation(
         "Die Probe vor dem Update prüft nicht das Profil, das gilt",
         APP,
-        "load_profile(first_profile if active is None else store.path_for(active))",
-        "load_profile(first_profile)",
+        "load_profile(path if active is None else store.path_for(active))",
+        "load_profile(path)",
     ),
     Mutation(
         "Der Platzhalter für ein ungültiges Profil startet eine Steuerung",

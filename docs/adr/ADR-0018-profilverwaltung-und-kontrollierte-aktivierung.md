@@ -44,20 +44,29 @@ nicht überschrieben.
 Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
 genau die Werte, die er ändern wollte (B-245).
 
-**Gilt schon ein Profil, entscheidet immer ein Mensch, ob es noch gilt** (seit 2026-12-30). Nennt die Datei vom
-Start andere Werte als zuletzt oder ist eine andere genannt, bleibt die Steuerung aus, bis jemand ein Profil
-aktiviert, auch das bisherige. Der Service sagt den Grund und legt den Inhalt der Datei als Entwurf daneben.
-Vorher zählte sie einfach nicht mehr, und eine Meldung wies darauf hin. Dreimal war die Regel dafür falsch: Sie
+**Gilt schon ein Profil, entscheidet immer ein Mensch, ob es noch gilt** (seit 2026-12-30). Ist an der Datei vom
+Start etwas anders als zuletzt, bleibt die Steuerung aus, bis jemand ein Profil aktiviert, auch das bisherige. Der
+Service sagt den Grund und legt den Inhalt der Datei als Entwurf daneben. Steht dasselbe schon in einem Profil, nennt
+er dieses: Unter einem neuen Namen fehlten dessen Werkzeuge und Nullpunkte. Vorher zählte sie einfach nicht mehr, und eine Meldung wies darauf hin. Dreimal war die Regel dafür falsch: Sie
 ging verloren oder kam zu Unrecht (B-258), wer irgendein anderes Profil aktivierte, bekam sie nie mehr zu sehen
 (B-264), und wer beim Start den Simulator nannte, um gefahrlos zu probieren, bewegte still die echte Maschine
 (B-263). Eine Maschine, die nach einer Änderung einmal nicht startet, ist lästig. Eine, die mit anderen Werten
 fährt, als jemand glaubt, ist gefährlich.
 
-Es zählen die Werte der Datei. Kommentare, Reihenfolge, Zeilenenden und „320“ statt „320.0“ ändern nichts. Die
-Metadaten halten unter `settled_file` fest, welche Datei es war und was darin stand, als zuletzt feststand, was
-gilt. Lautet sie wie das Profil, das gilt, ist auch nichts zu entscheiden. Fehlt nur die bisherige, etwa auf einem
-Stick, startet die Steuerung. Die eine Ausnahme ist `profiles/sim.toml`: Sie gehört zum Programm, und manches
-Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert.
+| Was beim Start auffällt | Was geschieht |
+|---|---|
+| Die Datei nennt andere Werte, oder es ist eine andere Datei | Die Steuerung bleibt aus |
+| Sie fehlt, ist gesperrt oder antwortet 3 s lang nicht | Ebenso, denn ob sie geändert ist, weiß dann niemand (B-274). Wer trotzdem entscheidet, wird danach nicht mehr nach ihr gefragt, bis sie wieder da war |
+| Im Terminal genannt, lautet sie anders als das Profil einer Karte, das gilt | Die Steuerung bleibt jedes Mal aus. Wer den Simulator eintippt, meint ihn auch beim zweiten Mal (B-276) |
+| Nur Kommentare, Reihenfolge, Zeilenenden oder „320“ statt „320.0“ sind anders | nichts |
+| Sie lautet wie das Profil, das gilt | nichts |
+| `--profile` fehlt | nichts, denn niemand hat eine Datei genannt |
+| Der Dienst nennt `profiles/sim.toml` | nichts. Sie gehört zum Programm, und manches Update ändert sie. Beschreibt sie aber auf einmal eine Karte, hat sie jemand von Hand geändert |
+
+Die Metadaten halten unter `settled_file` fest, welche Datei es war, was darin stand und ob sie fehlte, als zuletzt
+feststand, was gilt. Eine Ablage von vor dem 30.12.2026 kennt das nicht. Lautet die Datei dann anders als das Profil,
+bleibt die Steuerung beim ersten Start aus. Eine Datei, deren Ordner erst nach dem Service eingehängt wird, fehlt bei
+jedem Start, und eine Änderung darin bleibt unbemerkt. Das steht im Wiki.
 
 **Ebenso, wenn ein Aktivieren nicht zu Ende kam** (B-266). Endete der Service, während das neue Profil startete,
 lief danach das alte, und niemand sagte es. Deshalb steht unter `activating`, worauf er gerade wechselt, vom Auftrag
@@ -69,7 +78,8 @@ Platte, und so lange kommt auch kein „Stopp“ durch. Klemmte sie, brauchte es
 Jetzt lehnt er dann sofort ab. Ist die Maschine aus, bewegt sich währenddessen nichts.
 
 „Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
-nennt: Das hat niemand bestätigt.
+nennt: Das hat niemand bestätigt. Lässt sich nicht nachsehen, ob noch feststeht, was gilt, bleibt die Steuerung aus.
+Vorher startete sie nach einer Sekunde mit den alten Werten (B-274).
 
 Der Auftrag zum Aktivieren enthält den ganzen Text, den der Bediener geprüft hat. Lautet das gespeicherte
 Profil anders, lehnt der Service ab. Mit dem Namen allein wurde aktiv, was gerade gespeichert war: Klemmte
