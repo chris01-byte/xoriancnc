@@ -665,6 +665,15 @@ def test_a_point_in_the_speed_is_noticed_without_a_smallest_one(profile: Machine
         assert [(one.line, one.severity) for one in findings] == [(4, "confirm")] * is_asked
 
 
+def test_a_speed_that_nobody_can_check_is_asked_about(profile: MachineProfile) -> None:
+    """# SAFETY: Sonst nähme LinuxCNC still die nächste, die es an der Spindel gibt (B-290)."""
+    preview = Summary(INSIDE, lost_speed_line=7)
+    (finding,) = _find(profile, preview)
+    assert (finding.code, finding.line, finding.severity) == ("spindle_speed_limited", 7, "confirm")
+    assert "in eine eigene Zeile davor" in finding.message
+    assert not _find(profile, preview, spindle=replace(SPINDLE, output="on_off"))
+
+
 def test_a_spindle_that_would_stand_never_starts(profile: MachineProfile) -> None:
     """# SAFETY: Der Vorschub begänne ohne sie, oder er wartete ohne Ende (B-197)."""
     for preview, words in (

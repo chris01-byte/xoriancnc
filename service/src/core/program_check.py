@@ -511,6 +511,15 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
             first,
         )
     yield from _unnamed_speeds(preview, situation)
+    if preview.lost_speed_line is not None and spindle.has_speeds:
+        yield Finding(
+            "spindle_speed_limited",
+            "Welche Drehzahl hier gilt, rechnet erst LinuxCNC aus, und gleich danach holt M72 oder "
+            "M73 die alte zurück. Ob diese Spindel sie hat, war nicht zu prüfen. LinuxCNC nähme "
+            "sonst still die nächste. Besser das S in eine eigene Zeile davor schreiben und neu "
+            "laden.",
+            preview.lost_speed_line,
+        )
     slowest, fastest = preview.slowest_speed, preview.fastest_speed
     if slowest is None or fastest is None:
         return

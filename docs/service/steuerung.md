@@ -174,11 +174,12 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Ab hier dreht die Spindel mit …, genannt vor dem letzten Werkzeugwechsel | Für das neue Werkzeug nennt das Programm kein `S`: ergänzen. Oder `M72` oder `M73` holt das alte zurück: `M3 S…` hinter das `M72` oder hinter den Aufruf des Unterprogramms schreiben. Neu laden |
 | Ab hier dreht die Spindel in der Richtung, die vor dem letzten Werkzeugwechsel galt | Ebenso: `M72` oder `M73` holt auch `M3` oder `M4` zurück |
 | Ab hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
-| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr, nach einem Werkzeugwechsel in MDI nur eine, die in derselben Zeile steht. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt `rpm_max`, bis jemand `S0` eingibt |
+| Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm und nach „Stopp" gilt keine mehr, nach einem Werkzeugwechsel in MDI, auch mit `M61`, nur eine, die in derselben Zeile steht. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt `rpm_max`, bis jemand `S0` eingibt |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
 | Langsamer oder schneller als … läuft diese Spindel laut Profil nicht | LinuxCNC nimmt still die nächste erlaubte Drehzahl. Bestätigen nur, wenn sie zum Werkzeug passt |
 | `S…` sind für LinuxCNC … U/min, nicht … | `S12.000` sind 12 U/min. Im Programm die Zahl ohne Punkt schreiben, neu laden |
+| Welche Drehzahl hier gilt, rechnet erst LinuxCNC aus | Gleich danach holt `M72` oder `M73` die alte zurück. Das `S` in eine eigene Zeile davor schreiben, neu laden |
 | Diese Spindel lässt sich nur ein- und ausschalten | Die verlangte Drehzahl an der Spindel selbst einstellen, dann bestätigen |
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
@@ -385,7 +386,7 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   läuft sie danach wieder an, mit der Drehzahl des vorigen, wenn dort kein `S` steht (B-250).
 - **`M72` schaltet eine gemerkte Spindel sofort wieder ein,** auch wenn seit `M70` ein anderes Werkzeug hineinkam (B-261).
   In MDI lehnt der Service `M70`, `M72` und `M73` deshalb ab, ebenso den Aufruf eines Unterprogramms, solange im
-  geladenen Programm ein `M6` steht (B-268) oder eine Drehzahl, die das Profil nicht hat oder die erst LinuxCNC ausrechnet
+  geladenen Programm ein `M6` oder `M61` steht (B-268, B-289) oder eine Drehzahl, die das Profil nicht hat oder die erst LinuxCNC ausrechnet
   (B-282). Nur hinter einem Relais ohne Drehrichtung geht er immer. In Programmen verfolgt die Startprüfung das alles.
 - **Nach einer falschen Zeile hält LinuxCNC alles an,** auch eine von Hand eingeschaltete Spindel. Die Antwort sagt das
   zuerst (B-270).

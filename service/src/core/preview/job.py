@@ -389,6 +389,9 @@ class Summary:
     """Die kleinste Drehzahl, die es selbst nennt, auch wenn sich nichts damit dreht,"""
     fastest_speed: SpindleSpeed | None = None
     """und die größte."""
+    lost_speed_line: int | None = None
+    """Hier dreht sie mit einer berechneten, und welche es war, erfährt niemand: Gleich danach holt
+    ``M72`` oder ``M73`` die alte zurück."""
     orient_line: int | None = None
     """Hier soll sie an einer festen Stelle stehen bleiben (``M19``)."""
     reverse_line: int | None = None
@@ -471,6 +474,7 @@ class Summary:
             carried_direction_lines=tuple(document["carried_direction_lines"]),  # type: ignore[arg-type]
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
+            lost_speed_line=document["lost_speed_line"],  # type: ignore[arg-type]
             orient_line=document["orient_line"],  # type: ignore[arg-type]
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]
             synchronized_line=document["synchronized_line"],  # type: ignore[arg-type]

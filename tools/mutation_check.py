@@ -9777,7 +9777,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einer berechneten Drehzahl gilt auch die alte, die M73 zurückholt, als neu",
         SPINDLE_WATCH,
-        "if is_right_after or not self.brings_speeds_back or rpm not in self._named:",
+        "if is_right_after or not self.brings_speeds_back or is_new:",
         "if True:",
     ),
     Mutation(
@@ -10256,6 +10256,48 @@ FAULTS: tuple[Mutation, ...] = (
         PROGRAM_TEXT,
         'block.has("m", 6.0, 61.0, None) for block in blocks',
         'block.has("m", 6.0, None) for block in blocks',
+    ),
+    Mutation(
+        "Eine berechnete Drehzahl, die niemand erfährt, fällt nicht auf",
+        SPINDLE_WATCH,
+        "                self.lost_speed_line = self.lost_speed_line or self._computed_while\n",
+        "",
+    ),
+    Mutation(
+        "Auch ohne dass Zeit vergeht, fragt es nach der berechneten Drehzahl",
+        SPINDLE_WATCH,
+        "self._computed_while = line if _takes_time(block) else None",
+        "self._computed_while = line",
+    ),
+    Mutation(
+        "Die Drehzahl vom Start gilt als die berechnete",
+        SPINDLE_WATCH,
+        "is_new = rpm not in self._named and not (rpm == 0.0 and self._keeps_the_start)",
+        "is_new = rpm not in self._named",
+    ),
+    Mutation(
+        "Fährt der Satz mit der berechneten Drehzahl, zählt das nicht",
+        SPINDLE_WATCH,
+        'return block.has("xyzijk") or block.has("g", 4.0)',
+        'return block.has("g", 4.0)',
+    ),
+    Mutation(
+        "Wartet der Satz mit der berechneten Drehzahl, zählt das nicht",
+        SPINDLE_WATCH,
+        ' or block.has("m", 0.0, 1.0, 60.0, 66.0)\n',
+        "\n",
+    ),
+    Mutation(
+        "Dass sich eine berechnete Drehzahl nicht prüfen ließ, sagt der Startdialog nicht",
+        PROGRAM_CHECK,
+        "if preview.lost_speed_line is not None and spindle.has_speeds:",
+        "if False:",
+    ),
+    Mutation(
+        "Auch hinter einem Relais fragt es nach der berechneten Drehzahl",
+        PROGRAM_CHECK,
+        "if preview.lost_speed_line is not None and spindle.has_speeds:",
+        "if preview.lost_speed_line is not None:",
     ),
     Mutation(
         "Schaltet ein getipptes Unterprogramm ohne S ein, wartet der nächste Vorschub ohne Ende",

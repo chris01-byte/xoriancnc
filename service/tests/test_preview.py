@@ -1123,6 +1123,39 @@ def test_what_held_before_the_last_release_is_over() -> None:
     assert (watch.off_from_start_line, watch.off_lines) == (None, [])
 
 
+@pytest.mark.parametrize(
+    ("work", "is_lost"),
+    [
+        ("S#1 M0", True),
+        ("S#1 G4 P1", True),
+        ("S#1 G1 X8", True),
+        ("M66 P0 L3 Q1 S#1 M72", True),
+        # Hier vergeht damit keine Zeit.
+        ("S#1", False),
+        ("S#1 M4", False),
+    ],
+)
+@pytest.mark.parametrize("from_start", [False, True], ids=["S900", "vom Start"])
+def test_a_calculated_speed_that_nobody_learns_is_noticed(
+    work: str, is_lost: bool, from_start: bool
+) -> None:
+    """# SAFETY: Am Ende des Unterprogramms holt ``M73`` die alte zurück, bevor jemand sieht, welche
+    herauskam. Hat die Spindel sie nicht, drehte sie so lange anders, und niemand fragte (B-290)."""
+    program = ProgramText(f"{'M4' if from_start else 'S900 M3'}\nM73\n{work}".encode())
+    before = 0.0 if from_start else 900.0
+    watch = SpindleWatch(brings_speeds_back=True)
+    for line, code, rpm in ((1, 5, 0.0), (2, 3, before), (3, 3, before)):
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+    # Weiter geht es hinter dem Aufruf. Dort gilt schon wieder, was vor ihm galt.
+    watch.read(9, Block(()), 3, before, is_ahead=False)
+    assert watch.lost_speed_line == (3 if is_lost else None)
+    # Folgt im Unterprogramm noch ein Satz, sagt er es.
+    watch = SpindleWatch(brings_speeds_back=True)
+    for line, code, rpm in ((1, 5, 0.0), (2, 3, before), (3, 3, before), (4, 3, 500.0)):
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+    assert (watch.lost_speed_line, watch.slowest) == (None, SpindleSpeed(500.0, 3))
+
+
 def test_a_calculated_speed_is_in_force_only_behind_its_block() -> None:
     """# SAFETY: Vor einer Pause gibt LinuxCNC frei, was es mit Radiuskorrektur zurückhielt, und das
     mitten im Satz. Dazu meldet es noch die alte Drehzahl. Sie galt als die berechnete, und das
@@ -2068,6 +2101,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         carried_direction_lines=(66, 67),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
+        lost_speed_line=68,
         orient_line=59,
         reverse_line=48,
         synchronized_line=49,

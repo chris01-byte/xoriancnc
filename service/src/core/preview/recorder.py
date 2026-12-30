@@ -393,6 +393,7 @@ class Recorder:
             carried_direction_lines=tuple(self._spindle.carried_directions),
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
+            lost_speed_line=self._spindle.lost_speed_line,
             orient_line=self._orient_line,
             reverse_line=self._reverse_line,
             synchronized_line=self._synchronized_line,

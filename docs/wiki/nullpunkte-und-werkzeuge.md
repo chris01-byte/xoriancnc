@@ -228,3 +228,6 @@ In beiden Fällen **Nummer und Länge** nennen, zwei Zeilen in MDI:
 > **`M61` allein ändert nur die Nummer, nicht die Länge.** Der Fräser fährt dann um seine Länge zu tief ins
 > Werkstück. Neben dem T muss danach **„Länge …“** mit dem Wert aus der Tabelle stehen und nicht
 > „ohne Längenkorrektur“.
+
+Steht die Spindel dabei, gilt danach auch keine Drehzahl mehr: Zum nächsten `M3` gehört ein `S`, denn die vorige war
+für ein anderes Werkzeug.

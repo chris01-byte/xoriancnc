@@ -102,6 +102,8 @@ class SpindleWatch:
         self.slowest: SpindleSpeed | None = None
         """Die kleinste Drehzahl, die das Programm nennt, auch wenn sich nichts damit dreht."""
         self.fastest: SpindleSpeed | None = None
+        self.lost_speed_line: int | None = None
+        """Hier vergeht Zeit mit einer berechneten Drehzahl, und welche es war, erfährt niemand."""
 
         self.brings_speeds_back = brings_speeds_back
         self._named: set[float] = set()
@@ -121,6 +123,8 @@ class SpindleWatch:
         self._computed_in: int | None = None
         """Diese Zeile berechnet eine. Welche es ist, zeigt erst der Stand nach ihr. 0 heißt: Gleich
         danach gilt vielleicht schon wieder eine andere."""
+        self._computed_while: int | None = None
+        """Ebenso, wenn in ihr auch Zeit vergeht."""
         self._directions: set[int] = set()
         """``M3`` und ``M4``, soweit genannt, seit dieses Werkzeug in der Spindel steckt."""
         self._speeds_here: set[float] = set()
@@ -171,6 +175,7 @@ class SpindleWatch:
             speed = block.number("s")
             if speed is None:
                 self._computed_in = 0 if block.has("m", 72.0, 98.0, 99.0) else line
+                self._computed_while = line if _takes_time(block) else None
             else:
                 self._speeds_here = {abs(speed)}
                 self._name(abs(speed))
@@ -278,12 +283,15 @@ class SpindleWatch:
             # SAFETY: Later on M73 may already have brought the old one back, and it would pass for
             # the one that was calculated for the new tool.
             is_right_after = beginning == self._computed_in + 1
+            is_new = rpm not in self._named and not (rpm == 0.0 and self._keeps_the_start)
             self._from_before = self._computed_in = None
-            if is_right_after or not self.brings_speeds_back or rpm not in self._named:
+            if is_right_after or not self.brings_speeds_back or is_new:
                 self._name(rpm)
             else:
                 # Welche es war, weiß niemand. Die jetzige steht vielleicht gar nicht dort.
                 self._latest, is_known = None, False
+                # SAFETY: It turned that fast, and maybe the spindle cannot (B-290).
+                self.lost_speed_line = self.lost_speed_line or self._computed_while
         # SAFETY: Behind the pause a subprogram may end, and M73 brings an old state back. The
         # question would name the pause and not the cut (B-269). And with one place for two pauses
         # nobody noticed what had turned during the first (B-284).
@@ -409,6 +417,11 @@ class SpindleWatch:
         known = {each.line for each in self.carried_speeds}
         if len(known) < MOST_PLACES and speed.line not in known:
             self.carried_speeds.append(speed)
+
+
+def _takes_time(block: Block) -> bool:
+    """Melde, ob ein Satz auch fährt oder wartet."""
+    return block.has("xyzijk") or block.has("g", 4.0) or block.has("m", 0.0, 1.0, 60.0, 66.0)
 
 
 def _during(block: Block, code: int, rpm: float) -> tuple[int | None, float | None]:

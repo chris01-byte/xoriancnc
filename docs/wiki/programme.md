@@ -76,7 +76,7 @@ nach:
 
 **Eine Drehzahl gilt danach keine mehr,** auch nicht nach „Stopp“, Not-Aus oder einem Tippfehler in MDI: Lehnt LinuxCNC
 eine Zeile ab, hält es alles an, auch die Spindel. Nach einem Werkzeugwechsel in MDI gilt nur eine, die in derselben Zeile
-steht. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug
+steht, auch wenn man das Werkzeug von Hand einsetzt und mit `M61` nennt. Zu jedem `M3` gehört ein `S`, im Programm wie in MDI, und zu jedem neuen Werkzeug
 ein neues, etwa `T2 M6` und dann `M3 S12000`. Eine Spindel, die sich nur ein- und ausschalten lässt, braucht keines,
 solange niemand `S0` eingibt.
 
@@ -89,7 +89,7 @@ solange niemand `S0` eingibt.
 - `M70`, `M72` und `M73`, die eine gemerkte Spindel sofort wieder einschalten.
 - Drehzahlen, die das Profil nicht hat oder die erst LinuxCNC ausrechnet, etwa `S[6000*2]`. Es nimmt still die nächste,
   die es an dieser Spindel gibt: Ein großer Fräser liefe mit 6000 statt mit 500.
-- Unterprogramme aus einer Datei, in der irgendwo ein Werkzeugwechsel (`M6`) oder so eine Drehzahl steht, etwa
+- Unterprogramme aus einer Datei, in der irgendwo ein Werkzeugwechsel (`M6` oder `M61`) oder so eine Drehzahl steht, etwa
   `o<wechsel> call [2] [6000]`. Zwei Wege führen daran vorbei. Entweder Wechsel, `G43` und `M3 S6000` einzeln eingeben.
   Oder eine eigene Datei anlegen und starten: das Unterprogramm, darunter den Aufruf, darunter `M2`. **Nie den Aufruf an ein
   fertiges Programm hängen:** Dann fräst zuerst dieses los, und hinter seinem `M30` kommt der Aufruf gar nicht mehr
@@ -214,6 +214,7 @@ Am häufigsten kommen diese:
 | Ab hier dreht die Spindel in der Richtung, die vor dem letzten Werkzeugwechsel galt | `M72` oder `M73` holt auch `M3` oder `M4` zurück. Das richtige mit seinem `S` hinter das `M72` oder hinter den Aufruf schreiben und neu laden |
 | Schneller oder langsamer läuft diese Spindel laut Profil nicht | LinuxCNC nimmt die nächste erlaubte Drehzahl. Ein kleiner Fräser dreht dann vielleicht zu langsam und bricht, ein Gewindebohrer viel zu schnell. Passt sie, bestätigen |
 | `S…` sind für LinuxCNC … U/min, nicht … | Im Programm steht wohl `S12.000` statt `S12000`. Die Zahl ohne Punkt schreiben und neu laden. Kommt sie aus dem CAM-Programm, dort im Postprozessor die Tausendertrennung abschalten |
+| Welche Drehzahl hier gilt, rechnet erst LinuxCNC aus | Gleich danach holt `M72` oder `M73` die alte zurück, und niemand erfährt, welche es war. Das `S` in eine eigene Zeile davor schreiben und neu laden |
 | Diese Spindel lässt sich nur ein- und ausschalten | Am Drehknopf der Spindel die Drehzahl einstellen, die das Programm verlangt, dann bestätigen |
 | Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder zu groß. Wer das bestätigt, startet **ohne jede Prüfung**. Nach verstellten Nullpunkten fragt der Dialog dann bei jedem Start, und mit einer Verschiebung startet es gar nicht |
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart. Das Werkzeug [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt). Gefragt wird nur, wenn das Programm mit `G43` arbeitet oder in der Tabelle eine Länge steht |
