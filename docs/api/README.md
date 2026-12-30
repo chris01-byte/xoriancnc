@@ -51,6 +51,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder dem eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
+| `DELETE /profiles/{name}` | `200 application/json`, `profile_delete` | Einen Entwurf löschen, auch einen, der sich nicht mehr lesen lässt. Ein Profil, das gilt oder schon einmal galt, ist geschützt (`400`, `invalid_params`) |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
 | `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect`: Welche Karte meldet sich? |
@@ -233,7 +234,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `tool_data_differs` | `confirm` | LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen. Das bleibt nach `G10 L1`, `L10` oder `L11` so, bis jemand die Tabelle speichert |
 | `tool_table_changed` | `confirm` | Das Programm ändert Werkzeuglängen (`G10 L1`), die Bahn danach ist unbekannt |
 | `tool_change_aborted` | `confirm` | Der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren. Danach fragt es nicht |
-| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, kommt die Frage immer, außer das Programm fährt Z zuerst dorthin. Vor `M6` geschieht das von selbst |
+| `low_start` | `confirm` | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Nach einem „Stopp" im Werkstück zöge es den Fräser quer hindurch. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, kommt die Frage immer, außer das Programm fährt Z zuerst dorthin. Ebenso, wenn das letzte Programm mit einem anderen Nullpunkt in Z fuhr, etwa an einem höheren Teil daneben, außer jemand hat Z seither mit dem Knopf genullt. Vor `M6` geschieht das von selbst |
 | `zero_from_position` | `confirm` | Das Programm legt seinen Nullpunkt mit `G92` oder `G10 L20` dorthin, wo die Maschine beim Start steht |
 | `slanting_move` | `confirm` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, auch auf dem Weg nach oben vor `M6`. Das geschieht nach einem `G40` ohne Weg und nach einer neuen Drehung (`G10 … R`) bei aktivem `G52` oder `G92` |
 | `wcs_changed` | `confirm` | Das Programm fräst in einem anderen Nullpunktsystem, als der Bediener erwartet. Wählt es selbst keines, zählt das zuletzt gewählte oder bestätigte. Kam beim Wählen eine Fehlermeldung oder ein „Stopp“, zählen das alte und das neue. Dazu zählt, worin er zuletzt von Hand gewählt oder genullt hat. Dass es in seinem auch einmal hochfährt oder parkt, genügt nicht |
@@ -466,6 +467,12 @@ offene Liste muss die UI also neu laden (B-275).
 `POST /detect` ist die Aktion `controller.detect`. Sie fragt die Karte unter der Adresse aus dem Profil
 nach ihrem Namen und vergleicht ihn mit `board`. Sie schreibt nichts. Läuft die Steuerung gerade mit einer
 Karte, fragt der Service nicht, denn das störte ihren Treiber. Dann ist `card` `null`.
+
+SAFETY: Beim Aktivieren hält der Service fest, welche Werte und welche bestätigten Warnungen gelten. Vor jedem Start
+der Steuerung vergleicht er. Hat jemand die Datei in der Ablage von Hand geändert, oder kennt eine neue Fassung zu ihr
+eine Warnung, die niemand bestätigt hat, bleibt die Steuerung aus, bis jemand das Profil geprüft und aktiviert hat
+(ADR-0030). `changed_by_hand` sagt in der Liste, dass die Datei anders lautet als das, womit die Maschine arbeitet.
+Kommentare und Leerzeichen zählen nicht.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung
 

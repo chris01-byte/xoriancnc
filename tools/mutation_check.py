@@ -463,6 +463,24 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
+        "Eine Strecke zählt vom Nullpunkt statt von der gemerkten Stelle",
+        COMMANDS,
+        "axis: machine[axis] - begin\n",
+        "axis: machine[axis]\n",
+    ),
+    Mutation(
+        "Eine Strecke gilt nach der nächsten Referenzfahrt weiter",
+        COMMANDS,
+        "            self._measured_from = None\n        self.programs",
+        "            pass\n        self.programs",
+    ),
+    Mutation(
+        "Ohne Referenz steht noch eine Strecke da",
+        COMMANDS,
+        "if self._measured_from is None or not self._control.read_state().all_homed:",
+        "if self._measured_from is None:",
+    ),
+    Mutation(
         "Die Bezugshöhe entsteht mit einem vergessenen Werkzeug in der Spindel",
         COMMANDS,
         "        if not is_known or number != tool:\n",
@@ -1029,8 +1047,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was ein Knopf gesetzt hat, gilt für immer als unklar",
         COMMANDS,
-        "                memory.done()\n",
-        "                memory.accepted(None)\n",
+        "            memory.done()\n",
+        "            memory.accepted(None)\n",
     ),
     Mutation(
         "Dass die Länge nicht zum Werkzeug passt, erfährt das Gedächtnis nicht",
@@ -1169,6 +1187,73 @@ FAULTS: tuple[Mutation, ...] = (
         TOOL_DATA,
         "if tool.number not in known or tool.differs_from(known[tool.number])",
         "if tool.number in known and tool.differs_from(known[tool.number])",
+    ),
+    Mutation(
+        "Nach einem Programm für ein höheres Teil daneben fragt niemand",
+        PROGRAM_CHECK,
+        "        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM\n",
+        "        and False\n",
+    ),
+    Mutation(
+        "Nach jedem Programm fragt der Start nach der Höhe, auch für dasselbe Teil",
+        PROGRAM_CHECK,
+        "        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM\n",
+        "",
+    ),
+    Mutation(
+        "Die Frage nach dem anderen Teil bleibt, obwohl Z ganz oben war",
+        PROGRAM_RUNNER,
+        "ran_at_zero_mm=self._ran_at_zero_mm if basis.left_low else None,",
+        "ran_at_zero_mm=self._ran_at_zero_mm,",
+    ),
+    Mutation(
+        "Läuft nur die Spindel warm, ist vergessen, an welchem Teil das Werkzeug steht",
+        PROGRAM_RUNNER,
+        "        if checked.last_zero_mm is not None:  # Wer",
+        "        if True:  # Wer",
+    ),
+    Mutation(
+        "Kommt die Antwort auf den Start nicht an, zählt noch das Teil von davor",
+        PROGRAM_RUNNER,
+        "            if not error.begun:\n                zero_points.refused()\n",
+        "            self._ran_at_zero_mm = ran_at_before\n            if not error.begun:\n"
+        "                zero_points.refused()\n",
+    ),
+    Mutation(
+        "Ein Start, den LinuxCNC ablehnt, zählt als gelaufen",
+        PROGRAM_RUNNER,
+        "                self._ran_at_zero_mm = ran_at_before\n",
+        "",
+    ),
+    Mutation(
+        "Wer Z neu nullt, wird trotzdem jedes Mal gefragt",
+        COMMANDS,
+        'if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":',
+        "if False:",
+    ),
+    Mutation(
+        "Wer X nullt, wird nicht mehr nach der Höhe gefragt",
+        COMMANDS,
+        'if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":',
+        'if setting.name == "wcs.zero_axis":',
+    ),
+    Mutation(
+        "Nach einem fertigen Programm gilt Z als oben",
+        OPERATIONS,
+        "        self._run, self._left_low = None, True\n",
+        '        self._run, self._left_low = None, run.outcome != "finished"\n',
+    ),
+    Mutation(
+        "Von welcher Höhe ein Programm zählt, weiß die Prüfung nur ohne Verschiebung",
+        RECORDER,
+        "zero_mm=self._wcs[2] + self._g92[2],",
+        "zero_mm=self._wcs[2],",
+    ),
+    Mutation(
+        "Gemerkt wird der erste Nullpunkt des Programms statt des letzten",
+        APPROACH,
+        "        self.last_zero_mm = zero_mm\n",
+        "        self.last_zero_mm = self.last_zero_mm or zero_mm\n",
     ),
     Mutation(
         "Mit falscher Länge lassen sich auch X und Y nicht nullen",
@@ -1389,7 +1474,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ganz oben gilt der Fräser noch als im Werkstück",
         OPERATIONS,
-        "if self._run_interrupted and self._stands_on_top:",
+        "if self._left_low and self._stands_on_top:",
         "if False:",
     ),
     Mutation(
@@ -1482,8 +1567,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem abgebrochenen Lauf fragt niemand strenger",
         PROGRAM_CHECK,
-        "    if run_interrupted and preview",
-        "    if False and preview",
+        "    if situation.run_interrupted and leaves",
+        "    if False and leaves",
     ),
     Mutation(
         "Wer nach dem Stopp neu lädt, wird nicht gefragt",
@@ -2553,6 +2638,79 @@ FAULTS: tuple[Mutation, ...] = (
         "        return profile\n",
     ),
     Mutation(
+        "Ein von Hand geändertes Profil gilt nach dem nächsten Einschalten ohne ein Wort",
+        PROFILE_MANAGER,
+        "        if self._is_changed_by_hand(state):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein geänderter Kommentar im aktiven Profil hält die Maschine an",
+        PROFILE_MANAGER,
+        'content is not None and _digest_of_values(content) != in_force["sha256"]',
+        'content is not None and _sha256(content) != in_force["sha256"]',
+    ),
+    Mutation(
+        "Eine neue Warnung nach einem Update steht nur unter „Diagnose“",
+        PROFILE_MANAGER,
+        "        if unseen:\n            # SAFETY: A new version",
+        "        if False:\n            # SAFETY: A new version",
+    ),
+    Mutation(
+        "Bestätigte Warnungen sind beim nächsten Start vergessen",
+        PROFILE_MANAGER,
+        '        "confirmed": sorted(warning.id for warning in warnings),\n',
+        '        "confirmed": [],\n',
+    ),
+    Mutation(
+        "Eine Ablage von davor merkt sich nie, was gilt",
+        PROFILE_MANAGER,
+        '        if is_settled and stand is None and state["active"] is not None:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ohne Vermerk gilt jede Warnung als bestätigt",
+        PROFILE_MANAGER,
+        'confirmed = in_force["confirmed"] if isinstance(in_force, Mapping) else []\n',
+        'if in_force is None:\n            return []\n        confirmed = in_force["confirmed"]\n',
+    ),
+    Mutation(
+        "Als gelesen gilt, was beim Fertigwerden in der Datei steht",
+        PROFILE_MANAGER,
+        "lambda: self._mark_active(name, stand), self._give_up",
+        "lambda: self._mark_active(name, None), self._give_up",
+    ),
+    Mutation(
+        "Die Liste verschweigt, dass jemand das aktive Profil geändert hat",
+        PROFILE_MANAGER,
+        "name == active and is_changed)",
+        "False)",
+    ),
+    Mutation(
+        "Jedes Profil der Liste heißt von Hand geändert",
+        PROFILE_MANAGER,
+        "name == active and is_changed)",
+        "is_changed)",
+    ),
+    Mutation(
+        "Ein Profil, das schon einmal galt, lässt sich löschen",
+        PROFILE_MANAGER,
+        'self._require_existing(name), self._state()\n        if name not in state["drafts"]:\n',
+        "self._require_existing(name), self._state()\n        if False:\n",
+    ),
+    Mutation(
+        "Ein Entwurf ist weg, während die Steuerung mit ihm startet",
+        PROFILE_MANAGER,
+        'raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")\n'
+        "            self._store.delete(name)\n",
+        "pass\n            self._store.delete(name)\n",
+    ),
+    Mutation(
+        "Ein neues Profil startet mit der alten Werkzeugtabelle",
+        APP,
+        "        if self._session.commands.is_saving_tools:\n",
+        "        if False:\n",
+    ),
+    Mutation(
         "„Steuerung neu starten“ startet mit den alten Werten, obwohl die Datei geändert ist",
         APP,
         "                if self._is_settled():\n",
@@ -2623,9 +2781,9 @@ FAULTS: tuple[Mutation, ...] = (
         "Ist die Platte voll, startet die Steuerung nach einem Update nicht",
         PROFILE_MANAGER,
         "            with suppress(ProfileStoreError):\n                "
-        'self._write_state(**state | {"settled_file": now})\n',
+        'self._write_state(**state | {"settled_file": now, "in_force": stand})\n',
         "            if True:\n                self._write_state(**state | "
-        '{"settled_file": now})\n',
+        '{"settled_file": now, "in_force": stand})\n',
     ),
     Mutation(
         "Auch nach dem Neustart gilt die Datei noch als geändert",
@@ -2839,8 +2997,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch nach einem Erfolg heißt es, das Aktivieren sei nicht zu Ende gekommen",
         PROFILE_MANAGER,
-        "self._write_state(active=name, drafts=drafts, settled_file=settled, activating=None)",
-        "self._write_state(active=name, drafts=drafts, settled_file=settled)",
+        "            settled_file=settled,\n            activating=None,\n",
+        "            settled_file=settled,\n",
     ),
     Mutation(
         "Scheitert das nächste Aktivieren, ist das abgebrochene vergessen",
@@ -2863,8 +3021,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Galt noch gar kein Profil, fragt der nächste Start nach einem abgebrochenen",
         PROFILE_MANAGER,
-        "self._write_state(active=name, drafts=set(), settled_file=settled, activating=None)",
-        "self._write_state(active=name, drafts=set(), settled_file=settled)",
+        "            settled_file=first.record(None),\n            activating=None,\n",
+        "            settled_file=first.record(None),\n",
     ),
     Mutation(
         "Ist die Ablage beschädigt, lässt sich nichts mehr aktivieren",
@@ -2948,14 +3106,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem halben Aktivieren verspricht die Frage einen Start, den es nicht gibt",
         PROFILE_MANAGER,
-        'return self._is_by_hand and self._read_state()["activating"] is None',
+        "return self._is_by_hand and not self._reasons_in_the_store(self._read_state())",
         "return self._is_by_hand",
     ),
     Mutation(
         "Am Bildschirm der Maschine rät die Frage zu einem Start ohne --profile",
         PROFILE_MANAGER,
-        'return self._is_by_hand and self._read_state()["activating"] is None',
-        'return self._read_state()["activating"] is None',
+        "return self._is_by_hand and not self._reasons_in_the_store(self._read_state())",
+        "return not self._reasons_in_the_store(self._read_state())",
     ),
     Mutation(
         "Ohne --profile fragt der Start nach einer Datei, die niemand genannt hat",
@@ -4782,8 +4940,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Profil lässt sich während seiner Aktivierung ändern",
         PROFILE_MANAGER,
-        "        if name == self._activator.activating:\n",
-        "        if False:\n",
+        "            if name == self._activator.activating:\n                # SAFETY",
+        "            if False:\n                # SAFETY",
     ),
     Mutation(
         "Health meldet bereit trotz ausgefallener Steuerung",
@@ -6698,8 +6856,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Entwurf macht die Aktivierung eines Profils rückgängig",
         PROFILE_MANAGER,
-        "        with self._writing:\n            self._store.mark_active(name)\n",
-        "        self._store.mark_active(name)\n",
+        "        with self._writing:\n            self._store.mark_active(name, stand)\n",
+        "        self._store.mark_active(name, stand)\n",
     ),
     Mutation(
         "An einer langsamen Platte lässt sich kein Programm laden",
@@ -7102,8 +7260,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Profil wird aktiviert, während jemand es überschreibt",
         PROFILE_MANAGER,
-        "        with self._writing:\n            if name",
-        "        if True:\n            if name",
+        "with self._writing:\n            if name == self._activator.activating:\n"
+        "                #",
+        "if True:\n            if name == self._activator.activating:\n                #",
     ),
     Mutation(
         "Ein alter Befund sperrt den Start weiter",

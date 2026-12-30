@@ -251,6 +251,10 @@ was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
   Service an ihrem Namen im Profil. Wer eine Kopie des Profils ändert und aktiviert, behält alles, solange dieser Name
   gleich bleibt. Mit einem anderen Namen ist es eine andere Maschine, und alles beginnt bei null. Vor dem Aktivieren
   steht das da. Wer eine zweite Fräse an denselben Rechner anschließt, gibt ihr deshalb einen eigenen Namen.
+- **Änderungen mit einem Editor.** Was unter **„Konfiguration“** aktiviert ist, lässt sich dort nicht ändern, nur als
+  Entwurf kopieren. Ändert jemand die Datei in der Ablage trotzdem, steht dort **„von Hand geändert“**. Die Maschine
+  arbeitet weiter mit den alten Werten, und nach dem nächsten Einschalten bleibt sie aus, bis jemand das Profil geprüft
+  und wieder aktiviert hat.
 - **Geänderte Achsen verschieben Nullpunkte.** Sind Verfahrweg, Referenzfahrt oder Antrieb einer Achse anders als
   bisher, fragt der nächste Start in jedem Koordinatensystem einmal, ob der Nullpunkt noch stimmt. Geschwindigkeit und
   Beschleunigung zählen nicht.

@@ -2638,6 +2638,26 @@ def test_on_top_the_cutter_has_left_the_workpiece() -> None:
         assert _was_interrupted(bench) is expected
 
 
+def test_where_a_finished_run_has_left_the_cutter_is_remembered_as_well() -> None:
+    """# SAFETY: Es endet 5 mm über einem hohen Teil. Das nächste ist für ein flacheres daneben."""
+    bench = _in_program()
+
+    def left_low() -> object:
+        machine = bench.status["machine"]
+        assert isinstance(machine, Mapping)
+        return machine["left_low"]
+
+    assert left_low() is False
+    bench.machine.axes[2].position = -20.0
+    bench.run_until("idle")
+    assert bench.program["state"] == "finished"
+    assert (left_low(), _was_interrupted(bench)) == (True, False)
+    for height, expected in ((-0.5, True), (0.0, False), (-20.0, False)):
+        bench.machine.axes[2].position = height
+        bench.run_for(0.1)
+        assert left_low() is expected
+
+
 def test_without_a_reference_nobody_knows_where_the_top_is() -> None:
     """# SAFETY: Nach dem Ausschalten nennt die Steuerung irgendeine Höhe, vielleicht auch 0."""
     bench = _in_program()

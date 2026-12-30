@@ -27,7 +27,9 @@ class Approach:
 
     After a stop none of that counts. The cutter is probably still in the workpiece, and how high
     that one is only its own program knew. The next one may be for a lower part in another vice.
-    So only a program that takes Z to the very top first is no question then.
+    So only a program that takes Z to the very top first is no question then. The same holds after
+    a program that ended as it should, but worked from another zero in Z: It knew how high its own
+    part is, and not the one in the other vice (B-130).
     """
 
     def __init__(self, *, on_top: bool = False) -> None:
@@ -35,6 +37,10 @@ class Approach:
         """Hier fährt es zur Seite, tiefer, als es selbst danach sein will."""
         self.low_start_line_after_a_stop: int | None = None
         """Hier verlässt es die Stelle vom Start, ohne Z vorher ganz nach oben zu fahren."""
+        self.leaves_at_zero_mm: float | None = None
+        """So hoch liegt dabei sein Nullpunkt in Z, in Maschinenkoordinaten."""
+        self.last_zero_mm: float | None = None
+        """So hoch lag er bei seiner letzten Fahrt."""
         self._was_on_top = on_top
         self._line: int | None = None
         """Hier fährt es zuerst zur Seite, in der Höhe vom Start."""
@@ -60,6 +66,7 @@ class Approach:
         is_sideways: bool,
         is_rapid: bool,
         ends_on_top: bool,
+        zero_mm: float,
         is_own_height: Callable[[], bool],
     ) -> None:
         """Verfolge eine Fahrt. Die Höhen sind die der wirklichen Spitze.
@@ -67,9 +74,10 @@ class Approach:
         ``is_own_height`` sagt, ob das Programm bestimmt, wie hoch sie endet, und nicht der Start.
         Das zu fragen kostet Zeit. Bei einer Million Bewegungen geschieht es nur, wo es zählt.
         """
+        self.last_zero_mm = zero_mm
         if not self._was_on_top and self.low_start_line_after_a_stop is None:
             if is_sideways or ends_mm < begins_mm - _SAME_HEIGHT_MM:
-                self.low_start_line_after_a_stop = line
+                self.low_start_line_after_a_stop, self.leaves_at_zero_mm = line, zero_mm
             self._was_on_top = ends_on_top
         if self._chooses_first:
             return

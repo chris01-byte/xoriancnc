@@ -190,6 +190,8 @@ _NO_LENGTH: Final = (
 # LinuxCNC rechnet beim Umrechnen in Zoll und zurück auf weniger genau.
 _ROUNDING_MM: Final = 1e-6
 _SAME_MM: Final = 0.001
+_SAME_ZERO_MM: Final = 0.01
+"""So genau liegen zwei Nullpunkte gleich hoch."""
 
 
 @dataclass(frozen=True)
@@ -265,6 +267,9 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
+    ran_at_zero_mm: float | None = None
+    """So hoch lag der Nullpunkt in Z, mit dem das letzte Programm zuletzt fuhr. ``None``, wenn Z
+    seither oben war oder jemand Z neu genullt hat."""
     spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, 24000.0))
     rpm_word: float = 0.0
     """Diese Drehzahl gilt, solange das Programm keine nennt."""
@@ -379,7 +384,7 @@ def find_problems(
                     preview.tool_table_line,
                 )
             )
-        findings.extend(_low_start(preview, run_interrupted=situation.run_interrupted))
+        findings.extend(_low_start(preview, situation))
         if preview.zero_from_start_line is not None:
             findings.append(
                 Finding(
@@ -694,9 +699,11 @@ def _changed_tools(
         )
 
 
-def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
+def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """Frage, ob der Fräser frei steht, bevor das Programm von hier aus losfährt."""
-    if run_interrupted and preview.low_start_line_after_a_stop is not None:
+    leaves, zero_mm = preview.low_start_line_after_a_stop, preview.leaves_at_zero_mm
+    ran_at_mm = situation.ran_at_zero_mm
+    if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
         yield Finding(
@@ -704,7 +711,22 @@ def _low_start(preview: Summary, *, run_interrupted: bool) -> Iterator[Finding]:
             "Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben. Steckt der Fräser "
             "noch im Werkstück, oder ragt es höher auf, als dieses Programm annimmt, fährt er "
             "hinein. Dann abbrechen, Z ganz nach oben fahren und neu prüfen.",
-            preview.low_start_line_after_a_stop,
+            leaves,
+        )
+    elif (
+        leaves is not None
+        and zero_mm is not None
+        and ran_at_mm is not None
+        and abs(zero_mm - ran_at_mm) > _SAME_ZERO_MM
+    ):
+        # SAFETY: Two parts of different height. The last program ended 5 mm above the high one, and
+        # this one goes down to 5 mm above the flat one, right where the tool stands (B-130).
+        yield Finding(
+            "low_start",
+            "Das letzte Programm fuhr mit einem anderen Nullpunkt in Z, und Z war seither nicht "
+            "ganz oben. Steht das Werkzeug noch über oder in einem höheren Teil, fährt es hinein. "
+            "Dann abbrechen, Z ganz nach oben fahren und neu prüfen.",
+            leaves,
         )
     elif preview.low_start_line is not None:
         yield Finding(

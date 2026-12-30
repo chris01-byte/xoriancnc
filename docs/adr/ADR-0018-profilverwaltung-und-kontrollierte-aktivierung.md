@@ -6,7 +6,8 @@ WebSocket-Verbindungen zu trennen ([ADR-0023](ADR-0023-maschinenprozess-als-disp
 **Datum:** 2026-07-11
 
 **Beziehungen:** Wem Nullpunkte und Werkzeuge gehören, regelt seit 2026-12-30
-[ADR-0030](ADR-0030-daten-gehoeren-zur-maschine.md)
+[ADR-0030](ADR-0030-daten-gehoeren-zur-maschine.md), ebenso, was geschieht, wenn jemand das aktive Profil von Hand
+ändert oder ein Update dazu eine neue Warnung kennt
 
 ## Kontext
 

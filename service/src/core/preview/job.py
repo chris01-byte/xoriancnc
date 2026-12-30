@@ -342,7 +342,11 @@ class Summary:
     """Hier fährt es zur Seite, bevor es selbst eine Höhe wählt, und danach nach oben."""
     low_start_line_after_a_stop: int | None = None
     """Hier verlässt es die Stelle vom Start, ohne Z vorher ganz nach oben zu fahren. Ist der letzte
-    Lauf abgebrochen, genügt das für die Frage."""
+    Lauf abgebrochen oder fuhr er an einem anderen Teil, genügt das für die Frage."""
+    leaves_at_zero_mm: float | None = None
+    """So hoch liegt dabei der Nullpunkt in Z, in Maschinenkoordinaten."""
+    last_zero_mm: float | None = None
+    """So hoch lag er bei der letzten Fahrt, ``None`` ohne eine."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()
@@ -440,6 +444,8 @@ class Summary:
             uncompensated=_used_tools(document["uncompensated"]),
             low_start_line=document["low_start_line"],  # type: ignore[arg-type]
             low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
+            leaves_at_zero_mm=document["leaves_at_zero_mm"],  # type: ignore[arg-type]
+            last_zero_mm=document["last_zero_mm"],  # type: ignore[arg-type]
             zero_from_start_line=document["zero_from_start_line"],  # type: ignore[arg-type]
             zeroed_otherwise=tuple(
                 OtherZero(**other)

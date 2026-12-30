@@ -216,6 +216,8 @@ class Operations:
         self._program: _Program | None = None
         self._run: ProgramRun | None = None
         self._run_interrupted = False
+        self._left_low = False
+        """Seit dem letzten Lauf war Z nicht ganz oben."""
         """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
         self._checked_range: Mapping[str, Any] | None = None
         self._single_block = False
@@ -282,8 +284,9 @@ class Operations:
             self._respond(command_id, None if taken else "not_executed")
             if not taken:
                 self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
-        if self._run_interrupted and self._stands_on_top:
-            self._run_interrupted = False  # Jetzt ist der Fräser auf jeden Fall heraus.
+        if self._left_low and self._stands_on_top:
+            # Jetzt ist der Fräser auf jeden Fall heraus.
+            self._run_interrupted = self._left_low = False
         aborted = self._tool_change.new_abort()
         if aborted is not None:
             self._report_aborted_change(aborted)
@@ -447,6 +450,7 @@ class Operations:
             "aborted_change": aborted.as_document() if aborted is not None else None,
             "tool_told": self._tool_change.is_told,
             "run_interrupted": self._run_interrupted,
+            "left_low": self._left_low,
         }
 
     @property
@@ -1358,7 +1362,7 @@ class Operations:
         run, program = self._run, self._program
         if run is None or program is None:
             return
-        self._run = None
+        self._run, self._left_low = None, True
         # SAFETY: Kept when somebody loads another program, and also when one runs to its end that
         # only warms up the spindle or lifts the cutter by a millimetre. It is still in the part.
         if run.outcome != "finished" or run.height_confirmed:

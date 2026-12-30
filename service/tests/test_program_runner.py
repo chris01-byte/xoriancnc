@@ -1427,6 +1427,61 @@ def test_after_an_interrupted_run_the_check_is_stricter(shop: Shop) -> None:
     assert _codes(shop.check()) == ["low_start"]
 
 
+def _runs(shop: Shop, zero_mm: float | None, *confirmed: str, answer: Answer | None = None) -> None:
+    """Ein Programm läuft bis zum Ende. So hoch liegt sein Nullpunkt in Z."""
+    line = None if zero_mm is None else 1
+    heights = {"leaves_at_zero_mm": zero_mm, "last_zero_mm": zero_mm}
+    shop.previews.summary = replace(FITS, low_start_line_after_a_stop=line, **heights)
+    shop.control.revision += 1
+    if answer is not None:
+        shop.control.answers["program.start"] = answer
+    wanted = "accepted" if answer is None else "rejected"
+    assert shop.start(*confirmed)["status"] == wanted
+    shop.control.answers.pop("program.start", None)
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    shop.control.left_low = True
+    shop.control.revision += 1
+
+
+def _asks_about_the_height(shop: Shop, zero_mm: float) -> bool:
+    """Fragt der Start eines Programms, dessen Nullpunkt in Z so hoch liegt?"""
+    heights = {"leaves_at_zero_mm": zero_mm, "last_zero_mm": zero_mm}
+    shop.previews.summary = replace(FITS, low_start_line_after_a_stop=1, **heights)
+    return _codes(shop.check()) == ["low_start"]
+
+
+def test_two_parts_of_different_height_never_mix(shop: Shop) -> None:
+    """# SAFETY: In G54 ein hohes, in G55 ein flaches. Das eine Programm endet dicht über dem hohen,
+    das andere beginnt mit „G0 Z5“ und führe dort hinein (B-130)."""
+    shop.load()
+    assert not _asks_about_the_height(shop, -80.0), "nach dem Start der Steuerung lief noch keines"
+    _runs(shop, -40.0)
+    assert not _asks_about_the_height(shop, -40.0)
+    assert _asks_about_the_height(shop, -80.0)
+    # Eines, das nichts bewegt, lässt das Werkzeug, wo es ist.
+    _runs(shop, None)
+    assert _asks_about_the_height(shop, -80.0)
+    # Ebenso eines, das LinuxCNC nicht begann. Kam nur die Antwort nicht an, lief es vielleicht.
+    _runs(shop, -80.0, "low_start", answer=Answer("busy", begun=False))
+    assert _asks_about_the_height(shop, -80.0)
+    _runs(shop, -80.0, "low_start", answer=Answer("not_executed", begun=True))
+    assert _asks_about_the_height(shop, -40.0)
+    assert not _asks_about_the_height(shop, -80.0)
+    # Fuhr Z inzwischen ganz nach oben, steht es über beiden.
+    shop.control.left_low = False
+    assert not _asks_about_the_height(shop, -40.0)
+
+
+def test_who_zeroes_z_stands_at_the_part_it_is_about(shop: Shop) -> None:
+    """Ohne Werkzeuglängen nullt er nach jedem Wechsel neu. Sonst käme die Frage jedes Mal."""
+    shop.load()
+    _runs(shop, -40.0)
+    for axis, asks in (("x", True), ("z", False)):
+        zero = {"axis": axis, "wcs": "g54"}
+        assert shop.run("wcs.zero_axis", zero)["status"] == "accepted"
+        assert _asks_about_the_height(shop, -80.0) is asks
+
+
 def test_the_check_knows_what_the_spindle_of_this_machine_can_do(tmp_path: Path) -> None:
     """# SAFETY: Mit einem Ausgang nur für „ein“ bliebe sie bei M4 stehen."""
     summary = replace(FakePreviews().summary, reverse_line=2, synchronized_line=3)

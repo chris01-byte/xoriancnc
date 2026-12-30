@@ -527,6 +527,10 @@ class RuntimeSupervisor:
         SAFETY: A running power stage must never be reconfigured or restarted.
         """
         is_old = time.monotonic() - self.measured_at > OUTDATED_AFTER_SECONDS
+        if self._session.commands.is_saving_tools:
+            # SAFETY: Both profiles may be stands of one machine and share its table. The new
+            # control would begin with the old lengths while the screen shows the new ones.
+            return "busy", "Gerade wird die Werkzeugtabelle gespeichert."
         return _activation_blocker(
             {} if is_old else self.snapshot(), in_transition=self._in_transition
         )

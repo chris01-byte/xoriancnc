@@ -450,6 +450,22 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
     run(scenario)
 
 
+def test_nothing_is_activated_while_a_tool_table_is_being_saved(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Zwei Profile derselben Maschine teilen sich die Tabelle. Die neue Steuerung begänne
+    mit den alten Längen, und auf dem Bildschirm stünden die neuen."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("neu")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        async with plant.supervisor._session.commands._replacing_tool_table:
+            refused = plant.activate("neu")
+            assert refused.reason == "busy" and "Werkzeugtabelle" in str(refused.message)
+        assert plant.activate("neu").status == "accepted"
+        await plant.until(lambda status: status["profile_activation"]["state"] != "starting")
+
+    run(scenario)
+
+
 def test_a_profile_that_runs_but_is_not_kept_is_an_error(run) -> None:  # type: ignore[no-untyped-def]
     """# SAFETY: Beim nächsten Einschalten liefe die Maschine wieder mit dem alten."""
 

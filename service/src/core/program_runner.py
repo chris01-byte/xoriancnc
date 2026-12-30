@@ -106,6 +106,8 @@ class MachineBasis:
     aborted_change: AbortedChange | None
     run_interrupted: bool
     """Der letzte Lauf endete, bevor sein Programm zu Ende war."""
+    left_low: bool
+    """Seit dem Ende des letzten Laufs war Z nicht ganz oben."""
     parameters: bytes
     zero: ZeroPoints
     """Alle Nullpunkte, die jetzt gelten."""
@@ -163,6 +165,8 @@ class _Checked:
     """Das bestätigt der Bediener, wenn er so startet."""
     cuts_in: tuple[str, ...] = ()
     """In diesen Nullpunktsystemen fräst es, soweit das feststeht."""
+    last_zero_mm: float | None = None
+    """So hoch liegt sein Nullpunkt in Z bei der letzten Fahrt."""
 
 
 @dataclass
@@ -214,6 +218,8 @@ class ProgramRunner:
         self._unsafe: tuple[int, str] | None = None
         self._checks: OrderedDict[str, _Checked] = OrderedDict()
         self._run: _Run | None = None
+        self._ran_at_zero_mm: float | None = None
+        """So hoch lag der Nullpunkt in Z, mit dem das letzte Programm zuletzt fuhr."""
         self._running = False
         self._loading = asyncio.Lock()
         self._preview_revision = 0
@@ -318,6 +324,7 @@ class ProgramRunner:
                     last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
+                    ran_at_zero_mm=self._ran_at_zero_mm if basis.left_low else None,
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
@@ -353,7 +360,8 @@ class ProgramRunner:
         cuts_in = tuple(
             COORDINATE_SYSTEMS[use.system - 1] for use in uses if use.cuts and not is_guess
         )
-        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in)
+        last_zero_mm = result.last_zero_mm if isinstance(result, Summary) else None
+        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in, last_zero_mm)
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
@@ -474,12 +482,16 @@ class ProgramRunner:
         name = checked.check.program
         zero_points.program_begins(checked.confirmed)
         history.begins(Cause("program", name))
+        ran_at_before = self._ran_at_zero_mm
+        if checked.last_zero_mm is not None:  # Wer nur die Spindel warm laufen lässt, bleibt dort.
+            self._ran_at_zero_mm = checked.last_zero_mm
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
             if not error.begun:
                 zero_points.refused()
                 history.refused()
+                self._ran_at_zero_mm = ran_at_before
             raise
         self._checks.clear()
         zero_points.accepted(answer.id)
@@ -492,6 +504,10 @@ class ProgramRunner:
             checked.job, tracker, self._preview_revision, None if tracker is None else 0.0
         )
         self._running = True
+
+    def is_at_this_part(self) -> None:
+        """Jemand hat Z eben genullt. Das Werkzeug steht also an dem Teil, um das es jetzt geht."""
+        self._ran_at_zero_mm = None
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""

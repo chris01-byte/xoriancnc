@@ -344,8 +344,10 @@ class MachineCommandService:
                 raise
             if setting.act.is_typed:
                 memory.accepted(answer.id)
-            else:
-                memory.done()
+                return
+            memory.done()
+            if setting.name == "wcs.zero_axis" and setting.params["axis"] == "z":
+                self.programs.is_at_this_part()
 
     def _taking_back(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
         """Er nimmt eine Änderung aus dem Verlauf zurück.
@@ -443,6 +445,11 @@ class MachineCommandService:
                 raise CommandRejectedError("confirmation_required", text)
         wanted = {name: value for name, value in params.items() if name != "at_mark"}
         await self._send("axis.home", wanted, sent_at)
+
+    @property
+    def is_saving_tools(self) -> bool:
+        """Melde, ob gerade eine neue Werkzeugtabelle zu LinuxCNC und auf die Platte geht."""
+        return self._replacing_tool_table.locked()
 
     async def _replace_tool_table(
         self, params: Mapping[str, object], sent_at: float | None

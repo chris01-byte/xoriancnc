@@ -128,7 +128,7 @@ class FakeMachineControl:
         self.feed_rate_set = 600.0
         self.tool_change: Mapping[str, int] | None = None
         self.aborted_change: AbortedChange | None = None
-        self.run_interrupted = False
+        self.run_interrupted = self.left_low = False
         self.measured: dict[str, Any] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
         self.spindle_direction = "stopped"
@@ -241,6 +241,7 @@ class FakeMachineControl:
             "tool_change": self.tool_change,
             "aborted_change": self.aborted_change.as_document() if self.aborted_change else None,
             "run_interrupted": self.run_interrupted,
+            "left_low": self.left_low,
             "tool_told": self.tool_told,
             "revision": self.revision,
             "finished_command": self.finished_command,
@@ -287,6 +288,7 @@ class FakeMachineControl:
             tools={tool.number: tool for tool in self.tools.tools},
             aborted_change=self.aborted_change,
             run_interrupted=self.run_interrupted,
+            left_low=self.left_low,
             parameters=self.parameters,
             zero=self._zero(),
             finished_command=self.finished_command,

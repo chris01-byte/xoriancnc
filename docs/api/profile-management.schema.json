@@ -14,9 +14,23 @@
       "properties": {
         "name": { "$ref": "#/$defs/profile_name" },
         "draft": { "type": "boolean" },
-        "active": { "type": "boolean" }
+        "active": { "type": "boolean" },
+        "changed_by_hand": {
+          "type": "boolean",
+          "description": "Nur beim aktiven Profil true: Die Datei in der Ablage lautet anders als das, womit die Maschine arbeitet. Erst nach dem Aktivieren gilt, was jetzt darin steht."
+        }
       },
-      "required": ["name", "draft", "active"],
+      "required": ["name", "draft", "active", "changed_by_hand"],
+      "additionalProperties": false
+    },
+    "profile_delete": {
+      "type": "object",
+      "description": "Antwort auf DELETE /profiles/{name}.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "deleted": { "$ref": "#/$defs/profile_name" }
+      },
+      "required": ["v", "deleted"],
       "additionalProperties": false
     },
     "profile_list": {

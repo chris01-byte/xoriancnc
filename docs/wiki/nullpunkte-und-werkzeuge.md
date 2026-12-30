@@ -7,13 +7,16 @@ von vorn.
 
 - [Zwei Arten von Koordinaten](#zwei-arten-von-koordinaten)
 - [Nullpunkt setzen](#nullpunkt-setzen)
-- [Mehrere Teile und Messen](#mehrere-teile-und-messen)
+- [Verlauf ansehen und zurücknehmen](#verlauf-ansehen-und-zurücknehmen)
+- [Mehrere Teile](#mehrere-teile)
+- [Eine Strecke messen](#eine-strecke-messen)
 - [Programme starten nur ohne Verschiebung](#programme-starten-nur-ohne-verschiebung)
 - [Was ein Programm verstellen kann](#was-ein-programm-verstellen-kann)
 - [Warum die Werkzeuglänge zählt](#warum-die-werkzeuglänge-zählt)
 - [Werkzeuge anlegen](#werkzeuge-anlegen)
 - [Z einrichten, Schritt für Schritt](#z-einrichten-schritt-für-schritt)
 - [Welches Werkzeug steckt?](#welches-werkzeug-steckt)
+- [Wo das alles gespeichert ist](#wo-das-alles-gespeichert-ist)
 
 ## Zwei Arten von Koordinaten
 
@@ -35,29 +38,49 @@ immer. Mehrere helfen, wenn mehrere Werkstücke gleichzeitig aufgespannt sind.
 3. **„X auf 0 setzen“** drücken und bestätigen. Genauso für Y. Für Z zuerst
    [Z einrichten](#z-einrichten-schritt-für-schritt) lesen, dort zählt auch die Werkzeuglänge.
 
-An einer Kante steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das muss man
-einrechnen: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Z nach oben fahren, mit
-der Schrittweite 1 mm dreimal nach rechts und erst dort **„X auf 0 setzen“**.
+**An einer Kante** steht die Mitte der Spindel um den halben Durchmesser des Fräsers daneben. Das trägt man in
+demselben Fenster ein: Berührt ein 6-mm-Fräser die linke Kante von links, steht die Spindel bei X −3. Also **„X auf 0
+setzen“** drücken, bei **„X ist hier (mm)“** statt 0 die Zahl −3 eingeben und bestätigen.
 
-Ohne Fahren geht es in MDI mit `G10 L20 P0 X-3`. P0 ist das Koordinatensystem, das gerade gewählt ist, P1 dagegen immer
-G54. MDI ist das Feld **„MDI-Zeile“** in der Ansicht **„Programm“**. Was man dort eingibt, kostet vor dem nächsten Start
-[einmal eine Frage](#was-ein-programm-verstellen-kann), die Knöpfe nicht.
+Benutzt man mehrere Koordinatensysteme, fragt das Fenster jedes Mal, welches gemeint ist, und schlägt keines vor. Unter
+jedem steht das Programm, das zuletzt darin gefräst hat. Der Grund: Nach jedem Programm gilt wieder G54, und wer in G55
+nullen will und das Wählen vergisst, verstellt sonst das erste Teil.
+
+![Beim Nullen ist zu wählen, welches Koordinatensystem gemeint ist](bilder/nullen.png)
 
 Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
 
-Nullpunkte überstehen Ausschalten und Neustart. Fällt dem Rechner in dem Augenblick der Strom aus, in dem man
-sie setzt, kann die letzte Änderung fehlen. Nach einem Stromausfall deshalb nachmessen.
+Nullpunkte überstehen Ausschalten und Neustart. **Fällt der Strom aus,** kann die letzte Änderung fehlen. Danach fragt
+der Startdialog deshalb in jedem Koordinatensystem einmal, ob der Nullpunkt stimmt.
 
-## Mehrere Teile und Messen
+## Verlauf ansehen und zurücknehmen
+
+Unter **„Einrichten“** zeigt **„Nullpunkte“** alle benutzten Koordinatensysteme und die letzten 50 Änderungen: wann,
+wodurch, vorher und nachher. Dort steht auch, was ein Programm verstellt hat.
+
+**„Zurücknehmen“** holt die Werte von davor zurück, nach einer Rückfrage, die sie nennt. Bewegen tut sich dabei nichts.
+Es geht nur, solange noch gilt, was die Änderung gesetzt hat. Liegt darüber schon eine neuere, nimmt man zuerst diese
+zurück.
+
+![Nullpunkte und ihre letzten Änderungen](bilder/nullpunkte.png)
+
+## Mehrere Teile
 
 **Ein zweites Teil auf dem Tisch** bekommt ein eigenes Koordinatensystem: G55 wählen und dort mit den Knöpfen nullen.
-Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist, und niemand fragt nach.
+Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist.
 
-**Zum Messen** ein Koordinatensystem wählen, das sonst niemand benutzt, etwa G59: dort **„X auf 0 setzen“**, wegfahren,
-ablesen. Danach wieder das eigene wählen.
+> [!CAUTION]
+> **Sind die Teile verschieden hoch,** steht das Werkzeug nach dem einen vielleicht noch über dem hohen, und das nächste
+> Programm fährt zuerst hinab: in das hohe Teil hinein. Der Startdialog fragt deshalb, solange Z seither nicht ganz oben
+> war. Am besten endet jedes Programm mit `G53 G0 Z0`. Dann fragt niemand.
 
-**Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu, bevor er etwas auf 0 setzt. Sonst
-verstellt er den Nullpunkt des ersten Teils.
+**Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu.
+
+## Eine Strecke messen
+
+**„Strecke messen“** unter „Einrichten“ drücken, wegfahren, ablesen. Über den Istwerten steht dann **„Strecke“**, und die
+Zahlen sagen, wie weit jede Achse von dort weg ist. Noch einmal gedrückt, zählt es von der neuen Stelle an. Kein
+Nullpunkt ändert sich dabei. Mit **„Werkstück G54“** kommen die gewohnten Istwerte zurück.
 
 ## Programme starten nur ohne Verschiebung
 
@@ -70,15 +93,15 @@ Mit `G52` und `G92` lässt sich alles verschieben, was die Steuerung an Koordina
 
 Deshalb gilt hier: **Kein Programm startet mit einer Verschiebung von vorher.** Es fährt immer von dem Nullpunkt aus,
 der im Startdialog steht. Gilt noch eine, steht über den Istwerten **„verschoben (G52, G92)“**, und der Start ist
-gesperrt. Dann in MDI `G92.1` eingeben und neu prüfen.
+gesperrt. Dann in MDI `G92.1` eingeben und neu prüfen. MDI ist das Feld **„MDI-Zeile“** in der Ansicht **„Programm“**.
 
 ![Der Startdialog sperrt, weil noch eine Verschiebung gilt](bilder/startdialog-gesperrt.png)
 
 | Dafür nimmt mancher `G52` oder `G92` | So geht es hier |
 |---|---|
 | Nullen am Teil, `G92 X0 Y0 Z0` | die Knöpfe **„X auf 0 setzen“**, **„Y auf 0 setzen“** und **„Z auf 0 setzen“** |
-| ein zweites Teil, `G52 X60` | [ein eigenes Koordinatensystem](#mehrere-teile-und-messen) |
-| Messen, `G92 X0` | [ein Koordinatensystem, das sonst niemand benutzt](#mehrere-teile-und-messen) |
+| ein zweites Teil, `G52 X60` | [ein eigenes Koordinatensystem](#mehrere-teile) |
+| Messen, `G92 X0` | [„Strecke messen“](#eine-strecke-messen) |
 
 Im Programm ist beides erlaubt. Setzt es selbst eine Verschiebung, fährt es mit ihr. Nimmt es die von vorher selbst
 zurück, bevor es fährt, startet es auch. Lässt es am Ende eine stehen, startet das nächste nicht.
@@ -112,14 +135,15 @@ was er genannt hat.
 - Nach manchem Update beginnt die Steuerung von vorn und fragt in jedem Koordinatensystem einmal, ob der Nullpunkt
   stimmt.
 
+**So kommt man zurück:** Unter **„Einrichten“** auf **„Nullpunkte“** drücken und die Änderung
+[zurücknehmen](#verlauf-ansehen-und-zurücknehmen). Das gilt für jeden Nullpunkt samt Drehung und für die festen Stellen
+von `G28` und `G30`. Was dort nicht steht:
+
 | Verstellt mit | So kommt man zurück |
 |---|---|
 | `G52`, `G92` (Verschiebung) | in MDI `G92.1`. **„X auf 0 setzen“** nimmt sie für diese Achse von selbst zurück |
-| `G10 L2`, `G10 L20` (Nullpunkt) | den Nullpunkt neu setzen |
-| `G10 L2 … R…` (Drehung) | in MDI `G10 L2 P1 R0` (P1 steht für G54, P2 für G55 und so weiter), **danach** X und Y neu setzen |
-| `G28.1`, `G30.1` (feste Stelle) | an die richtige Stelle fahren und denselben Befehl in MDI eingeben |
-| `G43.1`, `G43.2` (Längenkorrektur mit Versatz zur Seite) | in MDI `G43` mit dem richtigen `H` oder `G49` |
-| `G10 L1`, `G10 L10`, `G10 L11` (Maße eines Werkzeugs) | unter **„Werkzeuge“** die richtigen Werte speichern. Die Ansicht zeigt weiter die alten, auch wenn LinuxCNC schon mit anderen rechnet |
+| `G43.1`, `G43.2` (Längenkorrektur mit Versatz zur Seite) | unter **„Werkzeuge“** auf **„Was steckt?“** drücken und es noch einmal sagen |
+| `G10 L1`, `G10 L10`, `G10 L11` (Maße eines Werkzeugs) | unter **„Werkzeuge“** steht dann eine gelbe Zeile. **„Vergleichen“** zeigt beide Maße, und man wählt, welche gelten |
 
 > [!CAUTION]
 > Wer in MDI mit `G10 L20` nullt, solange noch eine Verschiebung oder Drehung gilt, liegt daneben, sobald sie weg
@@ -157,47 +181,50 @@ drücken:
 | **„Länge (mm)“** | siehe oben |
 | **„Durchmesser (mm)“** | gebraucht für `G41` und `G42`, sonst zum Vergleichen beim Wechsel |
 
-**„Länge messen“** mit einem Messtaster ist zurzeit gesperrt. Längen trägt man von Hand ein oder übernimmt
-sie, wie der nächste Abschnitt es zeigt.
+**„Länge messen“** mit einem Messtaster ist zurzeit gesperrt. Längen trägt man von Hand ein oder lässt sie die Steuerung
+ausrechnen, wie der nächste Abschnitt es zeigt.
+
+Hat jemand die Tabelle an einem anderen Gerät geändert, während man selbst daran schreibt, lehnt die Steuerung das
+Speichern ab. Dann das Fenster schließen, neu öffnen und noch einmal ändern.
 
 ## Z einrichten, Schritt für Schritt
 
-So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, der immer an derselben
-Stelle bleibt, etwa ein Endmaß auf dem Tisch. Auch die leere Spindelnase muss ihn erreichen. Reicht Z nicht so
-weit herunter, einen höheren Klotz nehmen.
+So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, den jedes Werkzeug berühren
+kann, etwa ein Endmaß auf dem Tisch.
 
-**Einmal: den festen Punkt merken.** Dafür dient das Koordinatensystem G59.3. Danach für nichts anderes mehr
-benutzen.
+**Einmal: die Bezugshöhe merken.**
 
-1. Werkzeug herausnehmen. In MDI `M61 Q0` und danach `G49` eingeben.
-2. Ansicht **„Einrichten“**, das Koordinatensystem G59.3 wählen.
-3. Mit der leeren Spindelnase vorsichtig bis zum festen Punkt fahren, am Ende mit 0,01 mm Schrittweite.
-4. **„Z auf 0 setzen“** drücken und bestätigen.
+1. Werkzeug herausnehmen. Unter **„Werkzeuge“** auf **„Was steckt?“** drücken, „nichts“ wählen, **„So ist es“**.
+2. Ansicht **„Einrichten“**: mit der leeren Spindelnase vorsichtig bis zum festen Punkt fahren, am Ende mit 0,01 mm
+   Schrittweite.
+3. Wieder unter **„Werkzeuge“** auf **„Bezugshöhe“** drücken, dann **„Höhe merken“**.
 
-**Für jedes Werkzeug: die Länge übernehmen.** Das geht auch Monate später noch, für ein einzelnes neues
-Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge erst einmal 0 eintragen.
+Reicht die leere Spindel nicht so weit herunter, nimmt man statt ihrer ein Werkzeug, dessen Länge genau bekannt ist und
+schon in der Tabelle steht. Dann bei „Was steckt?“ dieses nennen.
 
-1. In MDI `G49` eingeben und das Koordinatensystem G59.3 wählen. Steht über den Istwerten „verschoben“, dazu
-   `G92.1` eingeben. Vorher übernimmt die Oberfläche keine Länge.
-2. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
-3. Ansicht **„Werkzeuge“**, das Werkzeug wählen, **„Bearbeiten“**, dann **„Aktuelle Z-Position als Länge
-   übernehmen“**. Eine Rückfrage nennt die Zahl. Sie ist die Länge ab der Spindelnase und muss zum Augenschein
-   passen.
-4. **„Länge übernehmen“** drücken, danach **„Werkzeug speichern“**. Erst dann gilt sie.
-5. **Zum Schluss wieder G54 wählen.** Bleibt G59.3 gewählt, läuft das nächste Programm am falschen Ort, und
-   niemand fragt nach.
+**Für jedes Werkzeug: die Länge.** Das geht auch Monate später noch, für ein einzelnes neues Werkzeug. Der feste Punkt
+darf inzwischen aber nicht verrutscht sein, sonst merkt man sich zuerst die Bezugshöhe neu.
+
+1. Das Werkzeug einsetzen und bis zu **demselben** Punkt fahren.
+2. Unter **„Werkzeuge“** das Werkzeug wählen und **„Bearbeiten“** drücken, ein neues mit **„Werkzeug anlegen“**.
+3. **„Länge aus Z-Position“** drücken. Die Zahl steht dann im Feld. Es ist die Länge ab der Spindelnase, und sie muss zum
+   Augenschein passen.
+4. **„Werkzeug speichern“** drücken. Erst dann gilt sie.
+
+Welches Koordinatensystem dabei gewählt ist, welche Verschiebung oder welche Längenkorrektur gilt, ist gleich. Die
+Steuerung rechnet mit der Höhe der Maschine.
 
 **Für jedes Werkstück: die Höhe setzen.**
 
 1. Das Koordinatensystem G54 wählen.
-2. Ein Werkzeug einsetzen und nennen: in MDI `M61 Q1`, dann `G43 H1` (hier für T1).
-3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken. Gilt noch die Länge eines
-   anderen Werkzeugs, lehnt die Steuerung ab und nennt die Zeile, die in MDI fehlt. Das geschieht auch, wenn man
-   das Werkzeug erst beim Wechsel im Programm eingesetzt und dann „Stopp“ gedrückt hat.
+2. Ein Werkzeug einsetzen und es unter **„Werkzeuge“** mit **„Was steckt?“** nennen.
+3. Damit die Oberseite des Werkstücks berühren und **„Z auf 0 setzen“** drücken. Gilt noch die Länge eines anderen
+   Werkzeugs, lehnt die Steuerung ab. Dann zuerst Schritt 2. Das geschieht auch, wenn man das Werkzeug erst beim Wechsel
+   im Programm eingesetzt und dann „Stopp“ gedrückt hat.
 
 **Danach mit einem zweiten Werkzeug prüfen.** Mit dem ersten stimmt es immer, auch wenn eine Länge falsch ist.
 
-1. Z nach oben fahren, T2 einsetzen, in MDI `M61 Q2`, dann `G43 H2`.
+1. Z nach oben fahren, T2 einsetzen und mit **„Was steckt?“** nennen.
 2. Den Regler für den Eilgang auf 10 % stellen und eine Hand an den Not-Aus legen.
 3. In MDI `G0 Z50` eingeben. Die Spitze muss 50 mm über dem Werkstück stehen. Tut sie es nicht, ist eine der
    beiden Längen falsch.
@@ -205,29 +232,35 @@ Werkzeug. Ein neues Werkzeug vorher [anlegen](#werkzeuge-anlegen) und als Länge
 **Wer später die Länge des Werkzeugs ändert, mit dem Z gesetzt wurde, setzt Z danach neu auf 0.** Sonst fährt
 es um den Unterschied zu tief oder zu hoch.
 
-> [!CAUTION]
-> Die Oberfläche übernimmt die Höhe im gerade gewählten Koordinatensystem. Ist beim Übernehmen ein anderes gewählt als G59.3, stimmt die
-> Länge nicht zu den übrigen, und das Werkzeug fährt zu tief oder zu hoch.
-
 ## Welches Werkzeug steckt?
 
 LinuxCNC sieht das Werkzeug nicht. Es merkt sich nur, was man ihm gesagt hat. Das kann falsch sein:
 
-- **nach jedem Neustart:** Dann glaubt es, die Spindel sei leer.
+- **nach jedem Neustart:** Dann glaubt es, die Spindel sei leer. Links steht **„zuletzt T…?“**, wenn vorher eines
+  steckte.
 - **nach einem abgebrochenen Wechsel:** Dann glaubt es, das vorige stecke noch. Links steht dann **„vielleicht
   T…“**.
 
-In beiden Fällen **Nummer und Länge** nennen, zwei Zeilen in MDI:
-
-| In der Spindel steckt | Eingeben |
-|---|---|
-| zum Beispiel T3 | `M61 Q3`, danach `G43 H3` |
-| nichts | `M61 Q0`, danach `G49` |
+In beiden Fällen nachsehen, unter **„Werkzeuge“** auf **„Was steckt?“** drücken, das richtige antippen und **„So ist
+es“** drücken. Steht es nicht zur Wahl, es zuerst in der Tabelle antippen. Danach gelten Nummer **und** Länge. Bewegen
+tut sich dabei nichts.
 
 > [!CAUTION]
-> **`M61` allein ändert nur die Nummer, nicht die Länge.** Der Fräser fährt dann um seine Länge zu tief ins
-> Werkstück. Neben dem T muss danach **„Länge …“** mit dem Wert aus der Tabelle stehen und nicht
-> „ohne Längenkorrektur“.
+> In MDI geht es auch, mit `M61 Q3` und danach `G43 H3` für T3, oder `M61 Q0` und danach `G49` für die leere Spindel.
+> **`M61` allein ändert nur die Nummer, nicht die Länge.** Der Fräser fährt dann um seine Länge zu tief ins Werkstück.
+> Der Knopf macht immer beides.
 
 Steht die Spindel dabei, gilt danach auch keine Drehzahl mehr: Zum nächsten `M3` gehört ein `S`, denn die vorige war
 für ein anderes Werkzeug.
+
+## Wo das alles gespeichert ist
+
+Nullpunkte, ihr Verlauf, Werkzeuge und Bezugshöhe gehören zur **Maschine**, nicht zum Profil. Erkannt wird sie an ihrem
+Namen, dem **„Maschinennamen“** im Profil. Eine Kopie des Profils mit anderer Geschwindigkeit behält also alles, solange
+dieser Name gleich bleibt. Ein anderer Name heißt: eine andere Maschine, und alles beginnt bei 0. Der Assistent sagt vor
+dem Aktivieren, wessen Daten danach gelten.
+
+- Der Simulator und eine echte Maschine teilen sich nie etwas, auch nicht unter demselben Namen.
+- Ändert man im Profil Verfahrweg, Referenzfahrt oder Antrieb einer Achse, liegt dieselbe Stelle danach woanders. Der
+  Startdialog fragt dann in jedem Koordinatensystem einmal, und die Bezugshöhe ist neu zu merken.
+- Die Dateien liegen unter `~/.xoriancnc/machines/`. Zum Sichern diesen Ordner kopieren, dazu `profiles` und `programs`.

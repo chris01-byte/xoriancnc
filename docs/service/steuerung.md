@@ -26,8 +26,8 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Die Referenzfahrt ist abgebrochen. … | Ein Referenzschalter löste zu früh aus, klemmt oder war nicht zu finden. Der erste Satz nennt Achse und Grund | An der Maschine nachsehen, dann neu beginnen |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem
-sie gesetzt werden, können die letzten 0,3 s fehlen, ohne Meldung. Die Rückfrage danach
-kommt mit LP-10.
+sie gesetzt werden, können die letzten 0,3 s fehlen. Danach fragt die Startprüfung in
+jedem Nullpunktsystem einmal, ob es noch stimmt (ADR-0030).
 
 Von allein startet nichts neu. Stopp und Ausschalten bleiben auch nach einem
 Ausfall anklickbar. Der Service antwortet dann aber ehrlich, dass sie die
@@ -148,13 +148,14 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Bohrzyklen G87 und G88 sind in LinuxCNC nicht fertig | Statt `G88` gehen `G85` und `G89`. `G87` als einzelne Wege schreiben |
 | Hier endet die Datei ohne M2, M30 oder % | `M2` anhängen |
 | Werkzeug T… hat … die Länge 0 | Länge messen und eintragen. Bestätigen nur, wenn der Nullpunkt mit diesem Werkzeug gesetzt ist |
-| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. Der Nullpunkt gilt aber weiter, und ohne Längenkorrektur fährt das Programm von gestern um die ganze Länge zu tief. In MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
+| Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. Der Nullpunkt gilt aber weiter, und ohne Längenkorrektur fährt das Programm von gestern um die ganze Länge zu tief. Unter „Werkzeuge“ mit „Was steckt?“ nennen, dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | Steht der Fräser noch im Werkstück, zieht er quer hindurch. Abbrechen, Z nach oben fahren, neu prüfen |
+| Das letzte Programm fuhr mit einem anderen Nullpunkt in Z, und Z war seither nicht ganz oben | Zwei verschieden hohe Teile: Das Werkzeug steht noch über dem hohen, und dieses Programm fährt für das flache hinab. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Wer Z seither mit dem Knopf genullt hat, steht am richtigen Teil und wird nicht gefragt |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
 | Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
-| Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt. Ist es ein anderes, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Dann neu prüfen |
+| Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt, und es unter „Werkzeuge“ mit „Was steckt?“ nennen. Dann neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein System selbst. Liegt das Teil dort, wo G55 gesetzt ist, abbrechen und das Programm ändern oder G54 setzen. Steht dort „nur aus Versehen neu gesetzt“: Wer nach dem Programmende vergessen hat, G54 zu wählen, hat G55 verstellt. Dann beide neu setzen |
 | Jetzt gilt G55, nicht G54. Beim Wechseln gab es eine Fehlermeldung, oder jemand hat es gestoppt | Scheitert `G55 G0 X500` an der Grenze oder stoppt jemand die Fahrt, gilt G55 trotzdem. Das richtige System wählen, neu prüfen |
@@ -222,10 +223,10 @@ ausschaltet. Der Dialog nennt das Werkzeug.
 | `T0 M6` | Die Spindel soll leer werden. Gefragt wird auch, wenn sie es schon ist |
 | Nach dem Wechsel | Z bleibt oben, bis das Programm es bewegt. Dessen Länge gilt erst mit `G43` |
 | „LinuxCNC wartet auf …, nicht auf …" | Die Bestätigung nannte ein anderes Werkzeug. Es bewegt sich nichts |
-| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug oder einer leeren Spindel. Steckt schon das neue, in MDI nennen: `M61 Q3`, dann `G43 H3` (hier für T3). Sonst fragt die nächste Startprüfung danach |
+| Stopp, Not-Aus oder Ausschalten beim Warten | Der Wechsel ist abgebrochen, LinuxCNC rechnet weiter mit dem vorigen Werkzeug oder einer leeren Spindel. Steckt schon das neue, es unter „Werkzeuge“ mit „Was steckt?“ nennen. Sonst fragt die nächste Startprüfung danach |
 
-SAFETY: `M61` allein ändert nur die Nummer. Die Längenkorrektur bleibt, wie sie war, nach einem Neustart also 0.
-Der Fräser fährt dann um seine Länge zu tief.
+SAFETY: In MDI ändert `M61` allein nur die Nummer. Die Längenkorrektur bleibt, wie sie war, nach einem Neustart also 0,
+und der Fräser fährt um seine Länge zu tief. „Was steckt?“ (`tool.set_in_spindle`) nennt LinuxCNC immer beides.
 
 Im Profil muss die Null der Z-Achse deshalb oben liegen (`travel_max_mm = 0`). Ein anderes Profil
 lehnt der Service ab und nennt die richtigen Werte.
@@ -252,9 +253,19 @@ Ursachen:
 Alles zu einem Start liegt in seinem Laufordner
 `~/.xoriancnc/runtime/<Profil>/run/<Zeitpunkt in UTC>/`: INI, HAL,
 Werkzeugtabelle und `linuxcnc.log`. Laufordner verschwinden nach 30 Tagen, die
-letzten fünf bleiben immer. Die Nullpunkte liegen darüber in `xoriancnc.var` und
-gelten für alle Läufe. LinuxCNC arbeitet mit einer Kopie im Speicher, die der Service
-laufend dorthin sichert.
+letzten fünf bleiben immer.
+
+**Was an der Maschine eingerichtet ist,** liegt nicht dort, sondern unter
+`~/.xoriancnc/machines/<Maschine>/` (ADR-0030). Zwei Profile mit demselben Maschinennamen teilen es sich:
+
+| Datei | Inhalt |
+|---|---|
+| `xoriancnc.var` | Nullpunkte, feste Stellen, Verschiebungen. LinuxCNC arbeitet mit einer Kopie im Speicher, die der Service laufend hierher sichert |
+| `xoriancnc.known` | Wo der Bediener jeden Nullpunkt kennt. Danach entscheidet die Startprüfung, ob sie fragt |
+| `xoriancnc.history` | Die letzten 50 Änderungen |
+| `xoriancnc.notes` | Welches Werkzeug steckt, die Bezugshöhe, Abweichungen der Werkzeugmaße, das letzte Programm je Nullpunktsystem und für welche Achswerte das alles gilt |
+| `xoriancnc.open` | Es gibt sie nur, solange die Steuerung läuft. Steht sie beim Start noch da, ist der Rechner ausgegangen, und jeder Nullpunkt wird einmal bestätigt |
+| `xoriancnc.tools.json` | Werkzeugtabelle |
 
 ## Meldungen
 

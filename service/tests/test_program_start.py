@@ -177,6 +177,34 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
     assert codes(workplace.check()) == []
 
 
+def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None:
+    """# SAFETY: G54 liegt auf einem hohen Teil, G55 auf einem 40 mm flacheren daneben. Das erste
+    Programm endet 5 mm über dem hohen. Das zweite beginnt mit „G0 Z5“ und führe hinein (B-130)."""
+    workplace.accept("tool.table.update", tools=[])  # Er nullt Z mit dem Fräser, der steckt.
+    for wcs, height in (("g54", -40.0), ("g55", -80.0)):
+        workplace.rig.move(f"G53 G0 Z{height}")
+        workplace.accept("wcs.zero_axis", axis="z", wcs=wcs)
+    workplace.rig.move("G53 G0 Z0")
+    high = "G21 G90 G54\nG0 Z5\nG0 X10 Y10\nM3 S9000\nG1 Z-1 F600\nG0 Z5\nM5\nM2\n"
+    flat = high.replace("G54", "G55")
+    assert workplace.run_to_the_end(high) == "finished"
+    # Noch eines für dasselbe Teil beginnt, wo das vorige aufhörte.
+    workplace.load(high.replace("X10", "X20"))
+    assert codes(workplace.check()) == []
+
+    workplace.load(flat)
+    (finding,) = workplace.check()["findings"]
+    assert (finding["code"], finding["line"]) == ("low_start", 2)
+    assert "mit einem anderen Nullpunkt in Z" in finding["message"]
+    # Er folgt dem Rat.
+    workplace.rig.move("G53 G0 Z0")
+    assert codes(workplace.check()) == []
+    assert workplace.run_to_the_end(flat) == "finished"
+    # Umgekehrt steht das Werkzeug jetzt neben dem hohen, tiefer als dessen Oberkante.
+    workplace.load(high)
+    assert codes(workplace.check()) == ["low_start"]
+
+
 def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:
     """# SAFETY: LinuxCNC nimmt G52 und G92 nie von selbst zurück. Gestoppt in der dritten Lage,
     fuhr das Programm beim nächsten Mal im Eilgang quer durchs Teil (B-124)."""

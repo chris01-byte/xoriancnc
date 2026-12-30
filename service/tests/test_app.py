@@ -24,7 +24,8 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
-from config.profile import MachineIdentity, MachineProfile, load_profile
+from config import profile_check
+from config.profile import MachineIdentity, MachineProfile, ProfileWarning, load_profile
 from core.configuration import default_runtime_directory
 from core.machine_data import MachineFacts, folder_of
 from core.profile_manager import (
@@ -504,6 +505,12 @@ def _wait_for_somebody(home: Path, text: str) -> tuple[ProfileStore, Path]:
     return store, first
 
 
+def _with_other_steps(home: Path) -> str:
+    """Eine Fräse ohne Warnungen, die mit denselben Kommandos anders weit fährt."""
+    path = mesa_profiles.load(home, axes__x__drive__steps_per_mm=640).source_path
+    return path.read_text(encoding="utf-8")
+
+
 def _risky(home: Path, **changes: object) -> str:
     path = mesa_profiles.load(home, axes__y__switches__max=None, **changes).source_path
     return path.read_text(encoding="utf-8")
@@ -860,6 +867,89 @@ def test_a_missing_file_counts_once_somebody_has_decided(home: Path) -> None:
     assert "fehlt oder ist nicht zu lesen" in str(_asks(home, first))
 
 
+def test_a_profile_changed_by_hand_moves_nothing_until_somebody_decides(
+    home: Path, repository_root: Path
+) -> None:
+    """# SAFETY: Am Bildschirm ist das aktive Profil schreibgeschützt, für einen Editor nicht.
+    „Konfiguration“ zeigte dann die neuen Werte, die Maschine fuhr mit den alten, und nach dem
+    nächsten Einschalten mit denen, die niemand gelesen hatte."""
+    without = {"program_file": repository_root / "profiles/sim.toml"}
+    store, first, text = _running(home)
+    kept = store.path_for("mine")
+    assert [one.changed_by_hand for one in store.list()] == [False]
+    # Nur ein Kommentar ändert an der Maschine nichts.
+    kept.write_text(f"# Von mir.\n{text}", encoding="utf-8")
+    assert _asks(home, first) is None
+
+    other = _with_other_steps(home)
+    kept.write_text(other, encoding="utf-8")
+    question = str(_asks(home, first))
+    assert "Das Profil „mine“ ist in der Ablage geändert" in question
+    assert "Bisher galt „mine“." in question and "als Entwurf" not in question
+    # Auch, wenn niemand eine Datei nennt. Dann hilft auch keine andere Zeile im Terminal.
+    assert _asks(home, None, **without) == question
+    by_hand = str(_asks(home, None, **without, is_by_hand=True))
+    assert "Ohne „--profile“" not in by_hand
+    assert [one.changed_by_hand for one in store.list()] == [True]
+    assert "in der Ablage geändert" in " ".join(store.what_is_undecided(first))
+    # Aktiviert er es wieder, kennt er es.
+    store.mark_active("mine")
+    assert _asks(home, first) is None
+    assert [one.changed_by_hand for one in store.list()] == [False]
+    # Was gar kein Profil mehr ist, sagt selbst, warum.
+    kept.write_text("name = ", encoding="utf-8")
+    assert "gilt nicht" in str(_asks(home, first))
+
+
+def test_a_new_version_that_knows_a_new_danger_asks_before_it_moves_anything(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """# SAFETY: Nach einem Update stand sie nur unter „Diagnose“. Bestätigt hatte sie niemand."""
+    store, first = _wait_for_somebody(home, _risky(home))
+    store.mark_active("mine")
+    assert _asks(home, first) is None
+
+    before = profile_check.check_profile
+
+    def knows_more(profile: MachineProfile) -> Any:
+        issues, warnings = before(profile)
+        return issues, [*warnings, ProfileWarning("new", "axes.x", "Davon wusste niemand.")]
+
+    monkeypatch.setattr(profile_check, "check_profile", knows_more)
+    question = str(_asks(home, first))
+    assert "Zu diesem Profil gibt es noch eine Warnung zu bestätigen" in question
+    assert "Davon wusste niemand." in question
+    # Das Update sagt es schon vorher.
+    assert main(["--check", "--profile", str(first)]) == 0
+    assert "Davon wusste niemand." in capsys.readouterr().out
+    store.mark_active("mine")
+    assert _asks(home, first) is None
+
+
+def test_a_version_that_remembers_nothing_yet_asks_only_about_warnings(
+    home: Path, repository_root: Path
+) -> None:
+    """Bis LP-9 hielt der Service nicht fest, was bestätigt ist."""
+    _store, first, _text = _running(home)
+    state = home / "profiles" / ".profiles.json"
+
+    def forget() -> None:
+        document = json.loads(state.read_text("utf-8"))
+        del document["in_force"]
+        state.write_text(json.dumps(document), encoding="utf-8")
+
+    forget()
+    assert _asks(home, first) is None
+    assert json.loads(state.read_text("utf-8"))["in_force"] is not None, "ab jetzt weiß er es"
+
+    store = ProfileStore(home / "profiles")
+    store.put("risky", _risky(home))
+    store.mark_active("risky")
+    forget()
+    simulator = repository_root / "profiles/sim.toml"
+    assert "eine Warnung zu bestätigen" in str(_asks(home, None, program_file=simulator))
+
+
 def test_whoever_names_a_file_by_hand_means_it_every_time(
     home: Path, repository_root: Path
 ) -> None:
@@ -1051,7 +1141,7 @@ def test_a_store_from_before_asks_once(
     if is_there:
         first.write_text(_risky(home), encoding="utf-8")
     store = ProfileStore(home / "profiles")
-    store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+    store.put("mine", _with_other_steps(home))
     # So steht es auch in einer Fassung vom 30.12.2026, mit der Prüfsumme des ganzen Textes.
     state = {"active": "mine", "drafts": [], "from_file": None, "file_seen": "0" * 64}
     (home / "profiles" / ".profiles.json").write_text(json.dumps(state), encoding="utf-8")

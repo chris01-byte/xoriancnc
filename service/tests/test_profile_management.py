@@ -311,6 +311,63 @@ def test_a_draft_that_cannot_be_read_can_still_be_replaced(
     assert store.read("neu") == "a = 2\n"
 
 
+def test_a_draft_can_be_deleted_even_if_nobody_can_read_it(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Er ließ sich weder öffnen noch ersetzen. Es blieb nur ein anderer Name."""
+    manager = _manager(repository_root, tmp_path, _Activator())
+    manager.put("draft", "name = 'x'")
+    manager.put("other", "name = 'y'")
+    (tmp_path / "profiles/draft.toml").write_bytes(b"\xff\xfe")
+    with pytest.raises(ProfileStoreError, match="lässt sich nicht lesen"):
+        manager.read("draft")
+    manager.delete("draft")
+    assert [(one.name, one.draft) for one in manager.list()] == [("sim", False), ("other", True)]
+    with pytest.raises(ProfileStoreError) as refused:
+        manager.delete("draft")
+    assert refused.value.reason == "not_found"
+    # Unter dem Namen kann es wieder einen geben.
+    assert manager.put("draft", "name = 'z'").draft
+
+
+def test_nobody_deletes_a_profile_that_was_ever_in_force(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Zu ihm geht jemand zurück, wenn ein neues nicht taugt. Es gibt keine Kopie."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    manager.put("mine", manager.read("sim"))
+    activator.activating = "mine"
+    with pytest.raises(ProfileStoreError, match="wird gerade aktiviert"):
+        manager.delete("mine")
+    activator.activating = None
+    assert _activate(manager, "mine").status == "accepted"
+    activator.on_ready()
+    for name in ("sim", "mine"):
+        with pytest.raises(ProfileStoreError, match="Löschen lassen sich nur Entwürfe"):
+            manager.delete(name)
+    assert {one.name for one in manager.list()} == {"sim", "mine"}
+
+
+def test_what_somebody_has_confirmed_is_kept_with_what_he_has_read(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Ändert jemand die Datei, während die Steuerung noch startet, läuft die Maschine mit
+    dem Geprüften. Als bekannt gilt dann das und nicht die Datei."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    text = manager.read("sim")
+    manager.put("mine", text)
+    path = tmp_path / "profiles/mine.toml"
+    changed = text.replace("400.0", "500.0")
+    assert changed != text
+    assert _activate(manager, "mine").status == "accepted"
+    path.write_text(changed, encoding="utf-8")
+    activator.on_ready()
+    listed = [(one.name, one.active, one.changed_by_hand) for one in manager.list()]
+    assert listed == [("mine", True, True), ("sim", False, False)]
+
+
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
 def test_who_activates_a_profile_repairs_a_broken_state(
     repository_root: Path, tmp_path: Path, damage: str
@@ -465,7 +522,8 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             initial_document = await initial.json()
             assert initial.status == 200
             ApiSchemaValidator().validate_profile_list(initial_document)
-            assert initial_document["profiles"] == [{"name": "sim", "draft": False, "active": True}]
+            sim = {"name": "sim", "draft": False, "active": True, "changed_by_hand": False}
+            assert initial_document["profiles"] == [sim]
 
             stored = await session.put(
                 f"{base_url}/draft-machine",
@@ -479,6 +537,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 "name": "draft-machine",
                 "draft": True,
                 "active": False,
+                "changed_by_hand": False,
             }
 
             validation = await session.post(f"{base_url}/draft-machine/validate")
@@ -488,6 +547,13 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert validation_document["valid"] is False
             assert "axes" in {error["path"] for error in validation_document["errors"]}
             assert validation_document["warnings"] == []
+
+            for name, status in (("throwaway", 404), ("sim", 400), ("draft-machine", 200)):
+                deleted = await session.delete(f"{base_url}/{name}")
+                assert deleted.status == status, name
+            ApiSchemaValidator().validate_profile_delete(await deleted.json())
+            text = '[machine]\nname = "Entwurf"\n'
+            assert (await session.put(f"{base_url}/draft-machine", data=text)).status == 200
 
             detected = await session.post(f"{base_url}/sim/detect")
             detected_document = await detected.json()

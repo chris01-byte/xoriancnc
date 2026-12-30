@@ -98,7 +98,6 @@ Warum es so gebaut ist, steht in
 | Die Ansteuerung der Mesa-Karte lief bisher nur mit dem echten Treiber und einer nachgebildeten Karte | mit der Freigabestufe F2 |
 | Probelauf, Antasten und Längenmessung sind gesperrt, weil sie gefährlich falsch arbeiteten | LP-11, LP-12 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
-| Übernimmt man eine Werkzeuglänge im falschen Koordinatensystem, stimmt sie nicht | LP-10, bis dahin [so vorgehen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
 
 Was die Prüfung im Dezember 2026 fand und was davon behoben ist, steht im
 [Lösungskonzept, Abschnitt 10](../loesungskonzept/loesungskonzept.md#10-rückverfolgung-aller-befunde).

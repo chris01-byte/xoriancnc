@@ -185,7 +185,7 @@ das Werkzeug. Die Kühlung läuft weiter, bis das Programm sie mit `M9` ausschal
    Spindel und Achsen sofort an.**
 
 Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt
-schon das neue, muss man es sagen, mit Nummer und Länge: in MDI `M61 Q3`, danach `G43 H3` (hier für T3). Mehr
+schon das neue, muss man es sagen: unter **„Werkzeuge“** auf **„Was steckt?“** drücken. Mehr
 dazu unter [Welches Werkzeug steckt?](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
 
 ## Meldungen

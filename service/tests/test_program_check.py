@@ -423,6 +423,31 @@ def test_after_an_interrupted_run_every_start_from_there_must_be_confirmed(
     assert len(_find(profile, both, run_interrupted=True)) == 1
 
 
+def test_after_a_program_for_a_part_of_another_height_the_start_must_be_confirmed(
+    profile: MachineProfile,
+) -> None:
+    """# SAFETY: Das vorige endete 5 mm über dem hohen Teil. Dieses fährt dort, wo das Werkzeug noch
+    steht, auf 5 mm über dem flachen, also hinein (B-130)."""
+    preview = Summary(INSIDE, low_start_line_after_a_stop=7, leaves_at_zero_mm=-80.0)
+    assert _find(profile, preview) == ()
+    for same in (-80.0, -80.005):
+        assert _find(profile, preview, ran_at_zero_mm=same) == ()
+    # Auch vom flachen zum hohen: Vielleicht steht es noch in einer Tasche.
+    for other in (-40.0, -80.1, -110.0):
+        (finding,) = _find(profile, preview, ran_at_zero_mm=other)
+        assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
+        assert "mit einem anderen Nullpunkt in Z" in finding.message
+        assert "Z ganz nach oben fahren" in finding.message
+    # Fährt es Z zuerst ganz nach oben, ist nichts zu fragen.
+    first_up = replace(preview, low_start_line_after_a_stop=None, leaves_at_zero_mm=None)
+    assert _find(profile, first_up, ran_at_zero_mm=-40.0) == ()
+    # Ist der letzte Lauf abgebrochen, sagt sie das. Gefragt wird nur einmal.
+    both = replace(preview, low_start_line=7)
+    for interrupted, says in ((True, "ist abgebrochen"), (False, "anderen Nullpunkt in Z")):
+        (finding,) = _find(profile, both, run_interrupted=interrupted, ran_at_zero_mm=-40.0)
+        assert says in finding.message
+
+
 def test_a_zero_point_taken_from_the_start_must_be_confirmed(profile: MachineProfile) -> None:
     (finding,) = _find(profile, Summary(INSIDE, zero_from_start_line=2))
     assert (finding.code, finding.line, finding.severity) == ("zero_from_position", 2, "confirm")

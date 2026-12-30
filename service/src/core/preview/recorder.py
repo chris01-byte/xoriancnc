@@ -373,6 +373,8 @@ class Recorder:
             uncompensated=tuple(self._uncompensated.values()),
             low_start_line=self._approach.low_start_line,
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
+            leaves_at_zero_mm=self._approach.leaves_at_zero_mm,
+            last_zero_mm=self._approach.last_zero_mm,
             zero_from_start_line=self._zero_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
             lasting_shift=self._lasting_shift(),
@@ -1004,6 +1006,7 @@ class Recorder:
             is_sideways=is_sideways,
             is_rapid=is_rapid,
             ends_on_top=self._is_on_top(end),
+            zero_mm=self._wcs[2] + self._g92[2],
             is_own_height=self._is_own_height,
         )
 

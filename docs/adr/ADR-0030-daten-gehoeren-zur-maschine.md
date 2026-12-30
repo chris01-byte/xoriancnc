@@ -94,6 +94,25 @@ Hat jemand das aktive Profil in der Ablage von Hand geändert, oder kennt eine n
 niemand bestätigt hat, bleibt die Steuerung aus, bis jemand entscheidet, so wie bei einer geänderten Datei vom Start
 (ADR-0018).
 
+Ein Entwurf lässt sich löschen, auch einer, dessen Datei beschädigt ist. Was gilt oder je galt, nicht: Zu ihm geht
+jemand zurück, wenn ein neues nicht taugt.
+
+### Zwei verschieden hohe Teile
+
+Das Programm für das hohe Teil endet 5 mm darüber. Das für das flache daneben beginnt mit `G0 Z5` und führe von dort
+hinein (Rest von B-130). Der Service merkt sich deshalb, wie hoch der Nullpunkt in Z lag, mit dem das letzte Programm
+zuletzt fuhr. Beginnt das nächste mit einem anderen und war Z seither nicht ganz oben, fragt der Startdialog wie nach
+einem Abbruch. Wer Z mit dem Knopf nullt, steht an dem Teil, um das es geht. Dann entfällt die Frage, sonst käme sie
+ohne Werkzeuglängen nach jedem Wechsel.
+
+## Verworfen
+
+- **Sich beim Nullen Werkzeug und Länge merken,** damit die Startprüfung nicht mehr fragt, ob Z ohne Längenkorrektur
+  mit genau diesem Werkzeug gesetzt ist (B-119). Wird ein Fräser unter derselben Nummer getauscht und seine Länge
+  berichtigt, sieht das genauso aus wie eine berichtigte Länge desselben Fräsers. Im einen Fall ist der Nullpunkt
+  falsch, im anderen nicht. Schwiege die Prüfung hier, führe sie im schlimmsten Fall um den Unterschied zu tief. Sie
+  fragt also weiter.
+
 ## Folgen
 
 - Eine Kopie des Profils mit einer Änderung kostet weder Nullpunkte noch Werkzeuge.

@@ -316,6 +316,7 @@ class StatusWebSocketServer:
                 web.post("/api/v1/profiles/{name:.*}/activate", self._activate_profile),
                 web.post("/api/v1/profiles/{name:.*}/detect", self._detect_controller),
                 web.put("/api/v1/profiles/{name:.*}", self._put_profile),
+                web.delete("/api/v1/profiles/{name:.*}", self._delete_profile),
                 web.get("/api/v1/profiles/{name:.*}", self._get_profile),
                 web.get("/api/v1/programs", self._list_programs),
                 # Der Platzhalter erfasst auch dekodierte Trennzeichen. Nur die
@@ -923,8 +924,7 @@ class StatusWebSocketServer:
             return manager
         try:
             profiles = [
-                _profile_descriptor_document(profile)
-                for profile in await asyncio.to_thread(manager.list)
+                _as_profile_document(profile) for profile in await asyncio.to_thread(manager.list)
             ]
         except ProfileStoreError as error:
             return self._profile_store_error(error)
@@ -973,8 +973,25 @@ class StatusWebSocketServer:
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         self._log_change("profile", request, f"Profil {request.match_info['name']} gespeichert.")
-        document = {"v": 1, "profile": _profile_descriptor_document(descriptor)}
+        document = {"v": 1, "profile": _as_profile_document(descriptor)}
         self._schema_validator.validate_profile_put(document)
+        return web.json_response(document)
+
+    async def _delete_profile(self, request: web.Request) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        name = request.match_info["name"]
+        try:
+            await asyncio.to_thread(manager.delete, name)
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        self._log_change("profile", request, f"Entwurf {name} gelöscht.")
+        document = {"v": 1, "deleted": name}
+        self._schema_validator.validate_profile_delete(document)
         return web.json_response(document)
 
     async def _validate_profile(self, request: web.Request) -> web.Response:
@@ -1446,11 +1463,6 @@ def _descriptor_document(descriptor: object) -> dict[str, object]:
     if isinstance(modified_at, datetime):
         document["modified_at"] = modified_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
     return document
-
-
-def _profile_descriptor_document(descriptor: object) -> dict[str, object]:
-    document = _as_profile_document(descriptor)
-    return {"name": document["name"], "draft": document["draft"], "active": document["active"]}
 
 
 def _as_profile_document(value: object, *arguments: object) -> dict[str, object]:

@@ -106,6 +106,10 @@ class ApiSchemaValidator:
         """Validiere die Antwort eines gespeicherten Profilentwurfs."""
         self._validate_definition(document, "profile-management.schema.json", "profile_put")
 
+    def validate_profile_delete(self, document: object) -> None:
+        """Validiere die Antwort auf das Löschen eines Entwurfs."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_delete")
+
     def validate_profile_validation(self, document: object) -> None:
         """Validiere strukturierte Fehler eines vollständigen Profilchecks."""
         self._validate_definition(document, "profile-management.schema.json", "profile_validation")

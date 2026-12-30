@@ -203,6 +203,7 @@ def status(activity: str) -> dict[str, object]:
             "aborted_change": None,
             "tool_told": False,
             "run_interrupted": False,
+            "left_low": False,
             "active_gcodes": [],
             "active_mcodes": [],
             "feed_rate_set": 0.0,

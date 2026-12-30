@@ -94,6 +94,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "aborted_change": None,
     "tool_told": False,
     "run_interrupted": False,
+    "left_low": False,
 }
 
 
@@ -542,6 +543,7 @@ class SimulatorRuntime:
             tools={tool.number: tool for tool in tools.tools},
             aborted_change=AbortedChange.from_document(aborted) if aborted is not None else None,
             run_interrupted=cast(bool, machine["run_interrupted"]),
+            left_low=cast(bool, machine["left_low"]),
             finished_command=machine["finished_command"],
             tool_told=cast(bool, machine["tool_told"]),
             ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",

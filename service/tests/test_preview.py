@@ -2077,6 +2077,8 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         uncompensated=(replace(tool, line=18),),
         low_start_line=19,
         low_start_line_after_a_stop=20,
+        leaves_at_zero_mm=-66.0,
+        last_zero_mm=-67.0,
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
         lasting_shift=LastingShift((0, 2), (43.0, 44.0, 45.0)),
