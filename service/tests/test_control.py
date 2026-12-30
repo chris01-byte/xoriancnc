@@ -602,7 +602,9 @@ def test_a_halrun_that_has_ended_is_not_open(tmp_path: Path) -> None:
     halrun.write_text("#!/bin/sh\n", encoding="utf-8")
     halrun.chmod(0o755)
     with subprocess.Popen([str(halrun)]) as process:
-        assert _until(lambda: Path(f"/proc/{process.pid}/cmdline").read_bytes() == b"")
+        # Warte auf sein Ende, ohne ihn abzuholen. Leer ist seine Zeile auch beim Start kurz.
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        assert Path(f"/proc/{process.pid}/cmdline").read_bytes() == b""
         assert Path(f"/proc/{process.pid}/comm").read_text(encoding="utf-8") == "halrun\n"
         assert not hal_is_open()
 
