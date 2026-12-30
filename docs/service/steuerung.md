@@ -40,13 +40,14 @@ Gemessen im Simulator, X-Achse mit 1500 mm/min, wahre Achslage aus dem HAL:
 | Ausfall | Wer hält an | Achse steht nach | Weg |
 |---|---|---|---|
 | `milltask` beendet | Freigabekette | 0,25 s | 5 mm |
-| `milltask` eingefroren | Freigabekette | 0,25 bis 0,35 s | 5 bis 7,5 mm |
+| `milltask` eingefroren | Freigabekette | 0,2 bis 0,4 s, rechnerisch bis 0,45 s | 4 bis 10 mm |
 | Maschinenprozess eingefroren | Freigabekette | 0,25 s | 5 mm |
 | Maschinenprozess beendet | LinuxCNC beendet sich, ohne Bremsrampe | 0,05 s | 1 mm |
 | Service beendet, auch mit `kill -9` | Maschinenprozess, geregelt | 0,15 s | 2 mm |
 | Service eingefroren, nur als Dienst installiert | erst systemd, dann der Maschinenprozess, geregelt | 7,7 bis 10,2 s | bis 255 mm |
 
-Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
+Ein eingefrorenes `milltask` fällt erst auf, wenn der Maschinenprozess es das nächste Mal ruft,
+alle 0,2 s. Die [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md) bremst 0,15 s nach
 dem letzten Lebenszeichen und nimmt danach die Freigabe weg, sobald jede Achse stehen
 kann. Wie lange das dauert, rechnet der Generator aus dem Profil aus (ADR-0029), höchstens
 1,15 s, im Simulator 0,48 s. Meldet die Karte oder ein Antrieb eine Störung, nimmt sie die
@@ -169,9 +170,9 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Die Stelle, an die G28 fährt, ist verstellt | Ein früheres Programm enthielt `G28.1`. An die richtige Stelle fahren und in MDI `G28.1` eingeben |
 | Das Programm tastet an, oder es ändert die Werkzeugtabelle | Der Weg danach ist nicht geprüft |
 | Das Programm benutzt den Parameter #…, ohne ihn vorher zu setzen | Geprüft ist die Bahn für 0, gefahren wird mit dem Wert eines früheren Programms. Besser jeden Wert im Programm setzen, bevor er gelesen wird |
-| Hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es dort nur durch die Luft geht |
-| Hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Für das neue nennt das Programm kein `S`, oder `M72` oder `M73` holt das alte zurück. Ein `S` ergänzen, neu laden |
-| Hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
+| Ab hier fährt das Programm im Vorschub, und die Spindel steht | Es fehlt ein `M3`, meist nach einem Werkzeugwechsel: `M6` schaltet sie aus. Ergänzen, neu laden. Bestätigen nur, wenn das Werkzeug keine Spindel braucht, etwa ein Schleppmesser oder ein Taster, oder wenn es bis zum nächsten `M3` nur durch die Luft geht |
+| Ab hier dreht die Spindel so schnell wie mit dem Werkzeug davor | Für das neue nennt das Programm kein `S`, oder `M72` oder `M73` holt das alte zurück. Ein `S` ergänzen, neu laden |
+| Ab hier fährt das Programm im Vorschub, bevor es die Spindel einschaltet | Dasselbe am Anfang. Hat die Spindel einen eigenen Schalter, sie einschalten und bestätigen. Läuft sie beim Prüfen schon, fragt niemand |
 | Hier fährt das Programm im Vorschub, und die Spindel soll mit S0 laufen, oder: zurzeit gilt keine Drehzahl | Der Start ist gesperrt, denn sie bliebe stehen. Zu `M3` ein `S` ergänzen. Nach jedem Start der Steuerung, nach jedem Programm, nach „Stopp" und nach einem Werkzeugwechsel in MDI gilt keine mehr. An einer Spindel, die sich nur ein- und ausschalten lässt, gilt dann `rpm_max` |
 | G96 rechnet die Drehzahl aus dem Abstand zu X0 | Der Start ist gesperrt. Das ist für Drehmaschinen. `G97` und `S` in U/min schreiben |
 | M19 dreht die Spindel an eine feste Stelle | Der Start ist gesperrt. Dafür bräuchte sie einen Drehgeber. Die Zeile weglassen |
@@ -379,6 +380,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Wert (B-249).
 - **`M6` schaltet die Spindel immer aus,** auch wenn das Werkzeug schon steckt. In einer getippten Zeile wie `T2 M6 M3`
   läuft sie danach wieder an, mit der Drehzahl des vorigen, wenn dort kein `S` steht (B-250).
+- **`M72` schaltet eine gemerkte Spindel sofort wieder ein,** auch wenn seit `M70` ein anderes Werkzeug hineinkam (B-261).
+  In MDI lehnt der Service `M70`, `M72` und `M73` deshalb ab. In Programmen verfolgt die Startprüfung sie.
 - **`spindle.0.on` ist auch bei `S0` wahr.** Ob sich die Spindel drehen soll, sagen `forward` und `reverse`. Eine Drehzahl
   außerhalb der Grenzen ersetzt LinuxCNC durch die nächste erlaubte, ohne etwas zu sagen (B-197).
 - **Nach einem Fehler spricht der Treiber `hm2_eth` nie wieder mit der Karte**, bis LinuxCNC neu startet. Seine Pins

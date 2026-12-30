@@ -43,9 +43,12 @@ nicht überschrieben.
 
 Wer die Datei berichtigt und ohne Neustart den Entwurf aktiviert, wird abgelehnt: Er bestätigte sonst
 genau die Werte, die er ändern wollte (B-245). Gilt erst ein Profil, zählt die Datei nicht mehr. Ändert sie
-danach noch jemand, sagt es der nächste Start als Warnung, zu jeder Änderung einmal (B-254). Die Metadaten
-halten dazu unter `file_seen` ihre Prüfsumme fest. Startet die Steuerung nicht, steht es in der Ursache.
-Übernommen wird die Datei erst mit den Profilständen aus LP-10 (B-31).
+danach noch jemand, sagt es jeder Start, bis jemand ein Profil aktiviert (B-254). Die Metadaten halten dazu
+unter `file_seen` ihre Prüfsumme fest, so wie sie davor zuletzt lautete. Anfangs stand es zu jeder Änderung nur
+einmal da. Dann ging es verloren: hinter einer älteren Störung, bei langsamer Platte, oder wenn gerade niemand
+hinsah. Und wer den ersten Entwurf nur weiterentwickelt hatte, las es zu Unrecht (B-258). Startet die Steuerung
+nicht, steht es in der Ursache. Gilt ein Profil für eine Fräse, zählt eine Änderung an der Datei vom Simulator
+nicht, denn die ändert manches Update. Übernommen wird eine Datei erst mit den Profilständen aus LP-10 (B-31).
 
 „Steuerung neu starten" nimmt sonst immer dasselbe Profil, auch wenn die Ablage inzwischen ein anderes
 nennt: Das hat niemand bestätigt.
@@ -54,7 +57,13 @@ Der Auftrag zum Aktivieren enthält den ganzen Text, den der Bediener geprüft h
 Profil anders, lehnt der Service ab. Mit dem Namen allein wurde aktiv, was gerade gespeichert war: Klemmte
 die Platte und speicherte jemand inzwischen etwas anderes, liefen die Achsen mit Werten, die niemand
 aktivieren wollte (B-251). Eine Prüfsumme genügte auch. Aber die Seite müsste sie selbst berechnen, und der
-Text ist nur wenige Kilobyte lang.
+Text ist nur wenige Kilobyte lang. Mehr als 256 KiB nimmt der Service nicht an, sonst ließe sich ein Profil
+speichern, aber nicht mehr aktivieren (B-259).
+
+Welches Profil gilt, steht auf der Seite neben der Taste und kommt immer aus der Liste des Service. Eine
+Meldung kann überholt sein: Nach einer Absage ging es beim zweiten Mal, und oben stand weiter „ist nicht
+aktiviert“ (B-256). Solche Meldungen verschwinden jetzt, sobald der Status dieses Profil zeigt, und vorher
+verdeckt sie keine ältere Störung (B-257).
 
 Nur `POST /activate` verlangt ein vollständig gültiges Profil. Vor dem
 Neustart prüft der Service den realen Maschinenzustand: eingeschaltete
