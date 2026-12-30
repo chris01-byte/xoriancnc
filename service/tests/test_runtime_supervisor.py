@@ -533,6 +533,25 @@ def test_a_failed_start_says_that_the_file_does_not_count(run) -> None:  # type:
     run(scenario, "broken")
 
 
+@pytest.mark.parametrize("is_new", [True, False])
+def test_a_start_with_the_old_values_is_told(run, is_new: bool) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Er hat die Datei geändert, und es läuft mit den alten Werten (B-31). Stünde das bei
+    jedem Start da, läse es bald niemand mehr."""
+
+    async def scenario(plant: Plant) -> None:
+        note = "Es gilt das Profil „sim“, und /home/sim.toml lautet anders."
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed")
+        plant.supervisor._look_again = lambda b: replace(b, note=note, is_note_new=is_new)
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        plant.supervisor.drain_events()
+        told = [event["severity"] for event in plant.events if note in str(event["message"])]
+        assert told == (["warning"] if is_new else [])
+
+    run(scenario, "broken")
+
+
 def test_after_a_restart_the_failed_activation_no_longer_claims_that_nothing_runs(run) -> None:  # type: ignore[no-untyped-def]
     """„Keine Steuerung ist aktiv" stünde sonst neben einer eingeschalteten Maschine."""
 

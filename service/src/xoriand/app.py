@@ -246,8 +246,7 @@ def _active_profile(store: ProfileStore, first: Path) -> MachineProfile:
     name = _UNKNOWN_PROFILE
     try:
         name = store.initialize(first)
-        profile = load_profile(store.path_for(name))
-        return replace(profile, note=store.note_on(name, first))
+        return _with_note(store, first, load_profile(store.path_for(name)))
     except ProfileStoreError as error:
         failure: Exception = error
         obstacle = f"{error} Unter „Konfiguration“ das richtige Profil aktivieren."
@@ -287,7 +286,13 @@ def _profile_again(store: ProfileStore, first: Path, before: MachineProfile) -> 
     """
     if before.obstacle is not None:
         return _active_profile(store, first)
-    return replace(before, note=store.note_on(before.runtime_name, first))
+    return _with_note(store, first, before)
+
+
+def _with_note(store: ProfileStore, first: Path, profile: MachineProfile) -> MachineProfile:
+    """Vermerke, dass die Datei vom Start nicht zählt, falls sie anders lautet."""
+    note, has_changed = store.note_on(profile.runtime_name, first), store.sees_a_change_in(first)
+    return replace(profile, note=note, is_note_new=has_changed and note is not None)
 
 
 def _tell_whoever_started(*lines: str) -> None:
@@ -510,6 +515,12 @@ class RuntimeSupervisor:
             await _in_own_thread(session.runtime.start)
         except SimulatorRuntimeError:
             return False
+        note = session.profile.note
+        if note is not None and session.profile.is_note_new:
+            # SAFETY: Somebody has just changed the file, and the machine runs with the old values
+            # (B-31). If it does not start, the cause says so.
+            record("profile", "warning", note)
+            self._left_over.append(new_event("message", "warning", note))
         return True
 
     async def _take_down(self, session: _RuntimeSession) -> None:

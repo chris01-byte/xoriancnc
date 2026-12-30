@@ -32,6 +32,13 @@ DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
 MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
 _SPELLED_OUT: Final[Mapping[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
 _NOBODY_CHOSE: Final = "Es ist noch kein Profil aktiviert."
+_NOTHING_KNOWN: Final[Mapping[str, object]] = {
+    "active": None,
+    "drafts": [],
+    "from_file": None,
+    "file_seen": None,
+}
+"""So beginnt der Stand der Ablage. ``file_seen`` ist die Prüfsumme der Datei vom letzten Start."""
 _PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 ProfileReason = Literal[
     "invalid_params",
@@ -176,8 +183,8 @@ class ProfileStore:
         self.writing = threading.RLock()
         """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
         ein Aktivator schon während des Aufrufs fertig meldet."""
-        self._first: tuple[Path, str | None] | None = None
-        """Die Datei vom Start, und wie sie lautete, als zuletzt jemand nachsah."""
+        self._first: tuple[Path, bytes | None] | None = None
+        """Die Datei vom Start, und was darin stand, als zuletzt jemand nachsah."""
 
     @property
     def root(self) -> Path:
@@ -196,7 +203,7 @@ class ProfileStore:
         """
         with self.writing:
             first = initial_profile_path.expanduser().resolve()
-            self._first = first, _text_if_readable(first)
+            self._first = first, _bytes_if_there(first)
             return self._register(first)
 
     def _register(self, source: Path) -> str:
@@ -253,8 +260,8 @@ class ProfileStore:
         """
         if self._first is None or self._state()["active"] is not None:
             return None
-        file, text = self._first
-        return file if _text_if_readable(file) not in (text, None) else None
+        file, content = self._first
+        return file if _bytes_if_there(file) not in (content, None) else None
 
     def note_on(self, name: str, first: Path) -> str | None:
         """Sage, dass die Datei vom Start nicht zählt, wenn sie anders lautet als dieses Profil.
@@ -264,15 +271,34 @@ class ProfileStore:
         """
         file = first.expanduser().resolve()
         try:
-            is_the_same = _text_if_readable(file) in (self.read(name), None)
-        except ProfileStoreError:
-            return None
+            # In fremder Kodierung lautet sie auf jeden Fall anders.
+            if file.read_text(encoding="utf-8", errors="replace") == self.read(name):
+                return None
+        except (OSError, ProfileStoreError):
+            return None  # Fehlt eine der beiden, gibt es nichts zu vergleichen.
         return (
-            None
-            if is_the_same
-            else f"Es gilt das Profil „{name}“ unter „Konfiguration“. {file} lautet anders und "
-            "zählt nicht mehr."
+            f"Es gilt das Profil „{name}“, und {file} lautet anders. Diese Datei zählt nicht mehr. "
+            "Änderungen bitte unter „Konfiguration“ eintragen und aktivieren."
         )
+
+    def sees_a_change_in(self, first: Path) -> bool:
+        """Melde, ob seit dem letzten Mal jemand die Datei vom Start geändert hat.
+
+        Danach ist es nicht mehr neu. Wer sie jedes Mal genannt bekäme, läse bald nicht mehr hin.
+        """
+        content = _bytes_if_there(first.expanduser().resolve())
+        if content is None:
+            return False
+        digest = hashlib.sha256(content).hexdigest()
+        with self.writing:
+            try:
+                state = self._read_state()
+                if state["file_seen"] == digest:
+                    return False
+                self._write_state(**state | {"file_seen": digest})
+            except ProfileStoreError:
+                pass  # Dann erfährt er es beim nächsten Mal noch einmal.
+        return True
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
@@ -415,14 +441,14 @@ class ProfileStore:
         try:
             return self._read_state()
         except ProfileStoreError:
-            return {"active": None, "drafts": [], "from_file": None}
+            return dict(_NOTHING_KNOWN)
 
     def _read_state(self) -> dict[str, object]:
         self._ensure_root()
         try:
             raw = json.loads(self._state_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {"active": None, "drafts": [], "from_file": None}
+            return dict(_NOTHING_KNOWN)
         except (OSError, ValueError) as error:
             reason = plain_reason(error) if isinstance(error, OSError) else "Sie ist beschädigt."
             raise self._unknown_state(reason) from error
@@ -443,6 +469,7 @@ class ProfileStore:
             "active": active,
             "drafts": list(dict.fromkeys(drafts)),
             "from_file": name if is_untouched else None,
+            "file_seen": raw.get("file_seen"),
         }
 
     def _unknown_state(self, reason: str) -> ProfileStoreError:
@@ -453,10 +480,20 @@ class ProfileStore:
         )
 
     def _write_state(
-        self, *, active: str | None, drafts: set[str], from_file: str | None = None
+        self,
+        *,
+        active: str | None,
+        drafts: Collection[str],
+        from_file: str | None = None,
+        file_seen: str | None = None,
     ) -> None:
         origin = from_file and {"name": from_file, "sha256": self._digest(from_file)}
-        document = {"active": active, "drafts": sorted(drafts), "from_file": origin}
+        document = {
+            "active": active,
+            "drafts": sorted(drafts),
+            "from_file": origin,
+            "file_seen": file_seen or self._state()["file_seen"],
+        }
         self._atomic_write(self._state_path, json.dumps(document, ensure_ascii=False) + "\n")
 
     def _digest(self, name: str) -> str | None:
@@ -678,10 +715,11 @@ def _text_of(path: Path) -> str:
         ) from error
 
 
-def _text_if_readable(path: Path) -> str | None:
+def _bytes_if_there(path: Path) -> bytes | None:
+    """Lies eine Datei in jeder Kodierung, auch in einer, die hier nicht gilt."""
     try:
-        return _text_of(path)
-    except ProfileStoreError:
+        return path.read_bytes()
+    except OSError:
         return None
 
 

@@ -20,7 +20,12 @@ from websockets.asyncio.client import ClientConnection, connect
 
 from api.access_key import AccessKeyError, load_or_create_key
 from api.status_stream import StatusWebSocketServer
-from core.profile_manager import ProfileActivationResult, ProfileManager, ProfileStore
+from core.profile_manager import (
+    ProfileActivationResult,
+    ProfileManager,
+    ProfileStore,
+    ProfileStoreError,
+)
 from tests import mesa_profiles
 from tests.visitors import load_setup, log_in
 from xoriand import app
@@ -568,7 +573,12 @@ def test_nobody_confirms_the_old_values_after_correcting_the_file(home: Path) ->
     assert store.read("mine") == corrected
     assert manager.activate("mine", store.read("mine"), ids).status == "accepted"
 
-    # Eine Datei, die es nicht mehr gibt, sagt auch nichts anderes.
+    # Auch in anderer Kodierung: Manche Editoren speichern so (B-245).
+    first.write_text(f"{corrected}# für Holz\n", encoding="latin-1")
+    answer = manager.activate("mine", store.read("mine"), ids)
+    assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
+
+    # Eine Datei, die es nicht mehr gibt, sagt nichts anderes.
     first.unlink()
     assert manager.activate("mine", store.read("mine"), ids).status == "accepted"
     # Gilt erst eines, zählt sie nicht mehr. Die Steuerung ließe sich dafür auch nicht neu starten.
@@ -595,10 +605,67 @@ def test_a_file_that_does_not_count_any_more_is_named(home: Path) -> None:
     ):
         assert again.axes == profile.axes
         assert "Es gilt das Profil „mine“" in str(again.note) and str(first) in str(again.note)
+    first.write_text(f"{text}# für Holz\n", encoding="latin-1")
+    assert "Es gilt das Profil „mine“" in str(app._profile_again(store, first, profile).note)
     first.write_text(text, encoding="utf-8")
     assert app._profile_again(store, first, profile).note is None
     first.unlink()
     assert app._profile_again(store, first, profile).note is None
+
+
+def test_a_changed_file_is_told_once(home: Path) -> None:
+    """# SAFETY: Er änderte darin die Schritte je Millimeter und startete neu. Es lief mit den
+    alten, und niemand sagte es (B-31). Bei jedem Start dasselbe zu lesen, hilft auch niemandem."""
+    first = home / "mine.toml"
+    text = mesa_profiles.as_toml(mesa_profiles.document())
+    first.write_text(text, encoding="utf-8")
+
+    def starts() -> tuple[bool, bool]:
+        """Zwei Starts nacheinander, jeder mit frischem Gedächtnis. Erfährt er dabei etwas?"""
+        return tuple(  # type: ignore[return-value]
+            app._active_profile(ProfileStore(home / "profiles"), first).is_note_new
+            for _ in range(2)
+        )
+
+    assert starts() == (False, False)
+    for change in ("# eins\n", "# zwei\n"):
+        first.write_text(text + change, encoding="utf-8")
+        assert starts() == (True, False)
+    # Wieder wie zuvor, dann noch einmal geändert.
+    first.write_text(text, encoding="utf-8")
+    assert starts() == (False, False)
+    first.write_text(f"{text}# zwei\n", encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    running = app._active_profile(store, first)
+    assert running.is_note_new
+    # „Steuerung neu starten“ sagt es auch, wenn erst danach jemand etwas ändert.
+    assert not app._profile_again(store, first, running).is_note_new
+    first.write_text(f"{text}# drei\n", encoding="utf-8")
+    assert app._profile_again(store, first, running).is_note_new
+    # Und wer das Profil unter „Konfiguration“ wechselt, hat an der Datei nichts geändert.
+    store.put("other", _risky(home))
+    store.mark_active("other")
+    assert starts() == (False, False)
+
+
+def test_a_full_disk_does_not_keep_the_control_from_starting(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dann erfährt er es eben beim nächsten Mal noch einmal."""
+    first = home / "mine.toml"
+    text = mesa_profiles.as_toml(mesa_profiles.document())
+    first.write_text(text, encoding="utf-8")
+    store = ProfileStore(home / "profiles")
+    app._active_profile(store, first)
+    first.write_text(f"{text}# eins\n", encoding="utf-8")
+
+    def is_full(*_: object) -> None:
+        raise ProfileStoreError("Es ist kein Platz mehr.", reason="internal_error")
+
+    monkeypatch.setattr(store, "_atomic_write", is_full)
+    for _ in range(2):
+        profile = app._active_profile(store, first)
+        assert (profile.obstacle, profile.is_note_new) == (None, True)
 
 
 def test_a_restart_looks_for_another_profile_only_if_none_ran(home: Path) -> None:
