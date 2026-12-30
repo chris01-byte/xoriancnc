@@ -4,6 +4,7 @@ import commonSchema from '../../docs/api/common.schema.json';
 import eventSchema from '../../docs/api/event.schema.json';
 import { parseProgramCheck } from '../src/api/program-check';
 import {
+  isToolTable,
   parseServerDocument,
   readNetwork,
   statusFieldNames,
@@ -53,6 +54,15 @@ describe('Vertrag', () => {
           unreadable: [name],
         });
       }
+    }
+  });
+
+  it('SAFETY: nimmt eine Werkzeugtabelle nur mit ihrem Stand und allen Abweichungen', () => {
+    // Ohne ihren Stand ließe sich nicht mehr sagen, von welcher Tabelle jemand ausging.
+    const table = { revision: 1, checksum: 'c', tools: [], deviations: [] };
+    expect(isToolTable(table)).toBe(true);
+    for (const name of Object.keys(table)) {
+      expect(isToolTable({ ...table, [name]: undefined }), name).toBe(false);
     }
   });
 

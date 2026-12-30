@@ -665,7 +665,6 @@ function isPendingToolChange(value: unknown): value is PendingToolChange {
   );
 }
 
-/** Prüft einen Eintrag der Werkzeugtabelle. */
 /** Prüft die Antwort auf `tool.table.*`. */
 export function isToolTable(value: unknown): value is ToolTable {
   return (
@@ -695,6 +694,7 @@ export function isLengthFromPosition(value: unknown): value is LengthFromPositio
   return isRecord(value) && isNumber(value.length_mm) && isLengthReference(value.reference);
 }
 
+/** Prüft einen Eintrag der Werkzeugtabelle. */
 export function isToolEntry(value: unknown): value is ToolEntry {
   return (
     isRecord(value) &&

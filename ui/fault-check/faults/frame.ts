@@ -930,12 +930,9 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'i18n/format.ts',
     tests: ['format'],
     faults: [
-      ['Ein Komma ergibt keine Zahl', "text.replace(',', '.')", 'text'],
-      [
-        'Ein leeres Feld heißt 0',
-        "text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'))",
-        "Number(text.replace(',', '.'))",
-      ],
+      ['Ein Komma ergibt keine Zahl', ".replace(',', '.')", ''],
+      ['Ein kopiertes Minus ergibt keine Zahl', ".replace(/^[−–]/, '-')", ''],
+      ['Ein leeres Feld heißt 0', "number === '' ? Number.NaN : Number(number)", 'Number(number)'],
       [
         'Unterbrechung immer in Sekunden',
         '  if (seconds < 120) return interpolate(de.connectionLost.seconds',

@@ -10,9 +10,14 @@ export function formatMillimetres(value: number): string {
   });
 }
 
-/** Liest eine Zahl mit Komma oder Punkt. Was keine ist, erfüllt danach keine Bedingung. */
+/**
+ * Liest eine Zahl mit Komma oder Punkt. Was keine ist, erfüllt danach keine Bedingung.
+ *
+ * Ein kopiertes „−3“ hat ein anderes Minus als die Tastatur.
+ */
 export function parseNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text.replace(',', '.'));
+  const number = text.trim().replace(/^[−–]/, '-').replace(',', '.');
+  return number === '' ? Number.NaN : Number(number);
 }
 
 /** Länge mit immer drei Stellen, so wie sie im Programm steht. Nie „-0.000“. */

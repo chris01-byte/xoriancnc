@@ -996,8 +996,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Eine unlesbare Werkzeugtabelle sieht aus wie eine leere',
-        '    tools === null\n',
-        '    tools === undefined\n',
+        '      ? de.configuration.machineToolsUnknown\n',
+        '      ? interpolate(de.configuration.machineTools, { count: 0 })\n',
       ],
       [
         'Eine neue Maschine heißt eingerichtet',
