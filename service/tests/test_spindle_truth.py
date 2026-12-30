@@ -2,8 +2,9 @@
 
 ``rs274`` ist der Interpreter von LinuxCNC als eigenes Programm. Er nennt jeden Befehl an die
 Maschine der Reihe nach, auch wenn er mit Fräserradiuskorrektur Fahrten zurückhält, wenn ein
-Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Zweimal ließ die Startprüfung
-gerade dort einen stehenden Fräser ohne Frage durch (B-235, B-241).
+Programm springt und wenn ``M73`` eine alte Drehzahl zurückholt. Mehrmals ließ die Startprüfung
+gerade dort einen Fräser ohne Frage durch, der stand oder so schnell lief wie der vorige (B-235,
+B-241, B-242, B-247).
 """
 
 from __future__ import annotations
@@ -47,14 +48,14 @@ _COMMENT = re.compile(r'"L(\d+) ?(S(\d+))?')
 
 class _Writer:
     """Würfelt ein Programm: Fahrten, Spindel, Werkzeuge, Schleifen, Unterprogramme und Radius-
-    korrektur, bunt gemischt. Jedes ``S`` ist anders, damit klar ist, woher eine Drehzahl kommt."""
+    korrektur, bunt gemischt. Manche Drehzahl kommt mehrmals vor, auch für andere Werkzeuge."""
 
     def __init__(self, seed: int) -> None:
         self._dice = dice = random.Random(seed)
         self.lines: list[tuple[str, int | None]] = [("G21 G90 F500", None)]
         """Jede Zeile und die Drehzahl, die sie nennt."""
         self._names = 0
-        self._speed = 900
+        self._speeds = [900]
         self._compensates = False
         self._keeps_modes = dice.random() < 0.4
         self._subs: list[str] = []
@@ -79,17 +80,17 @@ class _Writer:
         dice = self._dice
         for _ in range(count):
             chance = dice.random()
-            if chance < 0.45:
+            if chance < 0.42:
                 self._move()
-            elif chance < 0.68:
+            elif chance < 0.64:
                 self._switch()
-            elif chance < 0.74:
+            elif chance < 0.70:
                 self._write(dice.choice(["M0", "M8", "G4 P0.1"]))
-            elif chance < 0.80 and not self._compensates:
+            elif chance < 0.76 and not self._compensates:
                 self._write(dice.choice(["G41.1 D1", "G42.1 D1"]))
                 self._compensates = True
                 self._write(f"G1 {self._place()}")
-            elif chance < 0.85:
+            elif chance < 0.80:
                 self._end_compensation()
             elif chance < 0.90 and not self._compensates:
                 self._change_tool()
@@ -123,19 +124,22 @@ class _Writer:
         else:
             self._write(dice.choice(["M5", "M5", f"M5 G1 {self._place()}"]))
 
-    def _name_speed(self, switch: str) -> None:
-        self._speed += 1
-        is_calculated = self._dice.random() < 0.2
-        word = f"S[{self._speed - 1}+1]" if is_calculated else f"S{self._speed}"
-        self._write(f"{word} {switch}".strip(), self._speed)
+    def _name_speed(self, code: str) -> None:
+        dice = self._dice
+        if dice.random() < 0.7:
+            self._speeds.append(self._speeds[-1] + 1)
+        speed = dice.choice(self._speeds[-3:])
+        words = [f"S{speed}"] * 8 + [f"S[{speed - 1}+1]", f"S FIX[{speed}.5]"]
+        self._write(f"{dice.choice(words)} {code}".strip(), speed)
 
     def _change_tool(self) -> None:
-        tool = self._dice.choice(_TOOLS)
-        if self._dice.random() < 0.2:
-            self._speed += 1
-            self._write(f"T{tool} M6 S{self._speed}", self._speed)
-        else:
-            self._write(f"T{tool} M6")
+        tool, chance = self._dice.choice(_TOOLS), self._dice.random()
+        if chance < 0.2:
+            self._name_speed(f"T{tool} M6")
+            return
+        if chance < 0.4:
+            self._name_speed("")
+        self._write(f"T{tool} M6")
 
     def _loop(self, depth: int, *, is_sub: bool) -> None:
         self._names += 1
@@ -192,17 +196,18 @@ def _truth(lines: list[tuple[str, int | None]], directory: Path) -> _Truth | Non
 
 def _follow(calls: list[tuple[str, ...]]) -> _Truth:
     truth, line, place = _Truth(), 0, _START
-    is_on = has_switched = has_cut = False
-    speed, named, tool, selected = 0.0, None, 0, 0
-    named_for: dict[float, set[int]] = {}
+    is_on = has_switched = is_unused = False
+    speed, latest, tool, selected = 0.0, 0.0, 0, 0
+    named, meant = set[float](), set[float]()
     for name, arguments in calls:
         if name == "COMMENT":
             comment = _COMMENT.match(arguments)
             if comment is not None:
                 line = int(comment[1])
                 if comment[3] is not None:
-                    named, has_cut = float(comment[3]), False
-                    named_for.setdefault(named, set()).add(tool)
+                    latest, is_unused = float(comment[3]), True
+                    named.add(latest)
+                    meant.add(latest)
         elif name == "SET_SPINDLE_SPEED":
             speed = float(arguments.split(",")[1])
         elif name.startswith("START_SPINDLE"):
@@ -212,9 +217,14 @@ def _follow(calls: list[tuple[str, ...]]) -> _Truth:
         elif name == "SELECT_TOOL":
             selected = int(arguments)
         elif name == "CHANGE_TOOL":
+            if selected != tool:
+                # Was vor dem Wechsel genannt ist, gilt dem nächsten, wenn sich nichts damit dreht.
+                meant = {latest} if is_unused else set()
             tool, is_on, has_switched = selected, False, True
-            if named is not None and not has_cut:
-                named_for[named].add(tool)
+        elif name in {"DWELL", "PROGRAM_STOP"}:
+            is_unused = is_unused and not (is_on and speed == latest)
+            if name == "DWELL" and is_on and speed in named - meant - {0.0}:
+                truth.carried.add(line)
         elif name in {"STRAIGHT_FEED", "ARC_FEED", "STRAIGHT_TRAVERSE"}:
             numbers = [float(number) for number in arguments.split(",")]
             is_arc, begin = name == "ARC_FEED", place
@@ -228,12 +238,11 @@ def _follow(calls: list[tuple[str, ...]]) -> _Truth:
                 if feeds and (sideways or rises < 0):
                     (truth.off if has_switched else truth.off_from_start).add(line)
                 continue
-            has_cut = has_cut or (feeds and speed == named)
-            if speed in named_for:
-                if speed == 0.0 and feeds:
-                    truth.standing.add(line)
-                elif speed != 0.0 and tool not in named_for[speed]:
-                    truth.carried.add(line)
+            is_unused = is_unused and speed != latest
+            if speed == 0.0 and speed in named and feeds:
+                truth.standing.add(line)
+            elif speed in named - meant - {0.0}:
+                truth.carried.add(line)
     return truth
 
 
@@ -272,15 +281,14 @@ def test_no_standing_cutter_and_no_old_speed_goes_unnoticed(tmp_path: Path) -> N
             continue  # Etwa ein Weg in eine Ecke, in die der Fräser nicht passt.
         assert summary is not None, text
         compared += 1
-        carried = summary.carried_speed
         for found, true_lines in (
-            (summary.spindle_off_line, truth.off),
+            (summary.spindle_off_lines, truth.off),
             (summary.spindle_off_from_start_line, truth.off_from_start),
             (summary.standing_spindle_line, truth.standing),
-            (None if carried is None else carried.line, truth.carried),
+            (summary.carried_speeds, truth.carried),
         ):
-            assert found is not None or not true_lines, f"{sorted(true_lines)}\n{text}"
-            if found is not None and not true_lines:
+            assert found or not true_lines, f"{sorted(true_lines)}\n{text}"
+            if found and not true_lines:
                 needless.append(text)
     assert compared > 0.9 * _PROGRAMS
     assert len(needless) < 0.01 * _PROGRAMS, "\n\n".join(needless)

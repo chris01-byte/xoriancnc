@@ -11,6 +11,7 @@ import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Final, Literal
 
 from core.preview.job import ParameterUse, PreviewError, Unsupported, UsedTool
@@ -33,30 +34,33 @@ _NO_CODE: Final = re.compile(rb"\([^)]*\)|;.*|\s")
 _BEFORE_SEMICOLON: Final = re.compile(rb"((?:[^(;]|\([^)]*\))*);")
 _NAMES: Final = re.compile(rb"(?<=<)[^>]*")
 _PLUS: Final = re.compile(rb"([a-z])\++(?=[\d.])")
+_FUNCTION: Final = rb"(?:abs|acos|asin|atan|cos|exists|exp|fix|fup|ln|round|sin|sqrt|tan)"
+# So beginnt ein Wert, den LinuxCNC erst ausrechnet, etwa in „Z[…]“, „Z#1“ oder „Z-ABS[…]“.
+_COMPUTED: Final = rb"[-+]*(?:[\[#]|" + _FUNCTION + rb"\[)"
 
 # Jeder Satz mit T und mit jedem G oder M, das nicht als harmlos bekannt ist. Eine harmlose Zeile
 # darf auffallen. Fielen alle auf, brauchte ein großes Programm die doppelte Zeit. Nicht harmlos ist
 # auch, was die Lage der Spitze ohne eine Bewegung ändert, etwa G52 oder M2: Vorher wird noch
 # verglichen. G28 und G30 fahren an eine Stelle, die ein anderes Programm verstellt haben kann, und
-# M3 nimmt ohne ein S dessen Drehzahl. Nach M5 steht die Spindel, und bei G95 bestimmt sie den
-# Vorschub.
+# M3 nimmt ohne ein S dessen Drehzahl. Nach M5 steht die Spindel, bei M0 läuft sie vielleicht warm,
+# und bei G95 bestimmt sie den Vorschub.
 _WATCHED: Final = re.compile(
     rb"t"
-    rb"|(?<![a-z])s[-+.\d#\[]"
+    rb"|(?<![a-z])s(?:[.\d]|" + _COMPUTED + rb"|[-+])"
     rb"|g(?!0*(?:[0-4]|1[7-9]|53|8[0-3569]|9[01346-9])(?!\d))"
-    rb"|m(?!0*(?:[017-9]|48|49|5[0-2]|60|6[2-578])(?![\d.]))"
+    rb"|m(?!0*(?:[7-9]|48|49|5[0-2]|6[2-578])(?![\d.]))"
 )
 # Zerlegte Sätze bleiben im Speicher, bis es so viele sind.
 _REMEMBERED_BLOCKS: Final = 10_000
 _CALL: Final = re.compile(rb"^/?(?:n[\d.]*)?o.*call|m0*98(?!\d)")
 _O_WORD: Final = re.compile(rb"/?(?:n[\d.]*)?o")
+# Dahinter darf keine Marke stehen.
+_CONTROL_OR_FRAME: Final = re.compile(rb"%|/?(?:n[\d.]*)?o")
 _CONTROL: Final = re.compile(rb"/?(?:n[\d.]*)?(?:o|m9[89])")
 _JUMP: Final = re.compile(rb"^/?(?:n[\d.]*)?o|m0*9[89](?!\d)")
 _BRACKETS: Final = re.compile(rb"\[[^\[\]]*\]")
 _PARAMETERS: Final = re.compile(rb"#+(?:<[^>]*>|\d+|@)")
-_FUNCTIONS: Final = re.compile(
-    rb"(?:abs|acos|asin|atan|cos|exists|exp|fix|fup|ln|round|sin|sqrt|tan)@(?:/@)?"
-)
+_FUNCTIONS: Final = re.compile(_FUNCTION + rb"@(?:/@)?")
 _WORD: Final = re.compile(rb"([a-z])([-+]?(?:\d+\.?\d*|\.\d+))?")
 
 _READ: Final = re.compile(rb"#(\d+)(?!\d|=)")
@@ -71,7 +75,8 @@ _SETS_SYSTEM: Final = re.compile(rb"g(?:0*10(?!\d)|\D)")
 _SETS_ZERO: Final = re.compile(rb"g(?:0*(?:10|92)(?!\d)|\D)")
 # Für ein Programm ohne Vorschau. Auch ein Kommentar darf auffallen.
 _MAY_SHIFT: Final = re.compile(
-    rb"g[ \t+]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|[\[#])|m[ \t+]*0*98(?!\d)|^[ \t]*o.*call",
+    rb"g[ \t+]*(?:0*(?:52|92)(?!\d|\.0*[1-9])|" + _COMPUTED + rb")|m[ \t+]*0*98(?!\d)"
+    rb"|^[ \t]*o.*call",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -97,9 +102,10 @@ _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
 _HEIGHT: Final = re.compile(rb"(?<![a-z])z")
 _ANY_AXIS: Final = re.compile(rb"(?<![a-z])[xyz]")
 _AXES: Final = tuple(re.compile(rb"(?<![a-z])%c(?!or)" % axis) for axis in b"xyz")
-_COMPUTED_AXES: Final = tuple(re.compile(rb"(?<![a-z])%c[-+]?[\[#]" % axis) for axis in b"xyz")
+_COMPUTED_AXES: Final = tuple(re.compile(rb"(?<![a-z])%c" % axis + _COMPUTED) for axis in b"xyz")
+_COMPUTED_HEIGHT: Final = _COMPUTED_AXES[2]
+_COMPUTED_SPEED: Final = re.compile(rb"(?<![a-z])s" + _COMPUTED)
 _POLAR: Final = re.compile(rb"[@^]")
-_COMPUTED_HEIGHT: Final = re.compile(rb"(?<![a-z])z[-+]?[\[#]")
 # Hier liest LinuxCNC vor, wo die Achsen gerade stehen.
 _READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:abs_)?[xyzabcuvw]>)")
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
@@ -251,6 +257,8 @@ class ProgramText:
         """Danach setzt kein Satz mehr einen Nullpunkt dorthin, wo die Achsen gerade stehen."""
         self.brings_modes_back = any(_RESTORES_MODES.search(line) for line in self._codes)
         """Es benutzt ``M72`` oder ``M73``. Danach gelten auch Spindel und Drehzahl von vorher."""
+        if self.brings_modes_back:
+            self._watch_computed_speeds()
         if self.compensates:
             self._watch_what_waits()
 
@@ -276,6 +284,16 @@ class ProgramText:
             )
         )
 
+    def _watch_computed_speeds(self) -> None:
+        """Markiere auch die Zeile nach jeder berechneten Drehzahl, selbst eine leere.
+
+        Welche es ist, zeigt erst der Stand danach, und später gilt vielleicht schon wieder die von
+        vorher.
+        """
+        for index, (before, line) in enumerate(pairwise(self._codes), start=1):
+            if _COMPUTED_SPEED.search(before) is not None and _CONTROL_OR_FRAME.match(line) is None:
+                self._watched[index] = 1
+
     def _watch_what_waits(self) -> None:
         """Markiere mehr Sätze: Mit Fräserradiuskorrektur kommt eine Fahrt erst, wenn LinuxCNC die
         nächsten gelesen hat.
@@ -289,7 +307,7 @@ class ProgramText:
         for index, line in enumerate(self._codes):
             is_arc = _ARC.search(line) is not None
             matters = jumps or is_arc or after_arc
-            if matters and line and not line.startswith(b"%") and _O_WORD.match(line) is None:
+            if matters and line and _CONTROL_OR_FRAME.match(line) is None:
                 self._watched[index] = 1
             after_arc = is_arc
 

@@ -1003,7 +1003,7 @@ def test_the_preview_knows_when_linuxcnc_holds_a_move_back(in_a_loop: bool) -> N
         cuts(5.0)
         begin_line(recorder, 6, spindle=5, speed=900.0)
     summary = recorder.finish()
-    assert summary.spindle_off_line == (3 if in_a_loop else None)
+    assert summary.spindle_off_lines == ((3,) if in_a_loop else ())
     assert summary.spindle_off_from_start_line is None
 
 
@@ -1017,10 +1017,10 @@ def test_a_move_held_back_belongs_to_the_spindle_of_its_line() -> None:
     assert (watch.standing_line, watch.slowest) == (None, SpindleSpeed(900.0, 1))
     reads(5, 3, 0.0)
     cuts(4, 5, 0.0)
-    assert (watch.standing_line, watch.off_line) == (4, None)
+    assert (watch.standing_line, watch.off_lines) == (4, [])
     watch.catch_up()
     cuts(4, 5, 0.0)
-    assert watch.off_line == 4
+    assert watch.off_lines == [4]
 
 
 @pytest.mark.parametrize("passes", [1, 2])
@@ -1038,7 +1038,7 @@ def test_a_loop_reads_the_same_line_with_another_spindle(passes: int) -> None:
         code = 5
     reads(6, 5, 900.0)
     cuts(4, 5, 900.0)
-    assert watch.off_line == (None if passes == 1 else 3)
+    assert watch.off_lines == ([] if passes == 1 else [3])
 
 
 @pytest.mark.parametrize("waits_for_all", [False, True])
@@ -1053,7 +1053,7 @@ def test_every_pass_of_a_loop_counts_with_its_own_spindle(waits_for_all: bool) -
     if waits_for_all:
         reads(4, 5, 900.0)
     cuts(3, 5, 900.0)
-    assert watch.off_line == 3
+    assert watch.off_lines == [3]
 
 
 def test_in_a_loop_of_one_line_only_the_interpreter_knows_the_spindle() -> None:
@@ -1083,7 +1083,7 @@ def test_what_held_before_the_last_release_is_over() -> None:
     reads(3, 3, 900.0)
     reads(5, 3, 900.0)
     cuts(3, 3, 900.0)
-    assert (watch.off_from_start_line, watch.off_line) == (None, None)
+    assert (watch.off_from_start_line, watch.off_lines) == (None, [])
 
 
 def _watching(text: bytes) -> tuple[SpindleWatch, Callable[..., None], Callable[..., None]]:
@@ -1143,7 +1143,7 @@ def test_a_cut_without_the_spindle_is_noticed(
     durch das Teil, und LinuxCNC sagt nichts (B-213)."""
     summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
     assert summary.spindle_off_from_start_line == from_start
-    assert summary.spindle_off_line == later
+    assert summary.spindle_off_lines[:1] == (() if later is None else (later,))
 
 
 def test_a_program_may_begin_at_the_very_top_without_the_spindle(tmp_path: Path) -> None:
@@ -1183,9 +1183,19 @@ def test_an_arc_may_dip_between_its_ends(plane: int, turns: int, line: int | Non
         # Dasselbe Werkzeug darf so schnell weiterlaufen, auch wenn es noch einmal verlangt wird.
         ("S900 M3\nG1 X9\nM5\nM3\nG1 X8", None),
         ("T5 M6\nS500 M3\nG1 X8\nT5 M6\nM3\nG1 X7", None),
-        # Und was für dieses schon einmal galt.
-        ("T5 M6\nS900 M3\nG1 X9\nT7 M6\nS900 M3\nG1 X8\nT5 M6\nM3\nG1 X7", None),
         ("S900 M3\nG1 X9\nT5 M6\nG0 X8", None),
+        # Kommt ein Werkzeug zurück, zählt nicht, was früher für es galt.
+        ("T5 M6\nS900 M3\nG1 X9\nT7 M6\nS900 M3\nG1 X8\nT5 M6\nM3\nG1 X7", (900, 8)),
+        # Vor dem Wechsel genannt, war sie nur für das nächste gemeint (B-247).
+        ("T5 M6\nS600 M3\nG1 X9\nT7 M6 S900\nM3\nG1 X8\nT5 M6\nM3\nG1 X7", (900, 8)),
+        ("T5 M6\nS600 M3\nG1 X9\nM5\nS900\nT7 M6\nM3\nG1 X8\nT5 M6\nM3\nG1 X7", (900, 10)),
+        # Und auch das nur, wenn sich bis dahin nichts damit gedreht hat: Hier läuft sie warm.
+        ("S900 M3\nG4 P1\nM5\nT5 M6\nM3\nG1 X9", (900, 5)),
+        ("S900 M3\nM0\nM5\nT5 M6\nM3\nG1 X9", (900, 5)),
+        ("S900\nM3\nM1\nT5 M6\nM3\nG1 X9", (900, 5)),
+        ("S900 M3\nG0 X4\nT5 M6\nM3\nG1 X9", (900, 4)),
+        ("S900 M3\nT5 M6\nM3\nG1 X9", None),
+        ("S900\nG0 X4\nM0\nT5 M6\nM3\nG1 X9", None),
     ],
 )
 def test_the_speed_of_the_tool_before_is_noticed(
@@ -1194,7 +1204,30 @@ def test_the_speed_of_the_tool_before_is_noticed(
     """# SAFETY: Ohne ein neues S liefe der große Fräser so schnell wie der kleine davor, und
     LinuxCNC sagt nichts (B-237)."""
     summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
-    assert summary.carried_speed == (None if carried is None else SpindleSpeed(*carried))
+    assert summary.carried_speeds == (() if carried is None else (SpindleSpeed(*carried),))
+
+
+@pytest.mark.parametrize(
+    ("text", "standing", "carried"),
+    [
+        (
+            "M5\nG1 X1\nG1 X2\nS900 M3\nG1 X3\nT5 M6\nG0 Z-4\nG1 X4\nS900 M3\nG1 X5\nM5\nG1 X6",
+            (2, 8, 12),
+            (),
+        ),
+        ("S900 M3\nG1 X9\nT5 M6\nM3\nG0 X8\nG0 X7\nT7 M6\nM3\nG1 X6", (), (4, 8)),
+        # Mehr als ein paar Zeilen liest niemand.
+        ("S900 M3\n" + "M5\nG1 X9\nG1 X8\nM3\n" * 9, (3, 7, 11, 15, 19, 23, 27), ()),
+    ],
+)
+def test_every_place_is_named_and_not_only_the_first(
+    tmp_path: Path, text: str, standing: tuple[int, ...], carried: tuple[int, ...]
+) -> None:
+    """# SAFETY: Wer die erste bestätigt, weil es dort durch die Luft geht, erfuhr von den übrigen
+    nichts (B-248)."""
+    summary = _interpret(tmp_path, f"F99 {text}\nM2\n")[1]
+    assert summary.spindle_off_lines == standing
+    assert tuple(speed.line for speed in summary.carried_speeds) == carried
 
 
 @pytest.mark.parametrize(("speed", "line"), [("S500", 4), ("S#1", 9)])
@@ -1214,7 +1247,7 @@ def test_a_subprogram_that_restores_its_modes_brings_the_old_speed_back(
     begin_line(recorder, 9, spindle=5, speed=900.0)
     begin_line(recorder, 4, spindle=3, speed=900.0)
     recorder.straight_feed(*inches(8.0, 0.0, -1.0), *(0.0,) * 6)
-    assert recorder.finish().carried_speed == SpindleSpeed(900.0, line)
+    assert recorder.finish().carried_speeds == (SpindleSpeed(900.0, line),)
 
 
 @pytest.mark.parametrize("brings_back", [True, False])
@@ -1222,7 +1255,7 @@ def test_a_calculated_speed_is_maybe_the_old_one(brings_back: bool) -> None:
     """# SAFETY: Welche Drehzahl „S#1“ war, zeigt erst der Stand danach. Benutzt das Programm M73,
     ist das vielleicht schon wieder die alte."""
     program = ProgramText(b"S900 M3\nG1 X9\nT5 M6\nS#1 M3\nG1 X8")
-    watch = SpindleWatch(7, brings_speeds_back=brings_back)
+    watch = SpindleWatch(brings_speeds_back=brings_back)
     for line, code, rpm in ((1, 5, 0.0), (3, 3, 900.0), (4, 5, 900.0)):
         block = program.block(line)
         assert block is not None
@@ -1231,9 +1264,53 @@ def test_a_calculated_speed_is_maybe_the_old_one(brings_back: bool) -> None:
             watch.feed(may_cut=True)
             watch.end_line(2, 3, 900.0)
         elif line == 3:
-            watch.change_tool(5)
+            watch.change_tool(is_another=True)
     watch.end_line(5, 3, 900.0)
-    assert (watch.carried_speed is not None) is brings_back
+    assert bool(watch.carried_speeds) is brings_back
+
+
+def test_a_calculated_speed_for_the_next_tool_leaves_the_one_before_it_behind() -> None:
+    """# SAFETY: „S#1 T5 M6“ in einem Unterprogramm mit M73. Beim Wechsel steht das neue S noch
+    nicht fest. So galt das alte auch für T5, als M73 es am Ende zurückholte (B-247)."""
+    program = ProgramText(b"S900 M3\nS#1 T5 M6\nM3\nG1 X8")
+    watch = SpindleWatch(brings_speeds_back=True)
+    for line, code, rpm in ((1, 5, 0.0), (2, 3, 900.0), (3, 5, 500.0), (4, 3, 500.0)):
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+        if line == 2:
+            watch.change_tool(is_another=True)
+            watch.end_line(2, 5, 500.0, following=3)
+    watch.end_line(4, 3, 500.0)
+    assert watch.carried_speeds == []
+    watch.end_line(5, 3, 900.0)
+    assert watch.carried_speeds == [SpindleSpeed(900.0, 5)]
+
+
+def test_a_block_that_brings_the_old_speed_back_itself_tells_nothing() -> None:
+    """# SAFETY: „S#1 M72“: Gleich danach gilt schon wieder die Drehzahl von T7."""
+    program = ProgramText(b"S900 M3\nG1 X9\nT5 M6\nM3 S#1 M72\nG1 X8")
+    watch = SpindleWatch(brings_speeds_back=True)
+    for line, code, rpm in ((1, 5, 0.0), (3, 3, 900.0), (4, 5, 900.0)):
+        watch.read(line, program.block(line) or Block(()), code, rpm, is_ahead=False)
+        if line == 1:
+            watch.end_line(2, 3, 900.0)
+        elif line == 3:
+            watch.change_tool(is_another=True)
+    watch.read(5, Block(()), 3, 900.0, is_ahead=False)
+    watch.end_line(5, 3, 900.0)
+    assert watch.carried_speeds == [SpindleSpeed(900.0, 4)]
+
+
+@pytest.mark.parametrize("between", ["", "\n", "\n(Schlichten)"])
+def test_the_next_line_tells_what_was_calculated(tmp_path: Path, between: str) -> None:
+    """Sonst fragte es bei jedem Start, sobald irgendwo M73 steht und zwei Werkzeuge gleich schnell
+    laufen."""
+    work = "S#1 M3" + between + "\nG1 X"
+    text = f"M73\n#1=900\nF99 T5 M6\n{work}9\nT7 M6\n{work}8\nM2\n"
+    assert _interpret(tmp_path, text)[1].carried_speeds == ()
+    # Auch wenn in dem Satz schon Zeit vergeht.
+    turn = f"{between}\nM3\nG1 X"
+    text = f"M73\n#1=900\nF99 S#1 T5 M6{turn}9\nS#1 T7 M6{turn}8\nM2\n"
+    assert _interpret(tmp_path, text)[1].carried_speeds == ()
 
 
 @pytest.mark.parametrize(
@@ -1514,6 +1591,10 @@ def test_the_text_says_what_a_height_refers_to(
         (b"#1=5\nG0 Z#1", 2, False),
         (b"#1=#54221\nG0 Z#1", 2, False),
         (b"#1=#5422\nG0 X#1", 2, False),
+        # Auch mit einer Funktion gleich hinter dem Buchstaben (B-249).
+        (b"G0 Z FIX[#5422+5]", 1, True),
+        (b"G0 Z-ABS[#5422]", 1, True),
+        (b"G0 X FIX[#5422]", 1, False),
     ],
 )
 def test_a_height_computed_from_the_position_is_no_height_of_the_program(
@@ -1571,12 +1652,12 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         slanting_move_in_air=replace(slanting, line=25),
         rounding_line=26,
         spindle_off_from_start_line=55,
-        spindle_off_line=56,
+        spindle_off_lines=(56, 57),
         spindle_speed_line=44,
         spindle_speed_feed_line=58,
         standing_spindle_line=50,
         standing_from_start_line=57,
-        carried_speed=SpindleSpeed(60.0, 61),
+        carried_speeds=(SpindleSpeed(60.0, 61), SpindleSpeed(60.0, 62)),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
         orient_line=59,
@@ -1633,7 +1714,7 @@ def test_two_tools_need_the_same_reference_whatever_the_sign(tmp_path: Path) -> 
         ("G01 Y2", None),
         ("G90 G1 X1 M8", None),
         ("G53 G0 X[abs[cos[30]]] M09", None),
-        ("G91.1 M48 M60 M68", None),
+        ("G91.1 M48 M68", None),
         # So ähnlich sehen welche aus, die auffallen müssen.
         ("G10 L0", (("g", 10.0), ("l", 0.0))),
         ("G5.1 X1", (("g", 5.1), ("x", 1.0))),
@@ -1657,6 +1738,14 @@ def test_a_block_is_read_like_linuxcnc_reads_it(
 ) -> None:
     """Gewöhnliche Geraden brauchen das nicht. Es wären in großen Programmen zu viele."""
     assert ProgramText(line.encode()).block(1) == (None if words is None else Block(words))
+
+
+@pytest.mark.parametrize("line", ["S FIX[900.5]", "sabs[-900]", "S SIN[#1]", "S-ABS[9]", "M1"])
+def test_whatever_concerns_the_spindle_is_noticed(line: str) -> None:
+    """Auch eine Drehzahl aus einer Funktion, und eine Pause, in der sie vielleicht läuft."""
+    block = ProgramText(line.encode()).block(1)
+    assert block is not None
+    assert block.words == ((("m", 1.0),) if line == "M1" else (("s", None),))
 
 
 def test_the_marks_stand_where_linuxcnc_reports_them() -> None:

@@ -27,6 +27,7 @@ from core.preview.job import (
     UsedTool,
 )
 from core.preview.program_text import SpindleUse
+from core.preview.spindle_watch import MOST_PLACES
 from core.state_machine import AXES, AxisName
 from core.texts import decimal_text
 from core.tool_data import AbortedChange, ToolData, naming_lines
@@ -487,14 +488,15 @@ def _speeds(preview: Summary, situation: Situation) -> Iterator[Finding]:
             "geht, jemand die Spindel von Hand einschaltet oder das Werkzeug keine braucht.",
             preview.spindle_off_from_start_line,
         )
-    if preview.spindle_off_line is not None:
+    if preview.spindle_off_lines:
+        first, *others = preview.spindle_off_lines
         yield Finding(
             "spindle_off",
             "Hier fährt das Programm im Vorschub, und die Spindel steht: Seit dem letzten M5 oder "
             "Werkzeugwechsel hat es sie nicht wieder eingeschaltet. Im Teil bräche ein Fräser ab. "
             "Bestätigen nur, wenn es hier durch die Luft geht oder das Werkzeug keine Spindel "
-            "braucht.",
-            preview.spindle_off_line,
+            f"braucht.{_also_in(others)}",
+            first,
         )
     yield from _unnamed_speeds(preview, situation)
     slowest, fastest = preview.slowest_speed, preview.fastest_speed
@@ -542,13 +544,14 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
         )
     if situation.spindle.output == "on_off":
         return  # Dort ändert das S nichts. Es gilt, was an der Spindel eingestellt ist.
-    if preview.carried_speed is not None:
+    if preview.carried_speeds:
+        carried, *others = preview.carried_speeds
         yield Finding(
             "spindle_speed_unset",
-            "Hier dreht die Spindel so schnell wie mit dem Werkzeug davor, "
-            f"{_rpm(preview.carried_speed.rpm)}. Für das neue nennt das Programm keine Drehzahl "
-            "(S), oder M72 oder M73 holt die alte zurück.",
-            preview.carried_speed.line,
+            f"Hier dreht die Spindel so schnell wie mit dem Werkzeug davor, {_rpm(carried.rpm)}. "
+            "Für das neue nennt das Programm keine Drehzahl (S), oder M72 oder M73 holt die alte "
+            f"zurück.{_also_in([other.line for other in others])}",
+            carried.line,
         )
     if situation.rpm_word != 0.0 and preview.spindle_speed_line is not None:
         yield Finding(
@@ -557,6 +560,19 @@ def _unnamed_speeds(preview: Summary, situation: Situation) -> Iterator[Finding]
             f"Zurzeit sind das {_rpm(situation.rpm_word)}.",
             preview.spindle_speed_line,
         )
+
+
+def _also_in(lines: Sequence[int]) -> str:
+    """Nenne auch die übrigen Stellen.
+
+    SAFETY: Somebody confirms the first one, for there it goes through the air, and never hears of
+    the others (B-248).
+    """
+    if not lines:
+        return ""
+    shown = [str(line) for line in lines[: MOST_PLACES - 2]]
+    last = "weiteren" if len(lines) > len(shown) else shown.pop()
+    return f" Ebenso in Zeile {' und '.join(filter(None, (', '.join(shown), last)))}."
 
 
 def _rpm(speed: float) -> str:

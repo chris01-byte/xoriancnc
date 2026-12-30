@@ -326,9 +326,7 @@ class Recorder:
         self._probing_line: int | None = None
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
-        self._spindle = SpindleWatch(
-            self._tools[0].number, brings_speeds_back=text.brings_modes_back
-        )
+        self._spindle = SpindleWatch(brings_speeds_back=text.brings_modes_back)
         self._surface_speed_line: int | None = None
         self._orient_line: int | None = None
         self._reverse_line: int | None = None
@@ -383,12 +381,12 @@ class Recorder:
             tapping_line=self._tapping_line,
             tapping_cycle_line=self._tapping_cycle_line,
             spindle_off_from_start_line=self._spindle.off_from_start_line,
-            spindle_off_line=self._spindle.off_line,
+            spindle_off_lines=tuple(self._spindle.off_lines),
             spindle_speed_line=self._spindle.unnamed_speed_line,
             spindle_speed_feed_line=self._spindle.unnamed_feed_line,
             standing_spindle_line=self._spindle.standing_line,
             standing_from_start_line=self._spindle.standing_from_start_line,
-            carried_speed=self._spindle.carried_speed,
+            carried_speeds=tuple(self._spindle.carried_speeds),
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
             orient_line=self._orient_line,
@@ -534,12 +532,13 @@ class Recorder:
             self._refuse("tool_change")
         self._tool_selected = False
         tool = self._tools.get(index, ToolData(0, 0.0, 0.0)) if index else ToolData(0, 0.0, 0.0)
-        if index == 0 or tool.number != self._tools[0].number:
+        is_another = tool.number != self._tools[0].number
+        if index == 0 or is_another:
             # Ein Werkzeug, das schon steckt, verlangt LinuxCNC nicht. Eine leere Spindel immer.
             self._tool_changes += 1
         self._zero_height.tool_changed(tool.length_mm - self._tools[0].length_mm)
         self._tools[0] = tool
-        self._spindle.change_tool(tool.number)
+        self._spindle.change_tool(is_another=is_another)
         self._tool_noted = self._length_noted = False
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
@@ -1417,7 +1416,8 @@ class Recorder:
         if not self._untimed:
             return
         self._notice_lost_move()
-        self._spindle.end_line(self.line, state.spindle, state.speed)
+        following = int(state.sequence_number)
+        self._spindle.end_line(self.line, state.spindle, state.speed, following=following)
         self._time_moves(state)
 
     def _notice_lost_move(self) -> None:

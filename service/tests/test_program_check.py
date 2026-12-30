@@ -523,7 +523,10 @@ def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> No
     for preview, words in (
         (Summary(INSIDE, spindle_speed_line=3), "Zurzeit sind das 12000 U/min."),
         # Oder wie der kleine vor dem Werkzeugwechsel (B-237).
-        (Summary(INSIDE, carried_speed=SpindleSpeed(18000.0, 3)), "Werkzeug davor, 18000 U/min."),
+        (
+            Summary(INSIDE, carried_speeds=(SpindleSpeed(18000.0, 3),)),
+            "Werkzeug davor, 18000 U/min.",
+        ),
     ):
         (finding,) = _find(profile, preview, rpm_word=12000.0)
         assert (finding.code, finding.line) == ("spindle_speed_unset", 3)
@@ -540,7 +543,7 @@ def test_a_speed_from_elsewhere_must_be_confirmed(profile: MachineProfile) -> No
 
 def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) -> None:
     """# SAFETY: LinuxCNC schiebt einen stehenden Fräser durch das Teil und sagt nichts (B-213)."""
-    preview = Summary(INSIDE, spindle_off_from_start_line=3, spindle_off_line=8)
+    preview = Summary(INSIDE, spindle_off_from_start_line=3, spindle_off_lines=(8,))
     findings = _find(profile, preview)
     assert [(f.code, f.line, f.severity) for f in findings] == [
         ("spindle_off", 3, "confirm"),
@@ -551,6 +554,31 @@ def test_a_cut_without_the_spindle_must_be_confirmed(profile: MachineProfile) ->
     # Läuft sie beim Start schon, gilt das nur, bis das Programm sie selbst ausschaltet.
     (finding,) = _find(profile, preview, spindle_is_on=True)
     assert finding.line == 8
+
+
+@pytest.mark.parametrize(
+    ("lines", "ending"),
+    [
+        ((8,), None),
+        ((8, 20), " Ebenso in Zeile 20."),
+        ((8, 20, 9), " Ebenso in Zeile 20 und 9."),
+        ((8, 20, 30, 40, 50, 60), " Ebenso in Zeile 20, 30, 40, 50 und 60."),
+        ((8, 20, 30, 40, 50, 60, 70), " Ebenso in Zeile 20, 30, 40, 50, 60 und weiteren."),
+    ],
+)
+def test_whoever_confirms_one_place_knows_the_others(
+    profile: MachineProfile, lines: tuple[int, ...], ending: str | None
+) -> None:
+    """# SAFETY: An der ersten ging es durch die Luft, und er bestätigte sie. An der zweiten stand
+    der Fräser im Teil (B-248)."""
+    speeds = tuple(SpindleSpeed(900.0, line) for line in lines)
+    for preview in (
+        Summary(INSIDE, spindle_off_lines=lines),
+        Summary(INSIDE, carried_speeds=speeds),
+    ):
+        (finding,) = _find(profile, preview)
+        assert finding.line == 8
+        assert finding.message.endswith(ending) if ending else "Ebenso" not in finding.message
 
 
 @pytest.mark.parametrize(
