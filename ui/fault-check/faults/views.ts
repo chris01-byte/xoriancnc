@@ -657,8 +657,23 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Profil: „gerade beschäftigt“ heißt beim Aktivieren „ungültige Antwort“',
-        '        throw errorFrom(document, response.status);\n',
-        '        throw invalidResponse(response.status);\n',
+        'if (!isActivation(document)) throw errorFrom(document, response.status);',
+        'if (!isActivation(document)) throw invalidResponse(response.status);',
+      ],
+      [
+        'Profil: der geprüfte Text geht nicht an den Service',
+        'JSON.stringify({ v: 1, content, confirmed })',
+        "JSON.stringify({ v: 1, content: '', confirmed })",
+      ],
+      [
+        'Profil: ohne Antwort bleibt jede Taste für immer grau',
+        'Promise.race([ask(patience.signal), tooLate])',
+        'ask(patience.signal)',
+      ],
+      [
+        'Profil: nach dem Aufgeben belegt die Anfrage weiter eine Leitung',
+        '      patience.abort();\n',
+        '',
       ],
     ],
   },
@@ -813,12 +828,22 @@ export const viewFaults: readonly FaultyFile[] = [
         '',
       ],
       [
-        'Profil: wer die Ansicht verlassen hat, erfährt nicht, dass nichts aktiviert ist',
-        '(hasLeft.current ? onMissed : setError)(',
-        'setError(',
+        'Profil: dass nichts aktiviert ist, steht nur über der Liste',
+        '      onFailure(describe?.(message) ?? message);\n',
+        '',
       ],
       [
-        'Profil: nach dem Wiederkommen landet jede Meldung in der Meldungszeile',
+        'Profil: eine neue Liste löscht den Grund, warum nichts aktiviert ist',
+        '      await readList();\n      setListError(null);\n',
+        '      await readList();\n      setListError(null);\n      setError(null);\n',
+      ],
+      [
+        'Profil: der Auftrag nennt den Text nicht, den jemand geprüft hat',
+        '        toProfileName(profileName),\n        toml,\n',
+        "        toProfileName(profileName),\n        '',\n",
+      ],
+      [
+        'Profil: nach dem Wiederkommen kommt keines mehr in den Editor',
         '    hasLeft.current = false;\n',
         '    hasLeft.current = true;\n',
       ],

@@ -7,9 +7,9 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
-        'Profil: was hinter der Ansicht nicht ging, kommt nicht in die Meldungszeile',
-        'onMissed={(message) => store.recordFailure(message)}',
-        'onMissed={() => undefined}',
+        'Profil: was nicht ging, kommt nicht in die Meldungszeile',
+        'onFailure={(message) => store.recordFailure(message)}',
+        'onFailure={() => undefined}',
       ],
       [
         'Was in einem Profil geschrieben ist, überlebt keinen Wechsel der Ansicht',

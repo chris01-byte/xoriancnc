@@ -915,8 +915,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Sätze mit M3 sieht sich die Vorschau nicht an",
         PROGRAM_TEXT,
-        'rb"|m(?!0*(?:[017-9]|',
-        'rb"|m(?!0*(?:[0137-9]|',
+        'rb"|m(?!0*(?:[7-9]|',
+        'rb"|m(?!0*(?:[37-9]|',
     ),
     Mutation(
         "Verschiebt eine Längenkorrektur zur Seite, fragt niemand",
@@ -1921,17 +1921,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Einen beschädigten Vermerk über das aktive Profil kann niemand reparieren",
         PROFILE_MANAGER,
-        "        except ProfileStoreError:\n"
-        '            return {"active": None, "drafts": [], "from_file": None}\n',
+        "        except ProfileStoreError:\n            return dict(_NOTHING_KNOWN)\n",
         "        except ZeroDivisionError:\n            raise\n",
     ),
     Mutation(
         "Nach einem beschädigten Vermerk lässt sich das richtige Profil überschreiben",
         PROFILE_MANAGER,
+        "        except ProfileStoreError:\n            return dict(_NOTHING_KNOWN)\n",
         "        except ProfileStoreError:\n"
-        '            return {"active": None, "drafts": [], "from_file": None}\n',
-        "        except ProfileStoreError:\n"
-        '            return {"active": None, "drafts": self._names(), "from_file": None}\n',
+        '            return dict(_NOTHING_KNOWN) | {"drafts": self._names()}\n',
     ),
     Mutation(
         "Beim ersten Start gilt ein Profil, dessen Warnungen niemand gelesen hat",
@@ -1985,7 +1983,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Neustart gilt ungefragt, was der Speicher inzwischen nennt",
         APP,
-        "    return replace(before, note=store.note_on(before.runtime_name, first))\n",
+        "    return _with_note(store, first, before)\n",
         "    return _active_profile(store, first)\n",
     ),
     Mutation(
@@ -2021,8 +2019,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass die Datei vom Start nicht zählt, erfährt der Dienst nicht",
         APP,
-        "        return replace(profile, note=store.note_on(name, first))\n",
-        "        return profile\n",
+        "        return _with_note(store, first, load_profile(store.path_for(name)))\n",
+        "        return load_profile(store.path_for(name))\n",
+    ),
+    Mutation(
+        "Läuft es mit den alten Werten an, sagt niemand, dass die Datei geändert ist",
+        APP,
+        "        if note is not None and session.profile.is_note_new:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Bei jedem Start steht wieder da, dass die Datei vom ersten Start nicht zählt",
+        APP,
+        "        if note is not None and session.profile.is_note_new:\n",
+        "        if note is not None:\n",
+    ),
+    Mutation(
+        "Auch eine Datei, die zum Profil passt, gilt als Neuigkeit",
+        APP,
+        "is_note_new=has_changed and note is not None",
+        "is_note_new=has_changed",
     ),
     Mutation(
         "Wer die Datei berichtigt hat, bestätigt trotzdem die alten Werte",
@@ -2039,26 +2055,64 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine gelöschte Datei vom Start sperrt das Aktivieren",
         PROFILE_MANAGER,
-        "_text_if_readable(file) not in (text, None) else None",
-        "_text_if_readable(file) != text else None",
+        "_bytes_if_there(file) not in (content, None) else None",
+        "_bytes_if_there(file) != content else None",
+    ),
+    Mutation(
+        "Aktiv wird, was gerade gespeichert ist, und nicht, was jemand geprüft hat",
+        PROFILE_MANAGER,
+        "        if self._store.read(name) != content:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine Datei in fremder Kodierung gilt als unverändert",
+        PROFILE_MANAGER,
+        "        return path.read_bytes()\n    except OSError:\n",
+        '        return path.read_text(encoding="utf-8").encode()\n'
+        "    except (OSError, UnicodeDecodeError):\n",
+    ),
+    Mutation(
+        "Von einer Datei in fremder Kodierung erfährt der Dienst nichts",
+        PROFILE_MANAGER,
+        'file.read_text(encoding="utf-8", errors="replace") == self.read(name)',
+        "_text_of(file) == self.read(name)",
+    ),
+    Mutation(
+        "Dass jemand die Datei geändert hat, steht bei jedem Start wieder da",
+        PROFILE_MANAGER,
+        '                self._write_state(**state | {"file_seen": digest})\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "Wechselt jemand das Profil, gilt die Datei vom Start wieder als neu",
+        PROFILE_MANAGER,
+        '            "file_seen": file_seen or self._state()["file_seen"],\n',
+        '            "file_seen": file_seen,\n',
+    ),
+    Mutation(
+        "Ist die Platte voll, startet die Steuerung nach einer geänderten Datei nicht",
+        PROFILE_MANAGER,
+        "            except ProfileStoreError:\n"
+        "                pass  # Dann erfährt er es beim nächsten Mal noch einmal.\n",
+        "            except ZeroDivisionError:\n                pass\n",
     ),
     Mutation(
         "Auch nach dem Neustart gilt die Datei noch als geändert",
         PROFILE_MANAGER,
-        "            self._first = first, _text_if_readable(first)\n",
-        "            self._first = self._first or (first, _text_if_readable(first))\n",
+        "            self._first = first, _bytes_if_there(first)\n",
+        "            self._first = self._first or (first, _bytes_if_there(first))\n",
     ),
     Mutation(
         "Dass die Datei vom Start nicht zählt, sagt niemand",
         PROFILE_MANAGER,
-        "            if is_the_same\n",
-        "            if True\n",
+        'if file.read_text(encoding="utf-8", errors="replace") == self.read(name):',
+        "if True:",
     ),
     Mutation(
         "Auch wenn die Datei vom Start gleich lautet, heißt es, sie zähle nicht",
         PROFILE_MANAGER,
-        "            if is_the_same\n",
-        "            if False\n",
+        'if file.read_text(encoding="utf-8", errors="replace") == self.read(name):',
+        "if False:",
     ),
     Mutation(
         "Startet die Steuerung nicht, fehlt der Hinweis auf die geänderte Datei",
@@ -5244,8 +5298,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vor dem Programmende vergleicht niemand mehr die Lage",
         PROGRAM_TEXT,
-        "m(?!0*(?:[017-9]|",
-        "m(?!0*(?:[0127-9]|",
+        "m(?!0*(?:[7-9]|",
+        "m(?!0*(?:[27-9]|",
     ),
     Mutation(
         "Beim Verlassen eines Unterprogramms schlägt der Vergleich fehl",
@@ -5346,8 +5400,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Hinter dem letzten % steht noch eine Marke",
         PROGRAM_TEXT,
-        ' and not line.startswith(b"%")',
-        "",
+        '_CONTROL_OR_FRAME: Final = re.compile(rb"%|/?',
+        '_CONTROL_OR_FRAME: Final = re.compile(rb"/?',
     ),
     Mutation(
         "Ein Kreis, den LinuxCNC auslassen kann, startet trotzdem",
@@ -7814,8 +7868,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Vorschau fällt ein Unterprogramm im Text nicht auf",
         PROGRAM_TEXT,
-        '|m[ \\t+]*0*98(?!\\d)|^[ \\t]*o.*call"',
-        '"',
+        'rb")|m[ \\t+]*0*98(?!\\d)"\n    rb"|^[ \\t]*o.*call",\n',
+        'rb")",\n',
     ),
     Mutation(
         "Was ein Programm selbst nullt, erfährt das Gedächtnis nicht",
@@ -8525,8 +8579,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Welche Warnungen bestätigt sind, kommt nicht an",
         STATUS_STREAM,
-        'return cast(list[str], document["confirmed"])',
-        "return []",
+        'return str(document["content"]), cast(list[str], document["confirmed"])',
+        'return str(document["content"]), []',
+    ),
+    Mutation(
+        "Welchen Text jemand geprüft hat, kommt beim Aktivieren nicht an",
+        STATUS_STREAM,
+        'return str(document["content"]), cast(',
+        'return "", cast(',
     ),
     Mutation(
         "Nach einem kurzen Halt rechnet der Hochlauf dort weiter, wo die Spindel war",
@@ -8603,12 +8663,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Stopp glaubt der Interpreter noch an sein M3",
         OPERATIONS,
+        "            # switched on by hand goes on turning.\n"
         '            yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n',
         "            pass\n",
     ),
     Mutation(
         "Nach „Stopp“ gilt noch die Drehzahl eines anderen Fräsers",
         OPERATIONS,
+        "            # switched on by hand goes on turning.\n"
         '            yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n',
         '            yield from self._enter("M5")\n',
     ),
@@ -8742,8 +8804,21 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„S0“ allein lässt sich bei laufender Spindel eingeben",
         TYPED_LINE,
-        'wants_it = block.has("m", 3.0, 4.0) or (block.has("s") and not block.has("m", 5.0))',
-        'wants_it = block.has("m", 3.0, 4.0)',
+        'wants_it = turns or (block.has("s") and not block.has("m", 5.0))',
+        "wants_it = turns",
+    ),
+    Mutation(
+        "„T2 M6 M3“ getippt, und das neue Werkzeug läuft so schnell wie das alte",
+        TYPED_LINE,
+        '        if turns and block.has("m", 6.0) and not block.has("s") and '
+        'spindle.output != "on_off":\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Auch an einem Relais verlangt ein getippter Wechsel eine Drehzahl",
+        TYPED_LINE,
+        ' and not block.has("s") and spindle.output != "on_off":\n',
+        ' and not block.has("s"):\n',
     ),
     Mutation(
         "„M5 S0“ lässt sich nicht eingeben",
@@ -8796,7 +8871,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit T2 läuft die Spindel so schnell wie mit T1, und niemand fragt",
         PROGRAM_CHECK,
-        "    if preview.carried_speed is not None:\n",
+        "    if preview.carried_speeds:\n",
         "    if False:\n",
     ),
     Mutation(
@@ -8858,8 +8933,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein S in einem früheren Satz zählt nicht",
         SPINDLE_WATCH,
-        "            if named is not None:\n",
-        '            if named is not None and block.has("m", 3.0, 4.0):\n',
+        "            else:\n                self._name(abs(speed))\n",
+        '            elif block.has("m", 3.0, 4.0):\n                self._name(abs(speed))\n',
     ),
     Mutation(
         "S0 zählt als kleinste Drehzahl",
@@ -8870,8 +8945,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch eine Drehzahl bei stehender Spindel zählt",
         SPINDLE_WATCH,
-        "or line\n            return\n        is_named",
-        "or line\n        is_named",
+        "or line\n            return\n        begins",
+        "or line\n        begins",
     ),
     Mutation(
         "Die kleinste Drehzahl ist die erste",
@@ -8930,8 +9005,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ob das Programm die Spindel selbst ausgeschaltet hat, zählt nicht",
         SPINDLE_WATCH,
-        "            if self._may_cut and held.has_switched:\n",
-        "            if False:\n",
+        "            elif self._may_cut and held.switches not in self._stood:\n",
+        "            elif False:\n",
     ),
     Mutation(
         "Mit S0 nach oben fahren sperrt nicht",
@@ -8984,26 +9059,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Dass eine Drehzahl vom Werkzeug davor stammt, bemerkt die Vorschau nicht",
         SPINDLE_WATCH,
-        "            if self._tool not in tools and self.carried_speed is None:\n",
+        "            if not held.is_meant:\n",
         "            if False:\n",
     ),
     Mutation(
         "Eine neue Drehzahl nach dem Wechsel gilt als die alte",
         SPINDLE_WATCH,
-        "self._named_for.setdefault(rpm, set()).add(self._tool)",
-        "self._named_for.setdefault(rpm, {self._tool})",
+        "        self._meant.add(rpm)\n",
+        "",
     ),
     Mutation(
         "Eine neue Drehzahl vor dem Wechsel gilt als die alte",
         SPINDLE_WATCH,
-        "            self._named_for[self._named].add(number)\n",
+        "            self._meant.add(self._latest)\n",
         "            pass\n",
     ),
     Mutation(
         "Eine Drehzahl, mit der schon gefräst wurde, gilt auch als die des nächsten Werkzeugs",
         SPINDLE_WATCH,
-        "        if self._named is not None and not self._has_cut_with_it:\n",
-        "        if self._named is not None:\n",
+        "        if self._is_unused and self._computed_in",
+        "        if self._computed_in",
     ),
     Mutation(
         "Auch beim Antasten soll die Spindel laufen",
@@ -9014,7 +9089,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was ein Satz von der Spindel verlangt, sieht die Vorschau nicht",
         RECORDER,
-        "        self._spindle.end_line(self.line, state.spindle, state.speed)\n",
+        "        self._spindle.end_line(self.line, state.spindle, state.speed, "
+        "following=following)\n",
         "",
     ),
     Mutation(
@@ -9056,7 +9132,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einer berechneten Drehzahl gilt auch die alte, die M73 zurückholt, als neu",
         SPINDLE_WATCH,
-        "            if not (self._brings_speeds_back and rpm in self._named_for):\n",
+        "            if is_right_after or not self._brings_speeds_back or rpm "
+        "not in self._named:\n",
         "            if True:\n",
     ),
     Mutation(
@@ -9068,8 +9145,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "S0 hält eine von Hand eingeschaltete Spindel an, und niemand fragt",
         SPINDLE_WATCH,
-        "            if self._feeds and not held.has_switched and held.rpm == 0 "
-        "and tools is not None:\n",
+        "            if self._feeds and held.switches == 0 and held.rpm == 0 and held.is_named:\n",
         "            if False:\n",
     ),
     Mutation(
@@ -9087,7 +9163,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ohne ein S0 im Programm heißt es, die Spindel stehe still",
         SPINDLE_WATCH,
-        " and held.rpm == 0 and tools is not None:\n",
+        " and held.rpm == 0 and held.is_named:\n",
         " and held.rpm == 0:\n",
     ),
     Mutation(
@@ -9105,8 +9181,116 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Von einem neuen Werkzeug erfährt die Spindel nichts",
         RECORDER,
-        "        self._spindle.change_tool(tool.number)\n",
+        "        self._spindle.change_tool(is_another=is_another)\n",
         "",
+    ),
+    Mutation(
+        "Dasselbe Werkzeug noch einmal verlangt, und seine Drehzahl gilt als fremd",
+        SPINDLE_WATCH,
+        "        if not is_another:\n            return\n",
+        "",
+    ),
+    Mutation(
+        "Kommt ein Werkzeug zurück, gilt jede Drehzahl, die für ein anderes genannt war",
+        SPINDLE_WATCH,
+        "        self._meant.clear()\n",
+        "",
+    ),
+    Mutation(
+        "Womit die Spindel warm lief, gilt auch dem nächsten Werkzeug",
+        SPINDLE_WATCH,
+        "        self._note_turning(held.code, held.rpm)\n",
+        "",
+    ),
+    Mutation(
+        "Eine Pause zählt nicht als Zeit, in der die Spindel läuft",
+        SPINDLE_WATCH,
+        '        self._pauses = block.has("m", 0.0, 1.0, 60.0)\n',
+        "        self._pauses = False\n",
+    ),
+    Mutation(
+        "M0 fällt der Vorschau nicht auf",
+        PROGRAM_TEXT,
+        "m(?!0*(?:[7-9]|",
+        "m(?!0*(?:[017-9]|",
+    ),
+    Mutation(
+        "Beim Wechsel mit berechneter Drehzahl gilt die davor auch dem neuen Werkzeug",
+        SPINDLE_WATCH,
+        " and self._computed_in is None and self._latest",
+        " and self._latest",
+    ),
+    Mutation(
+        "Auch gleich danach steht eine berechnete Drehzahl angeblich nicht fest",
+        SPINDLE_WATCH,
+        "            is_right_after = beginning == self._computed_in + 1\n",
+        "            is_right_after = False\n",
+    ),
+    Mutation(
+        "Nach „S#1 M72“ gilt die alte Drehzahl als die berechnete",
+        SPINDLE_WATCH,
+        '0 if block.has("m", 72.0, 98.0, 99.0) else line',
+        "line",
+    ),
+    Mutation(
+        "Welcher Satz als Nächstes kommt, erfährt die Spindelwache nicht",
+        RECORDER,
+        "state.speed, following=following)",
+        "state.speed)",
+    ),
+    Mutation(
+        "Nach einer berechneten Drehzahl fehlt die Marke in der Zeile danach",
+        PROGRAM_TEXT,
+        "        if self.brings_modes_back:\n            self._watch_computed_speeds()\n",
+        "",
+    ),
+    Mutation(
+        "Eine Drehzahl aus einer Funktion fällt der Vorschau nicht auf",
+        PROGRAM_TEXT,
+        'rb"|(?<![a-z])s(?:[.\\d]|" + _COMPUTED + rb"|[-+])"',
+        'rb"|(?<![a-z])s[-+.\\d#\\[]"',
+    ),
+    Mutation(
+        "Was eine Funktion gleich hinter dem Buchstaben ausrechnet, gilt als Zahl",
+        PROGRAM_TEXT,
+        '_COMPUTED: Final = rb"[-+]*(?:[\\[#]|" + _FUNCTION + rb"\\[)"',
+        '_COMPUTED: Final = rb"[-+]*[\\[#]"',
+    ),
+    Mutation(
+        "Nach der ersten Stelle mit stehender Spindel merkt sich die Vorschau keine weitere",
+        SPINDLE_WATCH,
+        "held.switches not in self._stood:",
+        "not self.off_lines:",
+    ),
+    Mutation(
+        "Jede Zeile mit stehender Spindel gilt als eigene Stelle",
+        SPINDLE_WATCH,
+        "                self._stood.add(held.switches)\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem ersten Werkzeug mit alter Drehzahl bleibt jedes weitere unerwähnt",
+        SPINDLE_WATCH,
+        "        if (self._changes, speed.rpm) in self._carried:\n",
+        "        if self._carried:\n",
+    ),
+    Mutation(
+        "Der Dialog nennt nur die erste Stelle, an der ein Fräser steht",
+        PROGRAM_CHECK,
+        '            f"braucht.{_also_in(others)}",\n',
+        '            "braucht.",\n',
+    ),
+    Mutation(
+        "Der Dialog nennt nur das erste Werkzeug mit alter Drehzahl",
+        PROGRAM_CHECK,
+        '            f"zurück.{_also_in([other.line for other in others])}",\n',
+        '            "zurück.",\n',
+    ),
+    Mutation(
+        "Dass es noch mehr Stellen gibt, verschweigt der Dialog",
+        PROGRAM_CHECK,
+        '    last = "weiteren" if len(lines) > len(shown) else shown.pop()\n',
+        "    last = shown.pop()\n",
     ),
     Mutation(
         "Nach einem getippten Werkzeugwechsel dreht M3 mit der Drehzahl des alten",
@@ -9115,7 +9299,19 @@ FAULTS: tuple[Mutation, ...] = (
         "            False\n            and ",
     ),
     Mutation(
-        "Eine Drehzahl, die in derselben Zeile steht wie der Wechsel, ist danach weg",
+        "Nach einem getippten Wechsel mit S gilt dieses S nicht",
+        OPERATIONS,
+        "            and not names_speed\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem getippten Wechsel steht die Spindel, aber M3 gilt weiter",
+        OPERATIONS,
+        'would set it going again (B-250).\n            yield from self._enter(f"M5 S{',
+        'would set it going again (B-250).\n            yield from self._enter(f"S{',
+    ),
+    Mutation(
+        "Eine Drehzahl, die ein gerufenes Unterprogramm nennt, ist nach dem Wechsel weg",
         OPERATIONS,
         "readings.speed_word(self._driver.stat) == speed != self._resting_speed",
         "readings.speed_word(self._driver.stat) != self._resting_speed",
@@ -9159,7 +9355,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Fehlt nach einem Werkzeugwechsel das M3, fragt niemand",
         PROGRAM_CHECK,
-        "    if preview.spindle_off_line is not None:\n",
+        "    if preview.spindle_off_lines:\n",
         "    if False:\n",
     ),
     Mutation(
