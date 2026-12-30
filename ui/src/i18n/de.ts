@@ -158,7 +158,7 @@ export const de = {
     failedTitle: 'Steuerung ausgefallen',
     failedHint: {
       start:
-        'XorianCNC steuert die Maschine gerade nicht. Bewegt sich trotzdem etwas, sofort Not-Aus drücken. Erst die Ursache beheben, dann neu starten.',
+        'XorianCNC steuert die Maschine gerade nicht. Bewegt sich trotzdem etwas, sofort Not-Aus drücken. Erst die Ursache beheben. Startet die Steuerung danach nicht von selbst, neu starten.',
       operation:
         'Die Freigabekette schaltet Achsen und Spindel ab. Bewegt sich noch etwas, sofort Not-Aus drücken. Nach dem Neustart einschalten, neu referenzieren und die Nullpunkte prüfen.',
     },

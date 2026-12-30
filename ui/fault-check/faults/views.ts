@@ -885,13 +885,58 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: hat ein anderes Fenster unter diesem Namen andere Werte aktiviert, sieht man es nicht',
-        'sameText: isHere ? toml === activeToml : undefined,',
+        'sameText: isHere && activeToml !== null ? toml === activeToml : undefined,',
         'sameText: isHere ? true : undefined,',
       ],
       [
         'Profil: zu einem ganz anderen heißt es, es stehe so im Editor',
-        'sameText: isHere ? toml === activeToml : undefined,',
+        'sameText: isHere && activeToml !== null ? toml === activeToml : undefined,',
         'sameText: toml === activeToml,',
+      ],
+      [
+        'Profil: kam einmal keine Antwort, gilt es für immer mit anderen Werten als hier',
+        'isHere && activeToml !== null ? toml === activeToml : undefined,',
+        'isHere ? toml === activeToml : undefined,',
+      ],
+      [
+        'Profil: lässt sich das geltende nicht mehr lesen, vergleicht die Ansicht mit dem alten Text',
+        '      setActiveToml(null);\n',
+        '',
+      ],
+      [
+        'Profil: ließ sich nur der Text des geltenden nicht lesen, gibt es keinen neuen Versuch',
+        '(profiles === null || activeToml === null) && !isLoading',
+        'profiles === null && !isLoading',
+      ],
+      [
+        'Profil: läuft eines, das die Ablage nicht kennt, vergleicht die Ansicht mit dem falschen',
+        'const isHere = running === registered && running === toProfileName(profileName);',
+        'const isHere = running === toProfileName(profileName);',
+      ],
+      [
+        'Profil: im Expertenmodus ist die Taste für das bisherige ohne Steuerung gesperrt',
+        'isInForce={isRunning && testStepsAllowed}\n          onActivate',
+        'isInForce={testStepsAllowed}\n          onActivate',
+      ],
+      [
+        'Profil: in der Ablage geändert, lässt sich das geltende nicht noch einmal aktivieren',
+        'isInForce={isRunning && testStepsAllowed}\n          onActivate',
+        'isInForce={isRunning && isActive}\n          onActivate',
+      ],
+      [
+        'Profil: ist die Ansicht schon offen, fehlt der Entwurf, den die Störung nennt',
+        '    if (!hasSwitched && !hasNewReason && (',
+        '    if (!hasSwitched && (',
+      ],
+      [
+        'Profil: jede neue Verbindung mit demselben Grund lädt die Liste noch einmal',
+        'failure: isRunning ? null : (failure ?? last.failure),',
+        'failure,',
+      ],
+      [
+        'Profil: lief die Steuerung dazwischen, gilt derselbe Grund als bekannt',
+        'failure: isRunning ? null : (failure ?? last.failure),',
+        'failure: failure ?? last.failure,',
       ],
       [
         'Profil: neben der Taste gilt es auch, wenn die Steuerung gar nicht läuft',
@@ -955,8 +1000,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: lässt sich das aktive nicht lesen, fehlt die ganze Liste',
-        "    } finally {\n      setProfiles(descriptors);\n    }\n    const active = descriptors.find((profile) => profile.active);\n    const activeText = active === undefined ? '' : await api.read(active.name);\n",
-        "    } finally {\n      void 0;\n    }\n    const active = descriptors.find((profile) => profile.active);\n    const activeText = active === undefined ? '' : await api.read(active.name);\n    setProfiles(descriptors);\n",
+        '    } finally {\n      setProfiles(descriptors);\n    }\n',
+        '    } finally {\n      if (descriptors === null) setProfiles(null);\n    }\n    await api.read(descriptors.find(({ active }) => active)?.name ?? "");\n    setProfiles(descriptors);\n',
       ],
       [
         'Profil: wer nach „aktivieren“ noch tippt und geht, erfährt nicht, dass nichts aktiviert ist',
@@ -970,8 +1015,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: nach einem Neustart der Steuerung nennt die Liste noch das alte',
-        'if (!hasSwitched && (!isRunning || wasRunning)) {',
-        'if (!hasSwitched) {',
+        'if (!hasSwitched && !hasNewReason && (!isRunning || last.isRunning)) {',
+        'if (!hasSwitched && !hasNewReason) {',
       ],
       [
         'Profil: Ungespeichertes geht ohne Frage verloren',

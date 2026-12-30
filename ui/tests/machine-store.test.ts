@@ -68,6 +68,7 @@ describe('Status', () => {
     const store = connected();
     store.recordEvent(apiEvent(1));
     store.recordCommandRejection(rejectedResponse('x', 'busy'));
+    store.recordActivationError('Nicht aktiviert.');
 
     store.markLoginRequired({
       method: 'access_key',

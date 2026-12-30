@@ -915,6 +915,35 @@ ip = "10.0.0.5"
     expect(screen.queryByText(de.configuration.draft)).not.toBeInTheDocument();
   });
 
+  it('SAFETY: zeigt auch bei offener Ansicht das Profil, das die Störung nennt', async () => {
+    // In der Liste stand nur das alte. Wer es für seine berichtigte Datei hielt, aktivierte wieder
+    // die alten Werte (B-275).
+    const api = fakeApi();
+    const view = (failure: string | null, status: typeof baseStatus | null = null) => (
+      <Page api={api} failure={failure} sendCommand={acceptedCommand} status={status} />
+    );
+    const { rerender } = render(view('Unter 10.9.9.9 antwortet keine Karte.'));
+    await listed('sim');
+    const loaded = api.list.mock.calls.length;
+    const old = { name: 'sim', active: true, draft: false };
+    api.list.mockResolvedValue([old, { name: 'sim-2', active: false, draft: true }]);
+    rerender(view(null)); // „Steuerung neu starten“. Solange sie startet, fehlt der Grund.
+    rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
+    await listed('sim-2');
+    // Derselbe Grund noch einmal, etwa nach einem Abriss, ändert nichts.
+    rerender(view(null));
+    rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(api.list).toHaveBeenCalledTimes(loaded + 1);
+    // Lief die Steuerung dazwischen, ist es eine neue Frage.
+    rerender(view(null, baseStatus));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 2));
+    rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(loaded + 3));
+  });
+
   it('fragt, bevor Ungespeichertes verloren geht', async () => {
     const api = fakeApi([
       { name: 'sim', active: true, draft: false },
@@ -1184,6 +1213,9 @@ ip = "10.0.0.5"
       const { show } = await pressed(unanswered);
       show(ready('anderes'));
       expect(screen.getByRole('alert')).toHaveTextContent('ist offen');
+      // Dass es gescheitert ist, heißt nicht, dass es gilt.
+      show({ name: 'draft-sim', state: 'rolled_back', message: 'Pin fehlt.' });
+      expect(screen.getByRole('alert')).toHaveTextContent('ist offen');
       show(ready('draft-sim'));
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
@@ -1274,27 +1306,79 @@ ip = "10.0.0.5"
       await screen.findByText('3/6');
       fireEvent.click(button(de.configuration.expert));
       says(inForce, 'alt');
+      // Mit welchen Werten es läuft, weiß dann niemand, auch wenn es im Editor steht.
+      fireEvent.click(button(de.configuration.reuse));
+      const name = screen.getByLabelText(de.configuration.profileName);
+      await waitFor(() => expect(name).toHaveValue('alt'));
+      says(inForce, 'alt');
       rerender(<Page {...shared} status={null} />);
       says(wasInForce, 'sim');
     });
+
+    it('und nichts zu den Werten, solange es sie nicht kennt', async () => {
+      // Einmal kam keine Antwort. Danach hieß es für immer, es gelte mit anderen Werten (B-277).
+      const api = fakeApi(both);
+      const view = (activation: ProfileActivationStatus | null) => (
+        <Page activation={activation} api={api} sendCommand={acceptedCommand} status={baseStatus} />
+      );
+      const { rerender } = render(view(null));
+      await listed('alt');
+      fireEvent.click(button(de.configuration.functionTests));
+      await screen.findByText('3/6');
+      fireEvent.click(button(de.configuration.expert));
+      says(inForceAsHere);
+      expect(
+        screen.queryByRole('button', { name: de.configuration.reload }),
+      ).not.toBeInTheDocument();
+      api.read.mockRejectedValueOnce(new Error('Zeit abgelaufen.'));
+      rerender(view({ name: 'sim', state: 'ready', message: null }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
+      says(inForce);
+      fireEvent.click(button(de.configuration.reload));
+      await waitFor(() => says(inForceAsHere));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
   });
 
-  it('SAFETY: lässt auch das bisherige Profil wieder aktivieren, wenn die Steuerung nicht läuft', async () => {
-    // Nach einer geänderten Datei muss jemand entscheiden, ob es noch gilt (B-263).
+  it('SAFETY: lässt das Profil, das gilt, noch einmal aktivieren, wenn es inzwischen anders lautet', async () => {
+    // Von Hand in der Ablage geändert. Die Maschine arbeitet noch mit den alten Werten.
     const api = fakeApi();
-    render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await listed('sim');
-    expect(
-      screen.queryByRole('button', { name: de.configuration.functionTests }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(button(de.configuration.reuse));
-    await screen.findByText('6/6');
+    api.read.mockResolvedValue(`${profileToml}# 640\n`);
+    fireEvent.click(button(de.configuration.functionTests));
+    await waitFor(() =>
+      expect(screen.queryByText(de.configuration.directionTest)).not.toBeInTheDocument(),
+    );
+    fireEvent.click(button(de.configuration.expert));
+    expect(screen.getByRole('textbox', { name: de.configuration.expert })).toHaveValue(
+      `${profileToml}# 640\n`,
+    );
     fireEvent.click(button(de.configuration.validate));
     await screen.findByText(de.configuration.valid);
-    fireEvent.click(apply('sim'));
-    await waitFor(() => expect(api.activate).toHaveBeenCalledWith('sim', profileToml, []));
-    expect(api.save).not.toHaveBeenCalled();
+    expect(apply('sim')).toBeEnabled();
   });
+
+  it.each(['wizard', 'expert'] as const)(
+    'SAFETY: lässt auch das bisherige Profil wieder aktivieren, wenn die Steuerung nicht läuft (%s)',
+    async (mode) => {
+      // Nach einer geänderten Datei muss jemand entscheiden, ob es noch gilt (B-263).
+      const api = fakeApi();
+      render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
+      await listed('sim');
+      expect(
+        screen.queryByRole('button', { name: de.configuration.functionTests }),
+      ).not.toBeInTheDocument();
+      fireEvent.click(button(de.configuration.reuse));
+      await screen.findByText('6/6');
+      fireEvent.click(button(de.configuration[mode]));
+      fireEvent.click(button(de.configuration.validate));
+      await screen.findByText(de.configuration.valid);
+      fireEvent.click(apply('sim'));
+      await waitFor(() => expect(api.activate).toHaveBeenCalledWith('sim', profileToml, []));
+      expect(api.save).not.toHaveBeenCalled();
+    },
+  );
 
   it('meldet jeden neuen Versuch, damit ein alter Fehlschlag verschwindet', async () => {
     const onAttempt = vi.fn();

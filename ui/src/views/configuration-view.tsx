@@ -44,6 +44,8 @@ interface ConfigurationViewProps {
   status: StatusData | null;
   /** Stand der letzten Aktivierung. Er gilt auch, während die Steuerung neu startet. */
   activation?: ProfileActivationStatus | null;
+  /** Warum die Steuerung gerade nicht läuft. */
+  failure?: string | null;
   /** Der Service hat den Auftrag zum Aktivieren angenommen. */
   onAccepted(): void;
   /** Der Bediener verlangt wieder etwas. */
@@ -153,6 +155,7 @@ export function ConfigurationView({
   sendCommand,
   status,
   activation = null,
+  failure = null,
 }: ConfigurationViewProps) {
   const {
     mode,
@@ -166,6 +169,7 @@ export function ConfigurationView({
   } = draft ?? nothingOpen;
   /** `null`, solange niemand weiß, welche es gibt. */
   const [profiles, setProfiles] = useState<ProfileDescriptor[] | null>(null);
+  /** `null`, solange niemand weiß, was darin steht. */
   const [activeToml, setActiveToml] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** Warum etwas nicht ging, das der Bediener verlangt hat. Es bleibt stehen, bis er weitermacht. */
@@ -315,7 +319,11 @@ export function ConfigurationView({
       setProfiles(descriptors);
     }
     const active = descriptors.find((profile) => profile.active);
-    const activeText = active === undefined ? '' : await api.read(active.name);
+    const unknown = (cause: unknown) => {
+      setActiveToml(null);
+      throw cause;
+    };
+    const activeText = active === undefined ? '' : await api.read(active.name).catch(unknown);
     setActiveToml(activeText);
     return { active, activeText, descriptors };
   }, [api]);
@@ -359,21 +367,28 @@ export function ConfigurationView({
   // Beim Öffnen der Ansicht ist die Liste schon frisch. Danach gilt vielleicht ein anderes Profil:
   // Ein anderes Gerät hat es aktiviert, oder die Steuerung läuft jetzt mit einer berichtigten Datei.
   // Der Text im Editor bleibt.
+  // SAFETY: Or it stopped for a new reason, and that names a draft that was not there before. Whoever
+  // found only the old profile took it for the corrected file (B-275).
   const activated = activation === null ? undefined : `${activation.name} ${activation.state}`;
   const isReady = activation?.state === 'ready';
   const isRunning = status !== null;
-  const before = useRef({ activated, isRunning });
+  const before = useRef({ activated, failure, isRunning });
   useEffect(() => {
-    const { activated: lastActivated, isRunning: wasRunning } = before.current;
-    // Ohne Verbindung fehlt die Aktivierung nur.
-    before.current = { activated: activated ?? lastActivated, isRunning };
-    const hasSwitched = isReady && activated !== lastActivated;
-    if (!hasSwitched && (!isRunning || wasRunning)) {
+    const last = before.current;
+    before.current = {
+      // Ohne Verbindung fehlt beides nur.
+      activated: activated ?? last.activated,
+      failure: isRunning ? null : (failure ?? last.failure),
+      isRunning,
+    };
+    const hasSwitched = isReady && activated !== last.activated;
+    const hasNewReason = failure !== null && failure !== last.failure;
+    if (!hasSwitched && !hasNewReason && (!isRunning || last.isRunning)) {
       return undefined;
     }
     const timer = window.setTimeout(() => void refreshList(), 0);
     return () => window.clearTimeout(timer);
-  }, [activated, isReady, isRunning, refreshList]);
+  }, [activated, failure, isReady, isRunning, refreshList]);
 
   /** Speichert den Entwurf und nennt den Namen, unter dem er jetzt liegt. */
   const save = async () => {
@@ -498,7 +513,7 @@ export function ConfigurationView({
   const isHere = running === registered && running === toProfileName(profileName);
   const inForce = describeInForce(isRunning ? running : registered, {
     isRunning,
-    sameText: isHere ? toml === activeToml : undefined,
+    sameText: isHere && activeToml !== null ? toml === activeToml : undefined,
   });
   const shownError =
     (isMadeUpFor(error?.open, activation) ? undefined : error?.message) ?? listError;
@@ -566,7 +581,7 @@ export function ConfigurationView({
       ) : null}
 
       <Pane title={de.configuration.profiles}>
-        {profiles === null && !isLoading ? (
+        {(profiles === null || activeToml === null) && !isLoading ? (
           <TouchButton onClick={() => void loadProfiles()}>{de.configuration.reload}</TouchButton>
         ) : null}
         {profiles?.length === 0 ? <p className="hint">{de.configuration.noProfiles}</p> : null}
@@ -659,7 +674,8 @@ export function ConfigurationView({
 }
 
 /**
- * Sagt, womit die Maschine arbeitet. `sameText` gibt es nur, wenn es das Profil im Editor ist.
+ * Sagt, womit die Maschine arbeitet. `sameText` gibt es nur, wenn es das Profil im Editor ist und
+ * feststeht, was darin steht.
  *
  * SAFETY: Next to the key, and not a message but a state. Another window may have activated a
  * profile of the same name with other values (B-265).

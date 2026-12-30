@@ -316,6 +316,16 @@ export const connectionFaults: readonly FaultyFile[] = [
         "now.state === 'ready'",
       ],
       [
+        'Profil: auch wenn es gescheitert ist, verschwindet „ist offen“',
+        "    (now.state === 'starting' || now.state === 'ready') &&\n",
+        '',
+      ],
+      [
+        'Profil: nach dem Abmelden steht die Absage noch da',
+        '    this.clearRejections();\n  }\n\n  public showAge(',
+        '    this.setState({ commandError: null });\n  }\n\n  public showAge(',
+      ],
+      [
         'Profil: ein altes „aktiv“ gilt als Antwort auf einen neuen Auftrag',
         '    activationText(now) !== open.before\n',
         '    true\n',

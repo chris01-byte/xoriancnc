@@ -259,6 +259,7 @@ export function App() {
                 activation={visible?.profile_activation ?? null}
                 api={profileApi}
                 draft={profileDraft}
+                failure={visible?.link?.linuxcnc_failure?.cause ?? null}
                 onDraft={setProfileDraft}
                 onAccepted={() => store.acceptActivation()}
                 onAttempt={() => store.beginAttempt()}
