@@ -1396,20 +1396,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer Z auf dem Teil genullt hat, dessen Oberseite kennt trotzdem niemand",
         WORK_PLACE,
-        "free_above_mm=top_mm + CLEARANCE_MM, top_mm=top_mm)",
-        "free_above_mm=top_mm + CLEARANCE_MM)",
+        "free_above_mm=free_mm, top_mm=top_mm, z_set_at",
+        "free_above_mm=free_mm, z_set_at",
     ),
     Mutation(
         "Nach dem ersten Programm ist die genullte Oberseite vergessen",
         WORK_PLACE,
-        "return new if self.top_mm is not None else replace(new, top_mm=self._top_like(other))",
-        "return new",
+        "            return replace(new, top_mm=top_mm)\n",
+        "            return new\n",
     ),
     Mutation(
         "Die Oberseite des genullten gilt auch für ein höheres am selben Nullpunkt",
         WORK_PLACE,
-        "return touched.top_mm if is_one else None",
-        "return touched.top_mm",
+        "return touched.top_mm if is_one and (is_on_it",
+        "return touched.top_mm if (is_on_it",
     ),
     Mutation(
         "Wer X nullt, vergisst die Oberseite",
@@ -1420,7 +1420,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Fräst eines über dem Nullpunkt, gilt der trotzdem als Oberseite",
         WORK_PLACE,
-        "            top_mm=_higher(self.top_mm, other.top_mm),\n",
+        "            top_mm=_higher(top_mm, other.top_mm),\n",
         "",
     ),
     Mutation(
@@ -1451,13 +1451,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Von einem fernen Nullpunkt bis zu seinen Schnitten gilt alles als eigener Grund",
         WHEREABOUTS,
-        "return self.ground_around(patch.area) if is_here else patch.area",
+        "return self.ground_around(patch.area) if self._is_here(patch) else patch.area",
         "return self.ground_around(patch.area)",
     ),
     Mutation(
         "Zwischen seinem Nullpunkt und seinen Schnitten ist kein eigener Grund",
         WHEREABOUTS,
-        "return self.ground_around(patch.area) if is_here else patch.area",
+        "return self.ground_around(patch.area) if self._is_here(patch) else patch.area",
         "return patch.area",
     ),
     Mutation(
@@ -1467,23 +1467,15 @@ FAULTS: tuple[Mutation, ...] = (
         "reaches_zero=True,",
     ),
     Mutation(
-        "Zwischen zwei eigenen Stellen steht nie etwas, woran jemand nur genullt hat",
-        WHEREABOUTS,
-        "is_one_spot=not place.is_outlined",
-        "is_one_spot=False",
-    ),
-    Mutation(
         "Wer dem Rat folgt und über sein eigenes Teil fährt, wird noch einmal gefragt",
         WHEREABOUTS,
-        "    if is_at_home or _stays_at_home(part, ground, outline, is_one_spot=not "
-        "place.is_outlined):\n",
+        "    if is_at_home or _stays_at_home(part, ground, outline):\n",
         "    if is_at_home:\n",
     ),
     Mutation(
         "Auch auf dem Weg zum eigenen Teil zählt vom anderen nur, was daran gefräst ist",
         WHEREABOUTS,
-        "    if is_at_home or _stays_at_home(part, ground, outline, is_one_spot=not "
-        "place.is_outlined):\n",
+        "    if is_at_home or _stays_at_home(part, ground, outline):\n",
         "    if True:\n",
     ),
     Mutation(
@@ -1508,51 +1500,50 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gleich neben dem eigenen Grund gilt das andere Teil als Luft",
         WHEREABOUTS,
-        "for zero, area in ground if area.has(at)] for at in",
-        "for zero, area in ground if area.wider(AROUND_MM).has(at)] for at in",
+        "for spot in ground if spot.area.has(at)] for at in",
+        "for spot in ground if spot.area.wider(AROUND_MM).has(at)] for at in",
     ),
     Mutation(
         "Fräst es an einem von zwei Teilen, gilt auch das andere als ersetzt",
         WHEREABOUTS,
-        "                    rest = rest and rest.without(patch.place)\n",
+        "                    rest = rest and rest.without(patch.place, site.corner_for(patch))\n",
         "                    rest = None\n",
     ),
     Mutation(
         "Nach dem ersten Schnitt gilt das genullte Teil als Luft, auch neben den Schnitten",
         WHEREABOUTS,
-        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
-        "                beside = overrun if rest is place or _stays_on_one(leg, own) else rest\n",
+        "                if rest is not None:\n",
+        "                if rest is not None and rest is not place:\n",
     ),
     Mutation(
         "Bleibt es ganz an der eigenen Stelle, kostet der Rest trotzdem eine Frage",
         WHEREABOUTS,
-        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
-        "                beside = rest\n",
+        "                    if here:\n",
+        "                    if False:\n",
     ),
     Mutation(
         "Was unter dem Überlauf des Messerkopfs liegt, kostet auf der eigenen Bahn keine Frage",
         WHEREABOUTS,
-        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
-        "                beside = None if _stays_on_one(leg, own) else rest\n",
+        "                        beside_mm = _deeper_in_a_cut(rest, leg, here, air_mm)\n",
+        "                        beside_mm = 0.0\n",
     ),
     Mutation(
-        "Vom Rest neben dem eigenen Teil zählt nichts, auch wenn der Überlauf darüber geht",
+        "Eine Bohrung im Teil daneben kostet unter dem Überlauf keine Frage",
         WHEREABOUTS,
-        "    return replace(rest, areas=areas) if areas else None\n",
-        "    return None\n",
+        "for way in ([leg] if milled.size_mm > _SAME_MM else [leg.within(one) for one in strips])",
+        "for way in ([leg] if milled.size_mm > _SAME_MM else [])",
     ),
     Mutation(
-        "Unter dem Überlauf liegt angeblich alles, was vom Teil daneben noch steht",
+        "Unter der eigenen Kontur zählt noch, wo jemand das vorige Teil berührt hat",
         WHEREABOUTS,
-        "    areas = tuple(area for area in rest.areas if any(one.area.is_same_spot(area) for _, "
-        "one in own))\n",
-        "    areas = rest.areas\n",
+        "for way in ([leg] if milled.size_mm > _SAME_MM else [leg.within(one) for one in strips])",
+        "for way in [leg]",
     ),
     Mutation(
         "Wo er eben genullt hat, gilt trotzdem eigener Grund",
         WHEREABOUTS,
-        "        if all(cut.apart_from(area) > BEYOND_MM for area in touched)\n",
-        "",
+        "spot for cut, spot in milled if all(cut.apart_from(area) > BEYOND_MM for area in touched)",
+        "spot for cut, spot in milled",
     ),
     Mutation(
         "Rund um seine eigenen Schnitte gilt das eigene Teil als Luft",
@@ -1654,7 +1645,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo jetzt ein flacheres steht, gilt weiter die Höhe von davor",
         WORK_PLACE,
-        "                rest = _rest_of(place, new)\n",
+        "                rest = _rest_of(place, own)\n",
         "                rest = place\n",
     ),
     Mutation(
@@ -1781,15 +1772,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein neues Teil an derselben Stelle steht neben dem alten",
         WORK_PLACE,
-        "        return all(any(one.is_same_spot(area) for one in self.areas) for area in "
+        "            return all(any(one.swallows(area) for one in self.areas) for area in "
         "other.areas)\n",
-        "        return False\n",
+        "            return False\n",
     ),
     Mutation(
         "Überdeckt das neue nur eines von zwei Stücken, ist das alte Teil ganz weg",
         WORK_PLACE,
-        "return all(any(one.is_same_spot(area)",
-        "return any(any(one.is_same_spot(area)",
+        "return all(any(one.swallows(area)",
+        "return any(any(one.swallows(area)",
     ),
     Mutation(
         "Hat ein Programm am genullten Teil gefräst, reicht es weiter über den ganzen Tisch",
@@ -2019,16 +2010,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Im selben Schraubstock gelten die Bohrungen des vorigen Teils weiter",
         WHEREABOUTS,
-        "            found += [one for one in grounds if any(one.holds(area) for area in "
-        "touched)]\n",
-        "",
+        "                one.wider(AROUND_MM) for one in grounds if any(one.holds(area) for area "
+        "in touched)\n",
+        "                one for one in ()\n",
     ),
     Mutation(
         "Wer X und Y vergisst, hat dort angeblich trotzdem ein neues Teil",
         WHEREABOUTS,
-        "            found += [one for one in grounds if any(one.holds(area) for area in "
-        "touched)]\n",
-        "            found += grounds\n",
+        "for one in grounds if any(one.holds(area) for area in touched)",
+        "for one in grounds",
     ),
     Mutation(
         "Auch ohne neues Nullen gilt das Teil daneben als weg",
@@ -2050,10 +2040,13 @@ FAULTS: tuple[Mutation, ...] = (
         "            if touched and cuts:\n",
     ),
     Mutation(
-        "Zwischen zwei eigenen Bohrungen ist vergessen, was das Programm davor gefräst hat",
+        "Auf dem Rückweg zum Nullpunkt ist vergessen, was das Programm davor gefräst hat",
         WHEREABOUTS,
-        "            for area in place.areas\n        ]\n\n    def _ground_since",
-        "            for area in ()\n        ]\n\n    def _ground_since",
+        "            for area, inside in zip(place.areas, place.places, strict=True)\n"
+        "        ]\n"
+        "\n"
+        "    def _ground_since",
+        "            for area, inside in ()\n        ]\n\n    def _ground_since",
     ),
     Mutation(
         "Wer Z am höheren Teil vergisst, wird nicht gefragt",
@@ -2080,12 +2073,6 @@ FAULTS: tuple[Mutation, ...] = (
         "",
     ),
     Mutation(
-        "Das vorige Teil reicht auch dann bis zu seiner Ecke, wenn dort schon das neue steht",
-        WORK_PLACE,
-        "        if any(area.has(self.zero) for area in there) and self.reaches_zero:\n",
-        "        if False:\n",
-    ),
-    Mutation(
         "Wer G54 neu nullt, nimmt auch das Teil in G55 vom Tisch",
         WORK_PLACE,
         "        if self.system != other.system or is_same_zero(self.zero, other.zero):\n",
@@ -2100,7 +2087,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo der Messerkopf über das Teil hinausfuhr, steht es angeblich auch",
         WORK_PLACE,
-        "        return [area.without_overrun(self.widest_mm) for area in self.areas]\n",
+        "        return [area.without_overrun(self.overrun_mm) for area in self.areas]\n",
         "        return list(self.areas)\n",
     ),
     Mutation(
@@ -2181,13 +2168,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was für G54 berührt ist, gilt auch in G55 als das eigene Teil",
         WORK_PLACE,
-        "        is_for_it = self.program is None and self.system == system\n",
-        "        is_for_it = self.program is None\n",
+        "self.program is None and self.system == system and not self.is_outlined\n",
+        "self.program is None and not self.is_outlined\n",
     ),
     Mutation(
         "Wo ein Programm gefräst hat, spielt die Ecke keine Rolle",
         WORK_PLACE,
-        "        is_for_it = self.program is None and self.system == system\n",
+        "        is_for_it = self.program is None and self.system == system and not "
+        "self.is_outlined\n",
         "        is_for_it = self.system == system\n",
     ),
     Mutation(
@@ -2421,8 +2409,8 @@ FAULTS: tuple[Mutation, ...] = (
         "Von zwei Rohteilen, die in einem Zug geplant sind, bleibt nach dem Tausch des einen "
         "keines",
         WORK_PLACE,
-        "            for piece in (area.minus(near) if milled.is_same_spot(area) else [area])\n",
-        "            for piece in ([] if milled.is_same_spot(area) else [area])\n",
+        "                left += tuple(inside.minus(near))\n",
+        "                pass\n",
     ),
     Mutation(
         "Ab dem 31. Schnitt wächst das Gemerkte über den Tisch hinweg zusammen",
@@ -2452,7 +2440,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wird Platz gebraucht, geht eine gemerkte Stelle verloren",
         WORK_PLACE,
-        "            found[one] = Area.around_all((found[one], found.pop(two)))\n",
+        "            found[one] = found[one].joined_with(found.pop(two))\n",
         "            found.pop(two)\n",
     ),
     Mutation(
@@ -2464,26 +2452,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Links vom neuen Teil steht vom alten nichts mehr",
         WORK_PLACE,
-        "            Area((x_min, x[0]), self.y),\n",
-        "",
+        "        beside = [replace(self, x=one) for one in ((x_min, x[0]), (x[1], x_max))]\n",
+        "        beside = [replace(self, x=one) for one in ((x[1], x_max),)]\n",
     ),
     Mutation(
         "Rechts vom neuen Teil steht vom alten nichts mehr",
         WORK_PLACE,
-        "            Area((x[1], x_max), self.y),\n",
-        "",
+        "        beside = [replace(self, x=one) for one in ((x_min, x[0]), (x[1], x_max))]\n",
+        "        beside = [replace(self, x=one) for one in ((x_min, x[0]),)]\n",
     ),
     Mutation(
         "Vor dem neuen Teil steht vom alten nichts mehr",
         WORK_PLACE,
-        "            Area(x, (y_min, y[0])),\n",
-        "",
+        "((y_min, y[0]), (y[1], y_max))]",
+        "((y[1], y_max),)]",
     ),
     Mutation(
         "Hinter dem neuen Teil steht vom alten nichts mehr",
         WORK_PLACE,
-        "            Area(x, (y[1], y_max)),\n",
-        "",
+        "((y_min, y[0]), (y[1], y_max))]",
+        "((y_min, y[0]),)]",
     ),
     Mutation(
         "Dieselbe Datei im anderen Schraubstock fährt durch ihr eigenes Teil von eben",
@@ -2494,16 +2482,16 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Trockenlauf ohne Teile gibt den Weg durch sie frei",
         WORK_PLACE,
-        "            if not (meeting.is_done and meeting.place and not "
-        "meeting.place.is_below(meeting.leg))\n",
+        "            if not meeting.is_own or (meeting.place and "
+        "meeting.place.is_milled_below(meeting.leg))\n",
         "",
     ),
     Mutation(
         "Auch der Weg über einem fertigen Teil bleibt nicht frei",
         WORK_PLACE,
-        "            if not (meeting.is_done and meeting.place and not "
-        "meeting.place.is_below(meeting.leg))\n",
-        "            if not meeting.is_done\n",
+        "            if not meeting.is_own or (meeting.place and "
+        "meeting.place.is_milled_below(meeting.leg))\n",
+        "            if not meeting.is_own\n",
     ),
     Mutation(
         "Jeder bestätigte Weg gilt als einer über das eigene Teil",
@@ -2524,19 +2512,6 @@ FAULTS: tuple[Mutation, ...] = (
         "_SAME_WAY_MM: Final = 5.0",
     ),
     Mutation(
-        "Zwischen zwei eigenen Löchern steht vielleicht das Teil, das 80 mm daneben berührt ist",
-        WHEREABOUTS,
-        "            if zero != other_zero or area.apart_from(other_area) > BEYOND_MM:\n",
-        "            if is_one_spot or zero != other_zero or area.apart_from(other_area) > "
-        "BEYOND_MM:\n",
-    ),
-    Mutation(
-        "Steht das berührte Teil zwischen zwei eigenen, fragt niemand",
-        WHEREABOUTS,
-        "both.apart_from(other) <= BEYOND_MM if is_one_spot else both.swallows(other)",
-        "both.swallows(other)",
-    ),
-    Mutation(
         "Zwischen zwei weit entfernten eigenen Stellen steht angeblich auch das eigene Teil",
         WHEREABOUTS,
         "            if zero != other_zero or area.apart_from(other_area) > BEYOND_MM:\n",
@@ -2551,27 +2526,28 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Das schmale hohe Teil zwischen zwei eigenen gilt als ersetzt",
         WORK_PLACE,
-        "            if is_at_one or not ground.has(corner)\n",
-        "            if True\n",
+        "            if ground.has(other.zero) or any(ground.holds(spot) for spot in "
+        "other.areas)\n",
+        "            if any(ground.holds(spot) for spot in other.areas)\n",
     ),
     Mutation(
         "Nach jedem Teil im selben Schraubstock stehen angeblich noch die Bohrungen des letzten",
         WORK_PLACE,
-        "            if is_at_one or not ground.has(corner)\n",
-        "            if not ground.has(corner)\n",
+        "    if any(area.wider(AROUND_MM).has(other.zero) for area in inside):\n"
+        "        return grounds_of(single)\n",
+        "",
     ),
     Mutation(
         "Was der Messerkopf vom Nachbarn überfährt, steht danach nicht mehr da",
         WHEREABOUTS,
-        "                    rest = rest and rest.without(patch.place)\n",
-        "                    rest = rest and rest.without(patch.area)\n",
+        "                    rest = rest and rest.without(patch.place, site.corner_for(patch))\n",
+        "                    rest = rest and rest.without(patch.area, site.corner_for(patch))\n",
     ),
     Mutation(
         "Eine Bahn, kürzer als der Fräser breit ist, liegt angeblich neben dem Teil",
         WORK_PLACE,
-        "            (low + width_mm, high - width_mm) if high - low > 2 * width_mm else (low, "
-        "high)\n",
-        "            (low + width_mm, high - width_mm)\n",
+        "(low + over_mm, high - over_mm) if high - low > 2 * over_mm else (low, high)",
+        "(low + over_mm, high - over_mm)",
     ),
     Mutation(
         "In einem Zug durchgeschnitten, gilt der Tisch als Oberseite der Platte",
@@ -2582,9 +2558,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Wer neben der Platte den Tisch berührt hat, macht ihn zu ihrer Oberseite",
-        WHEREABOUTS,
-        "max(solid if top_mm is not None else solid + begun)",
-        "max(solid)",
+        WORK_PLACE,
+        "if is_one and (is_on_it or self.begun_mm is None) else None",
+        "if is_one else None",
     ),
     Mutation(
         "Ein zweiter Zug, der nichts wegnimmt, verrät angeblich die Oberseite",
@@ -2659,8 +2635,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vom vorigen Teil bleibt stehen, was unter dem Rand der neuen Kontur liegt",
         WORK_PLACE,
-        "        width_mm = max(0.0, self.widest_mm - AROUND_MM)\n",
-        "        width_mm = self.widest_mm\n",
+        "area.without_overrun(less_around(self.overrun_mm)) for area in self.areas",
+        "area.without_overrun(self.overrun_mm) for area in self.areas",
     ),
     Mutation(
         "Nach dem Lauf nimmt der Überlauf des Messerkopfs den Nachbarn doch vom Tisch",
@@ -2671,8 +2647,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Ecke eines schmalen Teils gilt als die eigene, weil der Fräser dicht daran vorbeifuhr",
         WORK_PLACE,
-        "        inside = (*other.places_in_it, *corner)\n",
-        "        inside = (*other.areas, *corner)\n",
+        "        inside = (*own.places_in_it, *corner)\n",
+        "        inside = (*own.areas, *corner)\n",
     ),
     Mutation(
         "Die Prüfung hält das schmale Teil für das eigene, weil der Fräser dicht daran vorbeifährt",
@@ -2684,20 +2660,468 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vom vorigen Teil im selben Schraubstock bleibt stehen, was am Rand der Schnitte liegt",
         WORK_PLACE,
-        "        return self.clear_of(grounds_beside(self.zero, (*other.areas, *corner), "
-        "inside))\n",
-        "        return self.clear_of(grounds_beside(self.zero, inside, inside))\n",
+        "        return self.clear_of(grounds_beside(self, (*own.areas, *corner), inside))\n",
+        "        return self.clear_of(grounds_beside(self, inside, inside))\n",
     ),
     Mutation(
         "Am Rand der eigenen Schnitte fragt der Dialog noch nach dem vorigen Teil",
         WHEREABOUTS,
-        "            grounds = grounds_beside(place.zero, areas, inside) if cuts else []\n",
-        "            grounds = grounds_beside(place.zero, inside, inside) if cuts else []\n",
+        "            grounds = grounds_beside(place, areas, inside) if cuts else []\n",
+        "            grounds = grounds_beside(place, inside, inside) if cuts else []\n",
+    ),
+    Mutation(
+        "Nach dem Bohren von einem zweiten Nullpunkt ist der Rand des Teils vergessen",
+        WORK_PLACE,
+        "                    one.reaching(shared, place.radius_mm)\n",
+        "                    one\n",
+    ),
+    Mutation(
+        "Der Rand geht samt dem Überlauf des Planfräsers über",
+        WORK_PLACE,
+        "            for milled in self.places\n            for inside in other.places\n",
+        "            for milled in self.places\n            for inside in other.areas\n",
+    ),
+    Mutation(
+        "Vom alten Teil geht alles über, auch was weit weg noch steht",
+        WORK_PLACE,
+        "            and (piece := inside.common_with(_around_cut(milled, self.corner))) is not "
+        "None\n",
+        "            and (piece := inside) is not None\n",
+    ),
+    Mutation(
+        "Der übernommene Rand zählt, als hätte ihn das breite Werkzeug gefräst",
+        WORK_PLACE,
+        "            radius_mm=min(self.radius_mm, radius_mm),\n        )\n\n    def without_edges",
+        "            radius_mm=self.radius_mm,\n        )\n\n    def without_edges",
+    ),
+    Mutation(
+        "Der übernommene Rand gilt als eigener Grund",
+        WORK_PLACE,
+        "(replace(edge, is_edge=True) for edge in edges)",
+        "edges",
+    ),
+    Mutation(
+        "Auf dem übernommenen Rand gilt das Teil daneben als Luft",
+        WHEREABOUTS,
+        "            for place in (known.without_edges() for known in self._known.known)\n",
+        "            for place in self._known.known\n",
+    ),
+    Mutation(
+        "Wer neu nullt, nimmt mit dem übernommenen Rand das Teil daneben weg",
+        WHEREABOUTS,
+        "                known.without_edges()\n                for known in self._known.known\n",
+        "                known\n                for known in self._known.known\n",
+    ),
+    Mutation(
+        "Mit der ersten Berührung verschwindet, was im übernommenen Rand steht",
+        WORK_PLACE,
+        "        own = other.without_edges()\n",
+        "        own = other\n",
+    ),
+    Mutation(
+        "Was im übernommenen Rand genullt ist, gilt als dasselbe Teil",
+        WORK_PLACE,
+        "for n, one in enumerate(own) if one.takes_over(place)",
+        "for n, one in enumerate(new) if one.takes_over(place)",
+    ),
+    Mutation(
+        "Vom letzten Teil bleibt stehen, was neben dem nächsten liegt",
+        WORK_PLACE,
+        "            if area.is_one and milled.leaves_no_room_for(inside):\n"
+        "                continue\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem nächsten Teil zählt an seiner Stelle noch der Rand des letzten",
+        WORK_PLACE,
+        "            and not (inside.is_one and milled.leaves_no_room_for(inside))\n",
+        "",
+    ),
+    Mutation(
+        "Überdeckt das nächste nur die Ecke des letzten, stehen angeblich beide da",
+        WORK_PLACE,
+        "        is_there = self.is_same_spot(other) or min(overlap_mm) >= OVERLAP_MM\n",
+        "        is_there = self.is_same_spot(other)\n",
+    ),
+    Mutation(
+        "Schon eine Fahrt in den Schnitt nimmt den Nachbarn vom Tisch",
+        WORK_PLACE,
+        "OVERLAP_MM: Final = 15.0\n",
+        "OVERLAP_MM: Final = 5.0\n",
+    ),
+    Mutation(
+        "Ein Absatz mitten im Teil gilt als kleineres an seiner Stelle",
+        WORK_PLACE,
+        "        return is_there and not other.wider(AROUND_MM).holds(self)\n",
+        "        return is_there\n",
+    ),
+    Mutation(
+        "Mit nur einem Nullpunkt bleibt vom letzten Teil das andere Ende stehen",
+        WORK_PLACE,
+        "                if area.is_one:\n                    pieces = []\n",
+        "                if False:\n                    pieces = []\n",
+    ),
+    Mutation(
+        "Nach dem Nullen gilt die große Platte weiter als ein einziges Teil",
+        WORK_PLACE,
+        "        before_it = [replace(area, is_one=False) for place in here",
+        "        before_it = [area for place in here",
+    ),
+    Mutation(
+        "Auch nach der eigenen Kontur zählt der Rand vom letzten Teil",
+        WORK_PLACE,
+        "    kept = (one for one in edges if not any(area.leaves_no_room_for(one) for area in "
+        "outlines))\n",
+        "    kept = edges\n",
+    ),
+    Mutation(
+        "Zwei Stellen zusammen gelten als ein einziges Teil",
+        WORK_PLACE,
+        "one.is_one and one.holds(both) for one in",
+        "one.is_one for one in",
+    ),
+    Mutation(
+        "Nach dem Ausschalten ist vergessen, wo ein einziges Teil steht",
+        WORK_PLACE,
+        '            bool(document.get("is_one", False)),\n',
+        "            False,\n",
+    ),
+    Mutation(
+        "Auch eine geplante Fläche gilt als ein einziges Teil",
+        WHEREABOUTS,
+        "        return self._way_mm * wide_mm < (x_mm + wide_mm) * (y_mm + wide_mm) / 2\n",
+        "        return True\n",
+    ),
+    Mutation(
+        "Auch eine offene Bahn zeigt angeblich ein einziges Teil",
+        WHEREABOUTS,
+        "        if wide_mm <= 0.0 or self._back_after_mm <= x_mm + y_mm:\n",
+        "        if wide_mm <= 0.0:\n",
+    ),
+    Mutation(
+        "Schon nach einem kurzen Stück gilt die Bahn als geschlossen",
+        WHEREABOUTS,
+        "self._back_after_mm <= x_mm + y_mm",
+        "self._back_after_mm <= 0.0",
+    ),
+    Mutation(
+        "Ein Fräser ohne Durchmesser zeigt immer ein einziges Teil",
+        WHEREABOUTS,
+        "        if wide_mm <= 0.0 or self._back_after_mm <=",
+        "        if self._back_after_mm <=",
+    ),
+    Mutation(
+        "Mit einer Rampe hinab zählt die Kontur nicht mehr als außen herum",
+        WHEREABOUTS,
+        "            if abs(there[2] - here[2]) <= _SAME_MM:\n                self._began_at",
+        "            if True:\n                self._began_at",
+    ),
+    Mutation(
+        "Mit einer Tasche darin zählt die Kontur nicht mehr als außen herum",
+        WHEREABOUTS,
+        "        self._is_one = both.is_one\n",
+        "",
+    ),
+    Mutation(
+        "Liegt ein eigener Schnitt im übernommenen Rand, ist er vergessen",
+        WORK_PLACE,
+        "for at, one in enumerate(found) if one.is_edge == area.is_edge\n",
+        "for at, one in enumerate(found)\n",
+    ),
+    Mutation(
+        "Nach dem Ausschalten gilt der übernommene Rand als eigener Grund",
+        WORK_PLACE,
+        '            bool(document.get("is_edge", False)),\n',
+        "            False,\n",
+    ),
+    Mutation(
+        "Was vom übernommenen Rand übrig bleibt, gilt als eigener Grund",
+        WORK_PLACE,
+        "        beside = [replace(self, x=one) for one",
+        "        beside = [replace(self, x=one, is_edge=False) for one",
+    ),
+    Mutation(
+        "Ohne seinen Überlauf gilt der übernommene Rand als eigener Grund",
+        WORK_PLACE,
+        "        return replace(self, x=x, y=y)\n",
+        "        return replace(self, x=x, y=y, is_edge=False)\n",
+    ),
+    Mutation(
+        "Was am selben Fleck gebohrt wird, übernimmt das ganze geplante Teil",
+        WORK_PLACE,
+        "            return all(any(one.swallows(area) for one in self.areas) for area in "
+        "other.areas)\n",
+        "            return all(any(one.is_same_spot(area) for one in self.areas) for area in "
+        "other.areas)\n",
+    ),
+    Mutation(
+        "Ein genulltes Teil behält einen halben Nullpunkt, auch wenn dort schon gefräst ist",
+        WORK_PLACE,
+        "            zero=near[0].zero,\n",
+        "",
+    ),
+    Mutation(
+        "Mit Z auf dem Tisch gehört jedes genullte Teil zu jedem Programm",
+        WORK_PLACE,
+        "self.program is None and self.system == system and not self.is_outlined\n",
+        "self.program is None and self.system == system\n",
+    ),
+    Mutation(
+        "Endet die eigene Bahn im Teil daneben, gilt der Schnitt als eigener",
+        WHEREABOUTS,
+        "        areas = self._solid if is_cut else [Area(*self.reach)]\n        return not all(",
+        "        if self._beside is None:\n"
+        "            return False\n"
+        "        areas = self._beside.solid(self._radius_mm) if is_cut else [Area(*self.reach)]\n"
+        "        return not all(",
+    ),
+    Mutation(
+        "Wo der alte Planfräser nur überlief, steht nach einem Schnitt nichts mehr",
+        WORK_PLACE,
+        "                left += (inside if milled.is_same_spot(area) else area,)\n",
+        "                left += () if milled.is_same_spot(area) else (area,)\n",
+    ),
+    Mutation(
+        "Im Überlauf des alten Planfräsers steht das alte Teil weiter",
+        WORK_PLACE,
+        "                left += (inside if milled.is_same_spot(area) else area,)\n",
+        "                left += (area,)\n",
+    ),
+    Mutation(
+        "Mit nur einem Nullpunkt räumt der eigene Überlauf das Teil daneben weg",
+        WHEREABOUTS,
+        "self._ground_since(other.place, own, has_overrun=False))\n",
+        "self._ground_since(other.place, own, has_overrun=True))\n",
+    ),
+    Mutation(
+        "Auf dem Weg an das Ende seiner Bahn fragt er nach einem genullten Teil weit weg",
+        WHEREABOUTS,
+        "            home = self._ground_since(other.place, own, has_overrun=True)\n",
+        "            home = self._ground_since(other.place, own, has_overrun=False)\n",
+    ),
+    Mutation(
+        "Ein breiter Fräser läuft angeblich nirgends über",
+        WHEREABOUTS,
+        "        if is_sideways and self.radius_mm > AROUND_MM:\n"
+        "            self._follow_pass(begin, points)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Planfräser läuft angeblich auch quer zu seinen Bahnen über",
+        WHEREABOUTS,
+        "for one in (x_mm, y_mm))\n                self.overrun_mm",
+        "for _ in (x_mm, y_mm))\n                self.overrun_mm",
+    ),
+    Mutation(
+        "Der Schritt zur nächsten Bahn gilt als eigene Bahn über alles hinweg",
+        WHEREABOUTS,
+        "                self._pass_began = x, y\n",
+        "",
+    ),
+    Mutation(
+        "Schon eine kurze Bahn läuft über",
+        WHEREABOUTS,
+        "            if math.hypot(x_mm, y_mm) >= 2 * self.radius_mm:\n",
+        "            if math.hypot(x_mm, y_mm) > _SAME_MM:\n",
+    ),
+    Mutation(
+        "Ein schmaler Fräser fährt angeblich genau auf der Kante",
+        WHEREABOUTS,
+        "                    patch.overrun_mm = (self._radius_mm, self._radius_mm)\n",
+        "                    pass\n",
+    ),
+    Mutation(
+        "Haben zwei Fräser gearbeitet, zählt nur der Überlauf des einen",
+        WORK_PLACE,
+        "            overrun_mm=wider_of(one.overrun_mm for one, areas in told if areas),\n",
+        "            overrun_mm=self.overrun_mm,\n",
+    ),
+    Mutation(
+        "Ein älterer Vermerk zum Überlauf ist verloren",
+        WORK_PLACE,
+        '    x, y = document.get("overrun_mm", (wide_mm, wide_mm))\n',
+        '    x, y = document.get("overrun_mm", (0.0, 0.0))\n',
+    ),
+    Mutation(
+        "Ein Trockenlauf gibt den Weg durch das Teil frei, das es erst später fräst",
+        WORK_PLACE,
+        "            if not meeting.is_own or (meeting.place",
+        "            if not meeting.is_done or (meeting.place",
+    ),
+    Mutation(
+        "Mit Z auf dem Tisch wird der Weg über das eigene Teil nie frei",
+        WORK_PLACE,
+        "        begun_mm = self.solid_until_mm if self.begun_mm is None else self.begun_mm\n"
+        "        return leg.lowest_mm >= max(self.solid_until_mm, begun_mm)\n",
+        "        return False\n",
+    ),
+    Mutation(
+        "Mit Z auf dem Tisch wird jeder Weg durch das eigene Teil frei",
+        WORK_PLACE,
+        "        begun_mm = self.solid_until_mm if self.begun_mm is None else self.begun_mm\n"
+        "        return leg.lowest_mm >= max(self.solid_until_mm, begun_mm)\n",
+        "        return True\n",
+    ),
+    Mutation(
+        "Wo es tief eintauchte, wird der Weg durch das eigene Teil frei",
+        WORK_PLACE,
+        "        return leg.lowest_mm >= max(self.solid_until_mm, begun_mm)\n",
+        "        return leg.lowest_mm >= self.solid_until_mm\n",
+    ),
+    Mutation(
+        "Mit nur einem Nullpunkt verschwindet eine große Platte samt allem, was darauf steht",
+        WORK_PLACE,
+        "                    near = ground.wider(BEYOND_MM)\n"
+        "                    pieces = [piece for one in pieces for piece in one.minus(near)]\n",
+        "                    pieces = []\n",
+    ),
+    Mutation(
+        "Von zwei Rohteilen unter einer einzigen Bahn bleibt keines",
+        WORK_PLACE,
+        "            *(one for one in beside if one.x[1] - one.x[0] > _SAME_MM),\n",
+        "            *(one for one in beside if min(one.x[1] - one.x[0], one.y[1] - one.y[0]) > "
+        "_SAME_MM),\n",
+    ),
+    Mutation(
+        "Ragt das schmale hohe Teil vorn heraus, gilt es als ersetzt",
+        WORK_PLACE,
+        "            if ground.has(other.zero) or any(ground.holds(spot) for spot in "
+        "other.areas)\n",
+        "            if ground.has(other.zero)\n",
+    ),
+    Mutation(
+        "Neben der Platte im Eilgang hinab, und der Tisch gilt als ihre Oberseite",
+        WHEREABOUTS,
+        "                if abs(begin[2] - zero[2]) <= CLEARANCE_MM:\n",
+        "                if False:\n",
+    ),
+    Mutation(
+        "Auch weit unter dem Nullpunkt gilt der Tisch als mögliche Oberseite",
+        WHEREABOUTS,
+        "                if abs(begin[2] - zero[2]) <= CLEARANCE_MM:\n",
+        "                if begin[2] <= zero[2] + CLEARANCE_MM:\n",
+    ),
+    Mutation(
+        "Kommt ein CAM erst schnell herunter, gilt die Höhe davor",
+        WHEREABOUTS,
+        "            self.begun_mm = begin[2]  # Manches CAM kommt erst schnell herunter und "
+        "taucht dann ein.\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Wer Z mitten auf dem Teil genullt hat, wird nach dem tiefen Eintauchen trotzdem gefragt",
+        WORK_PLACE,
+        "and (is_on_it or self.begun_mm is None) else None",
+        "and self.begun_mm is None else None",
+    ),
+    Mutation(
+        "Wo Z genullt ist, vergisst er mit der nächsten Kante",
+        WORK_PLACE,
+        "                z_set_at=known.z_set_at,\n",
+        "",
+    ),
+    Mutation(
+        "Wo Z genullt ist, vergisst er mit dem ersten Programm",
+        WORK_PLACE,
+        "        new = replace(new, z_set_at=self.z_set_at or other.z_set_at)\n",
+        "",
+    ),
+    Mutation(
+        "Beim Umspannen fragt der Dialog nach der ersten Seite",
+        WORK_PLACE,
+        "            left = left and left.without(area, one.corner)\n",
+        "            left = left and left.without(area)\n",
+    ),
+    Mutation(
+        "Schon während des Laufs fragt der Dialog nach der ersten Seite",
+        WHEREABOUTS,
+        "rest.without(patch.place, site.corner_for(patch))",
+        "rest.without(patch.place)",
+    ),
+    Mutation(
+        "Das Teil daneben reicht angeblich durch das eigene hindurch",
+        WHEREABOUTS,
+        "    reach = _reach_up_to(ground, place, leg.radius_mm)\n",
+        "    reach = place.reach(leg.radius_mm)\n",
+    ),
+    Mutation(
+        "Rechts vom anderen begrenzt das eigene Teil es nicht",
+        WHEREABOUTS,
+        "                x_max = min(x_max, own.x[0] + radius_mm - _SAME_MM)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Links vom anderen begrenzt das eigene Teil es nicht",
+        WHEREABOUTS,
+        "                x_min = max(x_min, own.x[1] - radius_mm + _SAME_MM)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Hinter dem anderen begrenzt das eigene Teil es nicht",
+        WHEREABOUTS,
+        "                y_max = min(y_max, own.y[0] + radius_mm - _SAME_MM)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Vor dem anderen begrenzt das eigene Teil es nicht",
+        WHEREABOUTS,
+        "                y_min = max(y_min, own.y[1] - radius_mm + _SAME_MM)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Auch schräg daneben begrenzt das eigene Teil das andere nach rechts und links",
+        WHEREABOUTS,
+        "        if own.y[0] <= known.y[1] and own.y[1] >= known.y[0]:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Auch schräg daneben begrenzt das eigene Teil das andere nach vorn und hinten",
+        WHEREABOUTS,
+        "        if own.x[0] <= known.x[1] and own.x[1] >= known.x[0]:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Das eigene Teil endet angeblich in der Mitte des Fräsers",
+        WHEREABOUTS,
+        "            swept = self.ground_around(swept)\n"
+        "        return _Spot(self.zero, self.ground(patch), swept)\n",
+        "            swept = self.ground_around(swept)\n"
+        "        return _Spot(self.zero, self.ground(patch), self.ground(patch))\n",
+    ),
+    Mutation(
+        "Der eigene Überlauf begrenzt das Teil daneben",
+        WHEREABOUTS,
+        "        swept = patch.place.wider(min(patch.radius_mm, AROUND_MM))\n",
+        "        swept = patch.area.wider(patch.radius_mm)\n",
+    ),
+    Mutation(
+        "Der Überlauf des Planfräsers gilt als Teil, obwohl die Kontur sein Ende zeigt",
+        WHEREABOUTS,
+        "        told = [one for one in cuts if not one.is_mere_overrun_of(cuts)]\n",
+        "        told = cuts\n",
+    ),
+    Mutation(
+        "Aus zwei Dateien gilt der Überlauf des Planfräsers als Teil",
+        WORK_PLACE,
+        "        told = [(self, self.told_beyond(other)), (other, other.told_beyond(self))]\n",
+        "        told = [(self, self.areas), (other, other.areas)]\n",
+    ),
+    Mutation(
+        "Eine große geplante Platte endet angeblich an der Kontur darin",
+        WORK_PLACE,
+        "    return any(area.wider(AROUND_MM).holds(inside) for area in others)\n",
+        "    return any(area.wider(BEYOND_MM).holds(inside) for area in others)\n",
+    ),
+    Mutation(
+        "Auch der schmale Fräser davor sagt nichts mehr über das Teil",
+        WORK_PLACE,
+        "        if self.radius_mm <= other.radius_mm:\n            return self.areas\n",
+        "",
     ),
     Mutation(
         "Nach dreißig Stellen an einem Teil fallen die nächsten weg",
         WORK_PLACE,
-        "            found[at] = Area.around_all((found[at], area))\n",
+        "            found[at] = found[at].joined_with(area)\n",
         "            pass\n",
     ),
     Mutation(
@@ -2745,10 +3169,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zwischen zwei eigenen Stellen steht angeblich nie etwas",
         WHEREABOUTS,
-        "            if other is None or not (\n"
-        "                both.apart_from(other) <= BEYOND_MM if is_one_spot else "
-        "both.swallows(other)\n"
-        "            ):\n",
+        "            if other is None or not Area.around_all((area, "
+        "other_area)).swallows(other):\n",
         "            if True:\n",
     ),
     Mutation(
