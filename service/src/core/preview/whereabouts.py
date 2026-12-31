@@ -47,6 +47,8 @@ _STRAIGHT_ON: Final = 0.7
 """Biegt es weiter ab als 45°, beginnt eine neue Bahn. Das ist der Kosinus davon."""
 _ASLANT: Final = 0.1
 """Eine Bahn, die nur so wenig schräg liegt, läuft nur in ihrer Richtung über."""
+_FULL: Final = 0.9
+"""So viel vom Rechteck darum muss ein Teil füllen, damit darin kein Platz für ein anderes ist."""
 _NONE_YET: Final = -math.inf
 """So hoch wie nichts."""
 _NOWHERE: Final = ((math.inf, -math.inf), (math.inf, -math.inf))
@@ -1088,6 +1090,7 @@ class _Patch:
         "_back_after_mm",
         "_began_at",
         "_cut_before_mm",
+        "_enclosed_mm2",
         "_flat_mm",
         "_heading",
         "_highest_mm",
@@ -1164,6 +1167,8 @@ class _Patch:
         """So weit fuhr es seitdem."""
         self._back_after_mm = 0.0
         """Nach so viel davon war es zuletzt wieder am Anfang."""
+        self._enclosed_mm2 = 0.0
+        """Diese Fläche liegt darin, je nach Drehsinn mit Minus."""
         self._is_one: bool | None = None
         """Ob es ein einziges Teil zeigt, falls es schon mehrere Bahnen umfasst."""
 
@@ -1174,13 +1179,18 @@ class _Patch:
 
     @property
     def _goes_around(self) -> bool:
-        """Melde, ob es einmal außen herum fuhr. Dabei kommt es wieder dorthin, wo es begann. Und
-        wer eine Fläche plant oder ausräumt, überstreicht sie ganz."""
+        """Melde, ob es einmal um das ganze Rechteck herumfuhr. Dabei kommt es wieder dorthin, wo es
+        begann. Und wer eine Fläche plant oder ausräumt, überstreicht sie ganz.
+
+        SAFETY: In the free corner of an L-shaped plate another part may stand.
+        """
         if self._is_one is not None:
             return self._is_one
         wide_mm = 2 * self.radius_mm
         x_mm, y_mm = self._x[1] - self._x[0], self._y[1] - self._y[0]
         if wide_mm <= 0.0 or self._back_after_mm <= x_mm + y_mm:
+            return False
+        if abs(self._enclosed_mm2) < _FULL * x_mm * y_mm:
             return False
         return self._way_mm * wide_mm < (x_mm + wide_mm) * (y_mm + wide_mm) / 2
 
@@ -1284,8 +1294,10 @@ class _Patch:
         here = begin
         for there in points:
             if abs(there[2] - here[2]) <= _SAME_MM:
-                self._began_at = self._began_at or here
+                x, y, _ = self._began_at = self._began_at or here
                 self._way_mm += math.dist(here[:2], there[:2])
+                ahead = (here[0] - x) * (there[1] - y) - (there[0] - x) * (here[1] - y)
+                self._enclosed_mm2 += ahead / 2
                 if math.dist(self._began_at[:2], there[:2]) <= max(2 * self.radius_mm, OVERLAP_MM):
                     self._back_after_mm = self._way_mm
             here = there

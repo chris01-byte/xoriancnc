@@ -2615,6 +2615,10 @@ LARGE = {
     "once around": _around(200.0, 100.0, -3.0),
     "in six layers": _around(200.0, 100.0, -3.0, -6.0, -9.0, -12.0, -15.0, -18.0),
     "with a pocket": _pocket(200.0, 100.0) + _around(200.0, 100.0, -3.0),
+    "the other way round": (
+        "G43\nG53 G0 Z0\nG0 X-4 Y-4\nG0 Z5\nG1 Z-3 F600\nG1 Y104\nG1 X204\nG1 Y-4\nG1 X-4\n"
+        "G53 G0 Z0\n"
+    ),
     "with a long ramp": (
         "G43\nG53 G0 Z0\nG0 X20 Y-4\nG0 Z5\nG1 Z0 F600\nG1 X60 Z-3\nG1 X204\nG1 Y104\nG1 X-4\n"
         "G1 Y-4\nG1 X60\nG53 G0 Z0\n"
@@ -2696,6 +2700,25 @@ def test_only_what_holds_both_shows_a_single_part() -> None:
     assert gathered((face, outline)) == gathered((outline, face)) == (face,)
     larger = Area((-5.0, 205.0), (-5.0, 55.0), is_one=True)
     assert gathered((face, larger)) == gathered((larger, face)) == (larger,)
+
+
+@pytest.mark.parametrize("system", [1, 2])
+def test_in_the_corner_of_an_l_there_is_room_for_another_part(bench: Bench, system: int) -> None:
+    """# SAFETY: Die hohe Platte ist ein L, und in seiner freien Ecke liegt jetzt ein flaches Teil.
+    Dessen Rechteck überdeckt das der Platte und ragt heraus. Sie steht trotzdem noch da."""
+    bench.blocks = {
+        "long arm": Block((60.0, 260.0), (60.0, 110.0), -90.0),
+        "short arm": Block((60.0, 110.0), (110.0, 160.0), -90.0),
+        "flat": Block((180.0, 320.0), (125.0, 215.0), -130.0),
+    }
+    around = "G1 X204\nG1 Y54\nG1 X54\nG1 Y104\nG1 X-4\nG1 Y-4\n"
+    text = f"G43\nG53 G0 Z0\nG0 X-4 Y-4\nG0 Z5\nG1 Z-3 F600\n{around}G53 G0 Z0\n"
+    bench.run(text, HIGH, "long arm", "short arm", name="plate.ngc")
+    flat = Offsets(system, origin=(180.0, 125.0, -130.0))
+    bench.run(_around(140.0, 90.0, -3.0), flat, "flat", name="flat.ngc")
+    bench.go(90.0, 85.0, 0.0)
+    look = bench.look(DOWN_FIRST, flat, "flat")
+    assert look.asks and look.hits["long arm"] == pytest.approx(35.0)
 
 
 @pytest.mark.parametrize("system", [1, 2])
