@@ -34,21 +34,22 @@ Assistenten, beim Aktivieren und an der Steuerung.
   Ebene höher. Er kopiert sie nur: Geht das Update schief, hat die alte Fassung noch alles.
 - Übernommen wird nur einmal. In den alten Ordner legt er dazu eine Notiz mit den Prüfsummen. Sonst kämen mit einem
   neuen Namen der Maschine die Nullpunkte vom Tag des Updates zurück (B-298). Hat die alte Fassung danach
-  weitergearbeitet, sind ihre Daten die neueren und zählen noch einmal. Was die neue bis dahin hatte, bleibt als
-  `<Maschine>.before-1` daneben liegen.
+  weitergearbeitet, zählen ihre Daten noch einmal, auch wenn die Uhr des Rechners nachgeht. Was die neue bis dahin
+  hatte, bleibt als `<Maschine>.before-1` daneben liegen. Das meldet der Service.
 
-### Zwei Anlässe, nach denen jeder Nullpunkt einmal bestätigt wird
+### Drei Anlässe, nach denen jeder Nullpunkt einmal bestätigt wird
 
 | Was geschah | Warum |
 |---|---|
 | Der Rechner ging aus, ohne dass die Steuerung beendet war | Die letzte Änderung kann fehlen |
 | Im Profil zählt eine Achse anders: Schritte je mm, Richtung, Referenzschalter oder das Verfahrende, an dem er sitzt | Eine Stelle hat dann andere Maschinenkoordinaten. Geschwindigkeit, Beschleunigung, Pulszeiten und das andere Verfahrende verschieben nichts |
+| Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gelten ihre Daten | Das sind vielleicht noch die Nullpunkte vom Tag des Updates (B-309) |
 
 Der Startdialog fragt dann in jedem Nullpunktsystem einmal, sobald es auf ihn ankommt, und nennt den Anlass. Das ist
 dieselbe Frage wie nach allem anderen, was der Bediener nicht kennt (ADR-0026), keine neue Regel. Eine Bezugshöhe gilt
-nach geänderten Achsen nicht mehr. Beides steht schon vor dem Aktivieren als Warnung da, die jemand bestätigt. Und es
-gilt erst, wenn die Steuerung damit wirklich lief: Scheitert das Aktivieren, ist für das vorige Profil alles wie davor
-(B-299).
+nach geänderten Achsen und nach einer älteren Fassung nicht mehr. Was geänderte Achsen bewirken, steht schon vor dem
+Aktivieren als Warnung da, die jemand bestätigt. Und es gilt erst, wenn die Steuerung damit wirklich lief: Scheitert das
+Aktivieren, ist für das vorige Profil alles wie davor (B-299).
 
 ### Verlauf und Zurücknehmen
 
@@ -108,41 +109,88 @@ Service, um welche Maschine es bisher ging, auch wenn sich die Datei nicht mehr 
 Ein Entwurf lässt sich löschen, auch einer, dessen Datei beschädigt ist. Was gilt oder je galt, nicht: Zu ihm geht
 jemand zurück, wenn ein neues nicht taugt.
 
+### Z und die Länge, mit der es genullt ist
+
+Im Nullpunkt von Z steckt die Länge des Werkzeugs, mit dem er gesetzt ist. Hat ein Programm T2 mit 36,25 mm vermessen,
+Z ist damit genullt, und dann wählt jemand unter „Vergleichen“ die 30 mm der Tabelle, fuhr das nächste Programm 6,25 mm
+zu tief, und die Startprüfung fand nichts (B-311). Genauso, wenn jemand die Länge von Hand kürzer einträgt.
+
+Der Service merkt sich deshalb zu jedem Nullen von Z mit dem Knopf das Werkzeug und die Länge, mit der LinuxCNC da
+rechnete. Rechnet es seither um mehr als 0,5 mm kürzer, fragt der Startdialog in diesem Nullpunktsystem. Wer einen
+abgenutzten Fräser nachstellt, bleibt darunter. Länger ist harmlos: Dann fräst es in der Luft. Lief ein Programm danach
+bis zu seinem Ende, gilt die neue Länge als bestätigt.
+
 ### Zwei verschieden hohe Teile
 
 Das Programm für das hohe Teil endet 5 mm darüber. Das für das flache daneben beginnt mit `G0 Z5` und führe von dort
 hinein (Rest von B-130), auch wenn Z dazwischen ganz oben stand: Es kommt genau dort wieder herunter. Wo die Teile
-stehen und wie hoch sie sind, sagt dem Service niemand. Er weiß aber, wo das Werkzeug zuletzt war, und merkt es sich
-auch über das Ausschalten hinaus:
+stehen und wie hoch sie sind, sagt dem Service niemand. Er weiß aber, wo jedes Programm gefräst und wo jemand mit dem
+Knopf genullt hat. Diese Stellen, die **Arbeitsplätze**, merkt er sich über das Ausschalten hinaus, höchstens 20:
 
-- an welchem Nullpunkt: dem letzten, zu dem das vorige Programm in X und Y fuhr, oder an dem jemand mit dem Knopf
-  genullt hat,
-- ab welcher Höhe dort Luft war: so hoch das Programm darüber fuhr, ohne ganz oben zu sein, und wenigstens 1 mm über
-  seinem Nullpunkt. Beim Nullen 1 mm über der Spitze,
-- wo es gefräst hat.
+- Wo gefräst wurde, als Rechtecke in X und Y, und an welchem Nullpunkt. Das Teil reicht wohl bis zu ihm und bis zu 50 mm
+  über alles hinaus: Eine Platte ist größer als das Loch in ihr. Ein breiterer Fräser kommt ihm um so viel eher zu nahe,
+  wie er breiter ist. Hat dort nur jemand genullt, weiß niemand, wie weit es reicht, und jeder Weg zählt.
+- Ab welcher Höhe der Spitze dort sicher Luft war: so hoch, wie das Programm vor dem Schnitt zur Seite fuhr. Die Tiefe
+  neben dem Teil oder zwischen zwei Lagen zählt nicht, und die Höhe, in der es beim Start zufällig stand, auch nicht. Wer
+  Z nullt, sagt es genauer, 1 mm über der Spitze. Fuhr es nur ganz oben, weiß es niemand. Mit einem Werkzeug ohne Länge
+  gilt die Höhe nur für dieses.
+- Wo seine Oberseite ist, falls man das weiß. Dort hat jemand Z genullt, oder der Nullpunkt liegt darauf, denn jeder
+  Schnitt beginnt darunter. Ein Schnitt allein zeigt sie nicht, der erste geht vielleicht gleich 5 mm tief.
 
-Endete ein Lauf vorzeitig, kann es an jedem Nullpunkt stehen, zu dem das Programm fuhr, und noch dort, wo es davor war.
+Von einem Nullpunkt aus lassen sich auch zwei Teile fräsen. Deshalb zählt jede Stelle für sich: Wer danach nur im rechten
+Schraubstock fräst oder nullt, sagt nichts über das Teil im linken.
 
-Fährt ein Programm zuerst ganz oben über seine eigene Stelle in X und Y und dann hinab, fragt niemand. Fährt es vorher
-hinab oder zur Seite, muss für jede Stelle, an der das Werkzeug stehen kann, einer von drei Sätzen stimmen. Sonst fragt
-der Startdialog:
+Die Startprüfung geht jede Fahrt des Programms durch, von dort aus, wo die Maschine wirklich steht, bis zu seinem Ende.
+Führt eine tiefer an einem Arbeitsplatz vorbei, als dort Luft war, fragt der Startdialog. 0,5 mm zählen nicht, denn zwei
+Schraubstöcke sind nie genau gleich hoch. Nicht im Weg ist ein Arbeitsplatz nur aus einem von vier Gründen:
 
-1. Es ist derselbe Nullpunkt, also sein eigenes Teil.
-2. Es kommt nicht tiefer, als dort Luft war. Höchstens 0,5 mm, denn zwei Schraubstöcke sind nie genau gleich hoch.
-3. Jemand hat das Werkzeug schon über das Teil dieses Programms gefahren, und dort liegt nicht das andere. So rät es der
-   Dialog. Ein Teil reicht dabei von allem, was gefräst wird, bis zu seinem Nullpunkt und noch 5 mm darüber hinaus: Eine
-   Platte ist größer als das Loch in ihr, und wer sein Teil anfährt, fährt nach X0 Y0.
+1. Das Programm fräst dort selbst. Dann steht dort jetzt sein Teil. Wie hoch das ist, zeigt es selbst: Vor dem ersten
+   Schnitt darf es nicht tiefer darüber fahren als später zwischen den Schnitten. Zeigt es das nicht, zählt der letzte
+   Lauf an diesem Nullpunkt oder der Nullpunkt selbst. Hat dort vorher nur jemand genullt, steht das Teil auch danach noch
+   da, außer wo das Programm wirklich fräst.
+2. Die Fahrt zählt vom selben Nullpunkt und bleibt über der Oberseite. Dort ist es fast immer dasselbe Teil, und zwei
+   Programme fahren oft verschieden hoch darüber.
+3. Die Fahrt bleibt über eigenem Grund: über einem eigenen Schnitt und dem Stück bis zum eigenen Nullpunkt, wenn der
+   höchstens 50 mm weg ist. Dann zählt vom anderen nur, was zwischen seinem Nullpunkt und seinen Schnitten liegt, denn
+   zwei Teile dürfen dicht nebeneinander stehen. So rät es auch der Dialog: Z ganz nach oben, dann über das eigene Teil.
+   Zwischen zwei eigenen Stellen gilt das nur, wenn sie höchstens 50 mm auseinander sind und dort kein bekanntes Teil
+   steht, und im Umkreis von 50 mm um eine Stelle, an der eben jemand genullt hat, gar nicht: Vielleicht ist das schon das
+   neue Teil. Wo es gleich zum ersten Mal fräst, darf ein Programm am eigenen Teil so tief hinab, wie es will.
+4. Auf demselben Weg ist nach einer Bestätigung schon ein Programm bis zu seinem Ende gekommen. Das gilt, bis dort ein
+   anderes fräst oder jemand nullt, und auch danach, wenn der Weg über jedem Schnitt an diesem Teil liegt. Sonst fragte
+   der Dialog in einer Serie bei jedem Stück, und wer immer dasselbe bestätigt, liest nicht mehr. Ein Programm erkennt
+   der Service dabei am Inhalt, nicht am Namen: Mancher speichert jedes Teil als „job.ngc“.
 
-Weiß der Service nicht, wo es war, etwa nach einem Update, einem Stromausfall oder mit geänderten Achsen, zählt nur der
-dritte.
+Manches CAM schreibt jede Fahrt mit `G1`, auch die zum Teil. Als Schnitt gilt deshalb nur, was tiefer liegt als die Höhe,
+in der es kurz davor fuhr, und nie die erste Fahrt zu seinem Teil. Nennt ein Programm keine Höhe, zählt eine Fahrt nicht,
+von der aus es gleich noch tiefer geht. Hielte der Service sie für einen Schnitt, hätte das Programm überall gefräst, wo
+es entlangfuhr, und dort stünde angeblich nichts anderes mehr.
 
-Die erste Fassung verglich nur die Höhe der Nullpunkte. Sie schwieg, wenn seit dem Einschalten noch nichts lief, nach
-einem „Stopp“ während des Startens und wenn beide Nullpunkte auf dem Tisch liegen, und sie fragte ohne Grund bei 0,05 mm
-Unterschied (B-297).
+Nach einem Update, einem Stromausfall oder mit geänderten Achsen kennt der Service vielleicht nicht alles. Dann fragt er
+einmal auch ohne bekanntes Teil, wenn ein Programm nicht zuerst ganz oben über sein eigenes fährt, und sagt dazu, dass er
+danach nur kennt, woran seither jemand gearbeitet hat.
 
-Was sie nicht sieht: Fräst ein Programm nur außen herum und liegt sein Nullpunkt auf dem Tisch, verrät nichts, wie hoch
-das Teil ist. Und wer das Werkzeug danach selbst über ein anderes Teil fährt, weiß, wo es steht. Sicher ist nur, was das
-Wiki rät: Jedes Programm fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab.
+Drei Fassungen davor sind gescheitert, weil sie errieten, was jemand meint. Die erste verglich die Höhe der Nullpunkte
+(B-297). Die zweite kannte nur das letzte Teil und hielt jedes am selben Nullpunkt für das eigene: Nach dem Parken am
+Programmende, nach der Referenzfahrt am Morgen und mit dem hohen Teil zwischen zwei flachen fuhr das Werkzeug ohne Frage
+hinein. Die dritte hielt alles, was von einem Nullpunkt aus gefräst ist, für ein Teil: Wer an einem von zweien fräste,
+räumte das andere damit vom Tisch (beides B-306). Jetzt zählt nur noch, wo etwas steht und wo die Spitze entlangfährt. Die
+Tests stellen dafür Klötze auf eine nachgebildete Werkbank und lassen Programme, „Stopp“, Umspannen und Nullen
+durcheinander laufen. Ob etwas getroffen wird, sagen allein die Klötze.
+
+Was sie nicht sieht:
+
+- was jemand von Hand oder in MDI fräst, ohne dort zu nullen, und Spannmittel, die höher sind, als das Programm für ihr
+  Teil darüber fährt;
+- ein Teil, das mehr als 50 mm über alles hinausragt, was daran gefräst oder berührt ist;
+- ob das Teil wirklich getauscht ist. Fräst ein Programm dort, wo zuletzt ein anderes gefräst hat, hält der Service das
+  alte für weg. Fragte er hier, käme die Frage bei jedem neuen Teil im selben Schraubstock;
+- ein Teil, das nach einer Bestätigung wieder an seinem alten Platz steht, bevor daran jemand arbeitet;
+- dass ein Teil höher ist als der Nullpunkt, wenn schon der erste Schnitt daran tiefer liegt als der. Das geht nur, wenn
+  ein Programm von einem Nullpunkt aus zwei Teile fräst, das eine nur wenig höher als das andere;
+- ein höheres Teil, das zwischen den eigenen Schnitten und dem eigenen Nullpunkt hereinragt, bis zu 50 mm weit.
+
+Sicher ist nur, was das Wiki rät: Jedes Programm fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab.
 
 ## Verworfen
 
@@ -150,7 +198,7 @@ Wiki rät: Jedes Programm fährt zuerst Z ganz nach oben, dann über das Teil, d
   mit genau diesem Werkzeug gesetzt ist (B-119). Wird ein Fräser unter derselben Nummer getauscht und seine Länge
   berichtigt, sieht das genauso aus wie eine berichtigte Länge desselben Fräsers. Im einen Fall ist der Nullpunkt
   falsch, im anderen nicht. Schwiege die Prüfung hier, führe sie im schlimmsten Fall um den Unterschied zu tief. Sie
-  fragt also weiter.
+  fragt also weiter. Was sie sich beim Nullen merkt, bringt eine Frage dazu und nimmt keine weg.
 
 ## Folgen
 

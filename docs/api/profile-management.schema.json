@@ -18,9 +18,13 @@
         "changed_by_hand": {
           "type": "boolean",
           "description": "Nur beim aktiven Profil true: Die Datei in der Ablage lautet anders als das, womit die Maschine arbeitet. Erst nach dem Aktivieren gilt, was jetzt darin steht."
+        },
+        "file_missing": {
+          "type": "boolean",
+          "description": "Nur beim aktiven Profil true: Seine Datei ist nicht mehr da oder nicht zu lesen. Die Maschine arbeitet weiter damit, bis die Steuerung neu startet. Den Wortlaut nennt noch GET /profiles/{name}/activated."
         }
       },
-      "required": ["name", "draft", "active", "changed_by_hand"],
+      "required": ["name", "draft", "active", "changed_by_hand", "file_missing"],
       "additionalProperties": false
     },
     "profile_delete": {

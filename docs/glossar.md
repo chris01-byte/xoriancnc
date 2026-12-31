@@ -25,7 +25,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Bekannter Nullpunkt      | `known`             | Dorthin hat der Bediener die Null selbst gelegt, oder er hat sie im Startdialog bestätigt. Führt ein anderer Stand das Programm woandershin, fragt die Startprüfung (ADR-0026). |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
 | Bezugshöhe               | `length_reference`  | Die gemerkte Höhe, in der die leere Spindel oder ein Werkzeug bekannter Länge einen festen Punkt berührt. Dagegen rechnet der Service jede andere Werkzeuglänge, solange sie stimmt (ADR-0030). |
-| Arbeitsplatz             | `work_place`        | Wo das Werkzeug zuletzt war: an welchem Nullpunkt, ab welcher Höhe dort Luft war und wo gefräst wurde. Danach fragt die Startprüfung, ob ein Programm in ein anderes Teil fährt (ADR-0030). |
+| Arbeitsplatz             | `work_place`        | Eine Stelle auf dem Tisch, an der ein Programm gefräst oder jemand genullt hat: wo sie liegt, an welchem Nullpunkt und ab welcher Höhe dort Luft war. Führt ein Programm tiefer daran vorbei, fragt die Startprüfung (ADR-0030). |
 | Daten der Maschine       | `machine_data`      | Nullpunkte, ihr Verlauf, Werkzeuge, Bezugshöhe und welches Werkzeug steckt. Sie gehören zum Namen der Maschine, nicht zum Profil (ADR-0030). |
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
