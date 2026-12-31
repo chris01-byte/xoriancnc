@@ -18,11 +18,17 @@ import threading
 import time
 import unicodedata
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import pytest
-from aiohttp import ClientConnectorCertificateError, ClientSession, TCPConnector, WSMsgType
+from aiohttp import (
+    ClientConnectorCertificateError,
+    ClientError,
+    ClientSession,
+    TCPConnector,
+    WSMsgType,
+)
 from multidict import CIMultiDict, CIMultiDictProxy
 
 from api import network_access, status_stream
@@ -772,6 +778,15 @@ def test_the_network_cannot_use_up_all_connections(
                 pass
         return open_ones
 
+    async def settle(expected: list[int], *crowds: list[socket.socket]) -> None:
+        """Warte, bis der Service alle abgewiesen hat, und sieh nach, ob es dabei bleibt."""
+        for _ in range(250):
+            if [count(crowd) for crowd in crowds] == expected:
+                break
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)
+        assert [count(crowd) for crowd in crowds] == expected
+
     async def scenario() -> None:
         async with _machine(release) as (visitor, server, _):
 
@@ -780,19 +795,21 @@ def test_the_network_cannot_use_up_all_connections(
                 return [socket.create_connection(target, 1.0, (device, 0)) for _ in range(size)]
 
             first = crowd("127.0.0.2", 10)
-            await asyncio.sleep(0.1)
-            assert count(first) == 3
+            await settle([3], first)
             others = crowd("127.0.0.3", 10)
-            await asyncio.sleep(0.1)
-            assert (count(first), count(others)) == (3, 2)
+            await settle([3, 2], first, others)
             async with operator(websocket_url(server)) as websocket:
                 assert json.loads(await websocket.recv())["type"] == "status"
-            # Wer geht, macht Platz.
+            # Wer geht, macht Platz, sobald der Service es merkt.
             for connection in (*first, *others):
                 connection.close()
-            await asyncio.sleep(0.1)
-            async with visitor.socket() as ask:
-                assert (await ask())["type"] == "access.required"
+            for _ in range(250):
+                with suppress(ClientError, OSError):
+                    async with visitor.socket() as ask:
+                        assert (await ask())["type"] == "access.required"
+                        return
+                await asyncio.sleep(0.02)
+            pytest.fail("Kein Platz wird frei.")
 
     asyncio.run(scenario())
 

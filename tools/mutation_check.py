@@ -13528,10 +13528,13 @@ def first_failing_test(mutation: Mutation | None) -> str | None:
         if mutation is not None:
             _apply(mutation, copy / mutation.path)
         own, others = _tests_in_order(copy / "service" / "tests", mutation)
-        return _first_red_test_in(own, copy) or _first_red_test_in(others, copy)
+        says_why = mutation is None
+        return _first_red_test_in(own, copy, says_why=says_why) or _first_red_test_in(
+            others, copy, says_why=says_why
+        )
 
 
-def _first_red_test_in(files: Sequence[Path], copy: Path) -> str | None:
+def _first_red_test_in(files: Sequence[Path], copy: Path, *, says_why: bool) -> str | None:
     if not files:
         return None
     options = ("-q", "-x", "-m", "not linuxcnc", "-p", "no:cacheprovider")
@@ -13549,6 +13552,8 @@ def _first_red_test_in(files: Sequence[Path], copy: Path) -> str | None:
         raise UnusableMutationError(message) from None
     if result.returncode == pytest.ExitCode.NO_TESTS_COLLECTED:
         return None  # In diesen Dateien braucht jeder Test LinuxCNC.
+    if result.returncode and says_why:
+        print(result.stdout[-6000:], file=sys.stderr)  # Sonst sähe in der CI niemand, woran es lag.
     return first_red_test(result.returncode, result.stdout)
 
 

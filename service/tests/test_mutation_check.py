@@ -76,6 +76,18 @@ def test_every_entry_still_fits_the_source(tool: ModuleType, repository_root: Pa
     assert useless == []
 
 
+def test_a_red_test_without_any_fault_says_why(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Sonst steht in der CI nur sein Name, und niemand sieht, woran es lag."""
+    (tmp_path / "service").mkdir()
+    file = tmp_path / "service" / "test_red.py"
+    file.write_text("def test_a():\n    assert 1 == 2\n", encoding="ascii")
+    for says_why in (False, True):
+        assert tool._first_red_test_in([file], tmp_path, says_why=says_why) == "test_a"
+        assert ("assert 1 == 2" in capsys.readouterr().err) is says_why
+
+
 def test_tests_that_never_end_are_no_proof(
     tool: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
