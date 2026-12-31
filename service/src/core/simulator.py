@@ -15,7 +15,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import cast
 
-from config.profile import MachineProfile, ProbeProfile, SwitchHoming
+from config.profile import MachineProfile, SwitchHoming
 from core.configuration import (
     PARAMETER_DIRECTORY,
     PARAMETER_FILE_NAME,
@@ -94,6 +94,14 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
     "aborted_change": None,
     "tool_told": False,
     "run_interrupted": False,
+    "probing": {
+        "number": 0,
+        "running": None,
+        "contacts": [],
+        "failure": None,
+        "proven": [],
+        "jog_limit_mm_min": None,
+    },
 }
 
 
@@ -170,12 +178,14 @@ class SimulatorRuntime:
         if self._obstacle is not None:
             raise SimulatorRuntimeError(self._obstacle)
         # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
+        notes = self._parameters.stored_notes()
         self._generated = generate_machine_configuration(
             self._profile,
             create_run_directory(self._runtime_directory),
             self._tool_table_snapshot,
             [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
-            self._parameters.stored_notes().tool_deviations,
+            notes.tool_deviations,
+            notes.tool_in_spindle,
         )
         return self._generated
 
@@ -362,6 +372,7 @@ class SimulatorRuntime:
             self._faults,
         )
         add_field(snapshot, "tool", lambda: tool_field(machine), self._faults)
+        add_field(snapshot, "probing", lambda: self._read_probing(machine, status), self._faults)
         add_field(
             snapshot,
             "link",
@@ -456,17 +467,29 @@ class SimulatorRuntime:
             "drive_faults": {name: inputs.get(f"{name}-fault") for name in limits},
             "spindle_fault": inputs.get("spindle-fault"),
             "spindle_at_speed": inputs.get("at-speed"),
-            "probe": self._read_probe(inputs),
-            **_probe_configuration(self._profile.probe),
             "estop_feedback": estop_closed,
             "spindle_enable": spindle_on,
             "warnings": [warning.message for warning in self._profile.warnings],
         }
 
-    def _read_probe(self, inputs: Mapping[str, bool]) -> bool | None:
-        """Sage, ob der Taster ausgelöst ist. Der Simulator hat nur einen gedachten."""
-        is_imagined = self._profile.probe is not None and not self._profile.has_card
-        return inputs.get("probe", False if is_imagined else None)
+    def _read_probing(
+        self, machine: Mapping[str, object], status: Mapping[str, object] | None
+    ) -> dict[str, object]:
+        """Sage, was die Taster gerade melden. Ergebnis und Bezugshöhe kennt der Kommandodienst."""
+        probing = cast(Mapping[str, object], machine["probing"])
+        inputs = cast(Mapping[str, bool], status["inputs"]) if status is not None else {}
+        proven = cast(Sequence[str], probing["proven"])
+
+        def seen(name: str) -> dict[str, object]:
+            return {"tripped": inputs.get(name), "proven": name in proven}
+
+        probe, toolsetter = self._profile.probe, self._profile.toolsetter
+        return {
+            "running": probing["running"],
+            "jog_limit_mm_min": probing["jog_limit_mm_min"],
+            "probe": None if probe is None else {"tool": probe.tool, **seen("probe")},
+            "toolsetter": None if toolsetter is None else seen("toolsetter"),
+        }
 
     # ---- Vorschau und Startprüfung -------------------------------------------------------------
 
@@ -564,27 +587,6 @@ def _machine(status: Mapping[str, object]) -> Mapping[str, object]:
 
 def _release(status: Mapping[str, object]) -> Mapping[str, bool | None]:
     return cast(Mapping[str, bool | None], status["release"])
-
-
-def _probe_configuration(probe: ProbeProfile | None) -> dict[str, object]:
-    """Liefere nur lesbare Profilwerte für geführte Dialoge, niemals eine Freigabe."""
-    if probe is None:
-        return {
-            "probe_configured": False,
-            "toolsetter_configured": False,
-            "probe_parameters": None,
-        }
-    return {
-        "probe_configured": True,
-        "toolsetter_configured": probe.toolsetter is not None,
-        "probe_parameters": {
-            "tip_diameter_mm": probe.tip_diameter_mm,
-            "fast_feed_mm_min": probe.fast_feed_mm_min,
-            "fine_feed_mm_min": probe.fine_feed_mm_min,
-            "max_search_distance_mm": probe.max_search_distance_mm,
-            "retract_distance_mm": probe.retract_distance_mm,
-        },
-    }
 
 
 def _require_linuxcnc_module() -> None:

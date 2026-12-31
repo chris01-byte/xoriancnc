@@ -1802,6 +1802,17 @@ def test_the_check_knows_whether_the_spindle_turns_already(shop: Shop) -> None:
     assert shop.run("program.start", start_params(checked))["reason"] == "check_outdated"
 
 
+def test_a_program_that_turns_the_probe_never_starts(shop: Shop) -> None:
+    """# SAFETY: Sie risse Taster und Kabel ab. Viele Programme wechseln gar kein Werkzeug."""
+    shop.previews.summary = replace(FITS, turning_tools=(UsedTool(99, 2),))
+    shop.control.tools = ToolsInUse((ToolData(99, 89.5, 4.0),))
+    shop.control.tool_number, shop.control.tool_length_mm = 99, 89.5
+    shop.load()
+    checked = shop.check()
+    assert "probe_in_spindle" in _codes(checked)
+    assert shop.run("program.start", start_params(checked))["reason"] == "start_blocked"
+
+
 def test_a_program_that_takes_the_brake_away_never_starts(shop: Shop) -> None:
     """# SAFETY: Das sagt sein Text, auch wo die Vorschau nichts davon merkt (B-198)."""
     shop.store.put("part.ngc", "G21 G90\nG1 X9 F99\nM53 P0\nM2\n")

@@ -29,9 +29,9 @@ from core.tool_data import ToolData
 
 _LOGGER = logging.getLogger("xoriand.tools")
 
-ToolType = Literal["end_mill", "drill", "face_mill", "other"]
+ToolType = Literal["end_mill", "drill", "face_mill", "probe", "other"]
 
-TOOL_TYPES: Final[frozenset[str]] = frozenset({"end_mill", "drill", "face_mill", "other"})
+TOOL_TYPES: Final[frozenset[str]] = frozenset({"end_mill", "drill", "face_mill", "probe", "other"})
 MAX_TOOLS: Final[int] = 200
 DEFAULT_TOOL_TABLE_FILENAME: Final[str] = "xoriancnc.tools.json"
 _NOT_STORED: Final = "Die Werkzeugtabelle konnte nicht sicher gespeichert werden."

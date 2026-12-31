@@ -69,6 +69,41 @@ def _find(
     return find_problems(preview, unsafe, profile.axes, tools or {}, Situation(**situation))
 
 
+# ---- Der Taster in der Spindel -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("turning", "situation", "line"),
+    [
+        # Viele Programme für ein einziges Werkzeug wechseln gar nicht.
+        ({99: 3}, {"in_spindle": 99}, 3),
+        ({5: 3, 99: 8}, {"in_spindle": 5}, 8),
+        ({5: 3}, {"in_spindle": 99}, None),
+        ({0: 3}, {"in_spindle": 0}, None),
+        ({0: 3}, {"in_spindle": 0, "last_tool": 99}, 3),
+        ({0: 3}, {"in_spindle": 0, "last_tool": 5}, None),
+        ({5: 3}, {"in_spindle": 5, "aborted": AbortedChange((99,), 5)}, 3),
+        ({7: 3}, {"in_spindle": 5, "aborted": AbortedChange((99,), 5)}, None),
+        ({}, {"in_spindle": 99}, None),
+    ],
+)
+def test_no_program_turns_the_probe(
+    profile: MachineProfile, turning: dict[int, int], situation: dict[str, Any], line: int | None
+) -> None:
+    """# SAFETY: Sie risse Taster und Kabel ab. Der Echtzeitteil hält sie zwar zurück, aber erst
+    mitten im Programm."""
+    preview = Summary(INSIDE, turning_tools=tuple(UsedTool(n, at) for n, at in turning.items()))
+
+    found = _find(profile, preview, TOOLS, probe_tool=99, **situation)
+
+    blocked = [finding for finding in found if finding.code == "probe_in_spindle"]
+    assert [finding.line for finding in blocked] == ([] if line is None else [line])
+    assert all(finding.blocks and "T99, de" in finding.message for finding in blocked)
+    # Ohne Taster im Profil ist T99 ein Werkzeug wie jedes andere.
+    codes = {finding.code for finding in _find(profile, preview, TOOLS, **situation)}
+    assert "probe_in_spindle" not in codes
+
+
 # ---- Verfahrweg ----------------------------------------------------------------------------------
 
 

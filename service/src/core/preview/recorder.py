@@ -59,6 +59,8 @@ _WHOLE_TURN: Final = 1e-5
 _EXACT_PATH_MODES: Final = frozenset({610, 611})
 _ARC_MODES: Final = frozenset({20, 30})
 _TURNING_CYCLES: Final = (70.0, 71.0, 71.1, 71.2, 72.0, 72.1, 72.2)
+_TURNS: Final = (3, 4)
+"""Der Code der Spindel nach ``M3`` und ``M4``."""
 _UNFINISHED_CYCLES: Final = (87.0, 88.0)
 _TAPPING_CYCLES: Final = (74.0, 84.0)
 _CANNED_CYCLES: Final = frozenset({730, 810, 820, 830, 840, 850, 860, 870, 880, 890})
@@ -333,6 +335,10 @@ class Recorder:
         self._tapping_line: int | None = None
         self._tapping_cycle_line: int | None = None
         self._spindle = SpindleWatch(brings_speeds_back=text.brings_modes_back)
+        self._turning: dict[int, UsedTool] = {}
+        """Mit diesen Werkzeugen dreht sich die Spindel, je das erste Mal."""
+        self._starts_turning = 0
+        """In dieser Zeile steht zuletzt ``M3`` oder ``M4``."""
         self._surface_speed_line: int | None = None
         self._orient_line: int | None = None
         self._reverse_line: int | None = None
@@ -400,6 +406,7 @@ class Recorder:
             carried_direction_lines=tuple(self._spindle.carried_directions),
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
+            turning_tools=tuple(self._turning.values()),
             lost_speed_line=self._spindle.lost_speed_line,
             orient_line=self._orient_line,
             reverse_line=self._reverse_line,
@@ -551,6 +558,8 @@ class Recorder:
         self._zero_height.tool_changed(tool.length_mm - self._tools[0].length_mm)
         self._tools[0] = tool
         self._spindle.change_tool(is_another=is_another)
+        if self._starts_turning == self.line:
+            self._note_turning()  # „T5 M6 M3“ wechselt zuerst.
         self._tool_noted = self._length_noted = False
         if tool.number > 0:
             self._used.setdefault(tool.number, UsedTool(tool.number, self.line))
@@ -635,6 +644,10 @@ class Recorder:
             self._reverse_line = self.line
         if block.has("m", 19.0) and self._orient_line is None:
             self._orient_line = self.line
+        if block.has("m", 3.0, 4.0):
+            self._starts_turning = self.line
+            if not block.has("m", 6.0):
+                self._note_turning()
         is_ahead = self._text.compensates
         self._spindle.read(self.line, block, *self._view.spindle, is_ahead=is_ahead)
         if block.has("g", *_SPLINES):
@@ -1177,6 +1190,11 @@ class Recorder:
         if used.number > 0:
             self._used.setdefault(used.number, used)
 
+    def _note_turning(self) -> None:
+        """Merke dir, womit sich die Spindel ab hier dreht."""
+        number = max(0, self._tools[0].number)
+        self._turning.setdefault(number, UsedTool(number, self.line))
+
     def _note_length(self) -> None:
         """Merke dir, mit welcher Länge das Werkzeug arbeitet, sobald es darauf ankommt.
 
@@ -1469,6 +1487,8 @@ class Recorder:
         self._notice_lost_move()
         following = int(state.sequence_number)
         self._spindle.end_line(self.line, state.spindle, state.speed, following=following)
+        if state.spindle in _TURNS:
+            self._note_turning()  # Auch M72 und M73 schalten sie ein.
         self._time_moves(state)
 
     def _notice_lost_move(self) -> None:

@@ -28,7 +28,7 @@ import shutil
 import stat
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -60,6 +60,14 @@ _ROUNDING = 2e-6
 # LinuxCNC schreibt seine Parameter der Reihe nach. Fehlt der letzte, passte die Datei nicht mehr in
 # den Speicher. Es bemerkt das selbst nicht und legt auch eine leere an.
 _LAST_ALWAYS_WRITTEN = 5390
+
+
+_MEASURED_ON_THE_TABLE: Mapping[str, Any] = {
+    "length_reference": None,
+    "toolsetter_reference": None,
+    "places": WorkPlaces(),
+}
+"""So wenig weiß der Service noch, wenn dieselbe Zahl vielleicht eine andere Stelle meint."""
 
 
 class ParametersLostError(SimulatorRuntimeError):
@@ -362,14 +370,14 @@ class ParameterFile:
         if notes.is_from_older:
             # SAFETY: He went back to the older version, chose G55 there and came back. The zero
             # points of the day of the update were in force again, without a word (B-309).
-            self.notes.change(length_reference=None, places=WorkPlaces())
+            self.notes.change(**_MEASURED_ON_THE_TABLE)
             return "older"
         # Ohne Notizen stammt alles aus einer Fassung, in der jedes Profil seine eigenen Daten
         # hatte. Sie sind mit denselben Achsen gemessen.
         if found is not None and notes.measured_with != self._measured_with:
             # SAFETY: The fixed point lies at another height then, and every length measured against
             # the old one would be off. And nobody knows any more where the parts stand.
-            self.notes.change(length_reference=None, places=WorkPlaces())
+            self.notes.change(**_MEASURED_ON_THE_TABLE)
             return "axes"
         if self._lost_power:
             # Was in der letzten Sekunde dazukam, steht vielleicht nicht auf der Platte.

@@ -894,6 +894,7 @@ _ACTIVITY_NAMES = {
     "off": "Maschine aus",
     "tool_change": "Werkzeugwechsel",
     "homing": "Referenzfahrt",
+    "probing": "Antasten",
     "jogging": "Joggen",
     "program_paused": "Pause",
     "program": "Programm läuft",

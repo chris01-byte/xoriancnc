@@ -28,7 +28,7 @@ from core.preview.program_text import SpindleUse
 from core.preview.spindle_watch import MOST_PLACES
 from core.state_machine import AXES, COORDINATE_SYSTEMS, AxisName
 from core.texts import decimal_text, timestamp
-from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData
+from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData, may_be_in
 from core.work_place import Meeting
 from core.zero_history import Change
 from core.zeroed_with import Shortened
@@ -39,6 +39,7 @@ FindingCode = Literal[
     "unsafe_code",
     "unsupported_code",
     "spindle_unable",
+    "probe_in_spindle",
     "tool_length_zero",
     "tool_length_mismatch",
     "tool_length_unused",
@@ -303,6 +304,8 @@ class Situation:
     """Jemand hat sie in MDI eingeschaltet. Bis das Programm sie selbst schaltet, läuft sie."""
     asks_of_the_spindle: SpindleUse = field(default_factory=SpindleUse)
     """Was ein Programm ohne Vorschau von ihr verlangt. Sonst sagt es die Vorschau."""
+    probe_tool: int | None = None
+    """Dieses Werkzeug ist der Taster (ADR-0031)."""
     brake_line: int | None = None
     """Hier schaltet das Programm mit ``M53 P0`` die geregelte Bremse der Freigabekette ab."""
 
@@ -402,6 +405,7 @@ def find_problems(
     else:
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(preview, situation))
+        findings.extend(_with_the_probe(preview.turning_tools, situation))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
         findings.extend(_lengths(preview, tools, situation.in_spindle, situation.last_tool))
@@ -482,6 +486,32 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
     found = preview.unsupported
     if found is not None:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
+
+
+def _with_the_probe(turning: Sequence[UsedTool], situation: Situation) -> Iterator[Finding]:
+    """Sperre ein Programm, das die Spindel mit dem Taster darin dreht.
+
+    SAFETY: She would tear off probe and cable. Many programs for a single tool have no M6 at all,
+    and they turn whatever is in. The realtime part holds her back, but only in the middle of it.
+    """
+    probe = situation.probe_tool
+    for tool in turning:
+        if tool.number == probe:
+            yield Finding(
+                "probe_in_spindle",
+                f"Hier dreht sich die Spindel mit T{probe}, dem Taster. Das risse ihn und sein "
+                "Kabel ab. Vorher muss ein Fräser hinein.",
+                tool.line,
+            )
+        elif tool.number == situation.in_spindle and may_be_in(
+            probe, situation.in_spindle, situation.aborted, situation.last_tool
+        ):
+            yield Finding(
+                "probe_in_spindle",
+                f"Hier dreht sich die Spindel, und vielleicht steckt noch T{probe}, der Taster. "
+                f"Bitte {SAY_WHAT_IS_IN_IT}.",
+                tool.line,
+            )
 
 
 def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> Iterator[Finding]:

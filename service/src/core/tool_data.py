@@ -95,6 +95,19 @@ class AbortedChange:
         return cls(tuple(document["wanted"]), document["in_spindle"])
 
 
+def may_be_in(
+    tool: int | None, in_spindle: int, aborted: AbortedChange | None, last_tool: int | None
+) -> bool:
+    """Melde, ob dieses Werkzeug in der Spindel steckt oder stecken kann. ``None`` gibt es nicht.
+
+    SAFETY: The number of LinuxCNC alone is not enough. After an aborted change the new tool may be
+    in already. And after a restart LinuxCNC begins with an empty spindle, whatever is really in it.
+    ``last_tool`` is what was in before, as long as nobody has named another one since.
+    """
+    wanted = () if aborted is None else aborted.wanted
+    return tool is not None and tool in {in_spindle, last_tool, *wanted}
+
+
 def wrong_axes(
     offset_mm: Sequence[float], spindle: ToolData | None, aborted: AbortedChange | None
 ) -> frozenset[int]:

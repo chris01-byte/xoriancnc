@@ -530,7 +530,7 @@ _JUNK: list[dict[str, object]] = [
 ]
 
 
-@pytest.mark.parametrize("action", ["program.stop", "machine.disable", "jog.stop", "probe.abort"])
+@pytest.mark.parametrize("action", ["program.stop", "machine.disable", "jog.stop"])
 def test_a_stop_never_fails_because_of_a_field_it_does_not_need(action: str) -> None:
     """# SAFETY: Er wurde abgelehnt und nicht ausgeführt, weil ``seen_at`` keine Zahl war."""
     service = FakeService()

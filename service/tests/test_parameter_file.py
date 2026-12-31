@@ -696,7 +696,12 @@ def test_after_an_older_version_every_zero_point_is_asked_about(
     """# SAFETY: Er ging zur alten Fassung zurück, wählte dort nur G55 und kam wieder. Danach galten
     still die Nullpunkte vom Tag des Updates (B-309)."""
     reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
-    left = Notes(length_reference=reference, places=_TABLE, is_from_older=True)
+    left = Notes(
+        length_reference=reference,
+        toolsetter_reference=reference,
+        places=_TABLE,
+        is_from_older=True,
+    )
     stored.with_suffix(".notes").write_bytes(left.as_text())
     # Kommt die Steuerung nicht hoch, hat noch niemand davon gehört.
     _fails_to_start(stored, memory, link, "these axes")
@@ -706,7 +711,8 @@ def test_after_an_older_version_every_zero_point_is_asked_about(
     assert (known.unclear, known.doubted) == (_EVERY_ORIGIN, _EVERY_PLACE)
     assert set(known.why.values()) == {"older"}
     notes = file.notes.now
-    assert (notes.length_reference, notes.places) == (None, WorkPlaces())
+    assert (notes.length_reference, notes.toolsetter_reference) == (None, None)
+    assert notes.places == WorkPlaces()
     file.close()
     # Danach ist es nichts Neues mehr. Wer noch nichts bestätigt hat, bleibt im Zweifel.
     kept = Notes.from_text(stored.with_suffix(".notes").read_bytes())
@@ -744,7 +750,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     _linuxcnc_saves(link, _parameters(p5221=1.0, p5241=2.0))
     assert _soon(lambda: file.history.last_at("g55") is not None)
     reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
-    file.notes.change(length_reference=reference, places=_TABLE)
+    file.notes.change(length_reference=reference, toolsetter_reference=reference, places=_TABLE)
     let_him_know(file.zero_points, Known(ZeroPoints.read(file.read())))
     file.close()
 
@@ -757,6 +763,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     again = ParameterFile(stored, memory, measured_with="these axes")
     _start(again, link)
     assert (again.notes.now.length_reference, again.notes.now.places) == (reference, _TABLE)
+    assert again.notes.now.toolsetter_reference == reference
     now = ZeroPoints.read(again.read())
     assert again.zero_points.look(now).unclear == frozenset()
     change = again.history.last_at("g55")
@@ -766,6 +773,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     other = ParameterFile(stored, memory, measured_with="others")
     _start(other, link)
     assert (other.notes.now.length_reference, other.notes.now.places) == (None, WorkPlaces())
+    assert other.notes.now.toolsetter_reference is None
     other.close()
 
 

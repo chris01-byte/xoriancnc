@@ -16,7 +16,7 @@ from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.machine_notes import LengthReference
 from core.run_copy import RunCopy
-from core.state_machine import COMMAND_RULES, STOPPING_ACTIONS, Activity
+from core.state_machine import COMMAND_RULES, PROBE_ACTIONS, STOPPING_ACTIONS, Activity
 from core.zero_history import Cause
 from core.zero_points import Known, ZeroPoints, numbers_of
 from core.zero_questions import leftovers
@@ -213,7 +213,6 @@ def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile
         ("program", "program.pause", {}, "program.pause", {}),
         ("program_paused", "program.resume", {}, "program.resume", {}),
         ("program", "program.stop", {}, "program.stop", {}),
-        ("program", "probe.abort", {}, "program.stop", {}),
         (
             "idle",
             "program.set_single_block",
@@ -258,6 +257,13 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "tool.table.update": {"tools": []},
     "tool.set_in_spindle": {"tool": 0},
     "tool.length_reference.set": {"tool": 0},
+    "probe.edge": {"axis": "x", "direction": "plus"},
+    "probe.corner_outside": {"x_direction": "plus", "y_direction": "plus", "distance_mm": 20.0},
+    "probe.corner_inside": {"x_direction": "plus", "y_direction": "plus"},
+    "probe.tool_length": {"tool": 1},
+    "probe.calibrate_tip": {"diameter_mm": 30.0},
+    "probe.calibrate_toolsetter": {"tool": 1},
+    "probe.apply": {"result_id": "x", "wcs": "g54"},
 }
 NEEDS_THE_MACHINE = sorted(
     set(COMMAND_RULES)
@@ -287,9 +293,13 @@ OF_TOOLS = {
     "tool.length_from_position",
 }
 OF_THE_SERVICE = {"position.measure_from_here", "program.check"}
+# Und diese test_probe_commands.py. Sie brauchen ein Werkzeug in der Spindel.
+OF_PROBING = {*PROBE_ACTIONS}
 
 
-@pytest.mark.parametrize("action", sorted(set(COMMAND_RULES) - OF_TOOLS - OF_THE_SERVICE))
+@pytest.mark.parametrize(
+    "action", sorted(set(COMMAND_RULES) - OF_TOOLS - OF_THE_SERVICE - OF_PROBING)
+)
 def test_a_refusal_of_the_machine_process_reaches_the_operator(
     profile: MachineProfile, tmp_path: Path, action: str
 ) -> None:
@@ -313,8 +323,7 @@ def test_a_refusal_of_the_machine_process_reaches_the_operator(
     control.basis()
     control.activity = activity  # type: ignore[assignment]
     refusal = Answer("not_executed", "LinuxCNC meldet: Probe")
-    for name in (action, "program.stop" if action == "probe.abort" else action):
-        control.answers[name] = refusal
+    control.answers[action] = refusal
 
     response = asyncio.run(execute(service, action, params))
 

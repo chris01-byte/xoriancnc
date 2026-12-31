@@ -30,7 +30,7 @@ PLACES: Final[Mapping[str, tuple[int, ...]]] = {
 """Alles, was hier vorkommt, mit seinen Parametern in LinuxCNC. Bei einem Nullpunktsystem steht
 zuletzt die Drehung."""
 
-CauseKind = Literal["button", "mdi", "program", "taken_back", "unknown"]
+CauseKind = Literal["button", "probe", "mdi", "program", "taken_back", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,8 @@ class Cause:
     """Wodurch sich ein Nullpunkt geändert hat."""
 
     kind: CauseKind
-    """``unknown``: Beim Start stand schon etwas anderes da, als der Service zuletzt gesehen hat."""
+    """``probe``: angetastet. ``unknown``: Beim Start stand schon etwas anderes da, als der Service
+    zuletzt gesehen hat."""
     detail: str | None = None
     """Die Zeile in MDI oder der Name des Programms."""
 

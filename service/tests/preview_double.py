@@ -202,8 +202,10 @@ class FakeGcode:
             canon.set_feed_rate(float(words["F"]) / MM)
         # Von Spindel und Drehzahl meldet das Modul nichts, sie stehen nur im Zustand.
         self._state["speed"] = float(words.get("S", self._state["speed"]))
-        if words.get("M") in {"3", "4", "5", "6"}:
-            self._state["spindle"] = int(words["M"]) if words["M"] != "6" else 5
+        # In „M6 M3“ wechselt LinuxCNC zuerst, danach dreht sie sich.
+        changes = ("M", "6") in _WORD.findall(line)
+        if changes or words.get("M") in {"3", "4", "5"}:
+            self._state["spindle"] = int(words["M"]) if words["M"] in {"3", "4"} else 5
         places = {number: place for place, number in self._index.items()} | {0: 0}
         for tool in (int(words[letter]) for letter in "TH" if letter in words):
             if tool not in places:
@@ -211,7 +213,7 @@ class FakeGcode:
                 return False
         if "T" in words:
             self._selected = places[int(words["T"])]
-        if words.get("M") == "6":
+        if changes:
             # TOOL_CHANGE_QUILL_UP: Zuerst fährt Z auf Maschinennull. Dafür nennt LinuxCNC die Zeile
             # -1 und danach wieder die richtige.
             canon.next_line(_state(-1, self._state))

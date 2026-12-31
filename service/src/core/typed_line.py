@@ -28,6 +28,7 @@ from core.program_check import (
     in_thousands,
     looks_like_thousands,
 )
+from core.tool_data import SAY_WHAT_IS_IN_IT
 from core.zero_points import FIXED_PLACES, Act, ZeroPoints, origin_number, rotation_number
 
 # SAFETY: At the end of the loaded file the call would come after the main program, and that one
@@ -39,12 +40,19 @@ _IN_A_FILE_OF_ITS_OWN: Final = (
 
 
 def obstacle_to(
-    line: str, spindle: SpindleProfile, rpm_word: float, loaded: bytes = b""
+    line: str,
+    spindle: SpindleProfile,
+    rpm_word: float,
+    loaded: bytes = b"",
+    probe: int | None = None,
+    *,
+    holds_the_probe: bool = False,
 ) -> str | None:
     """Nenne, warum es diese Zeile hier nicht gibt.
 
     ``loaded`` ist das geladene Programm, denn eine Zeile kann eines seiner Unterprogramme rufen.
-    ``rpm_word`` ist die zuletzt genannte Drehzahl.
+    ``rpm_word`` ist die zuletzt genannte Drehzahl. ``probe`` ist die Nummer des Tasters, und mit
+    ``holds_the_probe`` steckt er in der Spindel oder kann stecken.
 
     SAFETY: LinuxCNC would accept what the spindle cannot do, show a running spindle and wait for it
     without an end.
@@ -68,6 +76,13 @@ def obstacle_to(
     if block is not None:
         turns = block.has("m", 3.0, 4.0)
         is_new = block.has("m", 6.0, 61.0)
+        puts_it_in = probe is not None and probe in {block.number("t"), block.number("q")}
+        if turns and (puts_it_in if is_new else holds_the_probe):
+            # SAFETY: She would tear off probe and cable.
+            return (
+                f"In der Spindel steckt dann T{probe}, der Taster, oder er kann noch stecken. Mit "
+                f"ihm dreht sie sich nicht. Steckt etwas anderes, bitte {SAY_WHAT_IS_IN_IT}."
+            )
         if turns and is_new and not block.has("s") and spindle.output != "on_off":
             # SAFETY: In this line the new tool would begin as fast as the one before it, no matter
             # whether it is changed or only named (B-250, B-289).

@@ -396,6 +396,9 @@ class Summary:
     """Die kleinste Drehzahl, die es selbst nennt, auch wenn sich nichts damit dreht,"""
     fastest_speed: SpindleSpeed | None = None
     """und die größte."""
+    turning_tools: tuple[UsedTool, ...] = ()
+    """Mit diesen Werkzeugen dreht sie sich, und in welcher Zeile zuerst. 0 ist das vom Start, wenn
+    LinuxCNC keines kennt."""
     lost_speed_line: int | None = None
     """Hier dreht sie mit einer berechneten, und welche es war, erfährt niemand: Gleich danach holt
     ``M72`` oder ``M73`` die alte zurück."""
@@ -482,6 +485,7 @@ class Summary:
             carried_direction_lines=tuple(document["carried_direction_lines"]),  # type: ignore[arg-type]
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
+            turning_tools=_used_tools(document["turning_tools"]),
             lost_speed_line=document["lost_speed_line"],  # type: ignore[arg-type]
             orient_line=document["orient_line"],  # type: ignore[arg-type]
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]

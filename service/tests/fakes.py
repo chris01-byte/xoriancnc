@@ -35,6 +35,7 @@ from core.run_copy import RunCopies
 from core.state_machine import (
     COORDINATE_SYSTEMS,
     KEEPS_THE_CHECK_VALID,
+    PROBING_ACTIONS,
     Activity,
     AxisName,
     ControlState,
@@ -134,6 +135,15 @@ class FakeMachineControl:
         self.tool_change: Mapping[str, int] | None = None
         self.aborted_change: AbortedChange | None = None
         self.run_interrupted = False
+        self.probing: dict[str, Any] = {
+            "number": 0,
+            "running": None,
+            "contacts": [],
+            "failure": None,
+            "proven": ["probe", "toolsetter"],
+            "jog_limit_mm_min": None,
+        }
+        """Der laufende oder letzte Antastablauf, siehe ``ends_probing``."""
         self.measured: dict[str, Any] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
         self.spindle_direction = "stopped"
@@ -249,6 +259,7 @@ class FakeMachineControl:
             "tool_told": self.tool_told,
             "revision": self.revision,
             "finished_command": self.finished_command,
+            "probing": copy.deepcopy(self.probing),
         }
         _VALIDATOR.validate_machine_process(
             {
@@ -383,19 +394,15 @@ class FakeMachineControl:
                 "drive_faults": {"x": None, "y": None, "z": None},
                 "spindle_fault": None,
                 "spindle_at_speed": None,
-                "probe": False,
-                "probe_configured": True,
-                "toolsetter_configured": True,
-                "probe_parameters": {
-                    "tip_diameter_mm": 4.0,
-                    "fast_feed_mm_min": 120.0,
-                    "fine_feed_mm_min": 30.0,
-                    "max_search_distance_mm": 50.0,
-                    "retract_distance_mm": 2.0,
-                },
                 "estop_feedback": True,
                 "spindle_enable": False,
                 "warnings": [],
+            },
+            "probing": {
+                "running": self.probing["running"],
+                "jog_limit_mm_min": self.probing["jog_limit_mm_min"],
+                "probe": {"tool": 99, "tripped": False, "proven": True},
+                "toolsetter": {"tripped": False, "proven": True},
             },
             "link": {
                 "service": "connected",
@@ -419,6 +426,22 @@ class FakeMachineControl:
     def names(self) -> list[str]:
         """Nur die Namen der empfangenen Kommandos."""
         return [name for name, _ in self.requests]
+
+    def ends_probing(
+        self,
+        *contacts: tuple[str, str, tuple[float, float, float]],
+        failure: str | None = None,
+    ) -> None:
+        """Der Ablauf ist zu Ende. Jede Berührung nennt Achse, Richtung und Lage der Spindel."""
+        self.activity = "idle"
+        self.probing |= {
+            "running": None,
+            "failure": failure,
+            "contacts": [
+                {"axis": axis, "direction": way, "at": dict(zip("xyz", at, strict=True))}
+                for axis, way, at in contacts
+            ],
+        }
 
     def fail(self, cause: str = "milltask hat sich beendet.") -> None:
         """Lass die Steuerung ausfallen, so wie die Aufsicht es meldet."""
@@ -474,6 +497,18 @@ class FakeMachineControl:
             self.activity, self.program["state"] = "idle", "aborted"
         elif name == "tool_change.confirm":
             self.activity, self.tool_change = "program", None
+        elif name in PROBING_ACTIONS:
+            self.activity = "probing"
+            self.probing |= {
+                "number": self.probing["number"] + 1,
+                "running": name.removeprefix("probe."),
+                "contacts": [],
+                "failure": None,
+            }
+        elif name == "probe.apply":
+            self.active_wcs = str(params["wcs"])
+            self.origin = {**self.origin, **cast(Mapping[str, float], params["zero"])}
+            self.parameters_version += 1
 
 
 class FakePreviews:

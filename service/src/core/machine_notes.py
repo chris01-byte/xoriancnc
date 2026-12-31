@@ -7,11 +7,15 @@ import math
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, astuple, dataclass, field, replace
-from typing import Any
+from typing import Any, Final
 
+from core.texts import decimal_text
 from core.tool_data import ToolData
 from core.work_place import WorkPlaces
 from core.zeroed_with import ZeroedWith
+
+# Näher liegt niemand, der eine Länge berichtigt.
+_SAME_LENGTH_MM: Final = 0.01
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,9 @@ class LengthReference:
     fits_mm: tuple[float, ...] = ()
     """Mit einer dieser Längen steht ihr Werkzeug in der Tabelle, solange sie stimmt: der von damals
     oder der, die gegen sie gemessen ist."""
+    at_mm: tuple[float, float] | None = None
+    """Dort steht der Messtaster, dessen Höhe es ist, in X und Y. ``None`` für den festen Punkt, den
+    jemand von Hand berührt."""
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.height_mm) or self.tool < 0:
@@ -42,7 +49,40 @@ class LengthReference:
         fits_mm = tuple(map(float, document.get("fits_mm", ())))
         if document["tool"] and not fits_mm:
             return None
-        return cls(document["height_mm"], document["tool"], document["set_at"], fits_mm)
+        at_mm = None
+        if document.get("at_mm") is not None:
+            x, y = document["at_mm"]
+            at_mm = float(x), float(y)
+        return cls(document["height_mm"], document["tool"], document["set_at"], fits_mm, at_mm)
+
+    def why_outdated(self, tools: Mapping[int, ToolData]) -> str | None:
+        """Nenne, warum sie mit den jetzigen Werkzeuglängen nicht mehr gilt.
+
+        SAFETY: The length of its tool was wrong and is corrected. Then the height is wrong as well,
+        and every tool measured against it goes too deep by that much.
+        """
+        now = tools.get(self.tool)
+        if now is None or not self.fits_mm:
+            return None
+        if any(abs(now.length_mm - fits) <= _SAME_LENGTH_MM for fits in self.fits_mm):
+            return None
+        what, done, whose = "Die Bezugshöhe", "gemerkt", "die Bezugshöhe"
+        if self.at_mm is not None:
+            what, done, whose = "Der Messtaster", "eingerichtet", "seine Höhe"
+        return (
+            f"{what} ist mit T{self.tool} {done}, als {decimal_text(self.fits_mm[0])} mm in der "
+            f"Tabelle standen. Jetzt sind es {decimal_text(now.length_mm)} mm. War das vorher "
+            f"falsch, ist es {whose} auch."
+        )
+
+    def with_its_tool_measured(self, stored: ToolData | None, length_mm: float) -> LengthReference:
+        """Nenne sie so, dass sie auch noch gilt, wenn diese Länge in der Tabelle steht.
+
+        Es ist ein anderer Fräser unter derselben Nummer. Gegen sie gemessen, passt er auch zu ihr.
+        Vielleicht sieht jemand auch nur nach. Was in der Tabelle steht, passt dann weiter.
+        """
+        lengths = (self.fits_mm[0], *(() if stored is None else (stored.length_mm,)), length_mm)
+        return replace(self, fits_mm=tuple(dict.fromkeys(lengths)))
 
 
 @dataclass(frozen=True)
@@ -58,6 +98,8 @@ class Notes:
     tool_deviations: tuple[ToolData, ...] = ()
     """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
     length_reference: LengthReference | None = None
+    toolsetter_reference: LengthReference | None = None
+    """Dasselbe für den Messtaster (ADR-0031)."""
     places: WorkPlaces = field(default_factory=WorkPlaces)
     """Was auf dem Tisch steht."""
     zeroed_with: tuple[ZeroedWith, ...] = ()
@@ -86,6 +128,7 @@ class Notes:
     def _from_document(cls, document: Mapping[str, Any]) -> Notes:
         measured_with, programs = document.get("measured_with"), document.get("last_programs", {})
         tool, reference = document.get("tool_in_spindle"), document.get("length_reference")
+        of_the_toolsetter = document.get("toolsetter_reference")
         places = document.get("places")
         return cls(
             measured_with if isinstance(measured_with, str) else None,
@@ -96,6 +139,7 @@ class Notes:
                 for number, *measures in document.get("tool_deviations", ())
             ),
             None if reference is None else LengthReference.from_document(reference),
+            None if of_the_toolsetter is None else LengthReference.from_document(of_the_toolsetter),
             # Die erste Fassung hielt nur das letzte Teil fest, als Liste.
             WorkPlaces.from_document(places) if isinstance(places, Mapping) else WorkPlaces(),
             tuple(map(ZeroedWith.from_document, document.get("zeroed_with", ()))),

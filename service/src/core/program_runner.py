@@ -24,6 +24,7 @@ from core.preview.job import (
     PreviewJob,
     StartState,
     Summary,
+    Vector,
 )
 from core.preview.program_text import (
     SpindleUse,
@@ -347,6 +348,7 @@ class ProgramRunner:
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
+                    probe_tool=None if self._profile.probe is None else self._profile.probe.tool,
                     brake_line=line_that_releases_the_brake(copy.content),
                     asks_of_the_spindle=spindle_use(copy.content)
                     if isinstance(result, PreviewError)
@@ -554,11 +556,34 @@ class ProgramRunner:
             new = ZeroedWith(system, origin_mm, basis.start.tool, length_mm)
             notes.change(zeroed_with=with_new(notes.now.zeroed_with, new))
 
+    def probed(self, wcs: str, tool: ToolData, contacts: Iterable[tuple[AxisName, Vector]]) -> None:
+        """Jemand hat eben eine angetastete Stelle übernommen. Dort steht also ein Teil, und so hoch
+        ist es. ``contacts`` sind Achse und Lage der Spindel bei jeder Berührung."""
+        basis, notes = self._machine.basis(), self._machine.notes
+        system = COORDINATE_SYSTEMS.index(wcs) + 1
+        zero = zero_in(basis.zero.offsets(system))
+        for axis, (x, y, z) in contacts:
+            places = notes.now.places.with_touch(
+                system,
+                zero,
+                (x, y, z - tool.length_mm),
+                is_top=axis == "z",
+                is_edge=axis != "z",
+                radius_mm=tool.diameter_mm / 2,
+                tool=None if tool.length_mm else tool.number,
+            )
+            notes.change(places=places)
+            if axis == "z":
+                origin_mm = basis.zero[origin_number(system, 2)]
+                new = ZeroedWith(system, origin_mm, tool.number, tool.length_mm)
+                notes.change(zeroed_with=with_new(notes.now.zeroed_with, new))
+
     def touched_by_mistake(self, change: Change) -> None:
         """Jemand hat diese Änderung zurückgenommen. Hat er damit Z genullt, stand die Spitze
         vielleicht gar nicht auf seinem Teil."""
         notes = self._machine.notes
-        if change.cause.kind != "button" or change.place not in COORDINATE_SYSTEMS:
+        by_hand = change.cause.kind in {"button", "probe"}
+        if not by_hand or change.place not in COORDINATE_SYSTEMS:
             return
         system = COORDINATE_SYSTEMS.index(change.place) + 1
         if origin_number(system, 2) in change.numbers:

@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Protocol, cast
 
@@ -30,16 +30,19 @@ from core.events import new_event, timestamp
 from core.linuxcnc_messages import in_german
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.machine.offsets import Vector
+from core.machine.probing import Kind
 from core.machine_notes import LengthReference
 from core.operation_log import FaultLog
 from core.parameter_file import ParametersLostError
 from core.preview.service import PreviewService
+from core.probe_cycles import ProbeCycles, Result
 from core.program_runner import ProgramMachine, ProgramRunner, without_own_delay
 from core.program_store import ProgramStore, ProgramStoreError
 from core.run_copy import RunCopies
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
+    PROBING_ACTIONS,
     STOPPING_ACTIONS,
     UNAVAILABLE_FUNCTIONS,
     AxisName,
@@ -52,7 +55,7 @@ from core.state_machine import (
 )
 from core.status_fields import add_field
 from core.texts import decimal_text
-from core.tool_data import ToolData, ToolsInUse, deviations, tool_documents
+from core.tool_data import ToolData, ToolsInUse, deviations, may_be_in, tool_documents
 from core.tool_table import (
     StagedToolTable,
     ToolDefinition,
@@ -70,8 +73,6 @@ _LOGGER = logging.getLogger("xoriand.commands")
 _ANSWER_TIMEOUT_SECONDS = 10.0
 # Mehr nimmt auch die Werkzeugtabelle nicht an.
 _LONGEST_TOOL_MM = 1000.0
-# Näher liegt niemand, der eine Länge berichtigt.
-_SAME_LENGTH_MM = 0.01
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -184,6 +185,7 @@ class MachineCommandService:
         self.programs = ProgramRunner(
             control, profile, program_store, control.run_copies, previews, self._send
         )
+        self._probing = ProbeCycles(control, profile)
         self._running_program: str | None = None
         self._pending_tool_change: _PendingToolChange | None = None
         self._refused_tool_request: int | None = None
@@ -290,13 +292,18 @@ class MachineCommandService:
         elif action == "wcs.take_back":
             await self._operator_sets(arrived_at, partial(self._taking_back, params))
         elif action == "mdi.execute":
-            line = str(params["line"])
-            loaded = self.programs.copy
+            line, basis = str(params["line"]), self._control.basis()
+            loaded, probe = self.programs.copy, self._profile.probe
+            last_tool = None if basis.tool_told else self._control.notes.now.tool_in_spindle
+            number = None if probe is None else probe.tool
+            is_in = may_be_in(number, basis.start.tool, basis.aborted_change, last_tool)
             obstacle = obstacle_to(
                 line,
                 self._profile.spindle,
-                self._control.basis().rpm_word,
+                basis.rpm_word,
                 b"" if loaded is None else loaded.content,
+                number,
+                holds_the_probe=is_in,
             )
             if obstacle is not None:
                 raise CommandRejectedError("not_available", obstacle)
@@ -319,6 +326,10 @@ class MachineCommandService:
             return self._length_from_position()
         elif action == "tool_change.confirm":
             await self._confirm_tool(_event_id(params), _tool_number(params), arrived_at)
+        elif action in PROBING_ACTIONS:
+            await self._probe(cast(Kind, action.removeprefix("probe.")), params, arrived_at)
+        elif action == "probe.apply":
+            await self._operator_sets(arrived_at, partial(self._applying, params))
         else:
             await self._send(action, params, arrived_at)
         return None
@@ -360,6 +371,10 @@ class MachineCommandService:
                 )
             if setting.takes_back is not None:
                 self.programs.touched_by_mistake(setting.takes_back)
+            if setting.applies is not None:
+                result = setting.applies
+                contacts = [(contact.axis, contact.at) for contact in result.contacts]
+                self.programs.probed(str(setting.params["wcs"]), result.order.tool, contacts)
 
     def _taking_back(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
         """Er nimmt eine Änderung aus dem Verlauf zurück.
@@ -460,7 +475,7 @@ class MachineCommandService:
         if "z" in moving and self._homes_z_by_hand:
             # SAFETY: Nobody stops twice at exactly the same mark. Half a millimetre beside it would
             # be in every length measured from now on.
-            self._control.notes.change(length_reference=None)
+            self._control.notes.change(length_reference=None, toolsetter_reference=None)
 
     @property
     def _homes_z_by_hand(self) -> bool:
@@ -640,19 +655,9 @@ class MachineCommandService:
                 "bekannter Länge einen festen Punkt berühren und „Bezugshöhe merken“ drücken."
             )
             raise CommandRejectedError("not_available", text)
-        measured_with = basis.tools.get(reference.tool)
-        if measured_with is not None and not any(
-            abs(measured_with.length_mm - fits) <= _SAME_LENGTH_MM for fits in reference.fits_mm
-        ):
-            # SAFETY: Its length was wrong and is corrected. Then the height is wrong as well, and
-            # every tool measured against it goes too deep by that much.
-            was = decimal_text(reference.fits_mm[0])
-            text = (
-                f"Die Bezugshöhe ist mit T{reference.tool} gemerkt, als {was} mm in der Tabelle "
-                f"standen. Jetzt sind es {decimal_text(measured_with.length_mm)} mm. War das "
-                "vorher falsch, ist es die Bezugshöhe auch. Bitte neu merken."
-            )
-            raise CommandRejectedError("not_available", text)
+        why = reference.why_outdated(basis.tools)
+        if why is not None:
+            raise CommandRejectedError("not_available", f"{why} Bitte neu merken.")
         length_mm = round(basis.start.position_mm[2] - reference.height_mm, 4)
         if not 0.0 < length_mm <= _LONGEST_TOOL_MM:
             # SAFETY: A tool is never shorter than nothing. So it touches another spot.
@@ -662,11 +667,9 @@ class MachineCommandService:
             )
             raise CommandRejectedError("not_available", text)
         if basis.start.tool == reference.tool != 0:
-            # Ein anderer Fräser unter derselben Nummer. Gegen sie gemessen, passt er auch zu ihr.
-            # Vielleicht sieht er auch nur nach. Was in der Tabelle steht, passt dann weiter.
-            stored = () if measured_with is None else (measured_with.length_mm,)
-            fits_mm = tuple(dict.fromkeys((reference.fits_mm[0], *stored, length_mm)))
-            self._control.notes.change(length_reference=replace(reference, fits_mm=fits_mm))
+            stored = basis.tools.get(reference.tool)
+            kept = reference.with_its_tool_measured(stored, length_mm)
+            self._control.notes.change(length_reference=kept)
         return {"length_mm": length_mm, "reference": reference.as_document()}
 
     async def _confirm_tool(self, event_id: str, tool: int, sent_at: float | None) -> None:
@@ -683,6 +686,57 @@ class MachineCommandService:
         # Aus dem Status verschwindet sie erst, wenn LinuxCNC nicht mehr wartet. Vielleicht verlangt
         # es bis zur Antwort schon das nächste Werkzeug.
         await self._send("tool_change.confirm", params, sent_at)
+
+    # ---- Antasten ----------------------------------------------------------------------------
+
+    async def _probe(self, kind: Kind, params: Mapping[str, object], sent_at: float | None) -> None:
+        """Beginne einen Antastablauf. Sein Ergebnis steht danach im Status (ADR-0031)."""
+        async with self._alone():
+            basis = self._control.basis()
+            _raise_if(check_command(f"probe.{kind}", basis.state))
+            is_a_probe = self._is_a_probe(basis.start.tool)
+            order = self._probing.plan(kind, params, basis, is_a_probe=is_a_probe)
+            spindle = cast(Mapping[str, object] | None, self._control.snapshot().get("spindle"))
+            if spindle is None or spindle["at_rest"] is False:
+                text = "Die Spindel steht noch nicht. Bitte warten, bis sie ausgelaufen ist."
+                raise CommandRejectedError("busy", text)
+            self._probing.begins(order)
+            try:
+                await self._send(f"probe.{kind}", order.params, sent_at)
+            except CommandRejectedError as error:
+                if not error.begun:
+                    self._probing.refused()
+                raise
+
+    def _is_a_probe(self, number: int) -> bool:
+        """Melde, ob dieses Werkzeug in der Tabelle als Taster steht."""
+        if self._tool_table_store is None:
+            return False
+        entry = self._tool_table_snapshot().by_tool(number)
+        return entry is not None and entry.type == "probe"
+
+    def _applying(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
+        """Er macht aus einer angetasteten Stelle einen Nullpunkt.
+
+        SAFETY: From the result he had in front of him, in the system he has named, and wherever the
+        axes stand by now (B-06, B-176).
+        """
+        result = self._probing.current(str(params["result_id"]), now)
+        spot, system, wcs = result.measured.spot, _system(params), str(params["wcs"])
+        if spot is None:
+            text = "Dieser Ablauf hat keine Stelle gemessen, die ein Nullpunkt werden kann."
+            raise CommandRejectedError("not_available", text)
+        positions = cast(Mapping[AxisName, float], params.get("position_mm", {}))
+        if not positions.keys() <= spot.keys():
+            raise _InvalidCommandParametersError("position_mm names an axis that is not measured")
+        if now.offsets(system).rotation_deg:
+            text = f"{wcs.upper()} ist gedreht. Angetastete Stellen gelten nur ungedreht."
+            raise CommandRejectedError("not_available", text)
+        zero = {axis: at - positions.get(axis, 0.0) for axis, at in spot.items()}
+        places = frozenset(origin_number(system, AXES.index(axis)) for axis in zero)
+        act = Act(system, chooses_system=system != now.system, places=places)
+        order = {"wcs": wcs, "zero": zero}
+        return _Setting("probe.apply", order, act, Cause("probe"), applies=result)
 
     async def client_disconnected(self, client_id: str) -> None:
         """Beende die Jogs eines getrennten Clients sofort, ohne auf den Totmann zu warten."""
@@ -707,6 +761,7 @@ class MachineCommandService:
             self._observe_program()
             self._observe_tool_change()
             self._observe_tools()
+            self._probing.observe()
         except Exception as error:
             # Ein unlesbarer Status darf keine Meldung aufhalten, die schon vorliegt.
             self._faults.report("Der Programmlauf ließ sich nicht beobachten", error)
@@ -886,6 +941,9 @@ class MachineCommandService:
             tool = cast(Mapping[str, object], snapshot["tool"])
             last = None if tool["confirmed"] else notes.tool_in_spindle
             snapshot["tool"] = {**tool, "last_number": last}
+        if "probing" in snapshot:
+            seen = cast(Mapping[str, object], snapshot["probing"])
+            add_field(snapshot, "probing", lambda: self._probing.document(seen), self._faults)
         fields: Mapping[str, Callable[[], object]] = {
             "program": lambda: self.programs.status(
                 program,
@@ -976,6 +1034,8 @@ class _Setting:
     act: Act
     cause: Cause = field(default_factory=lambda: Cause("button"))
     takes_back: Change | None = None
+    applies: Result | None = None
+    """Ein Antastergebnis, das er übernimmt."""
 
 
 def _choosing(params: Mapping[str, object], _: ZeroPoints) -> _Setting:
