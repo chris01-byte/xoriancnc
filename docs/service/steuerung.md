@@ -152,7 +152,10 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | Steht der Fräser noch im Werkstück, zieht er quer hindurch. Abbrechen, Z nach oben fahren, neu prüfen |
-| Das Werkzeug war zuletzt an einem anderen Nullpunkt, oder: Wo das Werkzeug zuletzt war, ist nicht bekannt | Dieses Programm kommt zuerst herunter und fährt erst dann über sein eigenes Teil. Abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Nur Z hochzufahren, genügt nicht: Es kommt genau dort wieder herunter. Am besten beginnt jedes Programm mit `G53 G0 Z0` und dann `G0 X… Y…` |
+| Z in G54 ist mit T… genullt. Da war es … mm lang, jetzt sind es … mm | Ist es noch derselbe Fräser, stimmt entweder die Länge nicht oder der Nullpunkt. Abbrechen, Z mit diesem Werkzeug neu setzen, neu prüfen. Steckt unter der Nummer ein anderer, kürzerer Fräser, bestätigen |
+| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. Steht das Teil noch da, abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Nur Z hochzufahren, genügt nicht: Es kommt genau dort wieder herunter. Rät der Dialog zu `G53 G0 Z0`, liegt die Stelle mitten im Programm, und nur dort lässt sich das ändern. Ist das Teil weg, bestätigen. Auf demselben Weg fragt er dann nicht mehr, bis dort wieder jemand fräst oder nullt |
+| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher, etwa weil es zwei verschieden hohe Teile fräst. Abbrechen, Z **ganz** nach oben und dann X und Y über das erste Teil fahren, neu prüfen |
+| Der Service weiß nicht, was auf dem Tisch steht | Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Danach kennt er nur, woran seither gefräst oder genullt wird. So ist es beim allerersten Programm, nach einem Update, einem Stromausfall und mit geänderten Achsen |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
 | Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt, und es unter „Werkzeuge“ mit „Was steckt?“ nennen. Dann neu prüfen |
@@ -263,7 +266,7 @@ letzten fünf bleiben immer.
 | `xoriancnc.var` | Nullpunkte, feste Stellen, Verschiebungen. LinuxCNC arbeitet mit einer Kopie im Speicher, die der Service laufend hierher sichert |
 | `xoriancnc.known` | Wo der Bediener jeden Nullpunkt kennt. Danach entscheidet die Startprüfung, ob sie fragt |
 | `xoriancnc.history` | Die letzten 50 Änderungen |
-| `xoriancnc.notes` | Welches Werkzeug steckt, wo es zuletzt war, die Bezugshöhe, Abweichungen der Werkzeugmaße, das letzte Programm je Nullpunktsystem und für welche Achswerte das alles gilt |
+| `xoriancnc.notes` | Welches Werkzeug steckt, was auf dem Tisch steht, womit Z genullt ist, die Bezugshöhe, Abweichungen der Werkzeugmaße, das letzte Programm je Nullpunktsystem und für welche Achswerte das alles gilt |
 | `xoriancnc.open` | Es gibt sie nur, solange die Steuerung läuft. Steht sie beim Start noch da, ist der Rechner ausgegangen, und jeder Nullpunkt wird einmal bestätigt |
 | `xoriancnc.tools.json` | Werkzeugtabelle |
 
@@ -272,7 +275,7 @@ bleibt alles, wie es war. Lässt sich etwas nicht auf die Platte bringen, steht 
 
 In einem Ordner einer Fassung von vor LP-10 (`runtime/<Profil>/`) steht `xoriancnc.taken-over.json`, sobald ihre Daten
 übernommen sind. Ändert die alte Fassung danach noch etwas, übernimmt der nächste Start es wieder, und was die Maschine
-bis dahin hatte, heißt dann `<Maschine>.before-1`.
+bis dahin hatte, heißt dann `<Maschine>.before-1`. Das steht in den Meldungen, und jeder Nullpunkt wird einmal bestätigt.
 
 ## Meldungen
 

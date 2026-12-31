@@ -74,11 +74,20 @@ Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist.
 > nächste Programm mit `G0 Z5`, kommt es genau dort herunter: mitten in das hohe Teil. Dass Z dazwischen ganz oben war,
 > hilft nicht. Sicher beginnt ein Programm mit `G53 G0 Z0`, dann `G0 X… Y…`, und erst danach `G0 Z5`.
 
-Der Startdialog fragt, wenn ein Programm zuerst herunterkommt und das Werkzeug zuletzt an einem anderen Teil war, das
-dafür zu hoch ist. Er weiß das auch am nächsten Morgen noch. Dann abbrechen, Z **ganz** nach oben fahren, X und Y über
-das Teil stellen, das jetzt dran ist, und neu prüfen. Wo ein Teil steht und wie hoch es ist, sieht er nur an den
-Programmen und am Nullen. Wer das Werkzeug danach selbst woanders hinfährt, muss selbst aufpassen, ebenso wer nur außen
-um ein Teil herum fräst, dessen Nullpunkt auf dem Tisch liegt.
+Die Steuerung merkt sich, wo auf dem Tisch schon ein Programm gefräst oder jemand genullt hat und wie hoch es dort frei
+war, auch über das Ausschalten hinaus. Führt der Weg des nächsten Programms tiefer daran vorbei, fragt der Startdialog
+und nennt das Programm, das dort war:
+
+- **Steht das Teil noch da:** abbrechen, Z **ganz** nach oben fahren, X und Y über das Teil stellen, das jetzt dran ist,
+  und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei, steht das dabei. Dann gehört davor ein
+  `G53 G0 Z0` ins Programm.
+- **Ist es weg, oder ist dort sicher Platz:** bestätigen. Auf demselben Weg fragt der Dialog danach nicht mehr, bis dort
+  wieder jemand fräst oder nullt.
+
+Was die Steuerung nicht sieht: was man von Hand oder in MDI fräst, wie weit ein Teil über das Gefräste hinausreicht, und
+Spannmittel. Fräst ein Programm dort, wo zuletzt ein anderes gefräst hat, nimmt sie an, dass das Teil getauscht ist. Ob
+das stimmt, weiß nur, wer davorsteht. Wer nach dem Bestätigen ein hohes Teil wieder aufspannt, nullt es am besten gleich,
+dann kennt sie es.
 
 **Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu.
 
@@ -197,6 +206,12 @@ Hat ein Programm ein Werkzeug mit `G10 L1` vermessen, steht über der Tabelle, d
 **„Vergleichen“** drücken und wählen, welche Maße gelten. Bis dahin lässt sich nichts anlegen, ändern oder löschen, sonst
 ginge die gemessene Länge dabei verloren.
 
+> [!CAUTION]
+> **Wird eine Länge kürzer, mit der Z genullt ist, stimmt eines von beiden nicht mehr,** und das nächste Programm fährt um
+> den Unterschied zu tief. Das gilt für **„Maße der Tabelle“** nach dem Vermessen genauso wie für eine von Hand
+> berichtigte Länge. Danach Z mit diesem Werkzeug neu setzen. Hat man die Längenkorrektur an und Z mit dem Knopf genullt,
+> fragt der Startdialog danach. Steckt unter derselben Nummer jetzt ein anderer Fräser, darf man bestätigen.
+
 ## Z einrichten, Schritt für Schritt
 
 So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, den jedes Werkzeug berühren
@@ -283,4 +298,5 @@ dem Aktivieren, wessen Daten danach gelten.
   Bezugshöhe ist neu zu merken. Das steht schon vor dem Aktivieren da.
 - Die Dateien liegen unter `~/.xoriancnc/machines/`. Zum Sichern diesen Ordner kopieren, dazu `profiles` und `programs`.
 - Wer nach einem Update zur alten Fassung zurückgeht und damit weiterarbeitet, verliert nichts: Das nächste Update nimmt
-  den Stand der alten. Was die neue bis dahin hatte, liegt daneben in einem Ordner mit `.before-1` am Ende.
+  den Stand der alten, sagt es in den Meldungen und fragt vor dem nächsten Programm nach jedem Nullpunkt. Was die neue
+  bis dahin hatte, liegt daneben in einem Ordner mit `.before-1` am Ende.

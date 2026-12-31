@@ -112,7 +112,7 @@ G0 Z5          (erst jetzt hinab)
 
 Beginnt es stattdessen mit `G0 Z5`, kommt es dort herunter, wo das Werkzeug gerade steht. Sind zwei verschieden hohe
 Teile aufgespannt, ist das vielleicht mitten im hohen. Der Startdialog fragt dann, soweit er weiß,
-[wo das Werkzeug zuletzt war](nullpunkte-und-werkzeuge.md#mehrere-teile).
+[was auf dem Tisch steht](nullpunkte-und-werkzeuge.md#mehrere-teile).
 
 > [!CAUTION]
 > Nach einem Neustart ist die Längenkorrektur aus, und LinuxCNC weiß nicht mehr, welches Werkzeug steckt. Der Nullpunkt
@@ -203,7 +203,10 @@ Am häufigsten kommen diese:
 | Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu. Mit einem einzigen Werkzeug ohne `G43` fragt der Dialog nur einmal nach jedem Neustart |
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
-| Das Werkzeug war zuletzt an einem anderen Nullpunkt, oder: Wo das Werkzeug zuletzt war, ist nicht bekannt | Dieses Programm kommt zuerst herunter und fährt erst dann über sein eigenes. Steht das Werkzeug noch über einem höheren Teil, fährt es hinein, auch wenn Z ganz oben ist. Abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Beginnt das Programm mit `G53 G0 Z0` und dann `G0 X… Y…`, fragt der Dialog nie |
+| Z in G54 ist mit T… genullt. Da war es … mm lang, jetzt sind es … mm | Jemand hat die Länge seither kürzer eingetragen oder unter „Vergleichen“ die Maße der Tabelle genommen. Ist es noch derselbe Fräser, stimmt entweder die Länge nicht oder der Nullpunkt, und er kommt zu tief. Abbrechen, Z mit diesem Werkzeug neu setzen, neu prüfen. Steckt unter der Nummer ein anderer, kürzerer Fräser, bestätigen |
+| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. [Steht das Teil noch da](nullpunkte-und-werkzeuge.md#mehrere-teile), abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Ist es weg, bestätigen. Beginnt ein Programm mit `G53 G0 Z0` und dann `G0 X… Y…`, fragt der Dialog danach nicht |
+| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher. Vielleicht hat das Programm zwei verschieden hohe Teile, und das Werkzeug steht vom letzten Mal über dem hohen. Abbrechen, Z **ganz** nach oben und dann X und Y über das erste Teil fahren, neu prüfen |
+| Der Service weiß nicht, was auf dem Tisch steht | So ist es beim allerersten Programm, nach einem Update oder einem Stromausfall. Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Er fragt das nur einmal |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |

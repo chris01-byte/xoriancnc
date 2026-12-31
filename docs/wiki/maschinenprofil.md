@@ -119,8 +119,8 @@ die Maschine läuft. Wer den Text ändert oder die Steuerung neu startet, muss a
 **„Wieder verwenden“** drücken, danach **„Prüfen“** und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
 lief.
 
-**Werkzeuge und Nullpunkte gehören zum Profil.** Ein neues Profil hat noch keine Werkzeuge, und alle
-Nullpunkte stehen auf 0. Nach dem Aktivieren also einschalten, referenzieren und beides neu anlegen.
+**Werkzeuge und Nullpunkte bleiben,** solange der Maschinenname derselbe ist
+([mehr dazu](#was-nicht-ins-profil-gehört)). Einschalten und referenzieren muss man neu.
 
 > [!IMPORTANT]
 > Ein aktiviertes Profil gilt auch nach jedem Neustart. Die Datei hinter `--profile` übernimmt die Steuerung nur beim
@@ -254,7 +254,8 @@ was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
 - **Änderungen mit einem Editor.** Was unter **„Konfiguration“** aktiviert ist, lässt sich dort nicht ändern, nur als
   Entwurf kopieren. Ändert jemand die Datei in der Ablage trotzdem, steht dort **„von Hand geändert“**. Die Maschine
   arbeitet weiter mit den alten Werten, und nach dem nächsten Einschalten bleibt sie aus, bis jemand das Profil geprüft
-  und wieder aktiviert hat.
-- **Geänderte Achsen verschieben Nullpunkte.** Sind Verfahrweg, Referenzfahrt oder Antrieb einer Achse anders als
+  und wieder aktiviert hat. Löscht jemand die Datei, steht dort **„Datei fehlt“**. **„Entwurf aus Profil erstellen“**
+  holt dann den Wortlaut zurück, mit dem es zuletzt aktiviert wurde.
+- **Geänderte Achsen verschieben Nullpunkte.** Sind Schritte je mm, Richtung oder Referenzfahrt einer Achse anders als
   bisher, fragt der nächste Start in jedem Koordinatensystem einmal, ob der Nullpunkt noch stimmt. Geschwindigkeit und
-  Beschleunigung zählen nicht.
+  Beschleunigung zählen nicht, ebenso wenig ein Verfahrende, an dem kein Referenzschalter sitzt.

@@ -50,9 +50,10 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite |
 | `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |
 | `tool_data_differs` | LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen |
+| `tool_length_changed` | Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
-| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. War das Werkzeug zuletzt an einem anderen Nullpunkt, oder weiß niemand, wo es war, genügt es, dass das Programm tiefer fährt, als dort Luft war, bevor es ganz oben über sein eigenes Teil gefahren ist |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt |
 | `zero_from_position` | das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |

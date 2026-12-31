@@ -213,14 +213,20 @@ Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
    Es ist die Wiederholgenauigkeit der Referenzschalter.
 5. Bezugshöhe mit der leeren Spindel merken, zwei Werkzeuge über „Länge aus Z-Position" vermessen, und Z mit dem ersten am
    Teil nullen. Mit dem zweiten in MDI `G0 Z5` eingeben und den Abstand mit einem 5-mm-Endmaß prüfen, die Hand am Not-Aus.
-   Dasselbe nach einem Neustart: Dafür zuerst „Was steckt?" beantworten.
+   Dasselbe nach einem Neustart: Dafür zuerst „Was steckt?" beantworten. Dann beim ersten die Länge um 1 mm kürzer
+   eintragen und ein Programm in diesem Nullpunktsystem prüfen: Der Startdialog muss nach Z fragen. **Abbrechen**, die
+   richtige Länge wieder eintragen.
 6. Im Profil die Geschwindigkeit einer Achse ändern, prüfen und aktivieren. Nullpunkte und Werkzeuge müssen dieselben sein,
    und der Startdialog darf nicht nach ihnen fragen. Danach die Schritte je mm einer Achse ändern: Jetzt muss er fragen.
 7. Zwei verschieden hohe Teile in G54 und G55. Das Programm am höheren laufen lassen, dann eines für das flachere laden,
    das mit `G0 Z5` beginnt und erst danach X und Y fährt. Der Startdialog muss fragen, auch wenn Z ganz oben steht.
    **Abbrechen**, Z ganz nach oben und X und Y von Hand über das flachere fahren, neu prüfen: Jetzt darf er nicht fragen.
+   Dann laufen lassen, Z ganz nach oben und X und Y so stellen, dass das hohe Teil zwischen Werkzeug und flachem liegt,
+   neu prüfen: Jetzt muss er wieder fragen.
 8. Nur wenn Z von Hand referenziert: Bezugshöhe merken, ausschalten, einschalten, neu referenzieren. „Länge aus
    Z-Position" muss ablehnen, bis die Höhe neu gemerkt ist.
+9. Zum Schluss unter „Einrichten" wieder G54 wählen. Sonst gilt weiter G55 aus Schritt 2 und 7, und ein Programm, das sein
+   System nicht nennt, arbeitet dort.
 
 ## Taster und Messtaster
 
