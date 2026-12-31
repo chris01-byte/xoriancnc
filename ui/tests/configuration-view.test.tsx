@@ -1164,7 +1164,7 @@ ip = "10.0.0.5"
     api.read.mockRejectedValue(new Error('Das Maschinenprofil wurde nicht gefunden.'));
     api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
-    expect(await screen.findByText('Datei fehlt')).toBeInTheDocument();
+    expect(await screen.findByText('Datei fehlt oder ist unlesbar')).toBeInTheDocument();
     fireEvent.click(button(de.configuration.expert));
     // Zurück kommt es als Entwurf, mit dem Wortlaut, mit dem es aktiviert ist.
     const editor = () => screen.getByRole('textbox', { name: de.configuration.expert });
@@ -1177,7 +1177,7 @@ ip = "10.0.0.5"
     }
     fireEvent.click(button(de.configuration.newDraft));
     fireEvent.click(button(de.configuration.validate));
-    expect(await screen.findByText(/Seine Datei gibt es nicht mehr/)).toBeInTheDocument();
+    expect(await screen.findByText(/Seine Datei fehlt oder ist unlesbar/)).toBeInTheDocument();
     expect(screen.queryByText(/gilt noch kein Profil/)).not.toBeInTheDocument();
     expect(api.save.mock.lastCall?.[0]).toBe('draft-sim');
     expect(api.read).not.toHaveBeenCalled();
@@ -1192,8 +1192,9 @@ ip = "10.0.0.5"
         de.configuration.unknownDiff,
       ),
     );
+    // „Bitte ganz lesen“ hilft hier niemandem, denn es gibt nichts zu lesen.
     fireEvent.click(button(de.configuration.newDraft));
-    expect(await screen.findByRole('alert')).toHaveTextContent(de.configuration.unknownDiff);
+    expect(await screen.findByRole('alert')).toHaveTextContent(de.configuration.unknownText);
   });
 
   it('fragt nur dann danach, wenn die Datei anders lautet', async () => {

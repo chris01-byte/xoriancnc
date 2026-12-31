@@ -390,20 +390,37 @@ def test_what_somebody_has_confirmed_is_kept_with_what_he_has_read(
     with pytest.raises(ProfileStoreError, match="ist nicht bekannt") as refused:
         manager.read_activated("sim")
     assert refused.value.reason == "not_found"
-    # Ohne die Datei gilt es weiter, und der Weg zurück führt über seinen Wortlaut (B-318).
-    path.unlink()
+    with pytest.raises(ProfileStoreError, match="wurde nicht gefunden"):
+        manager.read_activated("fraese")
+
+
+@pytest.mark.parametrize("content", [None, b"", b"\n \n", b"\xff\xfe[machine]"])
+def test_without_its_file_a_profile_comes_back_as_it_was_activated(
+    repository_root: Path, tmp_path: Path, content: bytes | None
+) -> None:
+    """Es gilt weiter, auch wenn seine Datei fehlt, leer ist oder sich nicht lesen lässt. Der Weg
+    zurück führt dann über den Wortlaut, mit dem es aktiviert ist (B-318, B-322)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    text = manager.read("sim")
+    manager.put("mine", text)
+    assert _activate(manager, "mine").status == "accepted"
+    activator.on_ready()
+    path = tmp_path / "profiles/mine.toml"
+    path.unlink() if content is None else path.write_bytes(content)
     (mine, other) = [one.as_document() for one in manager.list()]
     assert mine == {
         "name": "mine",
         "draft": False,
         "active": True,
+        # Verglichen ist damit nichts mehr.
         "changed_by_hand": False,
         "file_missing": True,
     }
     assert (other["name"], other["active"], other["file_missing"]) == ("sim", False, False)
     assert manager.read_activated("mine") == text
-    with pytest.raises(ProfileStoreError, match="wurde nicht gefunden"):
-        manager.read_activated("fraese")
+    if content is not None:
+        assert manager.descriptor("mine").as_document() == mine
 
 
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])

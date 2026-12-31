@@ -484,8 +484,8 @@ SAFETY: Beim Aktivieren hält der Service fest, welche Werte und welche bestäti
 der Steuerung vergleicht er. Hat jemand die Datei in der Ablage von Hand geändert, oder kennt eine neue Fassung zu ihr
 eine Warnung, die niemand bestätigt hat, bleibt die Steuerung aus, bis jemand das Profil geprüft und aktiviert hat
 (ADR-0030). `changed_by_hand` sagt in der Liste, dass die Datei anders lautet als das, womit die Maschine arbeitet.
-Kommentare und Leerzeichen zählen nicht. `file_missing` sagt, dass es seine Datei nicht mehr gibt. Dann startet die
-Steuerung damit nicht noch einmal. Was sich geändert hat, zeigt der Vergleich mit `GET /profiles/{name}/activated`:
+Kommentare und Leerzeichen zählen nicht. `file_missing` sagt, dass seine Datei weg, leer oder nicht zu lesen ist. Dann
+startet die Steuerung damit nicht noch einmal. Was sich geändert hat, zeigt der Vergleich mit `GET /profiles/{name}/activated`:
 Diesen Wortlaut hebt der Service beim Aktivieren auf. Fehlt er noch, etwa gleich nach einem Update, kommt `404`.
 
 ## Meilenstein 10: Antasten und Werkzeuglängenvermessung

@@ -1194,6 +1194,26 @@ def test_a_store_from_before_asks_once(
     assert ("ist geändert" if is_there else "lautet anders als") in str(_asks(home, first))
 
 
+@pytest.mark.parametrize("content", [None, ""])
+def test_a_named_file_is_compared_with_what_was_activated(home: Path, content: str | None) -> None:
+    """Die Datei des aktiven Profils ist weg oder leer. Dann hieß es, die vom Start laute anders,
+    auch wenn Wort für Wort dasselbe darin stand."""
+    first = home / "mine.toml"
+    first.write_text(_risky(home), encoding="utf-8")
+    store, _ = _wait_for_somebody(home, _risky(home))
+    store.mark_active("mine")
+    assert _asks(home, first) is None
+    file = home / "profiles" / "mine.toml"
+    file.unlink() if content is None else file.write_text(content, encoding="utf-8")
+    for is_by_hand in (False, True):
+        question = str(_asks(home, first, is_by_hand=is_by_hand))
+        assert "lautet anders" not in question, question
+        assert "„mine“" in question
+    # Ändert jemand sie, sagt es das weiterhin.
+    first.write_text(_with_other_steps(home), encoding="utf-8")
+    assert f"Die Profildatei {first} ist geändert." in str(_asks(home, first, is_by_hand=True))
+
+
 def _is_full(*_: object) -> None:
     raise ProfileStoreError("Es ist kein Platz mehr.", reason="internal_error")
 

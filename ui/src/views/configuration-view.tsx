@@ -1301,10 +1301,10 @@ function toProfileName(value: string): string {
 
 const spelledOut: Readonly<Record<string, string>> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' };
 
-/** Liest ein Profil. Gibt es seine Datei nicht mehr, gilt, womit es aktiviert ist. */
+/** Liest ein Profil. Ist seine Datei weg oder unlesbar, gilt, womit es aktiviert ist. */
 async function readText(api: ProfileApi, { file_missing, name }: ProfileDescriptor) {
   const text = await (file_missing ? api.readActivated(name) : api.read(name));
-  if (text === null) throw new Error(de.configuration.unknownDiff);
+  if (text === null) throw new Error(de.configuration.unknownText);
   return text;
 }
 

@@ -254,8 +254,8 @@ was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
 - **Änderungen mit einem Editor.** Was unter **„Konfiguration“** aktiviert ist, lässt sich dort nicht ändern, nur als
   Entwurf kopieren. Ändert jemand die Datei in der Ablage trotzdem, steht dort **„von Hand geändert“**. Die Maschine
   arbeitet weiter mit den alten Werten, und nach dem nächsten Einschalten bleibt sie aus, bis jemand das Profil geprüft
-  und wieder aktiviert hat. Löscht jemand die Datei, steht dort **„Datei fehlt“**. **„Entwurf aus Profil erstellen“**
-  holt dann den Wortlaut zurück, mit dem es zuletzt aktiviert wurde.
+  und wieder aktiviert hat. Löscht oder beschädigt jemand die Datei, steht dort **„Datei fehlt oder ist unlesbar“**.
+  **„Entwurf aus Profil erstellen“** holt dann den Wortlaut zurück, mit dem es zuletzt aktiviert wurde.
 - **Geänderte Achsen verschieben Nullpunkte.** Sind Schritte je mm, Richtung oder Referenzfahrt einer Achse anders als
   bisher, fragt der nächste Start in jedem Koordinatensystem einmal, ob der Nullpunkt noch stimmt. Geschwindigkeit und
   Beschleunigung zählen nicht, ebenso wenig ein Verfahrende, an dem kein Referenzschalter sitzt.

@@ -17,7 +17,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
-from typing import Final, Literal, Protocol, TypeVar
+from typing import Any, Final, Literal, Protocol, TypeVar
 
 from config.cards import CARDS, is_card_address
 from config.issues import ProfileIssue
@@ -458,7 +458,7 @@ class ProfileStore:
         """Melde, ob mit der Datei etwas gemeint ist, wozu noch niemand etwas gesagt hat."""
         if not file.is_named:
             return False
-        in_force = _bytes_if_there(self._path_for(str(state["active"])))
+        in_force = self._content_in_force(state)
         if in_force is not None and file.says(in_force):
             return False
         moves_a_machine = in_force is None or not _is_for_the_simulator(in_force)
@@ -567,6 +567,21 @@ class ProfileStore:
         self._write_state(**state | {"drafts": {*state["drafts"], name}, "from_file": name})
         return name
 
+    def _content_in_force(self, state: Mapping[str, object]) -> bytes | None:
+        """Nenne den Inhalt des aktiven Profils. Ist seine Datei weg, gilt, womit es aktiviert
+        ist."""
+        name = str(state["active"])
+        if self._is_readable(name):
+            return _bytes_if_there(self._path_for(name))
+        text = self._activated_text(state)
+        return None if text is None else text.encode()
+
+    def _is_readable(self, name: str) -> bool:
+        """Melde, ob in der Datei eines Profils überhaupt etwas zu lesen ist."""
+        with suppress(ProfileStoreError):
+            return bool(self.read(name).strip())
+        return False
+
     def list(self) -> list[ProfileDescriptor]:
         """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen, und das aktive auch
         ohne seine Datei.
@@ -576,23 +591,20 @@ class ProfileStore:
         """
         state = self._state()
         active = state["active"]
-        drafts = set(state["drafts"])
-        is_changed = self._is_changed_by_hand(state)
-        descriptors = [
-            ProfileDescriptor(name, name in drafts, name == active, name == active and is_changed)
-            for name in self._names()
-        ]
-        if active is not None and not any(one.active for one in descriptors):
-            descriptors.append(ProfileDescriptor(active, False, True, file_missing=True))
+        names = {*self._names(), *([] if active is None else [active])}
+        descriptors = [self._describe(name, state) for name in names]
         return sorted(descriptors, key=lambda descriptor: (not descriptor.active, descriptor.name))
 
     def descriptor(self, name: str) -> ProfileDescriptor:
         """Liefere den Status eines einzelnen gespeicherten Profils."""
         self._require_existing(name)
-        state = self._state()
+        return self._describe(name, self._state())
+
+    def _describe(self, name: str, state: Mapping[str, Any]) -> ProfileDescriptor:
         is_active = name == state["active"]
-        is_changed = is_active and self._is_changed_by_hand(state)
-        return ProfileDescriptor(name, name in state["drafts"], is_active, is_changed)
+        is_missing = is_active and not self._is_readable(name)
+        is_changed = is_active and not is_missing and self._is_changed_by_hand(state)
+        return ProfileDescriptor(name, name in state["drafts"], is_active, is_changed, is_missing)
 
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""

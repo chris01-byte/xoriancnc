@@ -21,7 +21,7 @@
         },
         "file_missing": {
           "type": "boolean",
-          "description": "Nur beim aktiven Profil true: Seine Datei ist nicht mehr da oder nicht zu lesen. Die Maschine arbeitet weiter damit, bis die Steuerung neu startet. Den Wortlaut nennt noch GET /profiles/{name}/activated."
+          "description": "Nur beim aktiven Profil true: Seine Datei ist nicht mehr da, leer oder nicht zu lesen. Die Maschine arbeitet weiter damit, bis die Steuerung neu startet. Den Wortlaut nennt noch GET /profiles/{name}/activated."
         }
       },
       "required": ["name", "draft", "active", "changed_by_hand", "file_missing"],

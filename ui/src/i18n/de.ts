@@ -450,7 +450,7 @@ export const de = {
     active: 'aktiv',
     draft: 'Entwurf',
     changedByHand: 'von Hand geändert',
-    fileMissing: 'Datei fehlt',
+    fileMissing: 'Datei fehlt oder ist unlesbar',
     delete: 'Löschen',
     deleteTitle: 'Entwurf löschen',
     deleteText: 'Soll der Entwurf „{name}“ endgültig gelöscht werden?',
@@ -510,6 +510,8 @@ export const de = {
     diff: 'Änderungen gegenüber aktivem Profil',
     noDiff: 'Keine Abweichung zum aktiven Profil.',
     unknownDiff: 'Womit das aktive Profil aktiviert ist, ist nicht bekannt. Bitte ganz lesen.',
+    unknownText:
+      'Seine Datei fehlt oder ist unlesbar, und womit es aktiviert wurde, ist nicht bekannt. Bitte ein anderes Profil aktivieren oder die Datei aus einer Sicherung zurückholen.',
     /** Was vor „Weiter“ noch fehlt. */
     missing: {
       names: 'Bitte Profilname und Maschinenname eingeben.',
@@ -526,7 +528,7 @@ export const de = {
     inForceChanged:
       'Zurzeit gilt das Profil „{name}“, so wie es zuletzt aktiviert wurde. Seither hat jemand die Datei von Hand geändert. Was jetzt darin steht, gilt erst nach dem Aktivieren.',
     inForceMissing:
-      'Zurzeit gilt das Profil „{name}“, so wie es zuletzt aktiviert wurde. Seine Datei gibt es nicht mehr, und nach dem nächsten Start bleibt die Steuerung damit aus. Bitte einen Entwurf aus dem Profil erstellen und ihn aktivieren.',
+      'Zurzeit gilt das Profil „{name}“, so wie es zuletzt aktiviert wurde. Seine Datei fehlt oder ist unlesbar, und nach dem nächsten Start bleibt die Steuerung damit aus. Bitte einen Entwurf aus dem Profil erstellen und ihn aktivieren.',
     wasInForce: 'Zuletzt galt das Profil „{name}“. Die Steuerung läuft gerade nicht.',
     noneInForce: 'Zurzeit gilt noch kein Profil. Die Steuerung bleibt aus.',
     hasNewWarnings: 'Es gibt dazu Warnungen, die noch niemand bestätigt hat.',
@@ -677,8 +679,7 @@ export const de = {
     heightNow: 'Bisher gemerkt: {reference}.',
     noHeight:
       'Zurzeit ist keine Bezugshöhe gemerkt. Sie verfällt, wenn jemand Z neu von Hand referenziert oder im Profil eine Achse ändert.',
-    heightMoved:
-      'Z ist verfahren, seit dieses Fenster offen ist. Bitte nachsehen, ob es den Punkt noch berührt.',
+    heightMoved: 'Z ist inzwischen verfahren. Bitte nachsehen, ob es den Punkt noch berührt.',
     withEmpty: '{moment}, mit der leeren Spindel',
     withTool: '{moment}, mit T{tool}',
     rememberHeight: 'Höhe merken',
