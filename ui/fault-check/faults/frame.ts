@@ -7,18 +7,13 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
       [
-        'Istwerte beginnen mit Maschinenkoordinaten',
-        "useState<PositionMode>('work')",
-        "useState<PositionMode>('machine')",
-      ],
-      [
         'Nach „Strecke messen“ stehen weiter die Werte am Werkstück da',
-        'onMeasure={(from) => setPositionMode({ from })}',
-        "onMeasure={() => setPositionMode('work')}",
+        'onMeasure={shown.measureFrom}',
+        "onMeasure={() => shown.choose('work')}",
       ],
       [
         'Nach dem Nullen zählt die Anzeige noch von einer anderen Stelle',
-        "onZero={() => setPositionMode('work')}",
+        "onZero={() => shown.choose('work')}",
         'onZero={() => undefined}',
       ],
       [
@@ -553,28 +548,54 @@ export const frameFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'state/use-position-mode.ts',
+    tests: ['frame'],
+    faults: [
+      [
+        'Istwerte beginnen mit Maschinenkoordinaten',
+        "useState<'work' | 'machine' | Distance>('work')",
+        "useState<'work' | 'machine' | Distance>('machine')",
+      ],
+      [
+        'Misst ein anderes Fenster, springt die Strecke hier auf seine Stelle',
+        'const isThere = isSamePlace(chosen.from, measuredFrom);',
+        'const isThere = measuredFrom !== null;',
+      ],
+      [
+        'Ist die gemerkte Stelle weg, zeigen die Istwerte weiter eine Strecke',
+        "if (!isThere && chosen.isThere) setChosen('work');",
+        '',
+      ],
+      [
+        'Eine beendete Strecke kommt wieder, sobald jemand von derselben Stelle aus misst',
+        "if (!isThere && chosen.isThere) setChosen('work');",
+        'if (!isThere && chosen.isThere) setChosen({ ...chosen, isThere });',
+      ],
+      [
+        'Nach „Strecke messen“ zählen die Istwerte noch von der Stelle davor',
+        'measureFrom: (from: Position) => setChosen({ from, isThere: false }),',
+        'measureFrom: (from: Position) => setChosen({ from, isThere: true }),',
+      ],
+      [
+        'Ein Verbindungsabriss beendet die Strecke',
+        "if (typeof chosen !== 'string' && measuredFrom !== undefined) {\n    const isThere = isSamePlace(chosen.from, measuredFrom);",
+        "if (typeof chosen !== 'string') {\n    const isThere = isSamePlace(chosen.from, measuredFrom ?? null);",
+      ],
+    ],
+  },
+  {
     file: 'components/position-panel.tsx',
     tests: ['frame'],
     faults: [
       [
         'Eine Strecke sieht aus wie eine Stelle am Werkstück',
         "mode === 'measured' ? (",
-        "chosen === 'work' && mode === 'measured' ? (",
-      ],
-      [
-        'Ohne Strecke stehen keine Istwerte da',
-        "isSamePlace(chosen.from, from) ? 'measured' : 'work'",
-        "'measured'",
-      ],
-      [
-        'Misst ein anderes Fenster, springt die Strecke hier auf seine Stelle',
-        "isSamePlace(chosen.from, from) ? 'measured'",
-        "from !== null ? 'measured'",
+        "status === null && mode === 'measured' ? (",
       ],
       [
         'Eine Strecke steht zur Wahl, obwohl niemand misst',
-        'from === null ? plainModes :',
-        'from === null && status === null ? plainModes :',
+        "isMeasuring || mode === 'measured' ?",
+        'status !== null ?',
       ],
       [
         'Dass sich nur der Simulator bewegt, steht nirgends',

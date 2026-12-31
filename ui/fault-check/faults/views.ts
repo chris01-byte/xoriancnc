@@ -399,6 +399,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'await replace(next, table ?? dialog.table)',
       ],
       [
+        'Nach einer Absage bleibt das Speichern gesperrt',
+        'setSaving((now) => (now === dialog.id ? null : now));',
+        '',
+      ],
+      [
+        'Solange ein Werkzeug gespeichert wird, ist auch der nächste Dialog gesperrt',
+        'entry={open.entry}\n          isSaving={saving === open.id}',
+        'entry={open.entry}\n          isSaving={saving !== null}',
+      ],
+      [
         'Ein Werkzeug kommt zu den Einträgen von jetzt statt zu denen, die er sah',
         '[...othersThan(dialog.entry, dialog), entry]',
         '[...othersThan(dialog.entry, { ...dialog, table }), entry]',
@@ -517,7 +527,36 @@ export const viewFaults: readonly FaultyFile[] = [
         'const problem = why;',
       ],
       ['Ein Werkzeug ohne Durchmesser geht hinaus', '    diameter_mm > 0 &&\n', ''],
-      ['Warum das Speichern nicht ging, steht nicht da', '{invalid ?? problem}', '{invalid}'],
+      [
+        'Warum das Speichern nicht ging, steht nicht da',
+        'const refusal = invalid ?? problem;',
+        'const refusal = invalid;',
+      ],
+      [
+        'Warum das Speichern nicht ging, steht außerhalb des Bildes',
+        '            ref={bringIntoView}\n            role="alert"',
+        '            role="alert"',
+      ],
+      [
+        'Dieselbe Absage noch einmal bleibt außerhalb des Bildes',
+        'key={`${attempts} ${refusal}`}',
+        'key={refusal}',
+      ],
+      [
+        'Ein zweiter Druck speichert noch einmal, und dann heißt es, die Tabelle sei veraltet',
+        'disabled={isSaving} tone="primary" type="submit"',
+        'tone="primary" type="submit"',
+      ],
+      [
+        'Fuhr Z inzwischen weg, sagt der Dialog mit der Länge nichts',
+        'hasMoved && measured === null',
+        'hasMoved && measured !== null',
+      ],
+      [
+        'Dass Z verfahren ist, steht noch da, wenn die Länge längst gerechnet ist',
+        'hasMoved && measured === null',
+        'hasMoved',
+      ],
       [
         'Eine Nummer gibt es zweimal',
         'taken.some((other) => other.tool === tool)',
@@ -548,6 +587,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'Dass ein Versatz zur Seite wegfällt, sagt niemand',
         '{hasSide ? (',
         '{hasSide && deviations.length > 9 ? (',
+      ],
+      [
+        'Dass Z nach „Maße der Tabelle“ neu zu setzen ist, sagt niemand',
+        '<p>{de.tools.deviationsZero}</p>',
+        '',
+      ],
+      [
+        'Zweimal „Maße der Tabelle“, und dann heißt es, die Tabelle sei veraltet',
+        'useSettled(table.checksum) && !isSaving',
+        'useSettled(table.checksum) && isSaving !== undefined',
       ],
     ],
   },
@@ -621,6 +670,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'const touches = number === 0 ? de.tools.touchesEmpty : de.tools.touches;',
         'const touches = de.tools.touchesEmpty;',
       ],
+      [
+        'Fuhr Z inzwischen weg, sagt der Dialog zur Bezugshöhe nichts',
+        '{here.hasMoved ? (',
+        '{here.hasMoved && problem !== null ? (',
+      ],
+      [
+        'Fuhr Z inzwischen weg, trifft ein Druck, der noch der alten Höhe galt',
+        'content={`${text} ${here.at}`}',
+        'content={text}',
+      ],
     ],
   },
   {
@@ -636,6 +695,22 @@ export const viewFaults: readonly FaultyFile[] = [
         'Ein zweites Tippen in die Zahl markiert wieder alles',
         '          wasActive.current = true;\n',
         '',
+      ],
+    ],
+  },
+  {
+    file: 'state/use-standing-still.ts',
+    tests: ['setup-view', 'tools-view'],
+    faults: [
+      [
+        'Fährt ein anderes Fenster die Achse weg, sagt der Dialog nichts',
+        'setHere({ at, hasMoved: true });',
+        'setHere({ at, hasMoved: false });',
+      ],
+      [
+        'Zittert der Istwert, lässt sich nichts nullen',
+        'const movedMm = 0.02;',
+        'const movedMm = 0;',
       ],
     ],
   },
@@ -669,19 +744,14 @@ export const viewFaults: readonly FaultyFile[] = [
         'const wcs = only;',
       ],
       [
-        'Fährt ein anderes Fenster die Achse weg, sagt der Dialog nichts',
-        'setHere({ at, hasMoved: true });',
-        'setHere({ at, hasMoved: false });',
+        'Schaltet ein anderes Fenster aus, ist die Taste zum Nullen grau ohne Grund',
+        '!canZero\n          ? de.setup.zeroNotNow',
+        'wcs === undefined && !canZero\n          ? de.setup.zeroNotNow',
       ],
       [
         'Nach einer Fahrt trifft ein Druck, der noch der alten Stelle galt',
         'content={`${wcs} ${text} ${here.at}`}',
         'content={`${wcs} ${text}`}',
-      ],
-      [
-        'Zittert der Istwert, lässt sich nichts nullen',
-        'const movedMm = 0.02;',
-        'const movedMm = 0;',
       ],
       [
         'Der Nullpunkt entsteht bei 0, gleich was jemand eingibt',
@@ -1278,8 +1348,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: neben der Taste gilt es auch, wenn die Steuerung gar nicht läuft',
-        '  const text = !isRunning\n    ? wasInForce\n    : isChanged',
-        '  const text = isChanged',
+        '  const text = !isRunning\n    ? wasInForce\n    : isMissing',
+        '  const text = isMissing',
       ],
       [
         'Profil: läuft ein Profil, das die Ablage nicht kennt, steht da noch das alte',
@@ -1393,13 +1463,13 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: der erste Text der Liste verdrängt ein schon geprüftes Profil',
-        'if (edits.current === asked && !hasLeft.current) {',
-        'if (!hasLeft.current) {',
+        'if (text !== null && edits.current === asked && !hasLeft.current) {',
+        'if (text !== null && !hasLeft.current) {',
       ],
       [
         'Profil: wer die Ansicht gleich verlässt, bekommt trotzdem ein Profil in den Editor',
-        'if (edits.current === asked && !hasLeft.current) {',
-        'if (edits.current === asked) {',
+        'if (text !== null && edits.current === asked && !hasLeft.current) {',
+        'if (text !== null && edits.current === asked) {',
       ],
       [
         'Profil: geöffnet wird, was zuletzt ankommt',
@@ -1448,8 +1518,33 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein von Hand geändertes gleicht angeblich dem, womit die Maschine arbeitet',
-        'active?.changed_by_hand ? await api.readActivated(active.name) : file',
-        'file',
+        'const isAsFiled = isFiled && !active.changed_by_hand;',
+        'const isAsFiled = isFiled;',
+      ],
+      [
+        'Profil: gibt es die Datei nicht mehr, scheitert schon das Lesen der Liste',
+        'const isFiled = active !== undefined && !active.file_missing;',
+        'const isFiled = active !== undefined;',
+      ],
+      [
+        'Profil: gibt es seine Datei nicht mehr, steht neben der Taste nichts davon',
+        'isMissing: isRegistered && registered?.file_missing === true,',
+        'isMissing: false,',
+      ],
+      [
+        'Profil: dass seine Datei fehlt, steht nicht in der Liste',
+        '{profile.file_missing ? <mark>',
+        '{profile.file_missing && profile.draft ? <mark>',
+      ],
+      [
+        'Profil: ein Entwurf aus einem Profil ohne Datei lässt sich nicht öffnen',
+        'await (file_missing ? api.readActivated(name) : api.read(name))',
+        'await api.read(name)',
+      ],
+      [
+        'Profil: ohne seine Datei lässt sich ein Profil angeblich wieder verwenden',
+        'if (from.file_missing) return [[de.configuration.newDraft, asDraft]];',
+        '',
       ],
       [
         'Profil: weiß niemand, womit es aktiviert ist, heißt es „keine Abweichung“',
