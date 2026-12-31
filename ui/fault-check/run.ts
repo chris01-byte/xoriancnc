@@ -35,13 +35,16 @@ interface TestResult {
 }
 interface Report {
   success: boolean;
-  testResults: { assertionResults: TestResult[]; name: string }[];
+  testResults: { assertionResults: TestResult[]; message: string; name: string }[];
 }
 interface RedTest {
   /** Die Testdatei, so wie die Fehlerliste sie nennt. */
   file: string;
   name: string;
 }
+
+/** Schon eine Testdatei ließ sich nicht laden. Dann hat kein Test etwas bemerkt. */
+class NotLoadedError extends Error {}
 
 /** Nenne den ersten roten Test. `null` heißt: Kein Test hat etwas bemerkt. */
 async function firstRedTest(
@@ -54,11 +57,13 @@ async function firstRedTest(
   const child = spawn(process.execPath, [vitest, 'run', ...options, ...files], {
     cwd: root,
     env: { ...process.env, XORIAN_FAULT: JSON.stringify(damage) },
-    stdio: ['ignore', 'pipe', 'ignore'],
+    stdio: ['ignore', 'pipe', 'pipe'],
     timeout: patienceMs,
   });
   const output: Buffer[] = [];
+  const complaints: Buffer[] = [];
   child.stdout.on('data', (part: Buffer) => output.push(part));
+  child.stderr.on('data', (part: Buffer) => complaints.push(part));
   const code = await new Promise<number | null>((done) => child.on('close', done));
   if (code === null) throw new Error(`Tests finden in ${patienceMs / 1000} s kein Ende`);
   if (code === 0) return null;
@@ -68,8 +73,14 @@ async function firstRedTest(
     assertionResults.map((test) => ({ ...test, file: basename(name).split('.')[0]! })),
   );
   const red = all.find(({ status }) => status === 'failed');
-  // Lässt sich schon eine Testdatei nicht laden, hat kein Test etwas bemerkt.
-  if (red === undefined) throw new Error('Tests lassen sich nicht laden');
+  if (red === undefined) {
+    // Der nachgebildete Browser beschwert sich bei jedem Lauf, dass er nicht zeichnen kann.
+    const lines = Buffer.concat(complaints).toString().split('\n');
+    const reasons = [...report.testResults.map(({ message }) => message), ...lines].filter(
+      (line) => line !== '' && !line.startsWith('Not implemented:'),
+    );
+    throw new NotLoadedError(`Tests lassen sich nicht laden: ${reasons.join('\n').slice(0, 2000)}`);
+  }
   const [reason = ''] = red.failureMessages;
   if (proveNothing.test(reason)) {
     throw new Error(`„${red.fullName}“ ist rot, aber nur wegen: ${reason.split('\n')[0]}`);
@@ -119,7 +130,12 @@ async function main(): Promise<number> {
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`Läufe zugleich: „${values.jobs}“?`);
 
   // Der Gegenlauf. Wären die Tests schon ohne Fehler rot, gälte jeder als bemerkt.
-  const before = await firstRedTest(null, []);
+  // Auf einem vollen Rechner startet manchmal ein Teil davon nicht. Dann läuft alles noch einmal.
+  const before = await firstRedTest(null, []).catch((error: unknown) => {
+    if (!(error instanceof NotLoadedError)) throw error;
+    console.error(`${error.message}\nNoch einmal:`);
+    return firstRedTest(null, []);
+  });
   if (before !== null) {
     throw new Error(`Tests sind schon ohne absichtlichen Fehler rot: ${before.name}`);
   }
