@@ -296,6 +296,17 @@ export const probingFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'views/setup-view.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Dass der Taster das Joggen bremst, steht nicht da',
+        '{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}',
+        "{''}",
+      ],
+    ],
+  },
+  {
     file: 'views/tools-view.tsx',
     tests: ['tools-view'],
     faults: [

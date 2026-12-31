@@ -163,7 +163,8 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
   'angetastete Ecke mit neun Nullpunkten': async (page) => {
     const service = await FakeService.open(page, { ...probeStatus, origins: manyOrigins });
     await button(page, 'Antasten').click();
-    service.show(withResult({ kind: 'corner_outside', spot: { x: 98.016, y: 78.016 } }));
+    const spot = { x: 98.016, y: 78.016 };
+    service.show({ probing: withResult({ kind: 'corner_outside', spot }).probing });
     await expect(page.getByText('In welchem Koordinatensystem?')).toBeVisible();
     return service;
   },
@@ -342,6 +343,12 @@ for (const [name, size] of Object.entries(screens)) {
           await expect(page.locator('body[data-guarded]')).toHaveCount(0);
         });
       }
+    });
+
+    test('Mit dem Taster in der Spindel passt auch „Einrichten“', async ({ page }) => {
+      await FakeService.open(page, probeStatus);
+      await expect(page.getByText('Mit dem Taster höchstens')).toBeVisible();
+      await expectNothingSticksOut(page);
     });
 
     test('Stopp ist in jedem Zustand ganz zu sehen und zu treffen', async ({ page }) => {
@@ -536,7 +543,8 @@ async function expectNothingSticksOut(page: Page): Promise<void> {
       if (width === 0) continue;
       const name = `${element.className}: ${element.textContent.slice(0, 40)}`;
       if (left < 0 || right > window.innerWidth) found.push(`Ragt hinaus: ${name}`);
-      const isListed = element.matches('.message-line, .files button, .pane');
+      // Lange Namen und Programmzeilen dürfen länger sein als ihr Feld.
+      const isListed = element.matches('.message-line, .files button, .code, .files');
       if (!isListed && element.scrollWidth > element.clientWidth + 1) {
         found.push(`Abgeschnitten: ${name}`);
       }

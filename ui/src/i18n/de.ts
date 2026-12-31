@@ -272,7 +272,7 @@ export const de = {
     zeroNotNow: 'Die Maschine muss eingeschaltet, referenziert und in Ruhe sein.',
     measure: 'Strecke messen',
     zeroConfirm: 'Nullpunkt setzen',
-    withProbe: 'mit dem Taster nicht schneller als {limit}',
+    withProbe: 'Mit dem Taster höchstens {limit} mm/min',
   },
   origins: {
     title: 'Nullpunkte',

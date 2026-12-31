@@ -150,7 +150,7 @@ jobs:
               tests/test_control_start.py
               tests/test_release_chain.py
               tests/test_zero_history_live.py
-            minimum: 66
+            minimum: 67
           - name: Programme starten
             platform-tests: false
             selection: tests/test_program_start.py
@@ -178,7 +178,7 @@ jobs:
           - name: Antasten und Werkzeuglänge
             platform-tests: false
             selection: tests/test_probing_live.py
-            minimum: 22
+            minimum: 21
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

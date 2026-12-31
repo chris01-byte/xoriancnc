@@ -51,6 +51,10 @@
     font-size: var(--text-small);
   }
 
+  .switches :is(th, td) {
+    padding: 0 8px;
+  }
+
   .program-bar {
     gap: 14px;
     padding: 0 12px;

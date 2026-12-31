@@ -318,24 +318,24 @@ function SpeedFacts({
   velocity: (axis: Axis) => number | null;
 }) {
   return (
-    <dl className="jog__speeds">
-      {axes.map((axis) => {
-        const value = velocity(axis);
-        return (
-          <div key={axis}>
-            <dt>{de.axis[axis]}</dt>
-            <dd>{value === null ? de.common.unknown : formatWhole(value)}</dd>
-          </div>
-        );
-      })}
-      <div>
-        <dd>{de.technology.feedUnit}</dd>
-      </div>
-      {limit === null ? null : (
-        <div className="jog__limit">
-          <dd>{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}</dd>
+    <div>
+      <dl className="jog__speeds">
+        {axes.map((axis) => {
+          const value = velocity(axis);
+          return (
+            <div key={axis}>
+              <dt>{de.axis[axis]}</dt>
+              <dd>{value === null ? de.common.unknown : formatWhole(value)}</dd>
+            </div>
+          );
+        })}
+        <div>
+          <dd>{de.technology.feedUnit}</dd>
         </div>
+      </dl>
+      {limit === null ? null : (
+        <p>{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}</p>
       )}
-    </dl>
+    </div>
   );
 }

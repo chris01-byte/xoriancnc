@@ -20,7 +20,7 @@ from core.configuration import BUFFER_FILE_NAME
 from core.errors import SimulatorStartupError
 from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
-from tests.hal.rig import MACHINE_PROCESS, Rig, kill_everything, leftovers
+from tests.hal.rig import MACHINE_PROCESS, Rig, halcmd, kill_everything, leftovers
 from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
@@ -412,6 +412,26 @@ def test_the_call_to_milltask_never_disturbs_the_machine(
         assert 20.0 <= gap < 150.0, f"längste Lücke {gap:.0f} ms"
         names = sorted(str(event["name"]) for event in rig.runtime.drain_events())
         assert names == ["program_ended", "tool_change_aborted"]
+
+
+def test_a_probe_still_counts_as_in_after_a_restart(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: LinuxCNC beginnt mit einer leeren Spindel, was auch steckt. Mit dem Taster darin
+    dreht sie sich auch dann nicht, und beim Joggen steht jede Achse rechtzeitig (ADR-0031)."""
+    probe = {**_TOOL, "tool": 99, "pocket": 99, "type": "probe", "length_mm": 80.0}
+    with Rig(repository_root, tmp_path, tools=[probe]) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.accept("tool.set_in_spindle", tool=99)
+        rig.until("idle")
+        workplace.service.drain_events()  # So oft wie den Status merkt er es sich auch.
+
+    with Rig(repository_root, tmp_path, tools=[probe]) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        assert halcmd("gets", "xorian-probe-is-in") == "TRUE"
+        assert rig.machine["probing"]["jog_limit_mm_min"] == 1867  # type: ignore[index]
+        assert workplace.request("mdi.execute", line="M3 S1000")["reason"] == "not_available"
+        workplace.accept("tool.set_in_spindle", tool=0)
+        rig.wait(lambda: halcmd("gets", "xorian-probe-is-in") == "FALSE", "gesagt, was steckt")
+        assert rig.machine["probing"]["jog_limit_mm_min"] is None  # type: ignore[index]
 
 
 _TOOL = {

@@ -1024,13 +1024,8 @@ describe('Einrichten', () => {
     // 10 % von 6000 und 3000 mm/min liegen darunter.
     expect(speeds().slice(0, 3)).toEqual(['600', '600', '300']);
     choose('100 %');
-    expect(speeds()).toEqual([
-      '1860',
-      '1860',
-      '1860',
-      de.technology.feedUnit,
-      'mit dem Taster nicht schneller als 1860',
-    ]);
+    expect(speeds()).toEqual(['1860', '1860', '1860', de.technology.feedUnit]);
+    expect(screen.getByText('Mit dem Taster höchstens 1860 mm/min')).toBeVisible();
     fireEvent.click(jogKey('X', 'plus'));
     expect(sendCommand).toHaveBeenLastCalledWith(
       'jog.increment',
@@ -1040,6 +1035,7 @@ describe('Einrichten', () => {
     render(view());
     choose('100 %');
     expect(speeds()).toEqual(['6000', '6000', '3000', de.technology.feedUnit]);
+    expect(screen.queryByText(/Mit dem Taster/)).toBeNull();
   });
 
   it('misst eine Strecke ab hier und lässt die Istwerte sie zeigen', async () => {

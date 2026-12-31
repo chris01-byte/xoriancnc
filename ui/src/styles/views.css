@@ -78,6 +78,7 @@
 
 .jog__choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-content: safe center;
   padding: 14px 18px 14px 0;
@@ -455,6 +456,7 @@
 
 .wizard,
 .expert {
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding-bottom: 14px;
 }
@@ -482,11 +484,13 @@
 }
 
 .wizard__steps li {
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   border-top: 5px solid transparent;
   background: var(--color-key-off);
   color: var(--color-text-muted);
   font-size: var(--text-small);
+  hyphens: auto;
 }
 
 .wizard__steps li[aria-current] {

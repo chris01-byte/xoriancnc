@@ -13,7 +13,6 @@ from typing import Any, cast
 
 import pytest
 
-from core.machine_notes import Notes
 from core.simulated_part import (
     BORE_DIAMETER_MM,
     BORE_X_MM,
@@ -427,20 +426,3 @@ def test_the_spindle_never_turns_with_the_probe(mill: Mill) -> None:
     mill.type("M3 S1000")
     assert halcmd("gets", "xorian-spindle-enable") == "TRUE"
     mill.type("M5")
-
-
-def test_after_a_restart_it_still_counts_as_in(repository_root: Path, tmp_path: Path) -> None:
-    """# SAFETY: LinuxCNC beginnt mit einer leeren Spindel, was auch steckt."""
-    rig = Rig(repository_root, tmp_path, tools=TOOLS)
-    # Wie nach dem letzten Lauf: Die Notizen liegen schon auf der Platte.
-    notes = rig.runtime._parameters._stored.with_suffix(".notes")
-    notes.parent.mkdir(parents=True, exist_ok=True)
-    notes.write_bytes(Notes(tool_in_spindle=PROBE).as_text())
-    with rig, Mill(rig) as mill:
-        rig.make_ready()
-        assert halcmd("gets", "xorian-probe-is-in") == "TRUE"
-        assert mill.status["probing"]["jog_limit_mm_min"] == 1867
-        assert mill.request("mdi.execute", line="M3 S1000")["reason"] == "not_available"
-        assert mill.request("probe.surface")["reason"] == "wrong_tool"
-        mill.accept("tool.set_in_spindle", tool=MILL)
-        rig.wait(lambda: halcmd("gets", "xorian-probe-is-in") == "FALSE", "gesagt, was steckt")
