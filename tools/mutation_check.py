@@ -2799,6 +2799,18 @@ FAULTS: tuple[Mutation, ...] = (
         "        if wide_mm <= 0.0:\n",
     ),
     Mutation(
+        "Eine L-förmige Platte gilt als volles Rechteck",
+        WHEREABOUTS,
+        "        if abs(self._enclosed_mm2) < _FULL * x_mm * y_mm:\n            return False\n",
+        "",
+    ),
+    Mutation(
+        "Im Uhrzeigersinn umfräst, zeigt eine Bahn kein einziges Teil",
+        WHEREABOUTS,
+        "        if abs(self._enclosed_mm2) < _FULL",
+        "        if self._enclosed_mm2 < _FULL",
+    ),
+    Mutation(
         "Schon nach einem kurzen Stück gilt die Bahn als geschlossen",
         WHEREABOUTS,
         "self._back_after_mm <= x_mm + y_mm",
@@ -2813,8 +2825,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einer Rampe hinab zählt die Kontur nicht mehr als außen herum",
         WHEREABOUTS,
-        "            if abs(there[2] - here[2]) <= _SAME_MM:\n                self._began_at",
-        "            if True:\n                self._began_at",
+        "            if abs(there[2] - here[2]) <= _SAME_MM:\n"
+        "                x, y, _ = self._began_at",
+        "            if True:\n                x, y, _ = self._began_at",
     ),
     Mutation(
         "Mit einer Tasche darin zählt die Kontur nicht mehr als außen herum",
