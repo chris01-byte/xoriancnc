@@ -40,7 +40,7 @@ from core.preview.whereabouts import Trace
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
-from core.work_place import Zero
+from core.work_place import Point, WorkPlaces, Zero
 from core.zero_points import LastingShift, SystemUse
 
 _MM: Final = 25.4
@@ -202,6 +202,7 @@ class Recorder:
         deadline: float,
         earlier_values_unknown: bool = False,
         clock: Callable[[], float] = time.process_time,
+        known: WorkPlaces | None = None,
     ) -> None:
         self.parameter_file = parameter_file
         """Von hier liest der Interpreter Nullpunkte und Parameter, und hierhin schreibt er sie."""
@@ -289,7 +290,7 @@ class Recorder:
         """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
         self._slanting_in_air: dict[int, float] = {}
         self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
-        self._trace = Trace()
+        self._trace = Trace(known)
         self._zero: Zero | None = None
         """Der Nullpunkt, der jetzt gilt. ``None``: Er hat sich geändert."""
         self._start = start.position_mm
@@ -991,6 +992,7 @@ class Recorder:
     ) -> None:
         if self._clears_for_change:
             self._approach.lift_for_change()
+            self._trace.lift_for_change()
             return
         start, end = self._tip, points[-1]
         begins_mm, ends_mm = self._height(start), self._height(end)
@@ -1014,17 +1016,19 @@ class Recorder:
         )
         self._trace.follow(
             self.line,
-            begins_mm,
-            ends_mm,
+            self._real(start),
+            [self._real(point) for point in points],
+            kind="rapid" if is_rapid else "probe" if is_probe else "feed",
             is_sideways=is_sideways,
             begins_on_top=self._is_on_top(start),
             ends_on_top=self._is_on_top(end),
+            system=self._system,
             zero=self._zero_in_force,
-            zero_mm=self._height((0.0, 0.0, self._wcs[2] + self._g92[2])),
-            named=self._names_here,
+            tool=self._tools[0],
+            names=self._names_here,
+            names_height=self._is_own_height,
+            goes_by_machine=self._text.goes_by_machine(self._sequence),
         )
-        if not (is_rapid or is_probe):
-            self._trace.mill(points)
 
     @property
     def _zero_in_force(self) -> Zero:
@@ -1033,11 +1037,16 @@ class Recorder:
             self._zero = (x, y, z, self._rotation_deg)
         return self._zero
 
-    def _names_here(self) -> tuple[bool, bool, bool]:
-        """Melde, ob dieser Satz X und Y an eine Stelle fährt, für die der Nullpunkt zählt, und ob
-        er bei ihm überhaupt zählt."""
+    def _names_here(self) -> tuple[bool, bool] | None:
+        """Melde, ob dieser Satz X und Y an eine Stelle fährt, für die der Nullpunkt zählt.
+        ``None``: Für ihn zählt keiner.
+
+        SAFETY: „G28 X0 Y0“ names a place, but goes on to the one of the machine.
+        """
+        if any(self._text.axes_by_machine(self._sequence)):
+            return None
         x, y, _ = self._placed_axes
-        return x, y, not any(self._text.axes_by_machine(self._sequence))
+        return x, y
 
     @property
     def _in_steps(self) -> bool:
@@ -1078,6 +1087,11 @@ class Recorder:
     def _height(self, point: Vector) -> float:
         """Nenne die Höhe der wirklichen Spitze. ``G49`` und ein anderes ``H`` ändern sie nicht."""
         return point[2] + self._tool_offset[2] - self._tools[0].length_mm
+
+    def _real(self, point: Vector) -> Point:
+        """Nenne, wo die wirkliche Spitze dann ist, in Maschinenkoordinaten."""
+        x, y, _ = self._tool_offset
+        return point[0] + x, point[1] + y, self._height(point)
 
     def _stays_above(self, end: Vector) -> bool:
         """Melde, ob der ganze Weg höher liegt als jeder Schnitt und jedes Eintauchen davor."""

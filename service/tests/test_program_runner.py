@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,15 +16,23 @@ from config.profile import MachineProfile
 from core.commands import MachineCommandService
 from core.machine.control import Answer, ControlUnavailableError
 from core.machine_notes import Notes
-from core.preview.job import Extent, PreviewError, SpindleSpeed, Summary, UsedTool
+from core.preview.job import (
+    Extent,
+    PreviewError,
+    PreviewJob,
+    SpindleSpeed,
+    Summary,
+    UsedTool,
+)
 from core.preview.service import PreviewOutdatedError
 from core.program_store import ProgramStore, ProgramStoreError
 from core.state_machine import COORDINATE_SYSTEMS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
-from core.work_place import Area, EarlyMove, Whereabouts, WorkPlace, Zero
+from core.work_place import Area, Leg, Meeting, Program, Whereabouts, WorkPlace, Zero
 from core.zero_history import Cause, Change, Record
 from core.zero_points import FIXED_PLACES, LastingShift, SystemUse, ZeroPoints, origin_number
+from core.zeroed_with import ZeroedWith
 from tests import mesa_profiles
 from tests.fakes import (
     FakeMachineControl,
@@ -1467,24 +1475,36 @@ HIGH, FLAT = (60.0, 60.0, -40.0, 0.0), (200.0, 60.0, -80.0, 0.0)
 """Zwei Nullpunkte, je auf einem Teil. Das Werkzeug steht zwischen ihnen."""
 
 
-def _comes_down_early(zero: Zero | None) -> Summary:
-    """Es beginnt mit „G0 Z5“ und fährt erst dann über sein Teil. ``None``: Es bewegt sich nicht."""
-    if zero is None:
-        return FITS
-    height, area = zero[2] + 5.0, Area.around(zero, width_mm=20.0)
-    early = (EarlyMove(zero, 1, height),)
-    return replace(FITS, whereabouts=Whereabouts((zero,), (zero,), height, area, early))
+def _comes_down_early(zero: Zero | None) -> Callable[[PreviewJob], Whereabouts]:
+    """Es beginnt mit „G0 Z5“ und fährt erst dann über sein Teil. ``None``: Es bewegt sich nicht.
+
+    Der Vorschauprozess hält dabei jede Fahrt gegen das, was der Service vom Tisch weiß.
+    """
+
+    def look(job: PreviewJob) -> Whereabouts:
+        if zero is None:
+            return Whereabouts()
+        (x, y, _), height = job.start.position_mm, zero[2] + 5.0
+        leg = Leg(1, (x, y, height), (*zero[:2], height))
+        area = Area.around(zero).wider(20.0)
+        own = WorkPlace(1 if zero is HIGH else 2, zero, (area,), height)
+        others = (place for place in job.known.known if place.system != own.system)
+        met = (Meeting(leg, place, 1.0) for place in others if not place.is_missed_by(leg))
+        return Whereabouts((own,), () if job.known.is_free(leg) else tuple(met))
+
+    return look
 
 
 def _runs(
     shop: Shop,
     zero: Zero | None,
     *confirmed: str,
+    name: str = "",
     answer: Answer | None = None,
     ends: str = "finished",
 ) -> None:
     """Ein Programm für diesen Nullpunkt läuft."""
-    shop.previews.summary = _comes_down_early(zero)
+    shop.previews.whereabouts = _comes_down_early(zero)
     shop.control.revision += 1
     if answer is not None:
         shop.control.answers["program.start"] = answer
@@ -1498,41 +1518,47 @@ def _runs(
 
 
 def _asks_for(shop: Shop, zero: Zero) -> bool:
-    """Fragt der Start eines Programms für diesen Nullpunkt, ob das Werkzeug frei steht?"""
-    shop.previews.summary = _comes_down_early(zero)
+    """Fragt der Start eines Programms für diesen Nullpunkt, ob das Werkzeug überall frei ist?"""
+    shop.previews.whereabouts = _comes_down_early(zero)
     return _codes(shop.check()) == ["low_start"]
+
+
+def _systems(shop: Shop) -> list[int]:
+    return [place.system for place in shop.control.notes.now.places.known]
 
 
 def test_two_parts_of_different_height_never_mix(shop: Shop) -> None:
     """# SAFETY: In G54 ein hohes, in G55 ein flaches. Das eine Programm endet über dem hohen, das
-    andere beginnt mit „G0 Z5“ und führe dort hinein (B-130, B-292, B-297)."""
+    andere beginnt mit „G0 Z5“ und führe dort hinein (B-130, B-292, B-297, B-306)."""
     shop.load()
     _runs(shop, HIGH)
+    (place,) = shop.control.notes.now.places.known
+    part = Program.of("part.ngc", shop.store.read("part.ngc").encode())
+    assert (place.zero, place.program) == (HIGH, part)
     assert not _asks_for(shop, HIGH)
     assert _asks_for(shop, FLAT)
-    # Eines, das nichts bewegt, lässt das Werkzeug, wo es ist.
+    # Eines, das nichts bewegt, ändert nichts, und eines, das LinuxCNC nicht begann, auch nicht.
+    before = shop.control.notes.now.places
     _runs(shop, None)
-    assert _asks_for(shop, FLAT)
-    # Ebenso eines, das LinuxCNC nicht begann.
     _runs(shop, FLAT, "low_start", answer=Answer("busy", begun=False))
+    assert shop.control.notes.now.places == before
     assert _asks_for(shop, FLAT)
-    # Begann es und kam nicht weit, etwa bei einem „Stopp“ während des Startens, weiß es niemand.
-    _runs(shop, FLAT, "low_start", answer=Answer("not_executed", begun=True))
-    assert _asks_for(shop, FLAT)
-    _runs(shop, FLAT, "low_start", ends="aborted")
-    assert _asks_for(shop, FLAT)
+    # Begann es und kam nicht weit, etwa bei einem „Stopp“ während des Startens, stehen beide da.
+    for what in ({"answer": Answer("not_executed", begun=True)}, {"ends": "aborted"}):
+        shop.control.notes.change(places=before)
+        _runs(shop, FLAT, "low_start", **what)  # type: ignore[arg-type]
+        assert _systems(shop) == [1, 2]
+        assert shop.control.notes.now.places.free_ways == ()
+        assert _asks_for(shop, FLAT)
+    # Kam es bis zum Ende, war der Weg frei, bis am hohen wieder jemand arbeitet.
     _runs(shop, FLAT, "low_start")
+    (way,) = shop.control.notes.now.places.free_ways
+    assert (way.program, way.leg.line) == (part, 1)
     assert not _asks_for(shop, FLAT)
-    # Vom flachen zum hohen kommt es gar nicht so tief. Beginnt es dort nicht, bleibt alles, wie es
-    # war, und bricht es ab, steht es jetzt vielleicht über dem hohen.
     assert not _asks_for(shop, HIGH)
-    _runs(shop, HIGH, answer=Answer("busy", begun=False))
-    assert not _asks_for(shop, FLAT)
-    _runs(shop, HIGH, ends="aborted")
-    assert _asks_for(shop, FLAT)
 
 
-def test_where_the_tool_was_outlives_the_service(shop: Shop, tmp_path: Path) -> None:
+def test_what_is_on_the_table_outlives_the_service(shop: Shop, tmp_path: Path) -> None:
     """# SAFETY: Am nächsten Morgen sind beide Teile noch gespannt."""
     shop.load()
     _runs(shop, HIGH)
@@ -1543,9 +1569,32 @@ def test_where_the_tool_was_outlives_the_service(shop: Shop, tmp_path: Path) -> 
     next_day.control.notes.recall(kept)
     next_day.load()
     assert (_asks_for(next_day, FLAT), _asks_for(next_day, HIGH)) == (True, False)
-    # Und wer es nicht weiß, fragt.
-    next_day.control.notes.recall(replace(kept, places=None))
-    assert _asks_for(next_day, HIGH)
+
+
+def test_what_nobody_knows_is_confirmed_once(shop: Shop) -> None:
+    """Der Vorschauprozess fragt, und danach weiß es der Service."""
+    shop.load()
+    unknown = Meeting(Leg(3, (0.0, 0.0, 0.0), (0.0, 0.0, -9.0)))
+    shop.control.notes.recall(Notes())
+    shop.previews.whereabouts = lambda job: Whereabouts(
+        meetings=() if job.known.is_complete else (unknown,)
+    )
+    assert _codes(shop.check()) == ["low_start"]
+    assert shop.start("low_start")["status"] == "accepted"
+    assert shop.control.notes.now.places.is_complete
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    shop.control.revision += 1
+    assert _codes(shop.check()) == []
+
+
+def test_without_a_preview_the_table_is_no_longer_known(shop: Shop) -> None:
+    """# SAFETY: Wo es fräst, weiß dann niemand, auch wenn es bis zum Ende läuft."""
+    shop.load()
+    shop.previews.error = PreviewError("Zu lang.")
+    assert shop.start("preview_failed")["status"] == "accepted"
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    shop.service.drain_events()
+    assert not shop.control.notes.now.places.is_complete
 
 
 def test_who_zeroes_stands_at_the_part_it_is_about(shop: Shop) -> None:
@@ -1553,20 +1602,81 @@ def test_who_zeroes_stands_at_the_part_it_is_about(shop: Shop) -> None:
     für das flache fragte dann nicht."""
     shop.load()
     control = shop.control
-    control.notes.recall(Notes())
     control.origin.update(x=HIGH[0], y=HIGH[1], z=HIGH[2])
-    control.tools = ToolsInUse((ToolData(1, 30.0, 6.0),))
+    control.tools = ToolsInUse((ToolData(1, 30.0, 6.0), ToolData(2, 0.0, 6.0)))
     control.tool_number = 1
     control.positions["z"] = HIGH[2] + 30.0
     zero = {"axis": "z", "wcs": "g54"}
     assert shop.run("wcs.zero_axis", zero)["status"] == "accepted"
-    (place,) = control.notes.now.places or ()
+    (place,) = control.notes.now.places.known
     x, y, _ = control.basis().start.position_mm
-    assert place == WorkPlace(HIGH, HIGH[2] + 1.0, Area.around((x, y), width_mm=0.0))
+    assert (place.system, place.zero, place.areas) == (1, HIGH, (Area.around((x, y)),))
+    assert (place.free_above_mm, place.tool, place.is_outlined) == (HIGH[2] + 1.0, None, False)
     assert (_asks_for(shop, HIGH), _asks_for(shop, FLAT)) == (False, True)
-    # An einer Kante steht die Spitze neben dem Teil. Wie hoch es ist, sagt das nicht.
+    # Der Knopf sagt, um welches System es geht, und nicht, welches gerade gilt. Ohne Länge ist die
+    # Höhe die der Spindelnase, und an einer Kante sagt sie nichts.
+    control.tool_number = 2
     assert shop.run("wcs.zero_axis", {**zero, "axis": "x"})["status"] == "accepted"
-    assert control.notes.now.places == (replace(place, free_above_mm=None),)
+    assert control.notes.now.places.known[-1].free_above_mm == HIGH[2] + 1.0
+    assert shop.run("wcs.zero_axis", {**zero, "wcs": "g55"})["status"] == "accepted"
+    (_, other) = control.notes.now.places.known
+    assert (other.system, other.tool, other.free_above_mm) == (2, 2, HIGH[2] + 31.0)
+
+
+def test_a_length_that_was_shortened_after_zeroing_is_asked_about(shop: Shop) -> None:
+    """# SAFETY: Ein Programm hat T2 mit 36,25 mm vermessen, und Z ist damit genullt. Dann wählt
+    jemand die 30 mm aus der Tabelle, und das nächste fuhr 6,25 mm zu tief (B-311)."""
+    in_g54 = SystemUse(1, 1, is_chosen=False)
+    shop.previews.summary = replace(shop.previews.summary, systems=(in_g54,))
+    shop.load()
+    control = shop.control
+    control.tools = ToolsInUse((ToolData(2, 36.25, 6.0),))
+    control.tool_number, control.tool_length_mm = 2, 36.25
+    control.positions["z"] = -50.0
+
+    def zeroes(axis: str, wcs: str = "g54") -> None:
+        assert shop.run("wcs.zero_axis", {"axis": axis, "wcs": wcs})["status"] == "accepted"
+
+    zeroes("z")
+    assert [asdict(one) for one in control.notes.now.zeroed_with] == [
+        {"system": 1, "origin_mm": control.origin["z"], "tool": 2, "length_mm": 36.25}
+    ]
+    assert _codes(shop.check()) == []
+    control.tools = ToolsInUse((ToolData(2, 30.0, 6.0),))
+    control.revision += 1
+    asks = ["tool_length_changed"]
+    assert _codes(shop.check()) == asks
+    assert shop.start()["reason"] == "confirmation_required"
+    # X zu nullen, ändert daran nichts, und es übersteht das Ausschalten.
+    zeroes("x")
+    kept = Notes.from_text(control.notes.now.as_text())
+    assert kept is not None and kept.zeroed_with == control.notes.now.zeroed_with
+    # Ein Stopp mitten darin hat noch nichts gezeigt, erst der Lauf bis zum Ende.
+    for ends, still_asks in (("aborted", asks), ("finished", [])):
+        control.revision += 1
+        assert shop.start(*asks)["status"] == "accepted"
+        control.activity, control.program["state"] = "idle", ends
+        shop.service.drain_events()
+        control.revision += 1
+        assert _codes(shop.check()) == still_asks
+
+
+def test_zeroing_anew_settles_the_shortened_length(shop: Shop) -> None:
+    in_g54 = SystemUse(1, 1, is_chosen=False)
+    shop.previews.summary = replace(shop.previews.summary, systems=(in_g54,))
+    shop.load()
+    control = shop.control
+    control.tools = ToolsInUse((ToolData(2, 30.0, 6.0),))
+    longer = ZeroedWith(1, control.origin["z"], 2, 36.25)
+    control.notes.change(zeroed_with=(longer, replace(longer, system=2, origin_mm=0.0)))
+    assert _codes(shop.check()) == ["tool_length_changed"]
+    # Ohne Vorschau weiß niemand, wo es fräst. Am meisten spricht für den Nullpunkt, der gilt.
+    shop.previews.error = PreviewError("Zu lang.")
+    assert _codes(shop.check()) == ["preview_failed", "tool_length_changed"]
+    shop.previews.error = None
+    control.tool_number, control.tool_length_mm = 2, 30.0
+    assert shop.run("wcs.zero_axis", {"axis": "z", "wcs": "g54"})["status"] == "accepted"
+    assert _codes(shop.check()) == []
 
 
 def test_the_check_knows_what_the_spindle_of_this_machine_can_do(tmp_path: Path) -> None:

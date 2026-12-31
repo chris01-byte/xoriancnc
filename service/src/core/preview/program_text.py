@@ -112,6 +112,7 @@ _POLAR: Final = re.compile(rb"[@^]")
 _READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:abs_)?[xyzabcuvw]>)")
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
 _FIXED_PLACE: Final = re.compile(rb"g0*(?:28|30)(?![\d.])")
+_GOES_BY_MACHINE: Final = re.compile(rb"g0*(?:28|30|53)(?![\d.])")
 _DISTANCE_MODE: Final = re.compile(rb"g0*9([01])(?![\d.])")
 # Damit sagt ein Satz selbst, wie er fährt. Alles Berechnete kann es auch.
 _MOTION: Final = re.compile(
@@ -262,6 +263,9 @@ class ProgramText:
         self._watched = bytearray(
             _WATCHED.search(line) is not None and _O_WORD.match(line) is None
             for line in self._codes
+        )
+        self._goes_by_machine = bytearray(
+            _GOES_BY_MACHINE.search(code) is not None for code in self._codes
         )
         self._blocks: dict[int, Block] = {}
         self._reads_position = any(_READS_POSITION.search(line) for line in self._lines)
@@ -415,6 +419,10 @@ class ProgramText:
         is_all = goes_home and _ANY_AXIS.search(code) is None
         x, y, z = (is_all or axis.search(code) is not None for axis in _AXES)
         return x, y, z
+
+    def goes_by_machine(self, number: int) -> bool:
+        """Melde, ob ein Satz an eine Stelle fährt, für die kein Nullpunkt zählt."""
+        return 0 < number <= len(self._codes) and self._goes_by_machine[number - 1] == 1
 
     def calls_another(self, number: int) -> bool:
         """Melde, ob ein Satz ein Unterprogramm aufruft. Was darin steht, sieht man ihm nicht an."""

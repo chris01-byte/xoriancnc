@@ -657,7 +657,9 @@ class MachineCommandService:
             raise CommandRejectedError("not_available", text)
         if basis.start.tool == reference.tool != 0:
             # Ein anderer Fräser unter derselben Nummer. Gegen sie gemessen, passt er auch zu ihr.
-            fits_mm = (reference.fits_mm[0], length_mm)
+            # Vielleicht sieht er auch nur nach. Was in der Tabelle steht, passt dann weiter.
+            stored = () if measured_with is None else (measured_with.length_mm,)
+            fits_mm = tuple(dict.fromkeys((reference.fits_mm[0], *stored, length_mm)))
             self._control.notes.change(length_reference=replace(reference, fits_mm=fits_mm))
         return {"length_mm": length_mm, "reference": reference.as_document()}
 

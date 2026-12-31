@@ -99,10 +99,11 @@ def _sets_zero_at(workplace: Workplace, x: float, y: float, z: float, line: str 
     workplace.type("G53 G0 Z0")
 
 
-def _finding(workplace: Workplace, code: str) -> dict[str, Any]:
+def _finding(workplace: Workplace, code: str, *before: str) -> dict[str, Any]:
+    """Nenne diesen Befund. Davor steht im Dialog nichts anderes als ``before``."""
     check = workplace.check()
-    assert codes(check) == [code], [finding["message"] for finding in check["findings"]]
-    finding = check["findings"][0]
+    assert codes(check) == [*before, code], [finding["message"] for finding in check["findings"]]
+    finding = check["findings"][-1]
     assert isinstance(finding, dict)
     return finding
 
@@ -564,7 +565,8 @@ def test_who_zeroes_the_wrong_vice_is_asked_even_if_the_program_passes_there(
     asked = ("wcs_changed",) if text in {UP_FIRST, UP_WITH_G1, COMES_DOWN} else ()
     assert _drills_at(workplace, observer, *asked) == (210.0, 130.0)
     _sets_zero_at(workplace, 215, 112, -20)
-    message = _finding(workplace, "wcs_changed")["message"]
+    # Wo er eben Z genullt hat, steht ein Teil, und von G55 aus kommt es dort zu tief herunter.
+    message = _finding(workplace, "wcs_changed", "low_start")["message"]
     assert "Das Programm arbeitet in G55, von Hand gewählt oder gesetzt ist zuletzt G54." in message
     assert "Ist G54 nur aus Versehen neu gesetzt, stimmt auch G54 nicht mehr." in message
 
@@ -837,7 +839,7 @@ def test_after_a_stop_only_the_top_is_high_enough(workplace: Workplace) -> None:
         finding = _finding(workplace, "low_start")
         assert finding["line"] == (2 if "G55" in text else 3)
         assert "Z ganz nach oben" in finding["message"]
-    workplace.load("G21 G90 G55\nG53 G0 Z0\nG0 X10 Y0\nG0 Z15\nM2\n")
+    workplace.load("G21 G90 G55\nG53 G0 Z0\nG0 X10 Y0\nG0 Z5\nG1 Z-1 F600\nG0 Z5\nM2\n")
     assert codes(workplace.check()) == []
 
 

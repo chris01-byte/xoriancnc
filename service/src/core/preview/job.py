@@ -14,7 +14,7 @@ from typing import Any, Final, Literal
 
 from core.machine.offsets import Offsets
 from core.tool_data import ToolData, tool_documents, tools_from
-from core.work_place import Whereabouts
+from core.work_place import Whereabouts, WorkPlaces
 from core.zero_points import LastingShift, SystemUse
 
 Vector = tuple[float, float, float]
@@ -145,6 +145,8 @@ class PreviewJob:
     decisive_starts: int = 1
     """So viele davon entscheiden. Fährt es von ihnen allen aus denselben, zählen die übrigen nicht
     mehr."""
+    known: WorkPlaces = field(default_factory=lambda: WorkPlaces(is_complete=True))
+    """Was auf dem Tisch steht. Woran das Programm zu tief vorbeifährt, sagt die Zusammenfassung."""
 
     def options(self) -> bytes:
         """Liefere alles außer den drei Dateien als JSON."""
@@ -159,6 +161,7 @@ class PreviewJob:
                 for other in self.other_starts
             ],
             "decisive_starts": self.decisive_starts,
+            "known": asdict(self.known),
         }
         return json.dumps(options, sort_keys=True).encode("utf-8")
 
@@ -196,6 +199,7 @@ def job_from_options(raw: bytes) -> PreviewJob:
             for other in options["other_starts"]
         ),
         decisive_starts=options["decisive_starts"],
+        known=WorkPlaces.from_document(options["known"]),
     )
 
 
@@ -345,7 +349,7 @@ class Summary:
     """Hier verlässt es die Stelle vom Start, ohne Z vorher ganz nach oben zu fahren. Ist der letzte
     Lauf abgebrochen, genügt das für die Frage."""
     whereabouts: Whereabouts = field(default_factory=Whereabouts)
-    """Wo es arbeitet, und ob es ganz oben dorthin fährt."""
+    """Wo es fräst, und woran es dabei zu tief vorbeifährt."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()

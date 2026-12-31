@@ -38,7 +38,8 @@ from core.program_check import (
     tools_of,
 )
 from core.tool_data import AbortedChange, ToolData
-from core.work_place import Area, EarlyMove, Whereabouts, WorkPlace
+from core.work_place import Area, Leg, Meeting, Program, WorkPlace
+from core.zeroed_with import Shortened, ZeroedWith
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -374,6 +375,27 @@ def test_only_what_the_program_uses_and_the_table_does_not_say_is_a_question(
     )
 
 
+def test_a_tool_that_became_shorter_since_z_was_zeroed_must_be_confirmed(
+    profile: MachineProfile,
+) -> None:
+    """# SAFETY: Entweder die Länge oder der Nullpunkt stimmt nicht mehr, und beides fährt zu tief.
+    Nur wer einen anderen Fräser eingesetzt hat, darf bestätigen (B-311)."""
+    found = (Shortened(ZeroedWith(7, -86.25, 2, 36.25), 30.0),)
+    for preview in (Summary(INSIDE, tools=(UsedTool(5, 1),)), PreviewError("Zu lang.")):
+        *_, finding = _find(profile, preview, TOOLS, shortened=found)
+        assert (finding.code, finding.line, finding.severity) == (
+            "tool_length_changed",
+            None,
+            "confirm",
+        )
+        assert finding.message == (
+            "Z in G59.1 ist mit T2 genullt. Da war es für die Steuerung 36,25 mm lang, jetzt sind "
+            "es 30 mm. Steckt unter dieser Nummer seither ein anderer, kürzerer Fräser, stimmt "
+            "das. Ist es noch derselbe, kommt das Programm bis zu 6,25 mm zu tief. Dann abbrechen, "
+            "Z mit T2 neu setzen und neu prüfen."
+        )
+
+
 def test_a_negative_length_puts_the_tool_too_high(profile: MachineProfile) -> None:
     preview = Summary(INSIDE, tools=(UsedTool(5, 1),), uncompensated=(UsedTool(5, 4),))
     (finding,) = _find(profile, preview, {5: ToolData(5, -50.0, 6.0)})
@@ -424,40 +446,101 @@ def test_after_an_interrupted_run_every_start_from_there_must_be_confirmed(
     assert len(_find(profile, both, run_interrupted=True)) == 1
 
 
-def test_a_program_that_comes_down_too_early_must_be_confirmed(profile: MachineProfile) -> None:
-    """# SAFETY: Das vorige endete über dem hohen Teil. Dieses fährt dort, wo das Werkzeug noch
-    steht, auf 5 mm über dem flachen, also hinein. Wann genau, steht in ``test_work_place``."""
-    high, flat = (60.0, 60.0, -40.0, 0.0), (200.0, 60.0, -80.0, 0.0)
-    early = (EarlyMove(flat, 7, -75.0),)
-    area = Area((200.0, 240.0), (60.0, 90.0))
-    preview = Summary(INSIDE, whereabouts=Whereabouts((flat,), (flat,), -75.0, area, early))
-    at_the_high = {"places": (WorkPlace(high, -35.0, Area((60.0, 90.0), (60.0, 90.0))),)}
-    assert _find(profile, preview) == ()
+_LEG = Leg(7, (70.0, 70.0, 0.0), (70.0, 70.0, -75.0))
+_PLACE = WorkPlace(1, (60.0, 60.0, -40.0, 0.0), (Area((60.0, 90.0), (60.0, 90.0)),), -35.0)
+_MILLED = replace(_PLACE, program=Program("high.ngc"))
 
-    (finding,) = _find(profile, preview, stands_at=(70.0, 70.0), **at_the_high)
 
+@pytest.mark.parametrize(
+    ("meeting", "says", "says_not"),
+    [
+        (
+            Meeting(_LEG, _MILLED, 40.04),
+            (
+                "Hier hat zuletzt „high.ngc“ gefräst (G54)",
+                "Es kommt 40 mm tiefer, als dort Luft war.",
+                "Steht dort noch dieses Teil",
+                "Z ganz nach oben und dort X und Y über das Teil dieses Programms",
+            ),
+            ("Endmaß", "G53", "weiteren"),
+        ),
+        # Danach hilft es nicht mehr, woanders zu beginnen.
+        (
+            Meeting(_LEG, _MILLED, None, is_early=False),
+            ("Ab welcher Höhe dort Luft ist, ist nicht bekannt.", "mit G53 G0 Z0 ganz nach oben"),
+            ("tiefer, als", "X und Y"),
+        ),
+        (
+            Meeting(_LEG, replace(_PLACE, system=2), 0.6),
+            ("jemand mit dem Werkzeug genullt (G55)", "0,6 mm tiefer", "oder ein Endmaß"),
+            ("gefräst",),
+        ),
+        (
+            Meeting(_LEG, _PLACE, 12.0, is_own=True),
+            ("Hier fährt es über sein eigenes Teil, bevor es daran fräst.", "12 mm tiefer"),
+            ("zuletzt",),
+        ),
+        (
+            Meeting(_LEG),
+            (
+                "weiß nicht, was auf dem Tisch steht",
+                "X und Y über das Teil dieses Programms",
+                "Er fragt das nur einmal.",
+            ),
+            ("zuletzt", "mm tiefer"),
+        ),
+    ],
+)
+def test_who_passes_a_part_too_low_must_confirm_it(
+    profile: MachineProfile, meeting: Meeting, says: tuple[str, ...], says_not: tuple[str, ...]
+) -> None:
+    """# SAFETY: Das vorige endete über dem hohen Teil. Dieses fährt dort auf 5 mm über dem flachen
+    herunter, also hinein. Wann genau, steht in ``test_work_place``."""
+    (finding,) = _find(profile, Summary(INSIDE), meetings=(meeting,))
     assert (finding.code, finding.line, finding.severity) == ("low_start", 7, "confirm")
-    assert "zuletzt an einem anderen Nullpunkt" in finding.message
-    assert "Z ganz nach oben und dort X und Y über dieses Teil fahren" in finding.message
-    # Er folgt dem Rat.
-    assert _find(profile, preview, stands_at=(210.0, 70.0), **at_the_high) == ()
-    # Weiß es niemand, behauptet sie auch nichts.
-    (finding,) = _find(profile, preview, stands_at=(70.0, 70.0), places=None)
-    assert "Wo das Werkzeug zuletzt war, ist nicht bekannt" in finding.message
-    assert "anderen Nullpunkt" not in finding.message
-    # Nullt es selbst, wo es steht, fragt es schon danach, ob es dort richtig steht.
-    for line, codes in ((3, ["zero_from_position"]), (8, ["low_start", "zero_from_position"])):
+    for words in says:
+        assert words in finding.message
+    for words in says_not:
+        assert words not in finding.message
+
+
+def test_one_question_is_enough_for_all_of_them(profile: MachineProfile) -> None:
+    """Sie nennt zuerst, wozu der Service etwas weiß, und wie viele es noch sind."""
+    preview, unknown = Summary(INSIDE), Meeting(replace(_LEG, line=5))
+    first, again = Meeting(_LEG, _MILLED, 40.0), Meeting(replace(_LEG, line=8), _MILLED, 40.0)
+    other = Meeting(
+        _LEG, replace(_PLACE, zero=(1.0, 2.0, 3.0, 0.0), program=Program("other.ngc")), 9.0
+    )
+    third = Meeting(_LEG, replace(_PLACE, zero=(4.0, 2.0, 3.0, 0.0)), 9.0)
+    for meetings, further in (
+        ((unknown, first, again), None),
+        ((first, other), "Ebenso an einer weiteren Stelle."),
+        ((first, other, again, third), "Ebenso an 2 weiteren Stellen."),
+    ):
+        (finding,) = _find(profile, preview, meetings=meetings)
+        assert (finding.line, "high.ngc" in finding.message) == (7, True)
+        assert ("Ebenso" in finding.message) is (further is not None)
+        assert further is None or further in finding.message
+    # Nullt es selbst, wo es steht, fragt es schon danach, ob es dort richtig steht. Ein anderes
+    # Teil steht dann trotzdem im Weg.
+    for line, meeting, codes in (
+        (3, unknown, ["zero_from_position"]),
+        (6, unknown, ["low_start", "zero_from_position"]),
+        (3, first, ["low_start", "zero_from_position"]),
+    ):
         zeroes = replace(preview, zero_from_start_line=line)
-        found = _find(profile, zeroes, stands_at=(70.0, 70.0), **at_the_high)
+        found = _find(profile, zeroes, meetings=(meeting,))
         assert [finding.code for finding in found] == codes
-    # Ist der letzte Lauf abgebrochen, sagt sie das, und rät trotzdem zu beidem. Gefragt wird nur
-    # einmal.
+    # Ist der letzte Lauf abgebrochen, sagt sie das, und rät trotzdem zu beidem.
     both = replace(preview, low_start_line=8, low_start_line_after_a_stop=9)
-    (finding,) = _find(profile, both, run_interrupted=True, stands_at=(70.0, 70.0), **at_the_high)
-    assert (finding.line, "ist abgebrochen" in finding.message) == (9, True)
-    assert "dort X und Y über dieses Teil fahren" in finding.message
-    (finding,) = _find(profile, both, run_interrupted=True)
-    assert "X und Y" not in finding.message
+    for meetings, over_the_part in (
+        ((first,), True),
+        ((replace(first, is_early=False),), False),
+        ((), False),
+    ):
+        (finding,) = _find(profile, both, run_interrupted=True, meetings=meetings)
+        assert (finding.line, "ist abgebrochen" in finding.message) == (9, True)
+        assert ("X und Y über das Teil dieses Programms" in finding.message) is over_the_part
 
 
 def test_without_a_preview_nobody_knows_where_it_goes_first(profile: MachineProfile) -> None:

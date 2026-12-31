@@ -393,6 +393,7 @@ class _Reading:
             limits=self._limits,
             deadline=self._deadline,
             earlier_values_unknown=earlier_values_unknown,
+            known=job.known,
         )
 
     def _parse(self, recorder: Recorder) -> None:

@@ -57,7 +57,16 @@ from core.preview.spindle_watch import SpindleWatch
 from core.preview.worker import write_document, write_route
 from core.route import Route
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES, SKIPS_OPTIONAL_BLOCKS
-from core.work_place import Area, EarlyMove, Whereabouts
+from core.work_place import (
+    Area,
+    DrivenWay,
+    Leg,
+    Meeting,
+    Program,
+    Whereabouts,
+    WorkPlace,
+    WorkPlaces,
+)
 from core.zero_points import (
     LastingShift,
     SystemUse,
@@ -2067,6 +2076,21 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
     extent = Extent(-1.0, 2.0, 3, 4)
     tool, wrong = UsedTool(5, 6), WrongLength(7, 8, 9.0, 10.0)
     slanting = SlantingMove(11, 12.0, 13)
+    area = Area((9.0, 10.0), (11.0, 12.0))
+    place = WorkPlace(
+        2,
+        (1.0, 2.0, 3.0, 4.0),
+        (area,),
+        free_above_mm=-66.0,
+        solid_until_mm=-67.0,
+        top_mm=-68.0,
+        tool=5,
+        program=Program("part.ngc", "1f"),
+        is_outlined=False,
+        reaches_zero=False,
+        radius_mm=6.0,
+    )
+    leg = Leg(48, (13.0, 14.0, 15.0), (16.0, 17.0, 18.0), 19.0, 20, True)
     summary = Summary(
         extents=(extent, replace(extent, min_mm=-2.0), replace(extent, min_mm=-3.0)),
         tools=(tool,),
@@ -2078,13 +2102,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         uncompensated=(replace(tool, line=18),),
         low_start_line=19,
         low_start_line_after_a_stop=20,
-        whereabouts=Whereabouts(
-            ((1.0, 2.0, 3.0, 4.0),),
-            ((5.0, 6.0, 7.0, 8.0),),
-            -66.0,
-            Area((9.0, 10.0), (11.0, 12.0)),
-            (EarlyMove((13.0, 14.0, 15.0, 16.0), 48, -67.0),),
-        ),
+        whereabouts=Whereabouts((place,), (Meeting(leg, place, 70.0, True, False), Meeting(leg))),
         zero_from_start_line=21,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
         lasting_shift=LastingShift((0, 2), (43.0, 44.0, 45.0)),
@@ -3596,6 +3614,7 @@ def test_everything_that_changes_the_result_changes_the_key() -> None:
         replace(job, start=replace(START, offsets=Offsets(g92=(0.0, 1.0, 0.0)))),
         replace(job, start=replace(START, tool=5)),
         replace(job, start=replace(START, offsets=Offsets(tool=(0.0, 0.0, 1.0)))),
+        replace(job, known=WorkPlaces()),
     ]
 
     assert len({job.key, *(other.key for other in others)}) == len(others) + 1
@@ -3605,7 +3624,10 @@ def test_everything_that_changes_the_result_changes_the_key() -> None:
 def test_a_job_survives_the_way_to_the_other_process() -> None:
     offsets = Offsets(3, (1.0, 2.0, 3.0), 4.0, (5.0, 6.0, 7.0), (8.0, 9.0, 10.0))
     start = StartState((1.0, 2.0, 3.0), offsets, 5, TOOLS[0])
-    job = PreviewJob("part.ngc", b"", start, TOOLS, max_deviation_mm=0.2)
+    leg = Leg(4, (0.0, 0.0, 9.0), (1.0, 2.0, 8.0))
+    place = WorkPlace(1, (1.0, 2.0, 3.0, 0.0), (Area((1.0, 5.0), (2.0, 6.0)),), 8.0)
+    known = WorkPlaces((place,), (DrivenWay(Program("other.ngc", "2e"), leg),))
+    job = PreviewJob("part.ngc", b"", start, TOOLS, max_deviation_mm=0.2, known=known)
 
     assert job_from_options(job.options()) == job
 

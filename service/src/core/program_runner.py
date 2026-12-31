@@ -55,7 +55,7 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.work_place import Whereabouts, after, during, touching, zero_in
+from core.work_place import Program, Whereabouts, zero_in
 from core.zero_history import Cause, ZeroHistory
 from core.zero_points import (
     Confirmed,
@@ -65,6 +65,7 @@ from core.zero_points import (
     ZeroPointMemory,
     ZeroPoints,
     numbers_of,
+    origin_number,
 )
 from core.zero_questions import (
     Leftover,
@@ -76,6 +77,7 @@ from core.zero_questions import (
     no_start_with_shift,
     that_matter,
 )
+from core.zeroed_with import Shortened, ZeroedWith, accept, shortened, with_new
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -167,6 +169,8 @@ class _Checked:
     """In diesen Nullpunktsystemen fräst es, soweit das feststeht."""
     work: Whereabouts | None = None
     """Wo es arbeitet, soweit das feststeht."""
+    shortened: tuple[Shortened, ...] = ()
+    """Mit diesen Werkzeugen rechnet LinuxCNC kürzer als beim Nullen, und er bestätigt es."""
 
 
 @dataclass
@@ -177,8 +181,8 @@ class _Run:
     tracker: RouteTracker | None
     preview_revision: int
     """Zu dieser Vorschau gehört ``tracker.index``."""
-    work: Whereabouts | None
-    """Wo es arbeitet, soweit das feststeht."""
+    checked: _Checked
+    """Damit ist er gestartet."""
     progress: float | None = field(default=0.0)
 
 
@@ -317,6 +321,9 @@ class ProgramRunner:
             about_zero_points = [about_shift, *(() if is_blocked else about_zero_points)]
         if any(finding.code.startswith("shift_") for finding in about_zero_points):
             self._machine.zero_points.tells_about_shifts(zero)
+        work = result.whereabouts if isinstance(result, Summary) else None
+        zeroed_with = self._machine.notes.now.zeroed_with
+        shorter = shortened(zeroed_with, zero, basis.tools, [use.system for use in uses])
         check = ProgramCheck(
             program=copy.name,
             revision=basis.revision,
@@ -332,10 +339,10 @@ class ProgramRunner:
                     last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
+                    shortened=shorter,
                     # Mit einer Verschiebung, die erst weg muss, startet es nicht, und ohne sie
                     # fährt es woanders.
-                    places=() if is_blocked else self._machine.notes.now.places,
-                    stands_at=basis.start.position_mm[:2],
+                    meetings=() if is_blocked or work is None else work.meetings,
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
@@ -371,8 +378,9 @@ class ProgramRunner:
         cuts_in = tuple(
             COORDINATE_SYSTEMS[use.system - 1] for use in uses if use.cuts and not is_guess
         )
-        work = result.whereabouts if isinstance(result, Summary) else None
-        self._checks[check.check_id] = _Checked(check, job, route, confirmed, cuts_in, work)
+        self._checks[check.check_id] = _Checked(
+            check, job, route, confirmed, cuts_in, work, shorter
+        )
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
@@ -495,7 +503,8 @@ class ProgramRunner:
         history.begins(Cause("program", name))
         notes = self._machine.notes
         places = notes.now.places
-        notes.change(places=during(places, checked.work))
+        program = Program.of(name, checked.job.program)
+        notes.change(places=places.with_begun(checked.work, program))
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
@@ -515,19 +524,32 @@ class ProgramRunner:
             checked.job,
             tracker,
             self._preview_revision,
-            checked.work,
+            checked,
             None if tracker is None else 0.0,
         )
         self._running = True
 
     def touches(self, wcs: str, axis: AxisName) -> None:
-        """Jemand hat eben mit dem Werkzeug genullt. Es steht also an diesem Teil."""
-        basis = self._machine.basis()
+        """Jemand hat eben mit dem Werkzeug genullt. Es steht also an diesem Teil, und seine Länge
+        steckt im Nullpunkt von Z."""
+        basis, notes = self._machine.basis(), self._machine.notes
         x, y, z = basis.start.position_mm
-        spindle = basis.start.spindle
-        tip = (x, y, z if spindle is None else z - spindle.length_mm)
-        zero = zero_in(basis.zero.offsets(COORDINATE_SYSTEMS.index(wcs) + 1))
-        self._machine.notes.change(places=touching(zero, tip, touches_top=axis == "z"))
+        tool = basis.start.spindle or ToolData(basis.start.tool, 0.0, 0.0)
+        system = COORDINATE_SYSTEMS.index(wcs) + 1
+        places = notes.now.places.with_touch(
+            system,
+            zero_in(basis.zero.offsets(system)),
+            (x, y, z - tool.length_mm),
+            is_top=axis == "z",
+            radius_mm=tool.diameter_mm / 2,
+            tool=None if tool.length_mm else tool.number,
+        )
+        notes.change(places=places)
+        if axis == "z":
+            origin_mm = basis.zero[origin_number(system, 2)]
+            length_mm = basis.start.offsets.tool[2]
+            new = ZeroedWith(system, origin_mm, basis.start.tool, length_mm)
+            notes.change(zeroed_with=with_new(notes.now.zeroed_with, new))
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""
@@ -590,6 +612,7 @@ class ProgramRunner:
             ),
             parameters=basis.parameters,
             ini=basis.ini,
+            known=self._machine.notes.now.places,
         )
         if max_deviation_mm is None:
             return job
@@ -610,12 +633,20 @@ class ProgramRunner:
         if self._running and not active:
             self._running = False
             if run is not None and program["state"] == "finished":
-                notes = self._machine.notes
-                notes.change(places=after(notes.now.places, run.work))
+                self._came_to_its_end(run.checked)
         if not active and activity not in _CHANGING:
             # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang. Nach einem
             # Stopp nennt LinuxCNC für einen Augenblick ein anderes Nullpunktsystem.
             self._watch_context(machine)
+
+    def _came_to_its_end(self, checked: _Checked) -> None:
+        """Was er dafür bestätigt hat, hat sich gezeigt."""
+        notes = self._machine.notes
+        if checked.work is not None:
+            program = Program.of(checked.job.name, checked.job.program)
+            places = notes.now.places.with_finished(checked.work, program)
+            notes.change(places=places)
+        notes.change(zeroed_with=accept(notes.now.zeroed_with, checked.shortened))
 
     def _watch_context(self, machine: Mapping[str, object]) -> None:
         """Bemerke, wenn zum geladenen Programm eine andere Vorschau gehört."""

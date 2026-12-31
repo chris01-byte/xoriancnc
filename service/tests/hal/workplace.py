@@ -12,6 +12,7 @@ from api.schemas import ApiSchemaValidator
 from core.commands import MachineCommandService
 from core.preview.service import PreviewService
 from core.program_store import ProgramStore
+from core.work_place import WorkPlaces
 from core.zero_points import Known
 from tests.fakes import let_him_know, validate_snapshot
 from tests.hal.rig import Rig
@@ -42,8 +43,8 @@ class Workplace:
         self._answered: set[str] = set()
         """Bei diesen Prüfungen hat er die Frage nach der Spindel schon beantwortet."""
         notes = rig.runtime.notes
-        if notes.now.places is None:
-            notes.change(places=())  # Am Prüfstand liegt noch kein Teil.
+        if notes.now.places == WorkPlaces():
+            notes.change(places=WorkPlaces(is_complete=True))  # Hier liegt noch kein Teil.
 
     def __enter__(self) -> Workplace:
         return self
@@ -103,7 +104,7 @@ class Workplace:
         """
         runtime = self.rig.runtime
         let_him_know(runtime.zero_points, Known(runtime.basis().zero))
-        runtime.notes.change(places=())
+        runtime.notes.change(places=WorkPlaces(is_complete=True))
 
     def type(self, line: str) -> None:
         """Gib als Bediener eine MDI-Zeile ein und warte, bis sie ausgeführt ist."""

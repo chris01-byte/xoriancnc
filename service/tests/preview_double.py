@@ -46,8 +46,8 @@ def _state(number: int, state: Mapping[str, float]) -> SimpleNamespace:
 
 
 class FakeGcode:
-    """Versteht Geraden, auch mit G91 und G53, Bögen in XY, Werkzeugwechsel, G43, G4, G38.2, G52 und
-    G92 mit G10 L20, M100 und M2.
+    """Versteht Geraden, auch mit G91, G53, G28 und G30, Bögen in XY, Werkzeugwechsel, G43, G4,
+    G38.2, G52 und G92 mit G10 L20, M100 und M2.
 
     ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
     Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
@@ -260,6 +260,11 @@ class FakeGcode:
                 self._move_zero(canon, shift)
         elif code == "53":
             named = {axis: words[axis] for axis in "XYZ" if axis in words}
+            self._go(canon.straight_traverse, self._place | self._from_machine(named))
+        elif code in {"28", "30"}:
+            # Erst an die genannte Stelle, dann diese Achsen auf Maschinennull, ohne eine alle.
+            named = {axis: "0" for axis in "XYZ" if axis in words} or dict.fromkeys("XYZ", "0")
+            self._go(canon.straight_traverse, self._target(words))
             self._go(canon.straight_traverse, self._place | self._from_machine(named))
         elif code not in {None, "10", "61", "64", "90", "91"}:
             self._error = "Unknown g code used"

@@ -568,6 +568,11 @@ def test_another_cutter_under_the_same_number_leaves_the_height_alone(desk: Desk
     for length_mm in (15.25, 12.5):
         desk.measures(ToolData(1, length_mm, 6.0))
         assert desk.run("tool.length_from_position")["status"] == "accepted"
+    # Nur nachgesehen, ein paar Hundertstel daneben: Was in der Tabelle steht, passt weiter.
+    desk.measures(ToolData(1, 15.25, 6.0))
+    for z, length_mm in ((-47.22, 15.28), (-47.24, 15.26)):
+        _touches(desk, z)
+        assert desk.run("tool.length_from_position")["data"]["length_mm"] == length_mm
     desk.measures(ToolData(1, 15.0, 6.0))
     assert desk.run("tool.length_from_position")["status"] == "rejected"
 

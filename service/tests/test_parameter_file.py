@@ -6,15 +6,17 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from core.machine.offsets import Offsets
-from core.machine_notes import LengthReference
+from core.machine_notes import LengthReference, Notes
 from core.parameter_file import ParameterFile, ParametersLostError, StoredParametersError
 from core.typed_line import act_of
+from core.work_place import Area, DrivenWay, Leg, Program, WorkPlace, WorkPlaces
 from core.zero_history import Cause
 from core.zero_points import FIXED_PLACES, SYSTEM, Act, Known, ZeroPoints, origin_number
 from tests.fakes import let_him_know
@@ -586,6 +588,19 @@ def test_a_file_that_did_not_fit_into_memory_is_never_believed(
 
 # ---- Wann jeder Nullpunkt noch einmal bestätigt wird (ADR-0030) ---------------------------------
 
+_TABLE = WorkPlaces(
+    (
+        WorkPlace(
+            1,
+            (1.0, 2.0, 3.0, 0.0),
+            (Area((1.0, 5.0), (2.0, 6.0)),),
+            8.0,
+            program=Program("part.ngc", "f00d"),
+        ),
+    ),
+    (DrivenWay(Program("part.ngc", "f00d"), Leg(4, (0.0, 0.0, 9.0), (1.0, 2.0, 8.0))),),
+    is_complete=True,
+)
 _EVERY_ORIGIN = frozenset(
     origin_number(system, axis) for system in range(1, 10) for axis in range(3)
 )
@@ -631,14 +646,14 @@ def test_after_a_power_failure_every_zero_point_is_asked_about(
 
 
 @pytest.mark.parametrize("power_fails", [False, True])
-def test_where_the_tool_was_is_only_certain_with_power(
+def test_what_is_on_the_table_is_only_complete_with_power(
     memory: Path, stored: Path, link: Path, power_fails: bool
 ) -> None:
-    """# SAFETY: Auf der Platte steht vielleicht noch, wo es vor dem letzten Programm war. Dann käme
-    keine Frage, und das nächste führe in das Teil, über dem es wirklich steht."""
+    """# SAFETY: Das letzte Teil steht vielleicht noch nicht auf der Platte. Dann käme keine Frage,
+    und das nächste Programm führe hinein. Die übrigen kennt er noch."""
     file = ParameterFile(stored, memory, measured_with="these axes")
     _start(file, link)
-    file.notes.change(places=())
+    file.notes.change(places=_TABLE)
     file.save_now()
     _die(file)
     if power_fails:
@@ -646,7 +661,7 @@ def test_where_the_tool_was_is_only_certain_with_power(
         memory.mkdir()
     again = ParameterFile(stored, memory, measured_with="these axes")
     _start(again, link)
-    assert again.notes.now.places == (None if power_fails else ())
+    assert again.notes.now.places == replace(_TABLE, is_complete=not power_fails)
     again.close()
 
 
@@ -705,7 +720,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     _linuxcnc_saves(link, _parameters(p5221=1.0, p5241=2.0))
     assert _soon(lambda: file.history.last_at("g55") is not None)
     reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
-    file.notes.change(length_reference=reference, places=())
+    file.notes.change(length_reference=reference, places=_TABLE)
     let_him_know(file.zero_points, Known(ZeroPoints.read(file.read())))
     file.close()
 
@@ -717,7 +732,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     assert kept() == before
     again = ParameterFile(stored, memory, measured_with="these axes")
     _start(again, link)
-    assert (again.notes.now.length_reference, again.notes.now.places) == (reference, ())
+    assert (again.notes.now.length_reference, again.notes.now.places) == (reference, _TABLE)
     now = ZeroPoints.read(again.read())
     assert again.zero_points.look(now).unclear == frozenset()
     change = again.history.last_at("g55")
@@ -726,7 +741,7 @@ def test_an_activation_that_fails_changes_nothing(memory: Path, stored: Path, li
     # Läuft sie mit den anderen Achsen, gilt davon nichts mehr.
     other = ParameterFile(stored, memory, measured_with="others")
     _start(other, link)
-    assert (other.notes.now.length_reference, other.notes.now.places) == (None, None)
+    assert (other.notes.now.length_reference, other.notes.now.places) == (None, WorkPlaces())
     other.close()
 
 

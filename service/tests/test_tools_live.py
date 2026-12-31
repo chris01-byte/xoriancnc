@@ -120,6 +120,32 @@ def test_lengths_measured_against_the_height_fit_together(workplace: Workplace) 
     assert refused["reason"] == "wrong_tool"
 
 
+def test_the_table_wins_over_a_length_z_was_zeroed_with(workplace: Workplace) -> None:
+    """# SAFETY: Ein Programm misst T2 mit 36,25 mm, und Z ist damit genullt. „Maße der Tabelle“
+    sind 35 mm, und das nächste Programm führe 1,25 mm zu tief (B-311)."""
+    workplace.accept("tool.set_in_spindle", tool=2)
+    workplace.rig.move("G10 L1 P2 Z36.25")
+    workplace.rig.move("G43")
+    workplace.rig.move("G53 G0 Z-20")
+    workplace.accept("wcs.zero_axis", axis="z", wcs="g54")
+    zero_mm = -20.0 - 36.25
+    workplace.load("G90 G43 H2\nG0 Z5\nG0 X10\nG1 Z1 F600\nG0 Z5\nM2")
+    assert "tool_length_changed" not in codes(workplace.check())
+    workplace.accept("tool.table.update", tools=[_tool(1, 20.0), _tool(2, 35.0)])
+    check = workplace.check()
+    asked = codes(check)
+    assert "tool_length_changed" in asked
+    assert workplace.start(check)["reason"] == "confirmation_required"
+    # So tief käme es: Der Tisch liegt für LinuxCNC noch dort, wo ihn 36,25 mm erreichten.
+    assert check["axes"]["z"]["min_mm"] == pytest.approx(zero_mm + 1.0 + 35.0)
+    # Bis jemand das Werkzeug nennt, gilt noch die alte Länge. Damit nullt niemand.
+    refused = workplace.request("wcs.zero_axis", axis="z", wcs="g54")
+    assert refused["reason"] == "not_executed" and "36,25 mm" in refused["message"]
+    workplace.accept("tool.set_in_spindle", tool=2)
+    workplace.accept("wcs.zero_axis", axis="z", wcs="g54")
+    assert "tool_length_changed" not in codes(workplace.check())
+
+
 def test_the_start_check_still_asks_about_a_forgotten_length(workplace: Workplace) -> None:
     workplace.accept("tool.set_in_spindle", tool=1)
     workplace.load("G21 G90\nG49\nG0 Z5\nG1 X10 F600\nM2\n")

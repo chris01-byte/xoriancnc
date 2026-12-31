@@ -10,7 +10,8 @@ from dataclasses import asdict, astuple, dataclass, field, replace
 from typing import Any
 
 from core.tool_data import ToolData
-from core.work_place import Places, WorkPlace
+from core.work_place import WorkPlaces
+from core.zeroed_with import ZeroedWith
 
 
 @dataclass(frozen=True)
@@ -57,8 +58,12 @@ class Notes:
     tool_deviations: tuple[ToolData, ...] = ()
     """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
     length_reference: LengthReference | None = None
-    places: Places = None
-    """Hier war das Werkzeug zuletzt."""
+    places: WorkPlaces = field(default_factory=WorkPlaces)
+    """Was auf dem Tisch steht."""
+    zeroed_with: tuple[ZeroedWith, ...] = ()
+    """Womit Z genullt ist, das Neueste vorn."""
+    is_from_older: bool = False
+    """Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gilt, was sie hinterließ."""
 
     def as_text(self) -> bytes:
         """Schreibe es auf."""
@@ -91,7 +96,10 @@ class Notes:
                 for number, *measures in document.get("tool_deviations", ())
             ),
             None if reference is None else LengthReference.from_document(reference),
-            None if places is None else tuple(map(WorkPlace.from_document, places)),
+            # Die erste Fassung hielt nur das letzte Teil fest, als Liste.
+            WorkPlaces.from_document(places) if isinstance(places, Mapping) else WorkPlaces(),
+            tuple(map(ZeroedWith.from_document, document.get("zeroed_with", ()))),
+            document.get("is_from_older") is True,
         )
 
 

@@ -44,6 +44,7 @@ from core.state_machine import (
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
 from core.tool_table import ToolTableStore
+from core.work_place import Whereabouts, WorkPlaces
 from core.zero_history import PLACES, ZeroHistory
 from core.zero_points import (
     SHIFTS,
@@ -115,7 +116,7 @@ class FakeMachineControl:
         self.zero_history = ZeroHistory()
         self.zero_problem: str | None = None
         self.notes = MachineNotes()
-        self.notes.change(places=())  # Nirgends, wo es im Weg stünde.
+        self.notes.change(places=WorkPlaces(is_complete=True))  # Der Tisch ist leer.
         self.tools = ToolsInUse()
         """Womit LinuxCNC rechnet."""
         self.tool_file = b""
@@ -482,6 +483,8 @@ class FakePreviews:
         """Was geschieht, während die Vorschau rechnet."""
         self.way: Callable[[ZeroPoints], object] = way_in_the_system_that_holds
         """Wohin das Programm führe, wenn diese Nullpunkte gälten."""
+        self.whereabouts: Callable[[PreviewJob], Whereabouts] = lambda _: Whereabouts()
+        """Wo es fräst und woran es dabei vorbeifährt."""
         self.cannot_compare: PreviewError | PreviewOutdatedError | None = None
         self._directory = tempfile.TemporaryDirectory()
 
@@ -498,7 +501,8 @@ class FakePreviews:
         with (directory / ROUTE_FILE).open("wb") as file:
             array("f", [value for row in self.route for value in row]).tofile(file)
         (directory / DOCUMENT_FILE).write_text(f'{{"program": "{job.name}"}}', encoding="ascii")
-        return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, self.summary)
+        summary = replace(self.summary, whereabouts=self.whereabouts(job))
+        return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, summary)
 
     def _compared(self, job: PreviewJob) -> Preview:
         """Antworte wie der Vorschauprozess: Fährt es von den entscheidenden Ständen aus genauso,

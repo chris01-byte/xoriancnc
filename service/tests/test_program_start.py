@@ -179,8 +179,8 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
 
 def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None:
     """# SAFETY: G54 liegt auf einem hohen Teil, G55 auf einem 40 mm flacheren daneben. Das zweite
-    Programm beginnt mit „G0 Z5“ und fährt erst danach zur Seite. Solange das Werkzeug noch über dem
-    hohen steht, führe es hinein, auch wenn Z vorher ganz oben war (B-130, B-292, B-297)."""
+    Programm beginnt mit „G0 Z5“ und fährt erst danach zur Seite. Steht das Werkzeug über dem hohen
+    oder führt der Weg daran vorbei, führe es hinein, auch wenn Z vorher ganz oben war (B-306)."""
     workplace.accept("tool.table.update", tools=[])  # Er nullt Z mit dem Fräser, der steckt.
     at_the_high, at_the_flat = "G53 G0 X20 Y20", "G53 G0 X150 Y20"
     for wcs, place, height in (("g55", at_the_flat, -80.0), ("g54", at_the_high, -40.0)):
@@ -196,7 +196,7 @@ def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None
     def asks(text: str) -> bool:
         workplace.load(text)
         findings = [f for f in workplace.check()["findings"] if f["code"] == "low_start"]
-        assert not findings or "an einem anderen Nullpunkt" in findings[0]["message"]
+        assert not findings or "fährt daran vorbei. Es kommt " in findings[0]["message"]
         return bool(findings)
 
     # Noch lief nichts. Genullt hat er zuletzt am hohen, darüber steht das Werkzeug.
@@ -222,6 +222,19 @@ def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None
     assert workplace.run_to_the_end(flat) == "finished"
     # Umgekehrt kommt es gar nicht so tief herunter.
     assert not asks(high)
+    # Vom Parkplatz hinter dem hohen aus führt der Weg daran vorbei. Er hat nachgesehen: Es ist weg.
+    workplace.rig.move("G53 G0 Z0")
+    workplace.rig.move("G53 G0 X0 Y80")
+    assert asks(flat)
+    assert workplace.run_to_the_end(flat, "low_start") == "finished"
+    workplace.rig.move("G53 G0 Z0")
+    workplace.rig.move("G53 G0 X0 Y80")
+    assert not asks(flat)
+    # Bis dort wieder eines steht.
+    assert workplace.run_to_the_end(high) == "finished"
+    workplace.rig.move("G53 G0 Z0")
+    workplace.rig.move("G53 G0 X0 Y80")
+    assert asks(flat)
 
 
 def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:

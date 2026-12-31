@@ -26,11 +26,12 @@ from core.preview.job import (
 )
 from core.preview.program_text import SpindleUse
 from core.preview.spindle_watch import MOST_PLACES
-from core.state_machine import AXES, AxisName
+from core.state_machine import AXES, COORDINATE_SYSTEMS, AxisName
 from core.texts import decimal_text, timestamp
 from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData
-from core.work_place import Places, what_may_hit
+from core.work_place import Meeting
 from core.zero_history import Change
+from core.zeroed_with import Shortened
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -42,6 +43,7 @@ FindingCode = Literal[
     "tool_length_mismatch",
     "tool_length_unused",
     "tool_data_differs",
+    "tool_length_changed",
     "tool_table_changed",
     "tool_change_aborted",
     "low_start",
@@ -72,6 +74,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "tool_length_mismatch",
         "tool_length_unused",
         "tool_data_differs",
+        "tool_length_changed",
         "tool_table_changed",
         "tool_change_aborted",
         "low_start",
@@ -198,7 +201,19 @@ _MAYBE_STUCK: Final = (
 )
 _GO_TO_THE_TOP: Final = "Dann abbrechen, Z ganz nach oben fahren und neu prüfen."
 _GO_OVER_THIS_PART: Final = (
-    "Dann abbrechen, Z ganz nach oben und dort X und Y über dieses Teil fahren und neu prüfen."
+    "Dann abbrechen, Z ganz nach oben und dort X und Y über das Teil dieses Programms fahren und "
+    "neu prüfen."
+)
+_LIFT_IN_THE_PROGRAM: Final = (
+    "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren."
+)
+_NOBODY_KNOWS_THE_TABLE: Final = (
+    "Der Service weiß nicht, was auf dem Tisch steht, etwa nach einem Update oder einem "
+    "Stromausfall. Dieses Programm fährt nicht zuerst ganz oben über sein eigenes Teil. Steht auf "
+    "dem Weg dorthin etwas Höheres, fährt es hinein."
+)
+_AFTER_THIS_HE_KNOWS: Final = (
+    "Er fragt das nur einmal. Danach kennt er nur, woran seither gefräst oder genullt wird."
 )
 
 
@@ -275,10 +290,11 @@ class Situation:
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
-    places: Places = ()
-    """Hier war das Werkzeug zuletzt. ``None``: Das weiß niemand."""
-    stands_at: tuple[float, float] = (0.0, 0.0)
-    """Und hier steht es jetzt, in X und Y der Maschine."""
+    shortened: tuple[Shortened, ...] = ()
+    """Damit ist Z in den Nullpunktsystemen genullt, die es benutzt, und jetzt ist es kürzer."""
+    meetings: tuple[Meeting, ...] = ()
+    """Hier fährt es tiefer an einem anderen Teil vorbei, als dort Luft war, oder niemand weiß, was
+    dort steht."""
     spindle: SpindleProfile = field(default_factory=lambda: SpindleProfile(0.0, 24000.0))
     rpm_word: float = 0.0
     """Diese Drehzahl gilt, solange das Programm keine nennt."""
@@ -454,6 +470,7 @@ def find_problems(
                 )
             )
     findings.extend(_changed_tools(preview, tools, situation.stored_tools))
+    findings.extend(map(_zeroed_with_a_longer_one, situation.shortened))
     if situation.aborted is not None:
         findings.extend(_doubtful_tool(preview, situation.aborted))
     findings.extend(situation.about_zero_points)
@@ -712,32 +729,35 @@ def _changed_tools(
         )
 
 
+def _zeroed_with_a_longer_one(found: Shortened) -> Finding:
+    """Frage, ob seit dem Nullen ein anderer Fräser unter dieser Nummer steckt."""
+    tool = f"T{found.zeroed.tool}"
+    was, now, deeper = (
+        decimal_text(round(mm, 3))
+        for mm in (found.zeroed.length_mm, found.length_mm, found.deeper_mm)
+    )
+    return Finding(
+        "tool_length_changed",
+        f"Z in {COORDINATE_SYSTEMS[found.zeroed.system - 1].upper()} ist mit {tool} genullt. Da "
+        f"war es für die Steuerung {was} mm lang, jetzt sind es {now} mm. Steckt unter dieser "
+        "Nummer seither ein anderer, kürzerer Fräser, stimmt das. Ist es noch derselbe, kommt das "
+        f"Programm bis zu {deeper} mm zu tief. Dann abbrechen, Z mit {tool} neu setzen und neu "
+        "prüfen.",
+    )
+
+
 def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
-    """Frage, ob der Fräser frei steht, bevor das Programm von hier aus losfährt."""
-    into_another = what_may_hit(preview.whereabouts, situation.places, situation.stands_at)
-    zeroed_here = preview.zero_from_start_line
-    if into_another is not None and zeroed_here is not None and zeroed_here <= into_another.line:
-        into_another = None  # Er hat es an sein Teil gestellt, und danach fragt es schon.
+    """Frage, ob das Werkzeug überall frei ist, wo das Programm entlangfährt."""
+    meetings = _that_matter(situation.meetings, preview.zero_from_start_line)
     leaves = preview.low_start_line_after_a_stop
     if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
-        advice = _GO_TO_THE_TOP if into_another is None else _GO_OVER_THIS_PART
+        is_past_another = any(meeting.is_early for meeting in meetings)
+        advice = _GO_OVER_THIS_PART if is_past_another else _GO_TO_THE_TOP
         yield Finding("low_start", f"{_INTERRUPTED} {_MAYBE_STUCK} {advice}", leaves)
-    elif into_another is not None:
-        was = (
-            "Wo das Werkzeug zuletzt war, ist nicht bekannt, etwa nach einem Stromausfall oder "
-            "einem Update."
-            if situation.places is None
-            else "Das Werkzeug war zuletzt an einem anderen Nullpunkt."
-        )
-        yield Finding(
-            "low_start",
-            f"{was} Dieses Programm fährt nicht zuerst ganz oben über sein eigenes Teil. Steht das "
-            "Werkzeug noch über einem höheren, oder liegt das auf dem Weg, fährt es hinein. "
-            f"{_GO_OVER_THIS_PART}",
-            into_another.line,
-        )
+    elif meetings:
+        yield Finding("low_start", _what_it_meets(meetings), meetings[0].leg.line)
     elif preview.low_start_line is not None:
         yield Finding(
             "low_start",
@@ -746,6 +766,54 @@ def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
             "hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
             preview.low_start_line,
         )
+
+
+def _that_matter(meetings: Iterable[Meeting], zeroed_from_start: int | None) -> list[Meeting]:
+    """Nenne zuerst, wozu der Service etwas weiß. Nullt das Programm selbst, hat jemand das Werkzeug
+    an sein Teil gestellt, und danach fragt es schon."""
+    known = [meeting for meeting in meetings if meeting.place is not None]
+    unknown = [
+        meeting
+        for meeting in meetings
+        if meeting.place is None
+        and (zeroed_from_start is None or meeting.leg.line < zeroed_from_start)
+    ]
+    return known + unknown
+
+
+def _what_it_meets(meetings: Sequence[Meeting]) -> str:
+    """Sage, woran das Programm zu tief vorbeifährt, und was man dagegen tut."""
+    first, place = meetings[0], meetings[0].place
+    advice = _GO_OVER_THIS_PART if first.is_early else _LIFT_IN_THE_PROGRAM
+    if place is None:
+        return f"{_NOBODY_KNOWS_THE_TABLE} {advice} {_AFTER_THIS_HE_KNOWS}"
+    deeper = (
+        "Ab welcher Höhe dort Luft ist, ist nicht bekannt."
+        if first.deeper_mm is None
+        else f"Es kommt {decimal_text(round(first.deeper_mm, 1))} mm tiefer, als dort Luft war."
+    )
+    if first.is_own:
+        return (
+            f"Hier fährt es über sein eigenes Teil, bevor es daran fräst. {deeper} Steht es schon "
+            f"auf dem Tisch, fährt es vielleicht hinein. {advice}"
+        )
+    wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
+    if place.program is None:
+        where = f"Hier hat zuletzt jemand mit dem Werkzeug genullt ({wcs})"
+        what = "noch dieses Teil oder ein Endmaß"
+    else:
+        where = f"Hier hat zuletzt „{place.program.name}“ gefräst ({wcs})"
+        what = "noch dieses Teil"
+    others = {(meeting.place.zero, meeting.place.program) for meeting in meetings if meeting.place}
+    further = "" if len(others) == 1 else f" Ebenso an {_count(len(others) - 1)}."
+    return (
+        f"{where}, und dieses Programm fährt daran vorbei. {deeper} Steht dort {what}, fährt es "
+        f"vielleicht hinein.{further} {advice}"
+    )
+
+
+def _count(places: int) -> str:
+    return "einer weiteren Stelle" if places == 1 else f"{places} weiteren Stellen"
 
 
 def _doubtful_tool(preview: Summary | PreviewError, aborted: AbortedChange) -> Iterator[Finding]:
