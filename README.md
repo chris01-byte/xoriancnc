@@ -209,7 +209,8 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | LinuxCNC, echter Kartentreiber | die erzeugte Verdrahtung am unveränderten Treiber der Mesa-Karten, nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels | grün |
 | LinuxCNC, Start und Ausfälle | der Service am echten LinuxCNC: Starts, Freigabekette, Ausfall jedes einzelnen Teils, kein offener Port im Netz | grün |
 | LinuxCNC, Nullpunkte, zwei Aufträge | wonach die Startprüfung fragt, wenn ein Programm, ein Stopp oder ein zweites Gerät etwas verstellt hat | grün |
-| LinuxCNC, Programme | Startprüfung, Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
+| LinuxCNC, Programme starten | die Startprüfung: Was sie sagt, das fährt LinuxCNC auch, und wonach sie fragt, das stand wirklich im Weg | grün |
+| LinuxCNC, Programme, Lauf und Vorschau | Laufkopie, Fortschritt, Programmende, endlose und abgeschossene Vorschauen | grün |
 | LinuxCNC, Werkzeugwechsel und Bahn | Werkzeugwechsel, Vorschau gegen die wirkliche Bahn | grün |
 | LinuxCNC, Bewegung | Status und Startprüfung gegen die wirkliche Achslage, auch nach jedem Abbruch, Totmann, Stopp-Leiter, Referenzfahrt mit klemmenden und späten Schaltern, Meilensteine | grün |
 | LinuxCNC im Browser | die wichtigsten Handgriffe an der echten Oberfläche: einschalten, referenzieren, fahren, Programm mit Werkzeugwechsel, Pause, Stopp, ausschalten. Dazu die Angriffe einer fremden Webseite | grün |

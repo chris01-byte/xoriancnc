@@ -239,6 +239,168 @@ def test_nobody_drives_into_the_higher_part_beside(workplace: Workplace) -> None
     assert asks(flat)
 
 
+# Links, vorn und oben, in Maschinenkoordinaten. Jedes Teil ist 60 mm breit und 50 mm tief, der
+# Tisch liegt bei -120.
+HIGH, FLAT, NEAR = (100.0, 100.0, -60.0), (200.0, 100.0, -100.0), (185.0, 100.0, -100.0)
+PARKS = "G53 G0 Z0\nG53 G0 X0 Y120\n"
+
+
+def _mills(wcs: str, travels_mm: float = 5.0, cuts_mm: float = -1.0, tool: int = 5) -> str:
+    """So beginnt fast jedes Programm von Hand: erst hinunter, dann zur Seite."""
+    return (
+        f"G21 G90 {wcs}\nG43 H{tool}\nG0 Z{travels_mm}\nG0 X10 Y15\nG1 Z{cuts_mm} F3000\nG1 X50\n"
+        f"G1 Y35\nG0 Z{travels_mm}\n{PARKS}M2\n"
+    )
+
+
+def _put_tip(workplace: Workplace, x: float, y: float, z: float, length_mm: float = 50.0) -> None:
+    """Fahre die Spitze von ganz oben dorthin, wie ein Bediener."""
+    for place in ("Z0", f"X{x} Y{y}", f"Z{z + length_mm}"):
+        workplace.rig.move(f"G53 G0 {place}")
+
+
+def _zero_on(
+    workplace: Workplace, wcs: str, part: tuple[float, float, float], length_mm: float = 50.0
+) -> None:
+    """Nulle alle drei Achsen an der vorderen linken Ecke eines Teils, obenauf."""
+    _put_tip(workplace, *part, length_mm)
+    for axis in "xyz":
+        workplace.accept("wcs.zero_axis", axis=axis, wcs=wcs)
+    workplace.rig.move("G53 G0 Z0")
+
+
+def _asks_what_stands_there(workplace: Workplace, text: str) -> list[str]:
+    """Lade es und nenne die Fragen danach, was auf dem Weg steht."""
+    workplace.load(text)
+    findings = workplace.check()["findings"]
+    return [finding["message"] for finding in findings if finding["code"] == "low_start"]
+
+
+def _runs(workplace: Workplace, text: str) -> None:
+    """Lass es laufen und bestätige alles."""
+    workplace.load(text)
+    check = workplace.check()
+    assert workplace.start(check, *codes(check))["status"] == "accepted"
+    assert workplace.finish() == "finished"
+
+
+def _deepest_over(
+    observer: Observer, part: tuple[float, float, float], length_mm: float = 50.0
+) -> float:
+    """Nenne, wie tief die Spitze über diesem Teil wirklich war."""
+    time.sleep(0.05)
+    x, y, _ = part
+    return min(
+        sample.pins[POSITIONS[2]] - length_mm
+        for sample in observer.samples()
+        if x <= sample.pins[POSITIONS[0]] <= x + 60.0 and y <= sample.pins[POSITIONS[1]] <= y + 50.0
+    )
+
+
+def test_on_the_way_to_the_second_part_the_first_one_still_stands(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Ein Programm für zwei Teile, erst das hohe in G54, dann „G55“ und „G0 Z5“. Schon
+    der erste Lauf fuhr ohne Frage 35 mm tief durch das hohe, das er eben gefräst hatte (B-325)."""
+    workplace.accept("tool.set_in_spindle", tool=5)
+    _zero_on(workplace, "g54", HIGH)
+    _zero_on(workplace, "g55", FLAT)
+    high, flat = _mills("G54").removesuffix(f"{PARKS}M2\n"), _mills("G55")
+    (question,) = _asks_what_stands_there(workplace, high + flat)
+    assert "an dem es davor selbst gefräst hat" in question
+    over_first = flat.replace("G0 Z5.0\nG0 X10 Y15\n", "G53 G0 Z0\nG0 X10 Y15\nG0 Z5.0\n", 1)
+    assert _asks_what_stands_there(workplace, high + over_first) == []
+
+    _runs(workplace, high + flat)
+
+    assert _deepest_over(observer, HIGH) == pytest.approx(-95.0, abs=0.05)
+
+
+def test_with_only_g54_the_finished_part_still_stands(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Er benutzt nur G54. Das hohe ist fertig und bleibt stehen, und für das flache
+    daneben nullt er neu. Dessen zweites Stück fuhr vom Parkplatz durch das hohe (B-327)."""
+    workplace.accept("tool.set_in_spindle", tool=5)
+    _zero_on(workplace, "g54", HIGH)
+    _runs(workplace, _mills("G54"))
+    _zero_on(workplace, "g54", NEAR)
+    assert _asks_what_stands_there(workplace, _mills("G54")) == []
+    _runs(workplace, _mills("G54"))
+    assert _deepest_over(observer, HIGH) == pytest.approx(-61.0, abs=0.05)
+
+    assert len(_asks_what_stands_there(workplace, _mills("G54"))) == 1
+
+    _runs(workplace, _mills("G54"))
+    assert _deepest_over(observer, HIGH) == pytest.approx(-95.0, abs=0.05)
+
+
+def test_who_zeroes_on_the_table_does_not_say_how_high_the_part_is(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: Beide Teile zählen in Z vom Tisch, und das flache ist zuerst dran. Der Service
+    hielt den Tisch für die Oberseite des hohen, obwohl die Spitze an dessen Kante höher stand
+    (B-328)."""
+    workplace.accept("tool.set_in_spindle", tool=5)
+    for wcs, (x, y, top_mm) in (("g55", FLAT), ("g54", HIGH)):
+        for axis, place in (
+            ("x", (x - 3.0, y + 20.0, top_mm - 4.0)),
+            ("y", (x + 20.0, y - 3.0, top_mm - 4.0)),
+            ("z", (x - 10.0, y + 20.0, -120.0)),
+        ):
+            _put_tip(workplace, *place)
+            position_mm = 0.0 if axis == "z" else -3.0
+            workplace.accept("wcs.zero_axis", axis=axis, wcs=wcs, position_mm=position_mm)
+    workplace.rig.move("G53 G0 Z0")
+    flat = _mills("G55", travels_mm=25.0, cuts_mm=19.0)
+    assert len(_asks_what_stands_there(workplace, flat)) == 1
+
+    _runs(workplace, flat)
+
+    assert _deepest_over(observer, HIGH) == pytest.approx(-95.0, abs=0.05)
+
+
+def test_a_free_way_ends_where_a_new_part_stands(workplace: Workplace, observer: Observer) -> None:
+    """# SAFETY: Er hat bestätigt, dass dort nichts steht, und so war es. Jetzt steht da ein neues,
+    hohes Teil: auf dem Tisch genullt und gleich in voller Tiefe umfräst. Wie hoch es ist, zeigt
+    kein Schnitt (B-330)."""
+    workplace.accept("tool.set_in_spindle", tool=5)
+    for number, (x, y, _) in enumerate((HIGH, FLAT), 1):
+        workplace.type(f"G10 L2 P{number} X{x} Y{y} Z-120 R0")
+    workplace.rig.move("G53 G0 Z0")
+    workplace.forget()
+    flat = _mills("G55", travels_mm=25.0, cuts_mm=19.0)
+    _runs(workplace, _mills("G54", travels_mm=65.0, cuts_mm=59.0))
+    assert len(_asks_what_stands_there(workplace, flat)) == 1
+    _runs(workplace, flat)
+    assert _asks_what_stands_there(workplace, flat) == []
+    around = "G0 X-7 Y-3\nG1 Z2 F3000\nG1 X-3\nG1 Y53\nG1 X63\nG1 Y-3\nG1 X-7\nG0 Z65\n"
+    _runs(workplace, f"G21 G90 G54\nG43 H5\nG0 Z65\n{around}{PARKS}M2\n")
+
+    assert len(_asks_what_stands_there(workplace, flat)) == 1
+
+    _runs(workplace, flat)
+    assert _deepest_over(observer, HIGH) == pytest.approx(-95.0, abs=0.05)
+
+
+def test_without_a_length_the_next_cutter_may_be_longer(
+    workplace: Workplace, observer: Observer
+) -> None:
+    """# SAFETY: T9 steht ohne Länge in der Tabelle. Das hohe Teil ist mit einem 30 mm langen Fräser
+    genullt, das 10 mm flachere danach mit einem 50 mm langen unter derselben Nummer. Der fuhr 5 mm
+    tief ins hohe (B-331)."""
+    workplace.accept("tool.set_in_spindle", tool=9)
+    lower = (FLAT[0], FLAT[1], -70.0)
+    _zero_on(workplace, "g54", HIGH, length_mm=30.0)
+    _zero_on(workplace, "g55", lower, length_mm=50.0)
+    workplace.rig.move("G53 G0 X0 Y120")
+    assert len(_asks_what_stands_there(workplace, _mills("G55", tool=9))) == 1
+
+    _runs(workplace, _mills("G55", tool=9))
+
+    assert _deepest_over(observer, HIGH) == pytest.approx(-65.0, abs=0.05)
+
+
 def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:
     """# SAFETY: LinuxCNC nimmt G52 und G92 nie von selbst zurück. Gestoppt in der dritten Lage,
     fuhr das Programm beim nächsten Mal im Eilgang quer durchs Teil (B-124)."""

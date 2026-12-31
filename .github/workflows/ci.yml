@@ -150,14 +150,17 @@ jobs:
               tests/test_release_chain.py
               tests/test_zero_history_live.py
             minimum: 66
-          - name: Programme
+          - name: Programme starten
+            platform-tests: false
+            selection: tests/test_program_start.py
+            minimum: 86
+          - name: Programme, Lauf und Vorschau
             platform-tests: false
             selection: >-
               tests/test_program_run.py
-              tests/test_program_start.py
               tests/test_preview_process.py
               tests/test_progress.py
-            minimum: 121
+            minimum: 40
           # Zwei Hälften einer Datei. Zusammen brauchten sie über eine halbe Stunde.
           - name: Nullpunkte und Verschiebungen
             platform-tests: false
@@ -195,7 +198,7 @@ jobs:
       # Der Echtzeitteil läuft als root und muss auf den gemeinsamen Speicher
       # des Benutzers zugreifen. Ohne dieses Recht startet LinuxCNC nicht.
       options: --cap-add=IPC_OWNER
-    # Die Achsen fahren so langsam wie in Wirklichkeit. Der längste Auftrag braucht 25 Minuten.
+    # Die Achsen fahren so langsam wie in Wirklichkeit. Der längste Auftrag braucht rund 30 Minuten.
     timeout-minutes: 40
     steps:
       - name: LinuxCNC aus dem Ubuntu-Archiv installieren
@@ -257,7 +260,7 @@ jobs:
   machine-browser:
     name: LinuxCNC im Browser
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -287,9 +290,10 @@ jobs:
         working-directory: ui/browser-tests
       - run: npx playwright install --with-deps chromium
         working-directory: ui/browser-tests
+      # Bis dahin lädt der Container rund 600 Pakete. An manchen Tagen dauert das über 5 Minuten.
       - name: Warten, bis die Steuerung bereit ist
         run: |
-          timeout 300 sh -c '
+          timeout 600 sh -c '
             until curl --silent http://127.0.0.1:8400/api/v1/health | grep --quiet "\"service\": *\"ready\""
             do sleep 2; done'
       # Die Adresse mit Zugangsschlüssel gibt es nur für das Konto, unter dem der Service läuft.
