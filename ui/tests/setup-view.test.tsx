@@ -914,6 +914,7 @@ describe('Einrichten', () => {
     // Ein anderes Fenster fährt X weg. Der Nullpunkt läge dort, und nichts im Dialog sagte es.
     pressGuard.quietMs = 700;
     vi.useFakeTimers();
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
     const at = (x: number) => {
       const position = { ...baseStatus.position, machine: { x, y: 20, z: -5 } };
       return view(available, { ...baseStatus, position });
@@ -925,11 +926,19 @@ describe('Einrichten', () => {
     rendered.rerender(at(10.01));
     expect(screen.queryByText(/inzwischen verfahren/)).not.toBeInTheDocument();
     expect(button(de.setup.zeroConfirm)).toBeEnabled();
-    rendered.rerender(at(42));
-    expect(screen.getByText(/Achse X ist inzwischen verfahren/)).toBeInTheDocument();
-    expect(button(de.setup.zeroConfirm)).toBeDisabled();
-    act(() => vi.advanceTimersByTime(800));
-    expect(button(de.setup.zeroConfirm)).toBeEnabled();
+    // Jedes Mal neu: Vielleicht hat er inzwischen weitergerollt.
+    for (const [times, x] of [
+      [1, 42],
+      [2, 43],
+    ] as const) {
+      rendered.rerender(at(x));
+      expect(screen.getByText(/Achse X ist inzwischen verfahren/)).toBeInTheDocument();
+      expect(seen).toHaveBeenCalledTimes(times);
+      expect(button(de.setup.zeroConfirm)).toBeDisabled();
+      act(() => vi.advanceTimersByTime(800));
+      expect(button(de.setup.zeroConfirm)).toBeEnabled();
+    }
+    seen.mockRestore();
   });
 
   it('SAFETY: setzt keinen, sobald niemand mehr weiß, welcher es wäre', () => {

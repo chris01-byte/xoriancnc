@@ -1,5 +1,6 @@
 import type { ToolEntry, ToolMeasures, ToolTable } from '../../api/protocol';
 import { Dialog } from '../../components/dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate } from '../../i18n/de';
 import { formatMillimetres } from '../../i18n/format';
@@ -58,11 +59,7 @@ export function DeviationsDialog({
           {de.tools.sideDropped}
         </p>
       ) : null}
-      {problem === null ? null : (
-        <p className="note" data-tone="danger" role="alert">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <DialogNote tone="danger">{problem}</DialogNote>}
       <div className="dialog__actions">
         <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
         <TouchButton disabled={!isSettled} onClick={() => onSave(tools)}>

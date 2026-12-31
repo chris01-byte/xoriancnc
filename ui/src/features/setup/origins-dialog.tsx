@@ -4,6 +4,7 @@ import { axes, type StatusFields, type Wcs, type ZeroValues } from '../../api/pr
 import { movedAxes, type ZeroChange } from '../../api/zero-history';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Dialog } from '../../components/dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { TouchButton } from '../../components/touch-button';
 import { causeText, de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMillimetres, formatMoment } from '../../i18n/format';
@@ -76,11 +77,7 @@ export function OriginsDialog({
           </tbody>
         </table>
         {origins === undefined ? <p>{de.setup.zeroUnknown}</p> : null}
-        {problem === null ? null : (
-          <p className="note" data-tone="danger" role="alert">
-            {problem}
-          </p>
-        )}
+        {problem === null ? null : <DialogNote tone="danger">{problem}</DialogNote>}
         <h3>{de.origins.history}</h3>
         {history === null ? null : history.changes.length === 0 ? (
           <p className="hint">{de.origins.nothing}</p>

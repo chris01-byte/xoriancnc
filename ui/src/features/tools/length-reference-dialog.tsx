@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import type { StatusFields } from '../../api/protocol';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import { useStandingStill } from '../../state/use-standing-still';
 import type { CommandSender } from '../setup/use-continuous-jog';
@@ -58,9 +59,9 @@ export function LengthReferenceDialog({
       title={de.tools.heightTitle}
     >
       {here.hasMoved ? (
-        <p className="note" data-tone="caution" role="status">
+        <DialogNote key={here.at} tone="caution">
           {de.tools.heightMoved}
-        </p>
+        </DialogNote>
       ) : null}
       <p>{canSet || isUnderway ? de.tools.heightText : de.tools.notNow}</p>
       <p className="hint">
@@ -68,11 +69,7 @@ export function LengthReferenceDialog({
           ? de.tools.noHeight
           : interpolate(de.tools.heightNow, { reference: referenceText(reference) })}
       </p>
-      {problem === null ? null : (
-        <p className="note" data-tone="danger" role="alert">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <DialogNote tone="danger">{problem}</DialogNote>}
     </ConfirmDialog>
   );
 }

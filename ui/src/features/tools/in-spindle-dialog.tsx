@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { StatusFields } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import type { CommandSender } from '../setup/use-continuous-jog';
 
@@ -65,11 +66,7 @@ export function InSpindleDialog({
         value={chosen}
       />
       <p className="hint">{canTell || isUnderway ? de.tools.otherTool : de.tools.notNow}</p>
-      {problem === null ? null : (
-        <p className="note" data-tone="danger" role="alert">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <DialogNote tone="danger">{problem}</DialogNote>}
     </ConfirmDialog>
   );
 }

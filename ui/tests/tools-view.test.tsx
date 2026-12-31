@@ -770,17 +770,61 @@ describe('Werkzeuglänge', () => {
     expect(button(de.tools.rememberHeight)).toBeEnabled();
     press(de.common.cancel);
 
-    // Beim Messen gegen sie genauso, bis die Länge dasteht.
+    // Beim Messen gegen sie genauso: Zwei Millisekunden nach dem Halt nahm die Taste die Länge von
+    // dort, und der Hinweis lag unter den Knöpfen. Im Feld stand 1 mm zu viel (B-320).
     press('T1');
     press(de.tools.edit);
-    expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
-    rerender(at(-40));
-    expect(screen.getByText(de.tools.heightMoved)).toBeInTheDocument();
-    sendCommand.mockResolvedValueOnce(answer(33.3));
     act(() => vi.advanceTimersByTime(800));
-    press(de.tools.touchOff);
-    await act(async () => undefined);
     expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
+    for (const [z, length] of [
+      [-40, 33.3],
+      [-39, 34.3],
+    ] as const) {
+      expect(button(de.tools.touchOff)).toBeEnabled();
+      rerender(at(z));
+      expect(screen.getByText(de.tools.heightMoved)).toBeInTheDocument();
+      expect(button(de.tools.touchOff)).toBeDisabled();
+      act(() => vi.advanceTimersByTime(800));
+      sendCommand.mockResolvedValueOnce(answer(length));
+      press(de.tools.touchOff);
+      await act(async () => undefined);
+      // Bis die Länge dasteht. Fährt Z danach noch einmal, gilt es wieder.
+      expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Länge (mm)')).toHaveValue(String(length));
+    }
+  });
+
+  it('SAFETY: rollt auch in den anderen Dialogen ins Bild, was jemand lesen muss', async () => {
+    // Auf kleinen Bildschirmen stand es unter den Knöpfen, und sie taten scheinbar nichts (B-321).
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const service = deviating();
+    const { rerender } = render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    const refuses = async (why: string, ...keys: string[]) => {
+      service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy', why));
+      const dialog = within(screen.getByRole('dialog'));
+      keys.forEach((name) => fireEvent.click(dialog.getByRole('button', { name })));
+      await screen.findByText(why);
+      expect(seen.mock.contexts.at(-1)).toHaveTextContent(why);
+    };
+    for (const why of ['Es fährt gerade.', 'Es fährt noch.']) {
+      if (why.endsWith('gerade.')) press(de.tools.compare);
+      await refuses(why, de.tools.takeOver);
+    }
+    press(de.common.cancel);
+    press(de.tools.whatIsInKey);
+    await refuses('Es fährt schon wieder.', 'T1', de.tools.tell);
+    press(de.common.cancel);
+    press(de.tools.heightKey);
+    await refuses('Es fährt immer noch.', de.tools.rememberHeight);
+    // Auch beim zweiten Mal: Vielleicht hat er inzwischen weitergerollt.
+    for (const z of [-1, -2]) {
+      seen.mockClear();
+      const position = { ...baseStatus.position, machine: { x: 10, y: 20, z } };
+      rerender(<View sendCommand={service.sendCommand} status={{ ...baseStatus, position }} />);
+      expect(seen.mock.contexts.at(-1)).toHaveTextContent(de.tools.heightMoved);
+    }
+    seen.mockRestore();
   });
 
   it.each([

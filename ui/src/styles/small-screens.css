@@ -325,6 +325,10 @@
     grid-auto-flow: row;
   }
 
+  .dialog__body:has(.dialog__actions > :nth-child(3)) {
+    scroll-padding-bottom: 258px;
+  }
+
   .ranges :is(th, td) {
     padding-inline: 6px;
     overflow-wrap: anywhere;

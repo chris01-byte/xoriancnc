@@ -47,8 +47,9 @@
   align-content: start;
   padding: 16px 18px 0;
   overflow: auto;
-  /* So hoch sind die Knöpfe unten. Sonst liegt darunter, was die Tabulatortaste erreicht. */
-  scroll-padding-bottom: 90px;
+  /* So hoch sind die Knöpfe unten mit dem gelben Pfeil darüber. Sonst liegt darunter, was die
+     Tabulatortaste erreicht oder was gerade dazukam. */
+  scroll-padding-bottom: 114px;
   overscroll-behavior: contain;
   container-type: scroll-state;
   outline: none;

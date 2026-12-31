@@ -84,11 +84,15 @@ describe('Nullpunkte', () => {
     // Y und Z kommen nicht zurück. Vielleicht hat sie seither jemand gesetzt.
     expect(question.getByText(/G54 wieder bei X 10\. Alles andere bleibt/)).toBeInTheDocument();
     expect(sendCommand).toHaveBeenCalledTimes(1);
+    // SAFETY: Bei einer alten Änderung hat er weit hinabgerollt, und die Absage steht darüber (B-321).
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
     const refusal = rejectedResponse('x', 'not_available', 'Inzwischen gilt etwas anderes.');
     sendCommand.mockResolvedValueOnce(refusal);
     fireEvent.click(question.getByRole('button', { name: 'Zurücknehmen' }));
     expect(sendCommand).toHaveBeenLastCalledWith('wcs.take_back', { change: 17 });
     expect(await screen.findByRole('alert')).toHaveTextContent('Inzwischen gilt etwas anderes.');
+    expect(seen.mock.contexts.at(-1)).toHaveTextContent('Inzwischen gilt etwas anderes.');
+    seen.mockRestore();
   });
 
   it('nennen in der Rückfrage auch eine Drehung, die zurückgeht', async () => {

@@ -508,8 +508,8 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Eine Länge lässt sich ohne Bezugshöhe holen',
-        '<TouchButton disabled={touchOffProblem !== null} onClick={() => void measure()}>',
-        '<TouchButton onClick={() => void measure()}>',
+        'disabled={touchOffProblem !== null || !isSettled}',
+        'disabled={!isSettled}',
       ],
       [
         'Die Länge vom Service landet im falschen Feld',
@@ -523,19 +523,14 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Warum es keine Länge gibt, sagt niemand',
-        'const problem = measured?.problem ?? why;',
-        'const problem = why;',
+        '{locked(measured.problem)}',
+        '{de.tools.touchOffHint}',
       ],
       ['Ein Werkzeug ohne Durchmesser geht hinaus', '    diameter_mm > 0 &&\n', ''],
       [
         'Warum das Speichern nicht ging, steht nicht da',
         'const refusal = invalid ?? problem;',
         'const refusal = invalid;',
-      ],
-      [
-        'Warum das Speichern nicht ging, steht außerhalb des Bildes',
-        '            ref={bringIntoView}\n            role="alert"',
-        '            role="alert"',
       ],
       [
         'Dieselbe Absage noch einmal bleibt außerhalb des Bildes',
@@ -549,13 +544,23 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Fuhr Z inzwischen weg, sagt der Dialog mit der Länge nichts',
-        'hasMoved && measured === null',
-        'hasMoved && measured !== null',
+        'here.hasMoved && here.at !== measuredAt',
+        'here.hasMoved && here.at === measuredAt',
       ],
       [
         'Dass Z verfahren ist, steht noch da, wenn die Länge längst gerechnet ist',
-        'hasMoved && measured === null',
-        'hasMoved',
+        'here.hasMoved && here.at !== measuredAt',
+        'here.hasMoved',
+      ],
+      [
+        'Fährt Z nach dem Messen noch einmal weg, sagt der Dialog nichts mehr',
+        'here.at !== measuredAt',
+        'measuredAt === undefined',
+      ],
+      [
+        'Fuhr Z inzwischen weg, nimmt ein Druck, der noch der alten Höhe galt, die Länge von dort',
+        'disabled={touchOffProblem !== null || !isSettled}',
+        'disabled={touchOffProblem !== null}',
       ],
       [
         'Eine Nummer gibt es zweimal',
@@ -573,6 +578,11 @@ export const viewFaults: readonly FaultyFile[] = [
     file: 'features/tools/deviations-dialog.tsx',
     tests: ['tools-view'],
     faults: [
+      [
+        'Warum sich die Maße nicht übernehmen ließen, steht unter den Knöpfen',
+        '<DialogNote tone="danger">{problem}</DialogNote>',
+        '<p className="note">{problem}</p>',
+      ],
       [
         '„Maße von LinuxCNC“ speichert die alte Länge',
         'length_mm: measures.length_mm, diameter_mm',
@@ -604,6 +614,11 @@ export const viewFaults: readonly FaultyFile[] = [
     file: 'features/tools/in-spindle-dialog.tsx',
     tests: ['tools-view'],
     faults: [
+      [
+        'Warum „So ist es“ nicht galt, steht unter den Knöpfen',
+        '<DialogNote tone="danger">{problem}</DialogNote>',
+        '<p className="note">{problem}</p>',
+      ],
       [
         'Vorgewählt ist, was die Steuerung ohnehin glaubt',
         'useState<number>();',
@@ -671,6 +686,16 @@ export const viewFaults: readonly FaultyFile[] = [
         'const touches = de.tools.touchesEmpty;',
       ],
       [
+        'Warum sich die Höhe nicht merken ließ, steht unter den Knöpfen',
+        '<DialogNote tone="danger">{problem}</DialogNote>',
+        '<p className="note" role="alert">{problem}</p>',
+      ],
+      [
+        'Fährt Z noch einmal weg, bleibt der Hinweis zur Bezugshöhe unter den Knöpfen',
+        '<DialogNote key={here.at} tone="caution">',
+        '<DialogNote tone="caution">',
+      ],
+      [
         'Fuhr Z inzwischen weg, sagt der Dialog zur Bezugshöhe nichts',
         '{here.hasMoved ? (',
         '{here.hasMoved && problem !== null ? (',
@@ -679,6 +704,22 @@ export const viewFaults: readonly FaultyFile[] = [
         'Fuhr Z inzwischen weg, trifft ein Druck, der noch der alten Höhe galt',
         'content={`${text} ${here.at}`}',
         'content={text}',
+      ],
+    ],
+  },
+  {
+    file: 'components/dialog-note.tsx',
+    tests: ['origins-dialog', 'setup-view', 'tools-view'],
+    faults: [
+      [
+        'Was in einem Dialog dazukommt, steht außerhalb des Bildes',
+        '      ref={bringIntoView}\n',
+        '',
+      ],
+      [
+        'Ein Vorlesegerät meldet eine Absage erst, wenn gerade nichts anderes ist',
+        "role={tone === 'danger' ? 'alert' : 'status'}",
+        'role="status"',
       ],
     ],
   },
@@ -718,6 +759,11 @@ export const viewFaults: readonly FaultyFile[] = [
     file: 'features/setup/zero-dialog.tsx',
     tests: ['setup-view'],
     faults: [
+      [
+        'Fährt die Achse noch einmal weg, bleibt der Hinweis beim Nullen unter den Knöpfen',
+        '<DialogNote key={here.at} tone="caution">',
+        '<DialogNote tone="caution">',
+      ],
       [
         'Bei mehreren Nullpunktsystemen ist das erste vorgewählt',
         'useState<Wcs>();',
@@ -774,6 +820,11 @@ export const viewFaults: readonly FaultyFile[] = [
     file: 'features/setup/origins-dialog.tsx',
     tests: ['origins-dialog'],
     faults: [
+      [
+        'Warum sich eine alte Änderung nicht zurücknehmen ließ, steht weit darüber',
+        '<DialogNote tone="danger">{problem}</DialogNote>',
+        '<p className="note" role="alert">{problem}</p>',
+      ],
       [
         'Zurücknehmen geht ohne Rückfrage',
         'onClick={() => setDoubted(change)}',

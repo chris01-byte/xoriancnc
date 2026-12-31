@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import type { Activity, StatusFields } from '../src/api/protocol';
+import type { Activity, Axis, CommandAction, StatusFields } from '../src/api/protocol';
 import { activities, wcsValues } from '../src/api/protocol';
 import {
   acceptedResponse,
   baseStatus,
+  rejectedResponse,
   toolChangeStatus,
   toolTable,
   withProgram,
@@ -149,6 +150,129 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     return service;
   },
 };
+
+const busy =
+  'Gerade fährt eine Achse. Bitte warten, bis alles steht, und es dann noch einmal versuchen.';
+
+/** Der Service lehnt es ab. */
+function refuse(service: FakeService, action: CommandAction): void {
+  service.answers[action] = ({ id }) => rejectedResponse(id, 'busy', busy);
+}
+
+/** Ein anderes Fenster fährt eine Achse weg. */
+function driveAway(service: FakeService, axis: Axis): void {
+  const { machine } = baseStatus.position;
+  service.show({
+    position: { ...baseStatus.position, machine: { ...machine, [axis]: machine[axis] + 1 } },
+  });
+}
+
+async function editFirstTool(page: Page): Promise<FakeService> {
+  const service = await FakeService.open(page);
+  await openView(page, 'Werkzeuge');
+  await button(page, 'T1').click();
+  await button(page, 'Bearbeiten').click();
+  return service;
+}
+
+/** Alles, was in einem offenen Dialog dazukommt und jemand lesen muss, bevor er weiterdrückt. */
+const additions: Record<string, (page: Page) => Promise<string>> = {
+  'Nullpunkt setzen, und die Achse fährt weg': async (page) => {
+    const systems = manyOrigins.systems.slice(0, 3);
+    const origins = { ...manyOrigins, systems };
+    const service = await FakeService.open(page, { ...baseStatus, origins });
+    await button(page, 'X auf 0 setzen').click();
+    driveAway(service, 'x');
+    return 'Achse X ist inzwischen verfahren';
+  },
+  'Zurücknehmen einer alten Änderung, abgelehnt': async (page) => {
+    const service = await covers['Nullpunkte mit langem Verlauf']!(page);
+    refuse(service, 'wcs.take_back');
+    await button(page, 'Zurücknehmen').last().click();
+    await page
+      .getByRole('dialog', { name: 'Zurücknehmen' })
+      .getByRole('button', { name: 'Zurücknehmen' })
+      .click();
+    return busy;
+  },
+  'Länge aus Z-Position, und Z fährt weg': async (page) => {
+    driveAway(await editFirstTool(page), 'z');
+    return 'Z ist inzwischen verfahren';
+  },
+  'Länge aus Z-Position, abgelehnt': async (page) => {
+    refuse(await editFirstTool(page), 'tool.length_from_position');
+    await button(page, 'Länge aus Z-Position').click();
+    return busy;
+  },
+  'Werkzeug speichern, abgelehnt': async (page) => {
+    refuse(await editFirstTool(page), 'tool.table.update');
+    await button(page, 'Werkzeug speichern').click();
+    return busy;
+  },
+  'Maße übernehmen, abgelehnt': async (page) => {
+    const service = await FakeService.open(page);
+    const tools = [1, 2, 3, 4, 5].map((tool) => ({ ...toolTable.tools[0]!, tool, pocket: tool }));
+    const deviations = tools.map(({ tool }) => ({ ...measures, tool }));
+    service.answers['tool.table.get'] = ({ id }) => ({
+      ...acceptedResponse(id),
+      data: { ...toolTable, tools, deviations },
+    });
+    refuse(service, 'tool.table.update');
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Vergleichen').click();
+    await button(page, 'Maße von LinuxCNC').click();
+    return busy;
+  },
+  'Was steckt, abgelehnt': async (page) => {
+    const tool = { ...baseStatus.tool, number: 0, confirmed: false, last_number: 2 };
+    const service = await FakeService.open(page, { ...baseStatus, tool });
+    refuse(service, 'tool.set_in_spindle');
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Was steckt?').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'T2' }).click();
+    await button(page, 'So ist es').click();
+    return busy;
+  },
+  'Bezugshöhe, und Z fährt weg': async (page) => {
+    driveAway(await covers.Bezugshöhe!(page), 'z');
+    return 'Z ist inzwischen verfahren';
+  },
+  'Bezugshöhe, abgelehnt': async (page) => {
+    refuse(await covers.Bezugshöhe!(page), 'tool.length_reference.set');
+    await button(page, 'Höhe merken').click();
+    return busy;
+  },
+};
+
+/** Dazu der kleine Bildschirm, wenn jemand darauf tippt und die Bildschirmtastatur offen ist. */
+const readingScreens = { ...screens, '1024 × 330': { width: 1024, height: 330 } };
+for (const [name, { height, width }] of Object.entries(readingScreens)) {
+  test.describe(`SAFETY: Was in einem Dialog dazukommt, ist auf ${name} ganz zu lesen`, () => {
+    test.use({ viewport: { width, height } });
+
+    for (const [addition, provoke] of Object.entries(additions)) {
+      test(addition, async ({ page }) => {
+        const says = await provoke(page);
+        const note = page.locator('.dialog .note', { hasText: says });
+        await expect(note).toBeVisible();
+        await expect.poll(() => hiddenPartsOf(note)).toEqual([]);
+      });
+    }
+  });
+}
+
+/** Welche Stellen eines Hinweises gerade etwas verdeckt oder außerhalb des Bildes liegen. */
+function hiddenPartsOf(note: Locator): Promise<string[]> {
+  return note.evaluate((element) => {
+    const { height, left, top, width } = element.getBoundingClientRect();
+    return [0.02, 0.5, 0.98].flatMap((x) =>
+      [0.05, 0.5, 0.95].flatMap((y) => {
+        const hit = document.elementFromPoint(left + width * x, top + height * y);
+        return element.contains(hit) ? [] : [`${x}/${y}: ${hit?.className ?? 'außerhalb'}`];
+      }),
+    );
+  });
+}
 
 for (const [name, size] of Object.entries(screens)) {
   test.describe(name, () => {

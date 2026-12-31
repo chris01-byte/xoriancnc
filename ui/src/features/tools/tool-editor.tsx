@@ -9,10 +9,12 @@ import {
 } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { Dialog } from '../../components/dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { NumberField } from '../../components/number-field';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMillimetres, parseNumber } from '../../i18n/format';
+import { useSettled } from '../../state/press-guard';
 import { useStandingStill } from '../../state/use-standing-still';
 import type { CommandSender } from '../setup/use-continuous-jog';
 import { referenceText } from './reference-text';
@@ -57,7 +59,12 @@ export function ToolEditor({
   const [measured, setMeasured] = useState<Measured | null>(null);
   /** Wie oft jemand speichern wollte. Jede Absage rollt neu ins Bild. */
   const [attempts, setAttempts] = useState(0);
-  const { hasMoved } = useStandingStill(at);
+  const here = useStandingStill(at);
+  // SAFETY: Another window drove Z up, and 2 ms after it had stopped the finger that was already on its
+  // way took the length from there. It was 1 mm too long (B-320).
+  const isSettled = useSettled(`${here.at}`);
+  /** Dort stand Z, als jemand zuletzt gemessen hat. */
+  const [measuredAt, setMeasuredAt] = useState<number>();
   /**
    * SAFETY: The service calculates it, in machine coordinates. This page once took the position in
    * the chosen coordinate system, with whatever length was in force (B-41, B-118).
@@ -65,6 +72,7 @@ export function ToolEditor({
   const measure = async () => {
     const before = draft.length_mm;
     setMeasured(null);
+    setMeasuredAt(here.at);
     try {
       const response = await sendCommand('tool.length_from_position', {});
       if (response.status === 'rejected') return setMeasured({ problem: rejectionText(response) });
@@ -117,13 +125,16 @@ export function ToolEditor({
         />
         {field('diameter_mm', de.tools.diameter)}
         {field('length_mm', de.tools.length)}
-        <TouchButton disabled={touchOffProblem !== null} onClick={() => void measure()}>
+        <TouchButton
+          disabled={touchOffProblem !== null || !isSettled}
+          onClick={() => void measure()}
+        >
           {de.tools.touchOff}
         </TouchButton>
-        {hasMoved && measured === null ? (
-          <p className="note" data-tone="caution" role="status">
+        {here.hasMoved && here.at !== measuredAt ? (
+          <DialogNote key={here.at} tone="caution">
             {de.tools.heightMoved}
-          </p>
+          </DialogNote>
         ) : null}
         <MeasuredNote measured={measured} why={touchOffProblem} />
         <label className="field field--wide">
@@ -135,17 +146,9 @@ export function ToolEditor({
           />
         </label>
         {refusal === null ? null : (
-          // SAFETY: It scrolls into view. On a low screen it stood below the keys, and „Werkzeug
-          // speichern“ seemed to do nothing (B-313).
-          <p
-            className="note"
-            data-tone="danger"
-            key={`${attempts} ${refusal}`}
-            ref={bringIntoView}
-            role="alert"
-          >
+          <DialogNote key={`${attempts} ${refusal}`} tone="danger">
             {refusal}
-          </p>
+          </DialogNote>
         )}
         <div className="dialog__actions">
           <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
@@ -161,38 +164,36 @@ export function ToolEditor({
 /**
  * Woher die Länge kommt, oder warum es gerade keine gibt.
  *
- * SAFETY: It scrolls into view. On a low screen the refusal appeared below the keys, and the length of
- * before stood there as if it had just been taken over.
+ * SAFETY: On a low screen the refusal appeared below the keys, and the length of before stood there as
+ * if it had just been taken over.
  */
 function MeasuredNote({ measured, why }: { measured: Measured | null; why: string | null }) {
   if (measured !== null && 'length_mm' in measured) {
     const { length_mm, reference } = measured;
     return (
-      <p className="note" data-tone="action" key={length_mm} ref={bringIntoView} role="status">
+      <DialogNote key={length_mm} tone="action">
         {interpolate(de.tools.touchOffDone, {
           length: formatMillimetres(length_mm),
           reference: referenceText(reference),
         })}
-      </p>
+      </DialogNote>
     );
   }
-  const problem = measured?.problem ?? why;
-  return problem === null ? (
+  const locked = (problem: string) => interpolate(de.tools.touchOffLocked, { reason: problem });
+  if (measured !== null) {
+    return (
+      <DialogNote key={measured.problem} tone="caution">
+        {locked(measured.problem)}
+      </DialogNote>
+    );
+  }
+  return why === null ? (
     <p className="hint">{de.tools.touchOffHint}</p>
   ) : (
-    <p
-      className="note"
-      data-tone="caution"
-      key={problem}
-      ref={measured === null ? null : bringIntoView}
-    >
-      {interpolate(de.tools.touchOffLocked, { reason: problem })}
+    <p className="note" data-tone="caution">
+      {locked(why)}
     </p>
   );
-}
-
-function bringIntoView(note: HTMLElement | null): void {
-  note?.scrollIntoView({ block: 'nearest' });
 }
 
 function toDraft(entry: ToolEntry | null): ToolDraft {

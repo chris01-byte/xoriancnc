@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { wcsValues, type Axis, type StatusFields, type Wcs } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { DialogNote } from '../../components/dialog-note';
 import { NumberField } from '../../components/number-field';
 import { de, interpolate } from '../../i18n/de';
 import { formatMillimetres, parseNumber } from '../../i18n/format';
@@ -95,9 +96,9 @@ export function ZeroDialog({ at, axis, canZero, onCancel, onConfirm, origins }: 
                 })}
       </p>
       {here.hasMoved ? (
-        <p className="note" data-tone="caution" role="status">
+        <DialogNote key={here.at} tone="caution">
           {interpolate(de.setup.zeroMoved, { axis: name })}
-        </p>
+        </DialogNote>
       ) : null}
     </ConfirmDialog>
   );
