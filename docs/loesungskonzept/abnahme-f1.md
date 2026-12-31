@@ -78,7 +78,9 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Noch einmal starten, einen Wechsel bestätigen und sofort „Stopp" drücken. Alles steht.
 - [ ] `nut.ngc` noch einmal laden und „Start" drücken. Der Dialog fragt jetzt nach der Werkzeuglänge: In der
       Tabelle stehen Längen, und dieses Programm rechnet ohne. Im Simulator bestätigen. An der Maschine kann
-      es so um die ganze Länge zu tief fahren. War Z seit dem „Stopp" nicht ganz oben, fragt er auch danach.
+      es so um die ganze Länge zu tief fahren. Deshalb kommt es auch dem Teil von `drei-werkzeuge.ngc` näher als
+      dieses, und der Dialog fragt, ob das noch dort steht. War Z seit dem „Stopp" nicht ganz oben, fragt er auch
+      danach.
 
 **Nullpunkte und Werkzeuge**
 

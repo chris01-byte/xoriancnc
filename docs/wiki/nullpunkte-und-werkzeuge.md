@@ -210,7 +210,8 @@ ginge die gemessene Länge dabei verloren.
 > **Wird eine Länge kürzer, mit der Z genullt ist, stimmt eines von beiden nicht mehr,** und das nächste Programm fährt um
 > den Unterschied zu tief. Das gilt für **„Maße der Tabelle“** nach dem Vermessen genauso wie für eine von Hand
 > berichtigte Länge. Danach Z mit diesem Werkzeug neu setzen. Hat man die Längenkorrektur an und Z mit dem Knopf genullt,
-> fragt der Startdialog danach. Steckt unter derselben Nummer jetzt ein anderer Fräser, darf man bestätigen.
+> fragt der Startdialog danach, aber **erst ab mehr als 0,5 mm:** Weniger trägt ein, wer einen abgenutzten Fräser
+> nachstellt, und der will genau das. Steckt unter derselben Nummer jetzt ein anderer Fräser, darf man bestätigen.
 
 ## Z einrichten, Schritt für Schritt
 

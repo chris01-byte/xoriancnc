@@ -228,7 +228,8 @@ jobs:
     container:
       image: ubuntu:26.04
       options: --cap-add=IPC_OWNER --cap-add=NET_ADMIN --cap-add=SYS_ADMIN
-    timeout-minutes: 15
+    # Der Test selbst braucht drei Minuten, das Ubuntu-Archiv an schlechten Tagen eine Viertelstunde.
+    timeout-minutes: 35
     steps:
       - name: LinuxCNC und einen C-Compiler aus dem Ubuntu-Archiv installieren
         run: |
