@@ -131,17 +131,19 @@ Kopie in einem Nest zählt einzeln. Was darüber hinausgeht, vergisst er, und da
 
 - Wo gefräst wurde, als Rechtecke in X und Y, und an welchem Nullpunkt. Das Teil reicht wohl bis zu ihm und bis zu 50 mm
   über alles hinaus: Eine Platte ist größer als das Loch in ihr. Ein breiterer Fräser kommt ihm um so viel eher zu nahe,
-  wie er breiter ist. Hat dort nur jemand genullt, weiß niemand, wie weit es reicht, und jeder Weg zählt. Mehr als 30
-  Rechtecke sind es nie. Dann werden die zwei eines, die am nächsten beieinanderliegen, und nie zwei über eine Lücke
-  hinweg, in der ein anderes Teil stehen könnte (B-339).
+  wie er breiter ist. Hat dort nur jemand genullt, weiß niemand, wie weit es reicht, und jeder Weg zählt. Nur durch das
+  Teil, an dem das Programm gerade fräst, reicht kein anderes hindurch. Sonst fragte der Dialog in einer Serie aus zwei
+  Schraubstöcken bei jedem Stück (B-357). Mehr als 30 Rechtecke sind es nie. Dann werden die zwei eines, die am nächsten
+  beieinanderliegen, und nie zwei über eine Lücke hinweg, in der ein anderes Teil stehen könnte (B-339).
 - Ab welcher Höhe der Spitze dort sicher Luft war: so hoch, wie das Programm vor dem Schnitt zur Seite fuhr. Die Tiefe
   neben dem Teil oder zwischen zwei Lagen zählt nicht, und die Höhe, in der es beim Start zufällig stand, auch nicht.
   Wer Z nullt, sagt es genauer, 1 mm über der Spitze. Fuhr es nur ganz oben, weiß es niemand.
 - Wo seine Oberseite ist, falls man das weiß. Dort hat jemand Z genullt, oder kein Schnitt liegt über dem Nullpunkt,
   dann ist der sie wohl. Ein Schnitt allein zeigt sie nicht, der erste geht vielleicht gleich 5 mm tief. Und wer von
   mehr als 20 mm darüber im Vorschub eintaucht, schneidet vielleicht eine dicke Platte in einem Zug bis auf den Tisch
-  durch, auf dem der Nullpunkt liegt (B-343). Eine Rampe oder Wendel beginnt in der Luft und zählt nur mit ihrem Ende
-  (B-326).
+  durch, auf dem der Nullpunkt liegt (B-343). Ebenso, wer von so hoch im Eilgang neben ihr bis dicht über ihn hinabfährt
+  (B-355). Hat jemand Z mitten auf dem Teil genullt, zählt trotzdem das (B-356). Eine Rampe oder Wendel beginnt in der
+  Luft und zählt nur mit ihrem Ende (B-326).
 
 Drei Mal gilt eine Höhe nicht, die jemand beim Nullen gezeigt hat: wenn die Spitze für X oder Y höher stand als für Z,
 denn vielleicht ist Z daneben auf dem Tisch gesetzt (B-328), wenn er das Nullen zurücknimmt, denn dann stand sie wohl
@@ -153,16 +155,31 @@ Von einem Nullpunkt aus lassen sich auch zwei Teile fräsen. Deshalb zählt jede
 rechten Schraubstock fräst oder nullt, sagt nichts über das Teil im linken. Und wer immer nur G54 benutzt und es für ein
 zweites Teil neu nullt, nimmt das erste damit nicht vom Tisch (B-327). Weg ist davon nur, was dort lag, wo das neue
 berührt oder gefräst ist, samt dem Stück dazwischen. So fragt der Dialog bei Einzelstücken im selben Schraubstock nicht
-nach den Bohrungen des letzten (B-332). Liegt in diesem Stück die Ecke eines anderen, etwa eines schmalen hohen zwischen
-zwei flachen, steht es noch da (B-341). Ebenso das, was ein Messerkopf beim Überlauf nur überfährt: Seine Bahn geht weit
-über das eigene Teil hinaus (B-342).
+nach den Bohrungen des letzten (B-332). Liegt in diesem Stück die Ecke eines anderen oder eine Stelle, an der daran
+gearbeitet ist, etwa eines schmalen hohen zwischen zwei flachen, steht es noch da (B-341, B-354). Ebenso das, was ein
+Messerkopf beim Überlauf nur überfährt: In der Richtung seiner Bahnen geht er weit über das eigene Teil hinaus (B-342,
+B-356). Umgekehrt verliert das andere nur seinen eigenen Überlauf, wenn das neue allein darin liegt (B-351). Und zeigt
+eine Kontur, wo ein geplantes Teil endet, gilt dessen Überlauf nicht mehr als Teil (B-357).
+
+Zwei Teile stehen nie an derselben Stelle. Überdeckt das neue das alte um 15 mm und ragt daneben heraus, ist es ein
+anderes, und vom alten ist nichts mehr da, auch nicht sein anderes Ende 200 mm weiter. Sonst fragte der Dialog auf einem
+großen Tisch, auf dem jedes Stück woanders liegt, bei zwei von drei Starts nach Resten, die es nicht gibt (B-358). Das
+gilt nur, wenn eine Bahn einmal um das alte herumging und es sein Rechteck fast ganz füllt. In einer geplanten Fläche
+standen vielleicht zwei, und in der freien Ecke einer L-förmigen Platte hat ein anderes Platz.
 
 Ein Teil ist nicht so groß wie das, das gestern an seiner Stelle lag. War das eine große Platte oder der geplante Tisch,
 galten sonst alle kleinen Teile darauf als eines, und wer an einem fräste, nahm das andere mit weg (B-338). Von einem
-großen Rechteck ist deshalb nach einem neuen Teil nur das weg, was höchstens 50 mm neben dessen Schnitten liegt. So
-bleibt auch von zwei Rohteilen, die in einem Zug geplant sind, das eine stehen, wenn das andere getauscht wird. Und liegt
-der Nullpunkt eines anderen Systems an derselben Ecke, nur tiefer, ist es wohl der zweite am selben Teil, etwa auf dem
-Boden einer Tasche. Wer von dort graviert, hat kein neues Teil an diese Stelle gelegt (B-349).
+großen Rechteck ist deshalb nach einem neuen Teil nur das weg, was höchstens 50 mm neben dessen Schnitten liegt, auch
+wenn jemand nur G54 benutzt und schon nach einer einzigen Bahn (B-353). So bleibt auch von zwei Rohteilen, die in einem
+Zug geplant sind, das eine stehen, wenn das andere getauscht wird. Und liegt der Nullpunkt eines anderen Systems an
+derselben Ecke, nur tiefer, ist es wohl der zweite am selben Teil, etwa auf dem Boden einer Tasche. Wer von dort
+graviert, hat kein neues Teil an diese Stelle gelegt (B-349).
+
+Wer ein Teil umspannt oder von einem zweiten Nullpunkt aus bohrt, fräst daran oft nur ein paar Stellen. Wo sein Rand
+ist, hat nur das Programm davor gezeigt. Was von ihm höchstens 50 mm neben den neuen Schnitten liegt, geht deshalb auf
+das neue über (B-350). Es sagt aber nur, wie weit das Teil wohl reicht, und nicht, dass dort dieses steht: Sind zwei in
+einem Zug geplant und ist das rechte jetzt ein anderes, liegt sein Stück der Fläche auch auf dem linken. Als eigener
+Grund zählt es darum nie.
 
 Welche Berührungen zu einem Teil gehören: Bis Z gesetzt ist, richtet jemand es noch ein, und jede zählt dazu. Danach nur
 noch die an derselben Ecke und dort, wo an ihr schon gefräst oder berührt ist. Liegt sie weiter weg, ist es ein anderes
@@ -198,7 +215,9 @@ Schraubstöcke sind nie genau gleich hoch. Nicht im Weg ist ein Arbeitsplatz nur
    eine Stelle, an der am anderen eben jemand genullt hat, gar nicht: Vielleicht ist das schon das neue Teil. Weiter weg
    gilt es auch dann. Sonst fragte der Dialog von Loch zu Loch, wenn jemand zuerst alle Teile nullt (B-348). Wo es zum
    ersten Mal fräst, darf ein Programm am eigenen Teil so tief hinab, wie es will. Nur im Eilgang genau auf die Stelle,
-   an der eben jemand genullt hat, darf es das nicht: Dort stand die Spitze gerade auf dem Teil (B-324).
+   an der eben jemand genullt hat, darf es das nicht: Dort stand die Spitze gerade auf dem Teil (B-324). Und auch ein
+   Schnitt ist eine Frage, wenn er durch das führt, was an einem anderen gefräst ist und noch dasteht, etwa wenn die
+   eigene Bahn in ihm endet (B-351).
 4. Auf demselben Weg, höchstens 2 mm daneben, ist nach einer Bestätigung schon ein Programm bis zu seinem Ende gekommen.
    Mehr darf es nicht sein: Vielleicht führte er 2 mm am hohen Teil vorbei (B-346). Das gilt, bis dort wieder ein
    Programm fräst oder jemand nullt, und auch danach, wenn der Weg über der Oberseite dieses Teils liegt. Sonst fragte
@@ -206,9 +225,10 @@ Schraubstöcke sind nie genau gleich hoch. Nicht im Weg ist ein Arbeitsplatz nur
    Oberseite, fragt er wieder: Eine Kontur in voller Tiefe zeigt nicht, wie hoch das Teil ist (B-330). Fräst dort
    dasselbe Programm, ändert das nichts: Mancher lädt eine Datei für beide Schraubstöcke und wählt nur das
    Nullpunktsystem von Hand. Ausgenommen ist allein der Weg über das eigene Teil, bevor es daran fräst, denn dort steht
-   es bei jedem Lauf. Fährt es dagegen zu tief über eines, das es schon gefräst hat, wird dieser Weg nie frei. Dass er
-   bei einem Trockenlauf ohne Teile frei war, beweist nichts (beides B-340). Ein Programm erkennt der Service am Inhalt,
-   nicht am Namen: Mancher speichert jedes Teil als „job.ngc“.
+   es bei jedem Lauf. Das gilt nur, solange er über allem liegt, was es dort fräst (B-352). Fährt es zu tief über eines,
+   das es schon gefräst hat, wird dieser Weg nie frei. Dass er bei einem Trockenlauf ohne Teile frei war, beweist nichts
+   (beides B-340). Ein Programm erkennt der Service am Inhalt, nicht am Namen: Mancher speichert jedes Teil als
+   „job.ngc“.
 
 Manches CAM schreibt jede Fahrt mit `G1`, auch die zum Teil. Als Schnitt gilt deshalb nur, was tiefer liegt als die
 Höhe, in der es kurz davor fuhr, und nie die erste Fahrt zu seinem Teil. Steht das Werkzeug beim Start schon genau am
@@ -248,9 +268,12 @@ Was sie nicht sieht:
 - ein höheres Teil im selben Schraubstock, wenn niemand neu nullt, etwa weil Z immer auf dem Tisch liegt;
 - ein Teil, an dem jemand nur X und Y genullt hat, ehe er mit demselben Nullpunktsystem am Nachbarn weitermacht: Bis Z
   gesetzt ist, hält er alle Berührungen für eines;
-- wo genau der Rand eines Nachbarn ist, an dem nur gebohrt ist. Fährt ein Fräser am eigenen Teil beim Überlauf in diesen
-  Rand, ohne die Bohrungen zu erreichen, fällt das nicht auf. Fragte er hier, käme die Frage bei jeder Kontur neben einem
-  anderen Teil;
+- wo genau der Rand eines Nachbarn ist, an dem nur gebohrt oder genullt ist. Fährt ein Fräser am eigenen Teil beim
+  Überlauf in diesen Rand, ohne die Bohrungen zu erreichen, fällt das nicht auf. Fragte er hier, käme die Frage bei
+  jeder Kontur neben einem anderen Teil. **Das ist die größte Lücke** (siehe die Messung unten);
+- dass ein Messerkopf diesmal gar nicht überlief. Endet seine Bahn schon auf dem Teil und liegt darin eine Kontur, hält
+  er es für so klein wie sie;
+- ein Teil, das im Überlauf eines gestoppten Programms steht, wenn für beide dasselbe Nullpunktsystem gilt;
 - ein Teil, das nach einer Bestätigung wieder an seinem alten Platz steht, bevor daran jemand arbeitet;
 - dass ein Teil irgendwo höher ist als dort, wo es berührt und gefräst wird, zum Beispiel eine Nabe auf einem Flansch,
   wenn der Nullpunkt auf dem Flansch liegt;
@@ -258,18 +281,38 @@ Was sie nicht sieht:
   die Höhe des zweiten, geht es ohne Frage durch das, woran es eben gefräst hat. Mit zwei Nullpunkten fällt es auf;
 - die wahre Form. Als gefräst gilt das Rechteck um eine Bahn. Was in der freien Ecke einer L-förmigen Platte, in einem
   Rahmen oder neben einem schräg gespannten Teil steht, hält er deshalb für weg;
+- dass zwei Teile auf einmal umfräst sind. Eine Bahn außen herum hält er für den Umriss eines einzigen;
 - ein höheres Teil, das zwischen den eigenen Schnitten und dem eigenen Nullpunkt hereinragt, bis zu 50 mm weit, oder
   eines, das so nah neben dem neuen steht, dass er die Kante des einen für die des anderen hält;
 - dass eine Werkzeuglänge falsch war, als er die Höhe eines Teils damit lernte, und einen Fräser ohne Länge in der
   Tabelle, den jemand zwischen zwei Teilen wechselt, die er gleich nacheinander nullt.
 
 Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Er vergisst es erst, wenn dort wieder jemand arbeitet.
-Gemessen an nachgebildeten Einzelstücken: Im Schraubstock kamen auf 100 Teile höchstens vier Fragen umsonst. Auf einem
-großen Tisch, auf dem jedes Stück woanders liegt, waren es bei 100 Starts je nach Programm 11 bis 40, am meisten bei
-denen, die mit `G0 Z5` beginnen. Ein Knopf „Tisch ist leer“ nähme sie weg (vorgemerkt für LP-13 oder LP-14). Wer auf
-einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob es noch daliegt, weiß niemand.
 
-Sicher ist nur, was das Wiki rät: Jedes Programm fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab.
+**Wie gut die Regel ist,** sagen drei nachgebildete Werkstätten, in denen allein Klötze entscheiden, ob etwas getroffen
+wird:
+
+- Auf zufälligen Werkbänken führten 1.201 von 7.945 Starts in ein bekanntes Teil, und jedes Mal kam die Frage. Was ein
+  Messerkopf am eigenen Teil beim Überlauf trifft, zählt dort nicht mit.
+- In einer engen Werkstatt, in der die Teile dicht nebeneinander stehen, zählt es mit. Dort führten 1.950 von 11.893
+  Starts in ein Teil, 90 davon ohne Frage. Bei 71 davon kennt niemand den Rand des anderen. Bei den 19 übrigen läuft der
+  Fräser durch bekannte Stellen, und beide Teile haben dasselbe Nullpunktsystem: Für den Service hat das eigene dort das
+  andere ersetzt.
+- In einer Werkstatt mit dem Interpreter von LinuxCNC, auch mit L-förmigen Platten und Rahmen, führten 784 von 12.522
+  Starts in ein Teil, 43 davon ohne Frage. Bei 42 davon läuft der Fräser am eigenen Teil in das daneben. Einmal hatte
+  jemand für ein neues Teil nur Z genullt und X und Y vergessen.
+
+Stehen Teile dicht nebeneinander, bleibt also etwa jede zwanzigste solche Fahrt ohne Frage, und fast immer liegt es am
+Rand des Teils daneben.
+
+Wie oft er umsonst fragt, hängt am Arbeiten. Bei Einzelstücken im selben Schraubstock war das bei 7 von 540 Starts der
+Fall. Auf einem großen Tisch, auf dem jedes Stück woanders liegt, waren es bei Programmen, die ganz oben beginnen, 15
+von 100 Starts. Beginnen sie mit `G0 Z5`, waren es im Mittel 39 und im ungünstigsten Fall 71, nämlich mit Z auf dem
+Tisch und dem Start aus der Referenzlage. Ein Knopf „Tisch ist leer“ nähme diese Fragen weg (vorgemerkt für LP-13 oder
+LP-14). Wer auf einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob es noch daliegt, weiß niemand.
+
+**Die Frage ist also eine Hilfe und kein Schutz.** Sicher ist nur, was das Wiki rät: Jedes Programm fährt zuerst Z ganz
+nach oben, dann über das Teil, dann hinab.
 
 ## Verworfen
 
