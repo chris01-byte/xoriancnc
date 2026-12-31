@@ -121,6 +121,10 @@ KNOWN_MESSAGES: dict[str, str] = {
     "Probe tripped during homing motion.": "Der Taster hat während der Referenzfahrt ausgelöst.",
     "Probe tripped during a joint jog.": "Der Taster hat beim Joggen ausgelöst.",
     "Probe tripped during a coordinate jog.": "Der Taster hat beim Joggen ausgelöst.",
+    "Jog aborted by jog-stop": (
+        "Der Jog ist angehalten: Taster oder Messtaster hat ausgelöst, oder die Steuerung war kurz "
+        "überlastet."
+    ),
     # G-Code
     "Bad character '%c' used": "Unzulässiges Zeichen „{0}“.",
     "Bad character '\\%03o' used": "Umlaute und Sonderzeichen gehen nur in Kommentaren.",

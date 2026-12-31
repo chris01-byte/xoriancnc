@@ -17,7 +17,8 @@ _SHORTEST_BRAKING_SECONDS: Final = 0.15
 # SAFETY: Two pins for programs. LinuxCNC heeds the first one and ``jog-stop`` only while the
 # override of the spindle is enabled, so M49 or „M51 P0“ switches them off (B-198). The second one
 # depends on M53 instead, and „M53 P0“ is locked. For the jog see ``Driver.jog``.
-BRAKE_PINS = ("motion.feed-inhibit", "motion.feed-hold", "motion.jog-stop")
+JOG_STOP_PIN: Final = "motion.jog-stop"
+BRAKE_PINS = ("motion.feed-inhibit", "motion.feed-hold", JOG_STOP_PIN)
 RELEASE_PIN = "motion.enable"
 
 # Siehe ``man logic``: die Art der Verknüpfung, dazu zählt die Zahl der Eingänge.
@@ -76,11 +77,12 @@ def logic_line(names: Mapping[str, int]) -> str:
     return f"loadrt logic names={','.join(names)} personality={kinds}"
 
 
-def load_lines() -> list[str]:
-    """Lade die Bausteine der Kette, außer ihren logischen Gliedern."""
+def load_lines(pulses: Sequence[str] = ()) -> list[str]:
+    """Lade die Bausteine der Kette, außer ihren logischen Gliedern. ``oneshot`` gibt es nur einmal,
+    deshalb auch gleich ``pulses``, die der Generator für etwas anderes braucht."""
     return [
         "# Release chain (ADR-0024): without the heartbeat brake first, then switch off.",
-        "loadrt oneshot names=xorian-pulse",
+        f"loadrt oneshot names={','.join(['xorian-pulse', *pulses])}",
         "loadrt watchdog num_inputs=1",
     ]
 
@@ -103,11 +105,13 @@ def wiring_lines(
     *,
     conditions: Sequence[str] = (),
     spindle_conditions: Sequence[str] = (),
+    jog_stop: str = JOG_STOP_PIN,
 ) -> list[str]:
     """Verdrahte die Kette. ``axes_enabled`` ist das Signal hinter ``motion.motion-enabled``.
 
     ``conditions`` sind Signale, die für die Freigabe wahr sein müssen, etwa die der Karte.
-    ``spindle_conditions`` müssen es nur für die der Spindel sein. Der Maschinenprozess verbindet
+    ``spindle_conditions`` müssen es nur für die der Spindel sein. ``jog_stop`` ist der Pin, der
+    einen Jog bremst, falls noch etwas davor liegt. Der Maschinenprozess verbindet
     seine Pins später mit ``xorian-heartbeat``, ``xorian-arm``, ``xorian-heartbeat-ok`` und
     ``xorian-heartbeat-echo``.
     """
@@ -128,7 +132,7 @@ def wiring_lines(
             for number, signal in enumerate(conditions, start=2)
         ),
         "net xorian-heartbeat-ok xorian-pulse.out",
-        f"net xorian-brake xorian-pulse.out-not => {' '.join(BRAKE_PINS)}",
+        f"net xorian-brake xorian-pulse.out-not => {' '.join([*BRAKE_PINS[:-1], jog_stop])}",
         f"net xorian-release xorian-gate.and => {RELEASE_PIN} xorian-spindle.in-00",
         "# A dead milltask leaves the spindle command set, so the output needs the chain, too.",
         f"net {axes_enabled} => xorian-spindle.in-01",

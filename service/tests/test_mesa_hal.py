@@ -14,7 +14,7 @@ from config.profile import MachineProfile
 from core.configuration import generate_machine_configuration
 from core.mesa_cards import CARD_PINS
 from tests.hal.card_model import CARDS, DRIVER_DEFAULTS, pin_table
-from tests.mesa_profiles import BOARDS, closed, driven_by, load, opened
+from tests.mesa_profiles import BOARDS, closed, driven_by, load, opened, probe, toolsetter
 
 
 class Wiring:
@@ -261,8 +261,9 @@ def test_the_estop_chain_is_closed_only_while_current_flows(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("board", BOARDS)
 def test_the_machine_process_can_read_every_input(tmp_path: Path, board: str) -> None:
-    probe = {**_PROBE, "input": opened(9 if board == "7i96s" else 15)}
-    profile = load(tmp_path, board, probe=probe)
+    free = 9 if board == "7i96s" else 15
+    both = {"probe": probe(closed(free)), "toolsetter": toolsetter(closed(free + 1))}
+    profile = load(tmp_path, board, **both)
     wiring = Wiring(profile, tmp_path)
     notes = dict(
         line.removeprefix("INPUT = ").split()
@@ -272,20 +273,11 @@ def test_the_machine_process_can_read_every_input(tmp_path: Path, board: str) ->
     sides = ("min", "max", "home", "fault")
     assert set(notes) == {
         *(f"{axis}-{side}" for axis in "xyz" for side in sides),
-        *("spindle-fault", "at-speed", "probe"),
+        *("spindle-fault", "at-speed", "probe", "toolsetter"),
     }
     assert set(notes.values()) <= set(wiring.pins)
     assert wiring.signal_at("joint.1.home-sw-in") == notes["y-home"]
     assert wiring.signal_at("joint.2.amp-fault-in") == notes["z-fault"]
-
-
-_PROBE = {
-    "tip_diameter_mm": 4,
-    "fast_feed_mm_min": 120,
-    "fine_feed_mm_min": 30,
-    "max_search_distance_mm": 50,
-    "retract_distance_mm": 2,
-}
 
 
 # ---- Referenzfahrt -------------------------------------------------------------------------------

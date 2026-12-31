@@ -21,6 +21,7 @@ from config.profile import (
 )
 from config.profile_check import STEP_RATE_RESERVE
 from core.machine import release_chain
+from core.machine.probe_signal import ProbeSignal
 from core.machine.release_chain import AND, NAND, NOR, OR, Timing
 from core.mesa_cards import CARD_PINS, CardPins
 
@@ -100,14 +101,11 @@ class MesaHal:
         self._drive_enables()
         self._spindle()
         self._coolant()
-        if profile.probe is not None:
-            pin = card.input(profile.probe.input)
-            self._comment("Probe. It is only watched until a probing cycle is running.")
-            self._wires.append(f"net probe-input {pin} => motion.probe-input")
-            self.watched["probe"] = "probe-input"
+        feeler = self._probes()
+        for_the_spindle = [_HAS_SPEED, *feeler.spindle_conditions]
 
         gates = {
-            **release_chain.gates(conditions, [_HAS_SPEED]),
+            **release_chain.gates(conditions, for_the_spindle),
             **tool_gates,
             **self._gates,
         }
@@ -118,7 +116,7 @@ class MesaHal:
             "loadrt [EMCMOT]EMCMOT servo_period_nsec=[EMCMOT]SERVO_PERIOD num_joints=[KINS]JOINTS",
             "loadrt hostmot2",
             f'loadrt hm2_eth board_ip={profile.controller_ip} config="{self._driver_options()}"',
-            *release_chain.load_lines(),
+            *release_chain.load_lines(feeler.pulses()),
             release_chain.logic_line(gates),
             *tool_loads,
             *self._loads,
@@ -142,7 +140,8 @@ class MesaHal:
                 "xorian-axes-enabled motion.motion-enabled",
                 self._timing,
                 conditions=conditions,
-                spindle_conditions=[_HAS_SPEED],
+                spindle_conditions=for_the_spindle,
+                jog_stop=feeler.jog_stop,
             ),
             "",
             "# There is nothing to prepare for a manual tool change.",
@@ -268,6 +267,23 @@ class MesaHal:
             self._input(signal, name, *pins)
         self._wires.append("net xorian-drives-ok xorian-drives.nor")
         self.conditions["drives"] = "xorian-drives-ok"
+
+    def _probes(self) -> ProbeSignal:
+        """Führe Taster und Messtaster zu LinuxCNC."""
+        profile = self._profile
+        signals = {
+            name: self._input(feeler.input, name)
+            for name, feeler in (("probe", profile.probe), ("toolsetter", profile.toolsetter))
+            if feeler is not None
+        }
+        way = ProbeSignal(signals.get("probe"), signals.get("toolsetter"))
+        if way.exists:
+            self._comment("Probe and tool setter")
+            self._loads += way.loads()
+            self._gates |= way.gates()
+            self._before += way.functions()
+            self._wires += way.wires()
+        return way
 
     # ---- Achsen --------------------------------------------------------------------------------
 

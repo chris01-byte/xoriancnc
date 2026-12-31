@@ -195,6 +195,8 @@ def test_every_configuration_contains_the_same_release_chain(
     hal = _generate(repository_root, tmp_path, controller).hal_path.read_text(encoding="utf-8")
     lines = hal.splitlines()
 
+    # Im Simulator gibt es einen Taster, dort liegt vor jog-stop noch ein Glied (ADR-0031).
+    jog_stop = "xorian-jog-stop.in-00" if controller == "sim" else "motion.jog-stop"
     for line in (
         "setp xorian-pulse.width 0.15",
         # Aus voller Fahrt steht X nach 2 x 50 / 300 s, das kommt zu den 0,15 s dazu.
@@ -202,8 +204,7 @@ def test_every_configuration_contains_the_same_release_chain(
         "net xorian-heartbeat => watchdog.input-0 xorian-pulse.in xorian-echo.in-00",
         "net xorian-heartbeat-echo xorian-echo.and",
         # Die ersten beiden halten nur Programme an, einen Jog hält erst jog-stop an.
-        "net xorian-brake xorian-pulse.out-not "
-        "=> motion.feed-inhibit motion.feed-hold motion.jog-stop",
+        f"net xorian-brake xorian-pulse.out-not => motion.feed-inhibit motion.feed-hold {jog_stop}",
         "net xorian-arm => watchdog.enable-in xorian-gate.in-00",
         "net xorian-watchdog-ok watchdog.ok-out => xorian-gate.in-01",
         "net xorian-release xorian-gate.and => motion.enable xorian-spindle.in-00",
@@ -270,8 +271,9 @@ def test_the_request_of_linuxcnc_clears_the_confirmation(
     gates = dict(zip(names, kinds, strict=True))
     # Karte und Antriebe sind zwei weitere Bedingungen der Freigabe.
     assert gates["xorian-gate"] == ("0x102" if controller == "sim" else "0x104")
-    # Die Spindel einer Karte braucht außerdem eine Drehzahl.
-    assert gates["xorian-spindle"] == ("0x103" if controller == "sim" else "0x104")
+    # Die Spindel einer Karte braucht außerdem eine Drehzahl, die des Simulators eine Spindel ohne
+    # Taster. An diesen Karten hängt keiner.
+    assert gates["xorian-spindle"] == "0x104"
     assert gates["xorian-echo"] == "0x101"
     assert gates["xorian-no-tool-change"] == "0x801"
     for line in (
@@ -309,7 +311,7 @@ def test_the_simulator_shows_only_what_it_has(repository_root: Path, tmp_path: P
 
     io, link = runtime._read_io(status), runtime._links("idle", status)
 
-    assert (io["estop_feedback"], io["spindle_enable"], io["probe"]) == (True, True, False)
+    assert (io["estop_feedback"], io["spindle_enable"]) == (True, True)
     # Die Referenzschalter des Simulators sind so echt wie die einer Karte.
     limits = io["limits"]
     assert isinstance(limits, dict)
@@ -321,6 +323,37 @@ def test_the_simulator_shows_only_what_it_has(repository_root: Path, tmp_path: P
     assert link["hostmot2"] == "sim"
     released = {**status, "release": {**status["release"], "granted": False}}
     assert runtime._read_io(released)["spindle_enable"] is False
+
+
+@pytest.mark.parametrize(
+    ("inputs", "tripped"),
+    [
+        ({"probe": True, "toolsetter": False}, (True, False)),
+        ({"toolsetter": True}, (None, True)),
+        (None, (None, None)),
+    ],
+)
+def test_nobody_calls_a_probe_free_whose_signal_is_unknown(
+    repository_root: Path,
+    tmp_path: Path,
+    inputs: dict[str, bool] | None,
+    tripped: tuple[bool | None, bool | None],
+) -> None:
+    """# SAFETY: Solange die Steuerung nichts gemeldet hat, weiß niemand, ob er frei ist."""
+    profile = load_profile(repository_root / "profiles/sim.toml")
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+    probing = {"running": "edge", "proven": ["toolsetter"], "jog_limit_mm_min": 120.0}
+
+    seen = runtime._read_probing(
+        {"probing": probing}, None if inputs is None else {"inputs": inputs}
+    )
+
+    assert seen == {
+        "running": "edge",
+        "jog_limit_mm_min": 120.0,
+        "probe": {"tool": 99, "tripped": tripped[0], "proven": False},
+        "toolsetter": {"tripped": tripped[1], "proven": True},
+    }
 
 
 @pytest.mark.parametrize("board", mesa_profiles.BOARDS)
@@ -344,7 +377,6 @@ def test_a_card_shows_every_wired_input(tmp_path: Path, board: str) -> None:
     assert limits["y"] == {"min": False, "max": None, "home": False}
     assert io["drive_faults"] == {"x": None, "y": True, "z": None}
     assert (io["spindle_at_speed"], io["estop_feedback"]) == (False, False)
-    assert io["probe"] is None  # Dieses Profil hat keinen Taster.
     assert io["warnings"] == [warning.message for warning in profile.warnings] != []
     assert link["hostmot2"] == "connected"
     assert runtime._links("failed", None)["hostmot2"] == "disconnected"

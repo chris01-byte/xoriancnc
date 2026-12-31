@@ -14,6 +14,10 @@ from functools import partial
 from pathlib import Path
 
 CYCLE_SECONDS = 0.001
+_PLAIN = {
+    *("limit2", "near", "mux2", "flipflop", "timedelay"),
+    *("wcomp", "comp", "sum2", "mult2", "conv_s32_float"),
+}
 
 
 class Netlist:
@@ -67,8 +71,12 @@ class Netlist:
             elif kind == "oneshot":
                 self[f"{name}.rising"] = self[f"{name}.retriggerable"] = 1
                 self._functions[name] = partial(self._oneshot, name)
-            elif kind in {"limit2", "near", "mux2", "flipflop"}:
+            elif kind in _PLAIN:
                 self._functions[name] = partial(getattr(self, f"_{kind}"), name)
+                if kind == "sum2":
+                    self[f"{name}.gain0"] = self[f"{name}.gain1"] = 1
+                elif kind == "timedelay":
+                    self[f"{name}.on-delay"] = self[f"{name}.off-delay"] = 0.5
 
     def _logic(self, name: str, personality: int) -> None:
         inputs = [self[f"{name}.in-{number:02d}"] != 0 for number in range(personality & 0xFF)]
@@ -108,6 +116,31 @@ class Netlist:
         elif clock and not self._before[name]:
             self[f"{name}.out"] = self[f"{name}.data"]
         self._before[name] = clock
+
+    def _timedelay(self, name: str) -> None:
+        wanted, now = self[f"{name}.in"], self[f"{name}.out"]
+        if bool(wanted) == bool(now):
+            self._before[name] = 0.0
+            return
+        self._before[name] += CYCLE_SECONDS
+        if self._before[name] >= self[f"{name}.{'on' if wanted else 'off'}-delay"]:
+            self[f"{name}.out"], self._before[name] = wanted, 0.0
+
+    def _wcomp(self, name: str) -> None:
+        self[f"{name}.out"] = self[f"{name}.min"] < self[f"{name}.in"] < self[f"{name}.max"]
+
+    def _comp(self, name: str) -> None:
+        self[f"{name}.out"] = self[f"{name}.in1"] > self[f"{name}.in0"]
+
+    def _sum2(self, name: str) -> None:
+        first, second = (self[f"{name}.in{n}"] * self[f"{name}.gain{n}"] for n in (0, 1))
+        self[f"{name}.out"] = first + second + self[f"{name}.offset"]
+
+    def _mult2(self, name: str) -> None:
+        self[f"{name}.out"] = self[f"{name}.in0"] * self[f"{name}.in1"]
+
+    def _conv_s32_float(self, name: str) -> None:
+        self[f"{name}.out"] = self[f"{name}.in"]
 
     def _oneshot(self, name: str) -> None:
         new, old, left = self[f"{name}.in"], self._before[name], f"{name}.time-left"

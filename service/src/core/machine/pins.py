@@ -1,7 +1,7 @@
 """HAL-Anschlüsse des Maschinenprozesses.
 
-Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027), Referenzschalter (ADR-0035) und die Eingänge
-einer Karte (ADR-0029).
+Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027), Referenzschalter (ADR-0035), die Eingänge
+einer Karte (ADR-0029) und der Taster in der Spindel (ADR-0031).
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ class Pins:
         hal: ModuleType,
         conditions: Mapping[str, str] | None = None,
         inputs: Mapping[str, str] | None = None,
+        *,
+        has_probe: bool = False,
     ) -> None:
         self._hal = hal
         self._conditions = dict(conditions or {})
@@ -35,6 +37,8 @@ class Pins:
             **{f"{name}-ok": signal for name, signal in self._conditions.items()},
             **{f"in-{name}": signal for name, signal in self._inputs.items()},
         }
+        self._has_probe = has_probe
+        about_the_probe = ("probe-is-in", "probe-may-be-in") if has_probe else ()
         pins = {
             "heartbeat": (hal.HAL_BIT, hal.HAL_OUT),
             "arm": (hal.HAL_BIT, hal.HAL_OUT),
@@ -45,12 +49,13 @@ class Pins:
             "tool-confirm": (hal.HAL_BIT, hal.HAL_OUT),
             "tool-changed": (hal.HAL_BIT, hal.HAL_IN),
             **dict.fromkeys(watched, (hal.HAL_BIT, hal.HAL_IN)),
+            **dict.fromkeys(about_the_probe, (hal.HAL_BIT, hal.HAL_OUT)),
         }
         for name, (kind, direction) in pins.items():
             self._component.newpin(name, kind, direction)
         self._component.ready()
         for name in pins:
-            # Die Signale legt der Generator an, siehe release_chain und configuration.
+            # Die Signale legt der Generator an: release_chain, probe_signal und configuration.
             hal.connect(f"{_COMPONENT}.{name}", watched.get(name, f"{_COMPONENT}-{name}"))
 
     def beat(self) -> None:
@@ -79,6 +84,12 @@ class Pins:
     def inputs(self) -> dict[str, bool]:
         """Nenne die Eingänge der Karte: ausgelöst, gemeldet oder erreicht."""
         return {name: bool(self._component[f"in-{name}"]) for name in self._inputs}
+
+    def tell_about_the_probe(self, *, is_in: bool, may_be_in: bool) -> None:
+        """Sag dem Echtzeitteil, ob der Taster in der Spindel steckt, und ob es sein kann."""
+        if self._has_probe:
+            self._component["probe-is-in"] = is_in
+            self._component["probe-may-be-in"] = may_be_in
 
     @property
     def requested_tool(self) -> int | None:
