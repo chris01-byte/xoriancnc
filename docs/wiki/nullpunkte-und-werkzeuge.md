@@ -79,8 +79,9 @@ war, auch über das Ausschalten hinaus. Führt der Weg des nächsten Programms t
 und nennt das Programm, das dort war:
 
 - **Steht das Teil noch da:** abbrechen, Z **ganz** nach oben fahren, X und Y über das Teil stellen, das jetzt dran ist,
-  und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei, steht das dabei. Dann gehört davor ein
-  `G53 G0 Z0` ins Programm. Das gilt auch für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz nach oben.
+  und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei oder von einem festen Platz zum Werkzeugwechsel,
+  steht das dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm oder im CAM eine größere Sicherheitshöhe. Das gilt auch
+  für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz nach oben.
 - **Ist es weg, oder ist dort sicher Platz:** bestätigen. Auf demselben Weg fragt der Dialog danach nicht mehr, bis dort
   wieder jemand fräst oder nullt.
 
@@ -88,6 +89,10 @@ und nennt das Programm, das dort war:
 wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt, wird dann fast nie nach dem vorigen
 gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil neben das erste spannt, darf auch das: Das
 erste bleibt bekannt.
+
+**Auf einem großen Tisch, auf dem jedes Stück woanders liegt,** fragt die Steuerung manchmal nach einem Teil, das längst
+weg ist. Sie vergisst es erst, wenn dort wieder jemand arbeitet. Programme, die mit `G53 G0 Z0` beginnen und dann über ihr
+Teil fahren, lösen die Frage selten aus.
 
 **Die Längen der Fräser eintragen.** Ohne Länge in der Werkzeugtabelle merkt die Steuerung nicht, wenn unter derselben
 Nummer ein anderer Fräser steckt. Mit mehreren Teilen auf dem Tisch fragt sie dann nach jedem neuen Nullen in Z, ob auf
