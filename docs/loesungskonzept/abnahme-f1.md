@@ -14,7 +14,7 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-11 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 655 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| Alle Integrationstests grün | 667 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6, LP-7 und LP-9 in mehreren Runden, für die Oberfläche mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
@@ -102,11 +102,15 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] In MDI nacheinander `G53 G0 Z-5`, `G53 G0 X90 Y130` und `G53 G0 Z-45.5`. „Antasten", „Kante", „rechts" und
       „Antasten starten" drücken: X in der Maschine ist auf wenige Hundertstel 100. Der Nullpunkt hat sich noch nicht
       geändert.
-- [ ] „Nullpunkt setzen": Jetzt schon. Unter „Nullpunkte" steht „angetastet" dabei, und zurücknehmen geht auch.
-- [ ] Noch einmal antasten und dabei „Stopp" drücken: Alles steht, und der Dialog sagt, dass nichts gemessen ist.
-- [ ] Mit „1 mm" gegen die Kante fahren: Die Achse hält an, und danach geht es nur langsam weiter. Wegfahren.
-- [ ] Unter **Werkzeuge** T5 mit der Länge 42,5 anlegen und nennen. „Werkzeug messen", „Messtaster einrichten". Dann T2
-      nennen und „Werkzeuglänge" messen: Es sind 41 mm. Nicht übernehmen.
+- [ ] „Nullpunkt setzen" geht erst, wenn G54 oder G55 gewählt ist, denn beide sind in Benutzung. G54 wählen und
+      setzen: Jetzt hat er sich geändert. Unter „Nullpunkte" steht „angetastet" dabei, und zurücknehmen geht auch.
+- [ ] In MDI wieder `G53 G0 X90`. Noch einmal antasten und dabei „Stopp" drücken: Alles steht, und der Dialog sagt,
+      dass nichts gemessen ist.
+- [ ] Noch einmal `G53 G0 X90`. Dann mit „X+" und „1 mm" gegen die Kante fahren, bis nichts mehr geht: Weiter nach
+      rechts lehnt die Steuerung ab, und oben im Feld „Joggen" steht, dass der Taster etwas berührt. Nach links geht es,
+      langsam. Wegfahren.
+- [ ] Unter **Werkzeuge** T5 mit der Länge 42,5 anlegen und nennen. „Werkzeug messen", „Messtaster einrichten", „Mit T5
+      einrichten". Dann T2 nennen, „Werkzeuglänge" und „T2 messen" drücken: Es sind 41 mm. Nicht übernehmen.
 
 **Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
 und nichts fährt von selbst weiter.

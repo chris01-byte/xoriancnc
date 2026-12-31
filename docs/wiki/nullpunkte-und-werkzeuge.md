@@ -269,7 +269,9 @@ Bei den letzten dreien lehnt die Steuerung ab, statt falsch zu rechnen.
 2. Unter **„Werkzeuge“** das Werkzeug wählen und **„Bearbeiten“** drücken, ein neues mit **„Werkzeug anlegen“**.
 3. **„Länge aus Z-Position“** drücken. Die Zahl steht dann im Feld. Es ist die Länge ab der Spindelnase, und sie muss zum
    Augenschein passen.
-4. **„Werkzeug speichern“** drücken. Erst dann gilt sie.
+4. **„Werkzeug speichern“** drücken. Erst dann steht sie in der Tabelle. Steckt das Werkzeug gerade, rechnet die Steuerung
+   ab sofort auch damit und sagt es. Nur wenn Z mit ihm und seiner alten Länge genullt ist, rechnet sie mit der alten
+   weiter und warnt. Dann stimmt nach dem Speichern auch der Nullpunkt nicht mehr: Z neu setzen.
 
 Welches Koordinatensystem dabei gewählt ist, welche Verschiebung oder welche Längenkorrektur gilt, ist gleich. Die
 Steuerung rechnet mit der Höhe der Maschine.
@@ -297,7 +299,7 @@ es um den Unterschied zu tief oder zu hoch.
 LinuxCNC sieht das Werkzeug nicht. Es merkt sich nur, was man ihm gesagt hat. Das kann falsch sein:
 
 - **nach jedem Neustart:** Dann glaubt es, die Spindel sei leer. Links steht **„zuletzt T…?“**, wenn vorher eines
-  steckte.
+  steckte. War gerade ein Wechsel offen, steht dort **„vielleicht T…“** mit beiden, dem alten und dem neuen.
 - **nach einem abgebrochenen Wechsel:** Dann glaubt es, das vorige stecke noch. Links steht dann **„vielleicht
   T…“**.
 

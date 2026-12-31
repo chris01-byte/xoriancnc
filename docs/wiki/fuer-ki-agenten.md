@@ -144,6 +144,7 @@ weißt.
 | Ein geändertes Programm wirkt sofort | Gefahren wird die Laufkopie. Neu laden |
 | Taster und Messtaster sind dasselbe | Der Taster (`probe`) steckt in der Spindel und findet das Teil. Der Messtaster (`toolsetter`) steht auf dem Tisch und misst Werkzeuge |
 | Nach dem Antasten stimmt der Nullpunkt | Messen ändert nichts. Erst `probe.apply` setzt ihn, im genannten Koordinatensystem |
+| Nach `tool.table.update` rechnet LinuxCNC noch mit der alten Länge | Steckt das Werkzeug, gilt die neue sofort, außer Z ist mit ihm und seiner alten genullt. Dann sagt es eine Warnung |
 | `mode` sagt, was die Maschine tut | Das sagt `activity`. `mode` ist nur die Betriebsart von LinuxCNC |
 | Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummern 0032 und 0033 sind für geplante Pakete vergeben |
 

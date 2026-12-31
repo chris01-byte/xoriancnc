@@ -140,8 +140,8 @@ Reißt die Verbindung ab, während jemand hält, bremst die Achse nach späteste
 selbst. Zum Weiterfahren neu drücken.
 
 **Steckt ein Taster in der Spindel,** fährt jede Achse höchstens so schnell, dass er eine Berührung übersteht. Wie schnell,
-steht unter den Tasten. Berührt er etwas, hält sie an, und es geht nur langsam weiter. Mehr dazu unter
-[Antasten](antasten.md#fahren-mit-dem-taster).
+steht unter den Tasten. Berührt er etwas, halten die Achsen an. In dieselbe Richtung geht es dann nicht weiter, in alle
+anderen nur langsam. Mehr dazu unter [Antasten](antasten.md#fahren-mit-dem-taster).
 
 **Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y,
 Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
