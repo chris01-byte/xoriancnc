@@ -38,6 +38,7 @@ from core.program_check import (
     ProgramCheck,
     Situation,
     find_problems,
+    has_asked_about_the_table,
     seconds_of,
     timestamp,
     tools_of,
@@ -504,7 +505,8 @@ class ProgramRunner:
         notes = self._machine.notes
         places = notes.now.places
         program = Program.of(name, checked.job.program)
-        notes.change(places=places.with_begun(checked.work, program))
+        has_looked = has_asked_about_the_table(checked.check.findings)
+        notes.change(places=places.with_begun(checked.work, program, has_looked=has_looked))
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:

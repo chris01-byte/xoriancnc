@@ -205,7 +205,8 @@ _GO_OVER_THIS_PART: Final = (
     "neu prüfen."
 )
 _LIFT_IN_THE_PROGRAM: Final = (
-    "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren."
+    "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren oder im "
+    "CAM eine größere Sicherheitshöhe einstellen."
 )
 _NOBODY_KNOWS_THE_TABLE: Final = (
     "Der Service weiß nicht, was auf dem Tisch steht, etwa nach einem Update, einem Stromausfall "
@@ -753,9 +754,12 @@ def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
-        is_past_another = any(meeting.is_early for meeting in meetings)
-        advice = _GO_OVER_THIS_PART if is_past_another else _GO_TO_THE_TOP
+        later = [meeting for meeting in meetings if not meeting.is_early]
+        advice = _GO_TO_THE_TOP if len(later) == len(meetings) else _GO_OVER_THIS_PART
         yield Finding("low_start", f"{_INTERRUPTED} {_MAYBE_STUCK} {advice}", leaves)
+        if later:
+            # SAFETY: What it passes further on, that advice does not help against (B-344).
+            yield Finding("low_start", _what_it_meets(later), later[0].leg.line)
     elif meetings:
         yield Finding("low_start", _what_it_meets(meetings), meetings[0].leg.line)
     elif preview.low_start_line is not None:
@@ -779,6 +783,14 @@ def _that_matter(meetings: Iterable[Meeting], zeroed_from_start: int | None) -> 
         and (zeroed_from_start is None or meeting.leg.line < zeroed_from_start)
     ]
     return known + unknown
+
+
+def has_asked_about_the_table(findings: Iterable[Finding]) -> bool:
+    """Melde, ob der Dialog danach fragt, was auf dem Tisch steht und niemand weiß.
+
+    SAFETY: That question comes only once. If another one was more important, nobody has read it.
+    """
+    return any(finding.message.startswith(_NOBODY_KNOWS_THE_TABLE) for finding in findings)
 
 
 def _what_it_meets(meetings: Sequence[Meeting]) -> str:

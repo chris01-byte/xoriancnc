@@ -161,7 +161,10 @@ class Bench:
     def drive(self, look: Look, name: str, *, stops_after: int | None = None) -> None:
         """Lass es laufen, bis zu seinem Ende oder bis nach so vielen Fahrten jemand stoppt."""
         program = Program.of(name, look.text.encode())
-        self._now_knows(self.places.with_begun(look.work, program))
+        # Wovon er etwas weiß, danach fragt der Dialog zuerst.
+        met = [meeting.place for meeting in look.work.meetings]
+        has_looked = bool(met) and not any(met)
+        self._now_knows(self.places.with_begun(look.work, program, has_looked=has_looked))
         way = look.way if stops_after is None else look.way[:stops_after]
         if way:
             self.tool = way[-1].tool

@@ -34,6 +34,7 @@ from core.program_check import (
     ProgramCheck,
     Situation,
     find_problems,
+    has_asked_about_the_table,
     seconds_of,
     tools_of,
 )
@@ -500,6 +501,7 @@ _MILLED = replace(_PLACE, program=Program("high.ngc"))
                 "Hier fährt es über ein Teil, an dem es davor selbst gefräst hat (G56).",
                 "Es kommt 35 mm tiefer, als dort Luft war.",
                 "im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben",
+                "im CAM eine größere Sicherheitshöhe",
             ),
             ("zuletzt", "bevor es", "X und Y"),
         ),
@@ -556,14 +558,45 @@ def test_one_question_is_enough_for_all_of_them(profile: MachineProfile) -> None
         assert [finding.code for finding in found] == codes
     # Ist der letzte Lauf abgebrochen, sagt sie das, und rät trotzdem zu beidem.
     both = replace(preview, low_start_line=8, low_start_line_after_a_stop=9)
-    for meetings, over_the_part in (
-        ((first,), True),
-        ((replace(first, is_early=False),), False),
-        ((), False),
-    ):
+    for meetings, over_the_part in (((first,), True), ((), False)):
         (finding,) = _find(profile, both, run_interrupted=True, meetings=meetings)
         assert (finding.line, "ist abgebrochen" in finding.message) == (9, True)
         assert ("X und Y über das Teil dieses Programms" in finding.message) is over_the_part
+
+
+def test_after_a_stop_nothing_further_on_is_left_out(profile: MachineProfile) -> None:
+    """# SAFETY: Er hat das Programm nach dem „Stopp“ geändert. Es geht jetzt erst später durch das
+    hohe Teil, und Z oben und X und Y über seinem Teil helfen dagegen nicht. Der Dialog sprach nur
+    vom Fräser im Werkstück (B-344)."""
+    stopped = Summary(INSIDE, low_start_line_after_a_stop=2)
+    later = Meeting(replace(_LEG, line=9), _MILLED, 40.0, is_early=False)
+    for meetings, over_the_part in (((later,), False), ((Meeting(_LEG, _MILLED), later), True)):
+        first, second = _find(profile, stopped, run_interrupted=True, meetings=meetings)
+        assert (first.code, first.line, "ist abgebrochen" in first.message) == (
+            "low_start",
+            2,
+            True,
+        )
+        assert ("X und Y über das Teil dieses Programms" in first.message) is over_the_part
+        assert (second.code, second.line, second.severity) == ("low_start", 9, "confirm")
+        assert "„high.ngc“" in second.message and "40 mm tiefer" in second.message
+
+
+def test_only_who_has_read_it_has_looked_at_the_table(profile: MachineProfile) -> None:
+    """# SAFETY: Nach einem Stromausfall fragt er einmal nach dem ganzen Tisch. Stand diese Frage
+    nicht im Dialog, hat sie auch niemand bestätigt."""
+    unknown, first = Meeting(replace(_LEG, line=5)), Meeting(_LEG, _MILLED, 40.0)
+    zeroes = Summary(INSIDE, zero_from_start_line=3)
+    stopped = Summary(INSIDE, low_start_line_after_a_stop=5)
+    for preview, meetings, is_interrupted, has_read in (
+        (Summary(INSIDE), (unknown,), False, True),
+        (Summary(INSIDE), (unknown, first), False, False),
+        (Summary(INSIDE), (first,), False, False),
+        (zeroes, (unknown,), False, False),
+        (stopped, (unknown,), True, False),
+    ):
+        found = _find(profile, preview, meetings=meetings, run_interrupted=is_interrupted)
+        assert found and has_asked_about_the_table(found) is has_read
 
 
 def test_without_a_preview_nobody_knows_where_it_goes_first(profile: MachineProfile) -> None:

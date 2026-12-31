@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from core.tool_data import ToolData
 from core.work_place import (
@@ -23,8 +23,10 @@ from core.work_place import (
     WorkPlace,
     WorkPlaces,
     Zero,
+    closest,
     gathered,
-    grounds_of,
+    grounds_beside,
+    is_same_corner,
     is_same_zero,
 )
 
@@ -34,6 +36,9 @@ _MOST_LEGS: Final = 30
 _MOST_SITES: Final = 10
 _MOST_LEFT_PARTS: Final = 30
 """So viele Teile, an denen es fertig ist. Danach fragt der Dialog ohnehin schon."""
+_MOST_AT_ONCE_MM: Final = 20.0
+"""So tief geht es zum ersten Schnitt an einem Teil höchstens im Vorschub hinab, samt der Luft
+darüber."""
 _NONE_YET: Final = -math.inf
 """So hoch wie nichts."""
 _NOWHERE: Final = ((math.inf, -math.inf), (math.inf, -math.inf))
@@ -97,6 +102,9 @@ class Trace:
         self._has_cut = False
         self._has_arrived = False
         self._arrived_at: float = math.inf
+        self._parked_at: float = math.inf
+        """Mit dieser Fahrt ging es zum ersten Mal an einen Platz der Maschine. Wo es begann, ist
+        danach gleich."""
 
     # ---- Beobachten --------------------------------------------------------------------------
 
@@ -212,7 +220,7 @@ class Trace:
                 patch.shown_mm = begin[2] if had_chosen_height and falls else math.inf
                 patch.radius_mm = patch.widest_mm = self._radius_mm
                 patch.settled_since, descent.patch = descent.since, patch
-                patch.plunged_from_mm = begin[2]
+                patch.plunged_from_mm = patch.begun_mm = begin[2]
                 patch.air_mm, self._air_mm = self._air_mm, _NONE_YET
                 self._patch = patch
             patch.add(begin, points, is_sideways=is_sideways)
@@ -250,6 +258,7 @@ class Trace:
         """
         if is_sideways and named is None:
             self._is_placed = (False, False)
+            self._parked_at = min(self._parked_at, self._nth)
         x, y = named or (False, False)
         begins_on_top, ends_on_top = is_on_top
         stays_above = begins_on_top and (ends_on_top or all(self._is_placed))
@@ -456,10 +465,11 @@ class Trace:
             since = shown_mm = math.inf
             for site, patch in [] if is_set_elsewhere else own:
                 is_here = _has_zeroed(place, site, patch)
-                if is_here or place.without(patch.area) is not place:
+                if is_here or place.without(patch.place) is not place:
                     since, shown_mm = min(since, patch.since), min(shown_mm, patch.passed_mm)
-                    rest = rest and rest.without(patch.area)
+                    rest = rest and rest.without(patch.place)
             is_replaced = since < math.inf and place.program is not None
+            overrun = None if rest is None else _under_its_way(rest, own)
             for nth, leg, is_from_here, cut in other.legs.found:
                 if cut is not None and self._is_part_of_a_cut(cut):
                     continue
@@ -479,8 +489,9 @@ class Trace:
                     deeper_mm = _deeper_over(place, leg, ground, air_mm, home=home, is_own=is_own)
                 # SAFETY: What it does not mill itself still stands there, even its own part beside
                 # its cuts.
-                if rest is not None and not _stays_on_one(leg, own):
-                    beside_mm = _deeper_over(rest, leg, rest_ground, air_mm, home=home)
+                beside = overrun if _stays_on_one(leg, own) else rest
+                if beside is not None:
+                    beside_mm = _deeper_over(beside, leg, rest_ground, air_mm, home=home)
                     deeper_mm = max(deeper_mm, beside_mm)
                 if deeper_mm > LOWER_MM:
                     yield nth, self._meeting(nth, leg, place, deeper_mm)
@@ -512,14 +523,17 @@ class Trace:
             return []
         found: list[Area] = []
         for site in sites:
-            areas = [patch.area for one, patch in own if one is site]
-            touched = [
-                area
+            cuts = [patch.as_place(site.system, site.zero) for one, patch in own if one is site]
+            here = [
+                known
                 for known in self._known.known
                 if known.system == site.system and is_same_zero(known.zero, site.zero)
-                for area in known.areas
             ]
-            grounds = grounds_of((*areas, *touched, Area.around(site.zero))) if areas else []
+            touched = [area for known in here for area in known.areas]
+            zero = Area.around(site.zero)
+            areas = [zero, *touched, *(area for cut in cuts for area in cut.areas)]
+            inside = [zero, *(area for one in (*here, *cuts) for area in one.places_in_it)]
+            grounds = grounds_beside(place.zero, areas, inside) if cuts else []
             found += [one for one in grounds if any(one.holds(area) for area in touched)]
         return found
 
@@ -531,7 +545,7 @@ class Trace:
         program mills, this one still stands.
         """
         for site in self._sites.values():
-            is_reset = _is_same_corner(place.zero, site.zero) and place.system == site.system
+            is_reset = is_same_corner(place.zero, site.zero) and place.system == site.system
             if not is_reset or is_same_zero(place.zero, site.zero):
                 continue
             touched = [
@@ -641,15 +655,9 @@ class Trace:
             place,
             None if deeper_mm == math.inf else deeper_mm,
             is_own=is_own,
-            is_early=nth <= self._arrived_at,
+            is_early=nth <= min(self._arrived_at, self._parked_at),
             is_done=is_done,
         )
-
-
-def _is_same_corner(one: Zero, other: Zero) -> bool:
-    """Melde, ob sich zwei Nullpunkte höchstens in Z unterscheiden. Dann ist es dasselbe Teil, und
-    eine Verschiebung setzt nur die nächste Lage."""
-    return is_same_zero((*one[:2], 0.0, one[3]), (*other[:2], 0.0, other[3]))
 
 
 _Ground = Sequence[tuple[Zero, Area]]
@@ -788,6 +796,12 @@ def _stays_on_one(leg: Leg, own: Sequence[tuple[_Site, _Patch]]) -> bool:
     return any(patch.area.has(leg.begin) and patch.area.has(leg.end) for _, patch in own)
 
 
+def _under_its_way(rest: WorkPlace, own: Sequence[tuple[_Site, _Patch]]) -> WorkPlace | None:
+    """Nenne, was vom anderen Teil unter dem Überlauf liegt. Dort steht nicht sein eigenes."""
+    areas = tuple(area for area in rest.areas if any(one.area.is_same_spot(area) for _, one in own))
+    return replace(rest, areas=areas) if areas else None
+
+
 def _stays_at_home(leg: Leg, ground: _Ground, other: Area | None, *, is_one_spot: bool) -> bool:
     """Melde, ob ein Stück Weg über eigenem Grund bleibt.
 
@@ -796,15 +810,18 @@ def _stays_at_home(leg: Leg, ground: _Ground, other: Area | None, *, is_one_spot
     high one may stand. So what lies between the two ends must not swallow the other part.
     """
     ends = [[(zero, area) for zero, area in ground if area.has(at)] for at in (leg.begin, leg.end)]
-    if is_one_spot:
-        return any(one in ends[1] for one in ends[0])
-    return any(
-        zero == other_zero
-        and area.apart_from(other_area) <= BEYOND_MM
-        and (other is None or not Area.around_all((area, other_area)).swallows(other))
-        for zero, area in ends[0]
-        for other_zero, other_area in ends[1]
-    )
+    if is_one_spot and any(one in ends[1] for one in ends[0]):
+        return True
+    for zero, area in ends[0]:
+        for other_zero, other_area in ends[1]:
+            if zero != other_zero or area.apart_from(other_area) > BEYOND_MM:
+                continue
+            both = Area.around_all((area, other_area))
+            if other is None or not (
+                both.apart_from(other) <= BEYOND_MM if is_one_spot else both.swallows(other)
+            ):
+                return True
+    return False
 
 
 class _Legs:
@@ -932,7 +949,7 @@ class _LeftPart(_Other):
 
     def is_at(self, site: _Site) -> bool:
         """Melde, ob es dasselbe Teil ist. Lagen, die sich nur in Z unterscheiden, sind eines."""
-        return _is_same_corner(self.place.zero, site.zero)
+        return is_same_corner(self.place.zero, site.zero)
 
     def is_left_at(self, site: _Site) -> bool:
         """Melde, ob es an diesem Nullpunkt gefräst ist."""
@@ -977,12 +994,28 @@ def _top_of(zero: Zero, cuts: Iterable[_Patch]) -> float | None:
     """Nenne die Oberseite des Teils, falls der Nullpunkt darauf liegt.
 
     SAFETY: Whoever mills above the zero point has it on the table or on another part. Then a cut
-    does not show how high this one is, for the first may go 5 mm deep at once.
+    does not show how high this one is, for the first may go 5 mm deep at once. And whoever begins
+    to plunge far above it cuts a thick plate through at once, perhaps down to the table (B-343).
     """
     z_mm = zero[2]
-    if any(patch.first_cut_mm > z_mm + _SAME_MM for patch in cuts):
+    if any(
+        patch.first_cut_mm > z_mm + _SAME_MM or patch.begun_mm > z_mm + _MOST_AT_ONCE_MM
+        for patch in cuts
+    ):
         return None
     return max(z_mm, *(patch.solid_until_mm for patch in cuts))
+
+
+def _heights_of(zero: Zero, cuts: Sequence[_Patch]) -> dict[str, Any]:
+    """Nenne, wie hoch das Teil höchstens ist und wo seine Oberseite.
+
+    Taucht es weit hinab, ehe es zum ersten Mal schneidet, reicht es vielleicht bis dorthin, wo es
+    damit begann.
+    """
+    top_mm = _top_of(zero, cuts)
+    begun = [one.begun_mm for one in cuts if one.begun_mm > one.first_cut_mm + _MOST_AT_ONCE_MM]
+    solid = [patch.solid_until_mm for patch in cuts]
+    return {"solid_until_mm": max(solid if top_mm is not None else solid + begun), "top_mm": top_mm}
 
 
 def _patch_of(one: _Patch | _Descent) -> _Patch | None:
@@ -1001,6 +1034,7 @@ class _Patch:
         "_x",
         "_y",
         "air_mm",
+        "begun_mm",
         "came_mm",
         "came_named_mm",
         "came_with",
@@ -1043,6 +1077,8 @@ class _Patch:
         self.radius_mm = self.widest_mm = 0.0
         self.lowest_mm = math.inf
         self.plunged_from_mm = _NONE_YET
+        self.begun_mm = _NONE_YET
+        """So hoch begann es hier höchstens, im Vorschub hinabzugehen."""
         self.air_mm = _NONE_YET
         """So hoch fuhr es kurz davor. Weiß das niemand, dann so hoch wie danach."""
         self._highest_mm = _NONE_YET
@@ -1059,6 +1095,11 @@ class _Patch:
     def area(self) -> Area:
         """Nenne das Rechteck darum."""
         return Area(self._x, self._y)
+
+    @property
+    def place(self) -> Area:
+        """Nenne, wo davon wohl sein Teil steht, wie :attr:`WorkPlace.places`."""
+        return self.area.without_overrun(max(0.0, self.widest_mm - AROUND_MM))
 
     @property
     def solid_until_mm(self) -> float:
@@ -1155,8 +1196,7 @@ class _Patch:
             system,
             zero,
             (self.area,),
-            solid_until_mm=self.solid_until_mm,
-            top_mm=_top_of(zero, [self]),
+            **_heights_of(zero, [self]),
             tool=self.tool,
             radius_mm=self.radius_mm,
             widest_mm=self.widest_mm,
@@ -1175,6 +1215,7 @@ class _Patch:
         self.shown_mm = min(self.shown_mm, other.shown_mm)
         self.crossed_mm = min(self.crossed_mm, other.crossed_mm)
         self.came_mm = min(self.came_mm, other.came_mm)
+        self.begun_mm = max(self.begun_mm, other.begun_mm)
         self.plunged_from_mm = max(self.solid_until_mm, other.solid_until_mm)
         self._cut_before_mm = max(self.first_cut_mm, other.first_cut_mm)
         self._highest_mm = _NONE_YET
@@ -1210,13 +1251,19 @@ class _Site:
             default=(0.0, 0.0, -1),
         )
         # SAFETY: As long as nobody knows how high it travels, a way there may look like a cut. Then
-        # the two must not become one, only because the way leads over the part.
+        # the two must not become one, only because the way leads over the part. And never do two
+        # become one across a wide gap, for another part may stand there (B-339).
         is_one = grown_mm <= _SAME_MM and (is_cut or apart_mm <= _SAME_MM)
-        if at < 0 or (not is_one and len(alike) < MOST_AREAS):
-            self.patches.append(patch)
-            return patch
-        alike[at].join(patch)
-        return alike[at]
+        is_full = len(alike) >= MOST_AREAS
+        if at >= 0 and (is_one or (is_full and grown_mm <= BEYOND_MM)):
+            alike[at].join(patch)
+            return alike[at]
+        if is_full:
+            one, two = closest([other.area for other in alike])
+            alike[one].join(alike[two])
+            self.patches.remove(alike[two])
+        self.patches.append(patch)
+        return patch
 
     def ground(self, patch: _Patch) -> Area:
         """Nenne, was dort sein eigener Grund ist: der Schnitt, und am Nullpunkt auch das Stück bis
@@ -1267,10 +1314,5 @@ class _Site:
             patch.free_mm < math.inf or any(patch.area.is_same_spot(one.area) for one in known)
             for patch in cuts
         )
-        place = replace(
-            place,
-            solid_until_mm=max(patch.solid_until_mm for patch in cuts),
-            top_mm=_top_of(self.zero, cuts),
-            tool=tools.pop(),
-        )
+        place = replace(place, **_heights_of(self.zero, cuts), tool=tools.pop())
         return _with_height(place, known) if is_known else place

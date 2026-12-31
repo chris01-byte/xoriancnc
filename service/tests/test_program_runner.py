@@ -1587,6 +1587,26 @@ def test_what_nobody_knows_is_confirmed_once(shop: Shop) -> None:
     assert _codes(shop.check()) == []
 
 
+def test_what_the_dialog_did_not_ask_nobody_has_confirmed(shop: Shop) -> None:
+    """# SAFETY: Nach dem Stromausfall läuft zuerst ein Programm mit ``G92 Z0``. Danach, ob es dort
+    richtig steht, fragt der Dialog, nach dem Tisch nicht. Das nächste muss danach fragen."""
+    shop.load()
+    unknown = Meeting(Leg(3, (0.0, 0.0, 0.0), (0.0, 0.0, -9.0)))
+    shop.control.notes.recall(Notes())
+    shop.previews.whereabouts = lambda job: Whereabouts(
+        meetings=() if job.known.is_complete else (unknown,)
+    )
+    asks = shop.previews.summary
+    shop.previews.summary = replace(asks, zero_from_start_line=2)
+    assert _codes(shop.check()) == ["zero_from_position"]
+    assert shop.start("zero_from_position")["status"] == "accepted"
+    assert not shop.control.notes.now.places.is_complete
+    shop.control.activity, shop.control.program["state"] = "idle", "finished"
+    shop.control.revision += 1
+    shop.previews.summary = asks
+    assert _codes(shop.check()) == ["low_start"]
+
+
 def test_without_a_preview_the_table_is_no_longer_known(shop: Shop) -> None:
     """# SAFETY: Wo es fräst, weiß dann niemand, auch wenn es bis zum Ende läuft."""
     shop.load()
