@@ -30,6 +30,7 @@ from core.machine.homing_watch import HomingRoom, HomingSample, HomingWatch
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
 from core.machine.offsets import Offsets, Vector, interpreter_uses_another_system, modes_of
+from core.machine.probing import Kind, ProbeSetup, Probing
 from core.machine.release_chain import Timing
 from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.machine.tool_change import ToolChange, ToolChanger
@@ -38,6 +39,7 @@ from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
     KEEPS_THE_CHECK_VALID,
+    PROBING_ACTIONS,
     PROGRAM_START_CODES,
     SKIPS_OPTIONAL_BLOCKS,
     STOPPING_ACTIONS,
@@ -54,6 +56,7 @@ from core.tool_data import (
     AbortedChange,
     ToolData,
     ToolsInUse,
+    may_be_in,
     tools_from,
     wrong_axes,
 )
@@ -107,7 +110,9 @@ _WORKS_WITHOUT_POWER = frozenset(
     }
 )
 # Hier hat LinuxCNC vielleicht schon getan, was ein Stopp unterbricht.
-_SETS_THE_ZERO_POINT = frozenset({"wcs.zero_axis", "wcs.set_active", "wcs.take_back"})
+_SETS_THE_ZERO_POINT = frozenset(
+    {"wcs.zero_axis", "wcs.set_active", "wcs.take_back", "probe.apply"}
+)
 # Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
 _BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
 
@@ -138,6 +143,8 @@ class ReleaseChain(Protocol):
 
     @property
     def inputs(self) -> Mapping[str, bool]: ...
+
+    def tell_about_the_probe(self, *, is_in: bool, may_be_in: bool) -> None: ...
 
 
 class HomeSwitches(Protocol):
@@ -189,6 +196,7 @@ class Operations:
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
         resting_speed: float,
+        probe: ProbeSetup,
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
@@ -204,6 +212,8 @@ class Operations:
         self._send = send
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
+        self._probing = Probing(driver, lambda: chain.inputs, self._enter, probe)
+        self._probe_would_turn = False
         self._notes = NoteLimit(driver.clock)
         self._told: deque[str] = deque(maxlen=_REMEMBERED_ERRORS)
         """Was LinuxCNC seit dem letzten Kommando des Bedieners schon an Fehlern gemeldet hat."""
@@ -283,6 +293,7 @@ class Operations:
             self._respond(command_id, None if taken else "not_executed")
             if not taken:
                 self._stop_by_itself("LinuxCNC nimmt die Bestätigung des Werkzeugs nicht an.")
+        self._watch_the_probe(shall_turn=shall_turn)
         if self._run_interrupted and self._stands_on_top:
             self._run_interrupted = False  # Jetzt ist der Fräser auf jeden Fall heraus.
         aborted = self._tool_change.new_abort()
@@ -296,6 +307,31 @@ class Operations:
             self._stop_by_itself(
                 f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
             )
+
+    def _watch_the_probe(self, *, shall_turn: bool) -> None:
+        """Verfolge die Taster, und dass die Spindel mit einem darin nicht drehen soll.
+
+        SAFETY: The realtime part keeps her from turning. But a program would wait for her speed for
+        ever, and nobody would know why.
+        """
+        probing, is_told = self._probing, self._tool_change.is_told
+        probing.observe()
+        if probing.tool is None:
+            return
+        in_spindle = readings.tool_in_spindle(self._driver.stat)
+        last_tool = None if is_told else probing.last_tool
+        is_in = may_be_in(probing.tool, in_spindle, self._tool_change.aborted, last_tool)
+        probing.may_hold_the_probe = is_in
+        self._chain.tell_about_the_probe(is_in=is_in, may_be_in=is_in or not is_told)
+        if shall_turn and is_in and not self._probe_would_turn:
+            why = f"Mit T{probing.tool}, dem Taster, dreht sich die Spindel nicht."
+            if in_spindle != probing.tool:
+                why = (
+                    f"Vielleicht steckt noch T{probing.tool}, der Taster. Die Spindel dreht sich "
+                    f"erst, wenn das feststeht. Bitte {SAY_WHAT_IS_IN_IT}."
+                )
+            self._stop_by_itself(why)
+        self._probe_would_turn = shall_turn and is_in
 
     def _report_aborted_change(self, aborted: AbortedChange) -> None:
         """Sage, womit LinuxCNC weiter rechnet.
@@ -380,6 +416,8 @@ class Operations:
         if reason is None and name == "mdi.execute":
             text = _why_unusable(message["params"]["line"])
             reason = "invalid_params" if text is not None else None
+        if reason is None and name in PROBING_ACTIONS:
+            reason, text = self._obstacle_to_probing(_kind_of(name)) or (None, None)
         if reason is None and name == "program.start":
             # SAFETY: Compared in the very tick that starts the program. Nothing can come between.
             outdated = message["params"]["revision"] != self._revision
@@ -448,6 +486,7 @@ class Operations:
             "aborted_change": aborted.as_document() if aborted is not None else None,
             "tool_told": self._tool_change.is_told,
             "run_interrupted": self._run_interrupted,
+            "probing": self._probing.document(),
         }
 
     @property
@@ -511,7 +550,7 @@ class Operations:
         if name == "machine.enable" and self._driver.powered and self._chain.released:
             pass  # Schon ein. Ein laufendes Programm bleibt unberührt.
         elif name == "jog.start":
-            velocity = _signed(params["direction"], params["velocity_mm_min"] / 60.0)
+            velocity = _signed(params["direction"], self._jog_speed(params["velocity_mm_min"]))
             reason = self._jogs.start(params["owner"], params["axis"], velocity, sent_at)
         elif name == "jog.renew":
             reason = self._jogs.renew(params["owner"], params["axis"], sent_at)
@@ -537,7 +576,13 @@ class Operations:
             return
         self._respond(command_id, reason)
 
+    def _jog_speed(self, wanted_mm_min: float) -> float:
+        """Nenne die Geschwindigkeit eines Jogs in mm/s. Mit dem Taster ist sie begrenzt."""
+        return min(wanted_mm_min, self._probing.jog_limit_mm_min) / 60.0
+
     def _steps_for(self, name: str, params: Mapping[str, Any]) -> Steps:
+        if name in PROBING_ACTIONS:
+            return self._probe(_kind_of(name), params)
         match name:
             case "machine.enable":
                 return self._enable()
@@ -573,6 +618,8 @@ class Operations:
                 return self._load_tool_table(tools_from(params["tools"]))
             case "tool.set_in_spindle":
                 return self._name_tool(params["tool"], params["length_mm"])
+            case "probe.apply":
+                return self._apply_probed(params["wcs"], params["zero"])
         raise ControlFailedError(f"Der Maschinenprozess kennt {name!r} nicht.")
 
     def _set_override(self, target: str, factor: float) -> None:
@@ -935,7 +982,7 @@ class Operations:
         target = driver.stat.position[index] + _signed(direction, distance_mm)
         # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
         # distance on top would turn the step around (B-66).
-        velocity = _signed(direction, velocity_mm_min / 60.0)
+        velocity = _signed(direction, self._jog_speed(velocity_mm_min))
         driver.jog(driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
         self._accept_early()
         yield from driver.until_settled()
@@ -1011,6 +1058,35 @@ class Operations:
         place = Offsets.of(stat).work_position(readings.commanded_position(stat))
         if abs(place[index] - position_mm) > _TOLERANCE_MM or offsets.wcs != wcs:
             raise OperationError(f"Der Nullpunkt der Achse {axis.upper()} wurde nicht gesetzt.")
+
+    def _apply_probed(self, wcs: str, zero: Mapping[AxisName, float]) -> Steps:
+        """Lege den Nullpunkt dieser Achsen an eine gemessene Stelle, in Maschinenkoordinaten.
+
+        SAFETY: Not „here is zero“. Since the contact the axes have moved on.
+        """
+        if self._offsets.wcs != wcs:
+            yield from self._select_wcs(wcs)
+        if self._offsets.rotation_deg:
+            raise OperationError(
+                f"{wcs.upper()} ist gedreht. Angetastete Stellen gelten nur ungedreht.",
+                "not_available",
+            )
+        stat, places = self._driver.stat, {AXES.index(axis): mm for axis, mm in zero.items()}
+        shifted = [axis for axis in zero if self._offsets.g92[AXES.index(axis)] != 0]
+        if shifted:
+            # SAFETY: As in zeroing with the button: No program starts with such a shift, and once
+            # it is gone, the zero point would be off by just as much (B-129).
+            yield from self._issue("G52 " + " ".join(f"{axis.upper()}0" for axis in shifted))
+            yield from self._driver.until_settled()
+        words = " ".join(f"{axis.upper()}{code_number(mm)}" for axis, mm in zero.items())
+        yield from self._issue_in_millimetres(f"G10 L2 P{stat.g5x_index} {words}")
+        yield from self._driver.until_settled()
+        offsets = Offsets.of(stat)
+        is_there = all(
+            abs(offsets.zero_point[at] - mm) <= _TOLERANCE_MM for at, mm in places.items()
+        )
+        if offsets.wcs != wcs or not is_there:
+            raise OperationError(f"Der Nullpunkt in {wcs.upper()} wurde nicht gesetzt.")
 
     def _restore(self, place: str, values: Mapping[str, float]) -> Steps:
         """Lass an dieser Stelle genau diese Werte gelten, in Maschinenkoordinaten."""
@@ -1090,6 +1166,27 @@ class Operations:
             )
         self._aligned, self._to_restore, self._typed_modes = True, None, None
         self._revision += 1
+
+    # ---- Antasten ----------------------------------------------------------------------------
+
+    def _obstacle_to_probing(self, kind: Kind) -> tuple[RejectionReason, str] | None:
+        """Nenne, warum dieser Ablauf jetzt nicht beginnen darf."""
+        if not self._tool_change.is_told or self._tool_change.aborted is not None:
+            # SAFETY: Every contact is calculated with the length and the ball of this tool.
+            text = f"Es steht nicht fest, was in der Spindel steckt. Bitte {SAY_WHAT_IS_IN_IT}."
+            return "wrong_tool", text
+        return self._probing.obstacle_to(kind)
+
+    def _probe(self, kind: Kind, params: Mapping[str, Any]) -> Steps:
+        """Führe einen Antastablauf aus. Danach gilt wieder, was der Bediener eingestellt hat."""
+        if not self._aligned:
+            yield from self._align_interpreter()
+        # SAFETY: From here on LinuxCNC has other modes, and the feed override does nothing. However
+        # this ends, _settle brings both back, as after every abort.
+        self._typed_modes = modes_of(self._driver.stat)
+        self._to_restore, self._aligned = self._offsets, False
+        yield from self._enter(PROGRAM_START_CODES)
+        yield from self._probing.run(kind, params, self._accept_early)
 
     # ---- Programm und Werkzeugtabelle --------------------------------------------------------
 
@@ -1465,6 +1562,10 @@ _IS_OFF_AGAIN = (
 _REPEATS = re.compile(r"M0*99(\.0*)?(?![.\d])", re.IGNORECASE)
 # Eine Zeile mit „/“ davor überliest LinuxCNC.
 _NAMES_THE_TOOL = re.compile(r"(?!/).*M0*61(\.0*)?(?![.\d])", re.IGNORECASE)
+
+
+def _kind_of(action: str) -> Kind:
+    return cast(Kind, action.removeprefix("probe."))
 
 
 def _code_of(line: str) -> str:

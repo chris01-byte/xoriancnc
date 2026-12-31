@@ -35,6 +35,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     from core.configuration import BUFFER_FILE_NAME
     from core.machine.homing_watch import HomingRoom
     from core.machine.pins import Pins
+    from core.machine.probing import ProbeSetup
     from core.machine.process import MachineProcess
     from core.machine.release_chain import Timing
     from core.machine.supervision import ProcessWatch
@@ -47,7 +48,15 @@ def main(arguments: Sequence[str] | None = None) -> int:
         lines = [text.split() for text in configuration.findall("XORIAN", key)]
         return {name: signal for name, signal in lines}
 
-    pins = Pins(hal, noted("CONDITION"), noted("INPUT"))
+    probe_tool = configuration.find("XORIAN", "PROBE_TOOL")
+    pins = Pins(hal, noted("CONDITION"), noted("INPUT"), has_probe=probe_tool is not None)
+    last_tool = configuration.find("XORIAN", "LAST_TOOL")
+    setup = ProbeSetup(
+        int(probe_tool) if probe_tool is not None else None,
+        float(configuration.find("XORIAN", "PROBE_JOG") or "inf"),
+        frozenset(configuration.findall("XORIAN", "PROVEN")),
+        int(last_tool) if last_tool is not None else None,
+    )
 
     def of_joint(joint: int) -> Callable[[str], float]:
         return lambda name: float(configuration.find(f"JOINT_{joint}", name))
@@ -72,6 +81,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         },
         Timing.from_ini(lambda name: float(configuration.find("XORIAN", name))),
         float(configuration.find("XORIAN", "RESTING_SPEED")),
+        setup,
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

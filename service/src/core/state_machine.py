@@ -23,6 +23,7 @@ Activity = Literal[
     "off",
     "tool_change",
     "homing",
+    "probing",
     "jogging",
     "program_paused",
     "program",
@@ -53,7 +54,7 @@ RejectionReason = Literal[
     "internal_error",
 ]
 ControlState = Literal["starting", "connected", "failed"]
-UnavailableFunction = Literal["dry_run", "probe"]
+UnavailableFunction = Literal["dry_run"]
 
 AXES: tuple[AxisName, ...] = ("x", "y", "z")
 # In der Reihenfolge, in der LinuxCNC sie ab 1 zählt.
@@ -69,13 +70,12 @@ PROGRAM_START_CODES = "G8 G17 G21 G40 G64 P0.05 Q0 G80 G90 G91.1 G94 G97 G98"
 # LinuxCNC überspringt Sätze mit einem Schrägstrich am Anfang, die Vorschau ebenso.
 SKIPS_OPTIONAL_BLOCKS = True
 
-# SAFETY: The dry run moves Z to full depth, probing can search in the wrong direction and
-# cannot be aborted (findings B-01 to B-06, audit/2026-12-23). Both stay locked until
-# LP-12 and LP-11 have built them anew. Never unlock them by configuration.
-UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run", "probe")
+# SAFETY: The dry run moves Z to full depth (finding B-01, audit/2026-12-23). It stays locked until
+# LP-12 has built it anew. Never unlock it by configuration.
+UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run",)
 
 # SAFETY: Allowed in every state, so they never depend on being able to read the state (B-13).
-STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop", "probe.abort"})
+STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop"})
 
 # SAFETY: A status older than this says nothing about what the machine does now. Nothing may start
 # because of it, and it does not count as "at rest".
@@ -90,6 +90,7 @@ _EVERY = frozenset(
         "off",
         "tool_change",
         "homing",
+        "probing",
         "jogging",
         "program_paused",
         "program",
@@ -128,12 +129,25 @@ class CommandRule:
     requires_program: bool = False
 
 
+PROBING_ACTIONS: Final = (
+    "probe.edge",
+    "probe.surface",
+    "probe.corner_outside",
+    "probe.corner_inside",
+    "probe.bore",
+    "probe.tool_length",
+    "probe.calibrate_length",
+    "probe.calibrate_tip",
+    "probe.calibrate_toolsetter",
+)
+"""Diese Kommandos beginnen einen Antastablauf (ADR-0031)."""
+PROBE_ACTIONS: Final = (*PROBING_ACTIONS, "probe.apply")
+
 COMMAND_RULES: dict[str, CommandRule] = {
     # SAFETY: Stopping needs no permission.
     "machine.disable": CommandRule(_EVERY),
     "program.stop": CommandRule(_EVERY),
     "jog.stop": CommandRule(_EVERY),
-    "probe.abort": CommandRule(_EVERY),
     "machine.enable": CommandRule(_EVERY),
     "axis.home": CommandRule(_IDLE),
     # Solange ein Endschalter ausgelöst ist, lässt sich die Maschine nicht einschalten.
@@ -161,6 +175,8 @@ COMMAND_RULES: dict[str, CommandRule] = {
     # SAFETY: Both read where Z is. Before homing its numbers say nothing.
     "tool.length_reference.set": CommandRule(_IDLE, requires_homed=True),
     "tool.length_from_position": CommandRule(_IDLE, requires_homed=True),
+    # SAFETY: Every one of them goes to absolute places. Before homing there are none.
+    **dict.fromkeys(PROBE_ACTIONS, CommandRule(_IDLE, requires_homed=True)),
 }
 
 # SAFETY: Everything else can change where the axes are, the zero point, the tool or the program. A
@@ -196,12 +212,8 @@ _BELONGS_TO_A_RUN = frozenset({"program.pause", "program.resume", "tool_change.c
 
 def check_availability(action: str, params: Mapping[str, object]) -> RejectionReason | None:
     """Lehne Kommandos gesperrter Funktionen unabhängig vom Maschinenzustand ab."""
-    function: UnavailableFunction | None = None
-    if action == "program.start" and params.get("mode") == "z_locked":
-        function = "dry_run"
-    elif action.startswith("probe.") and action != "probe.abort":
-        function = "probe"
-    return "not_available" if function in UNAVAILABLE_FUNCTIONS else None
+    is_dry_run = action == "program.start" and params.get("mode") == "z_locked"
+    return "not_available" if is_dry_run and "dry_run" in UNAVAILABLE_FUNCTIONS else None
 
 
 def check_control(control: ControlState) -> RejectionReason | None:

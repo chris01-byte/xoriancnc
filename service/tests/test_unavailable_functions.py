@@ -1,4 +1,4 @@
-"""Gesperrte Funktionen erreichen die Maschine in keinem Zustand (LP-0, B-01 bis B-06)."""
+"""Gesperrte Funktionen erreichen die Maschine in keinem Zustand (LP-0, B-01)."""
 
 from __future__ import annotations
 
@@ -19,45 +19,27 @@ from tests.fakes import (
     validate_snapshot,
 )
 
-LOCKED_COMMANDS: list[tuple[str, dict[str, object]]] = [
-    ("program.start", {"check_id": "x", "mode": "z_locked", "confirmed": []}),
-    ("probe.edge", {"axis": "x", "direction": "plus", "wcs": "g54"}),
-    ("probe.corner", {"x_direction": "plus", "y_direction": "minus", "wcs": "g54"}),
-    ("probe.bore", {"wcs": "g54"}),
-    ("probe.tool_length", {"tool": 1}),
-    ("probe.apply", {"result_id": "result-1"}),
-]
+DRY_RUN: dict[str, object] = {"check_id": "x", "mode": "z_locked", "confirmed": []}
 
 
 @pytest.fixture
 def profile(repository_root: Path) -> MachineProfile:
-    """Das Simulatorprofil hat Taster und Messtaster, die Sperre liegt also nicht am Profil."""
     return load_profile(repository_root / "profiles" / "sim.toml")
 
 
 @pytest.mark.parametrize("activity", get_args(Activity))
-@pytest.mark.parametrize(("action", "params"), LOCKED_COMMANDS)
 def test_a_locked_command_never_reaches_the_machine(
-    profile: MachineProfile, action: str, params: dict[str, object], activity: Activity
+    profile: MachineProfile, activity: Activity
 ) -> None:
     """# SAFETY: Der Bediener erfährt immer die Sperre und sucht nicht nach einem anderen Grund."""
     control = FakeMachineControl(activity, program_state="loaded")
     if activity in {"starting", "failed"}:
         control.control_state = activity  # type: ignore[assignment]
 
-    response = asyncio.run(execute(command_service(control, profile), action, params))
+    response = asyncio.run(execute(command_service(control, profile), "program.start", DRY_RUN))
 
     assert response["reason"] == "not_available"
     assert control.requests == []
-
-
-def test_the_contract_knows_no_other_way_to_probe() -> None:
-    """Ein neues Antast-Kommando kann die Sperre nicht versehentlich umgehen."""
-    contract = Path(__file__).resolve().parents[2] / "docs" / "api" / "command.schema.json"
-    text = contract.read_text(encoding="utf-8")
-    known = {part.split('"')[0] for part in text.split('"probe.')[1:]}
-
-    assert known == {action.removeprefix("probe.") for action, _ in LOCKED_COMMANDS[1:]} | {"abort"}
 
 
 def test_the_normal_program_start_is_not_affected(profile: MachineProfile, tmp_path: Path) -> None:
@@ -76,5 +58,5 @@ def test_the_status_names_the_locked_functions(profile: MachineProfile) -> None:
     """Die Oberfläche erfährt die Sperre aus dem Status und muss sie nicht selbst kennen."""
     snapshot = command_service(FakeMachineControl(), profile).snapshot()
 
-    assert snapshot["unavailable_functions"] == ["dry_run", "probe"] == list(UNAVAILABLE_FUNCTIONS)
+    assert snapshot["unavailable_functions"] == ["dry_run"] == list(UNAVAILABLE_FUNCTIONS)
     validate_snapshot(snapshot)

@@ -11,6 +11,9 @@ darauf baut:
 * Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
 * Der Interpreter liest voraus und rechnet nach einem Abbruch mit anderen Versätzen, als der Status
   nennt. ``G55`` übergeht er, wenn er selbst schon damit rechnet.
+* Eine Suchfahrt mit ``G38.3`` merkt sich, wo der Taster auslöste, und bremst dann nur mit halber
+  Beschleunigung. Bei jeder anderen Fahrt ist eine Berührung ein Fehler, und beim Joggen hält sie
+  die Achse an (LP-11).
 * Holt niemand die Meldungen ab, nimmt es kein Kommando mehr an, sobald der Puffer voll ist.
   Hier ist er es schon nach 25, wie in der Vorgabe von LinuxCNC.
 
@@ -24,6 +27,8 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from core.machine.offsets import Offsets
+
 INI = "/run/20261223-140211/xoriancnc.ini"
 # Wie im Simulatorprofil. Aus 25 mm/s bremst eine Achse also in 0,083 s.
 ACCELERATIONS = (300.0, 300.0, 200.0)
@@ -36,6 +41,9 @@ LONGEST_LINE = 254
 LEAVES_AFTER_SECONDS = 0.1
 MEASURES_FOR_SECONDS = 0.1
 LEAVING_MM_PER_SECOND = 10.0
+RAPID_MM_PER_SECOND = 25.0
+# So lange meldet der Echtzeitteil den Taster noch als ausgelöst, wenn er schon frei ist.
+RELEASED_AFTER_SECONDS = 0.05
 NO_LIMIT_OVERRIDDEN = ((False, False),) * 3
 
 
@@ -285,6 +293,16 @@ class LinuxCncDouble:
         self._only_names_the_speed = False
         self.flood = self.mist = 0
         self.block_delete = True
+        self.touches: Callable[[tuple[float, float, float]], bool] = lambda _place: False
+        """Berührt der Taster an dieser Stelle etwas?"""
+        self.probe_val = self.probe_tripped = 0
+        self.probed_position: Sequence[float] = (0.0,) * 9
+        self._searching = False
+        self._free_for = RELEASED_AFTER_SECONDS
+        self.feed_override_enabled = True
+        """Nach ``M50 P0`` wirkt der Regler für den Vorschub nicht."""
+        self.lines: list[str] = []
+        """Jede Zeile, die jemand eingegeben hat."""
         self.feedrate_value = self.rapidrate_value = self.spindle_value = 1.0
         self.spindle_override_enabled = True
         self.interpreter = Interpreter()
@@ -363,6 +381,13 @@ class LinuxCncDouble:
         return (*(axis.position for axis in self.axes), *(0.0 for _ in range(6)))
 
     actual_position = position
+
+    @property
+    def axis(self) -> tuple[dict[str, float], ...]:
+        return tuple(
+            {"min_position_limit": low - 0.0001, "max_position_limit": high + 0.0001}
+            for low, high in self.limits
+        )
 
     @property
     def interp_state(self) -> int:
@@ -479,7 +504,7 @@ class LinuxCncDouble:
                 axis.measuring = False
                 axis.motor_offset += self.mismeasured_mm
                 self.give_reference(index)
-            self._travel(axis, elapsed)
+        self._go_on(elapsed)
         if now >= self._named_at:
             self.tool_in_spindle, self._named_at = self.tools_taken[-1], float("inf")
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
@@ -489,6 +514,36 @@ class LinuxCncDouble:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
             self._run_blocks(now)
+
+    def _go_on(self, elapsed: float) -> None:
+        """Fahre weiter und fühle dabei so oft nach, wie es der Echtzeitteil tut."""
+        steps = max(1, round(elapsed / 0.001)) if any(axis.travel for axis in self.axes) else 1
+        for _ in range(steps):
+            for index, axis in enumerate(self.axes):
+                if not (axis.home_switch and index in self._homing_until):
+                    self._travel(axis, elapsed / steps)
+            self._feel(elapsed / steps)
+        if self._searching and all(axis.travel is None for axis in self.axes):
+            self._searching, self.probed_position = False, self.position
+
+    def _feel(self, elapsed: float) -> None:
+        x, y, z = (axis.position for axis in self.axes)
+        was_tripped = self.probe_val
+        self._free_for = 0.0 if self.touches((x, y, z)) else self._free_for + elapsed
+        self.probe_val = int(self._free_for < RELEASED_AFTER_SECONDS)
+        if self.probe_val and self._searching:
+            self._searching, self.probe_tripped = False, 1
+            self.probed_position = self.position
+            for axis in self.axes:
+                axis.brake(share=0.5)
+        elif self.probe_val and not was_tripped and any(axis.travel for axis in self.axes):
+            if self._mdi_moving or self._blocks:
+                self.report("Probe tripped during non-probe move.")
+                self.abort_motion()
+            elif not any(axis.homing for axis in self.axes):
+                self.report("Jog aborted by jog-stop")
+                for axis in self.axes:
+                    axis.brake()
 
     def give_reference(self, index: int) -> None:
         """Eine Achse ist referenziert. Mit der letzten wechselt LinuxCNC in den Achsbetrieb."""
@@ -644,7 +699,7 @@ class LinuxCncDouble:
         self._block_until, self._mdi_moving = None, False
         self._interp, self.task_paused = self.INTERP_IDLE, 0
         self.requested_tool, self.tool_confirmed = None, False
-        self._stepping = self._motion_step = False
+        self._stepping = self._motion_step = self._searching = False
 
     def lose_power(self, state: int, *, by_linuxcnc: bool = True) -> None:
         """Schalte aus. Nur wenn LinuxCNC selbst ausschaltet, verwirft es die Referenz."""
@@ -800,6 +855,7 @@ class CommandDouble:
 
     def _do_mdi(self, line: str) -> None:
         machine = self.machine
+        machine.lines.append(line)
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
         elif machine.block_delete and line.lstrip().startswith("/"):
@@ -811,6 +867,10 @@ class CommandDouble:
                 machine.speed_word = float(match[1])
         elif line == "M71":
             machine.kept_speed = None
+        elif match := re.fullmatch(r"M50 P([01])", line):
+            machine.feed_override_enabled = match[1] == "1"
+        elif match := re.fullmatch(r"(G38\.3|G53 G0)((?: [XYZ]-?[\d.]+)+)(?: F([\d.]+))?", line):
+            self._go(match[1], dict(re.findall(r"([XYZ])(-?[\d.]+)", match[2])), match[3])
         elif match := re.search(r"\bG10 L20 P(\d+)", line):
             for word in line.split():
                 machine.interpreter.set_mode(word)
@@ -866,6 +926,39 @@ class CommandDouble:
         elif not re.match(r"[GM] ?\d|#<", line, re.IGNORECASE):
             machine.report("Bad character used")
 
+    def _go(self, code: str, words: dict[str, str], feed: str | None) -> None:
+        """Fahre im Suchgang oder im Eilgang. Beides rechnet so um wie LinuxCNC."""
+        machine = self.machine
+        targets = {"XYZ".index(axis): float(value) for axis, value in words.items()}
+        speed = RAPID_MM_PER_SECOND
+        if code == "G38.3":
+            assert feed is not None and len(targets) == 3
+            assert machine.interpreter.modes[5] == 210 and machine.interpreter.modes[6] == 900
+            offsets, place = Offsets.of(machine), [targets[index] for index in range(3)]
+            here = offsets.work_position(machine.position[:3])
+            # Zurück in die Maschine: Der Weg im Programm, gedreht wie der Nullpunkt.
+            way = [target - now for target, now in zip(place, here, strict=True)]
+            angle = math.radians(offsets.rotation_deg)
+            turned = (
+                way[0] * math.cos(angle) - way[1] * math.sin(angle),
+                way[0] * math.sin(angle) + way[1] * math.cos(angle),
+                way[2],
+            )
+            targets = {index: machine.position[index] + turned[index] for index in range(3)}
+            speed = float(feed) / 60.0
+            speed *= machine.feedrate_value if machine.feed_override_enabled else 1.0
+            machine._searching, machine.probe_tripped = True, 0
+        for index, target in targets.items():
+            low, high = machine.limits[index]
+            if not low - 0.0001 <= target <= high + 0.0001:
+                machine._searching = False
+                name = "Probe" if code == "G38.3" else "Linear"
+                machine.report(f"{name} move on line 0 would exceed {'XYZ'[index]}'s limit")
+                return
+            if abs(target - machine.axes[index].position) > 1e-6:
+                machine.axes[index].travel = Travel(target, speed)
+        machine._mdi_moving, machine._interp = True, machine.INTERP_READING
+
     def _turn_spindle(self) -> None:
         machine = self.machine
         machine.spindle_speed, machine._only_names_the_speed = machine.speed_word, False
@@ -888,11 +981,18 @@ class CommandDouble:
             if match := re.fullmatch(r"G5([4-9])", word):
                 self._select_system(int(match[1]) - 3)
         named = next((int(word[1:]) for word in words if re.fullmatch(r"P\d", word)), 0)
+        if "L2" in words:
+            # Was eine Zeile nicht nennt, bleibt, wie es ist.
+            before = interpreter.origins[named]
+            vector = (
+                *(float(values.get(axis, before[index])) for index, axis in enumerate("XYZ")),
+                *(0.0,) * 6,
+            )
         if "L2" in words and named != interpreter.system:
             interpreter.origins[named] = list(vector)
         elif "L2" in words:
             interpreter.origins[interpreter.system] = list(vector)
-            interpreter.rotation = float(values["R"])
+            interpreter.rotation = float(values.get("R", interpreter.rotation))
             machine.g5x_index, machine.g5x_offset = interpreter.system, vector
             machine.rotation_xy = interpreter.rotation
             machine.g92_offset = interpreter.g92  # auch wenn G10 es gar nicht nennt

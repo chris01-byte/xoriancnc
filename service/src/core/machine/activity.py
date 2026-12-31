@@ -11,7 +11,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from core.state_machine import Activity, MachineMode, MachinePowerState, ProgramOutcome
+from core.state_machine import (
+    PROBING_ACTIONS,
+    Activity,
+    MachineMode,
+    MachinePowerState,
+    ProgramOutcome,
+)
 
 # So viele Takte muss alles stehen, bevor es als fertig oder als Pause gilt. Zwischen zwei
 # Bewegungen und gleich nach einem Kommando steht sonst kurz alles still.
@@ -107,6 +113,8 @@ def activity_of(
     # Zwischen zwei Achsgruppen steht kurz alles still. Fertig ist erst der ganze Ablauf.
     if observation.homing or sequence == "axis.home":
         return "homing"
+    if sequence in PROBING_ACTIONS:
+        return "probing"
     if jogging:
         return "jogging"
     if program_active:

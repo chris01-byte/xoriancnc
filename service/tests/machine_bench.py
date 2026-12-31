@@ -10,6 +10,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 
 from api.schemas import ApiSchemaValidator
 from core.machine.homing_watch import HomingRoom, HomingSample
+from core.machine.probing import ProbeSetup
 from core.machine.process import TICK_SECONDS, MachineProcess
 from core.machine.release_chain import Timing
 from core.state_machine import AXES
@@ -82,6 +83,11 @@ class Chain:
         self.conditions: dict[str, bool] = {}
         """Was Karte und Antriebe melden, im Simulator nichts."""
         self.inputs: dict[str, bool] = {}
+        self.probe_is_in = self.probe_may_be_in = False
+        """Was der Maschinenprozess dem Echtzeitteil über den Taster sagt."""
+
+    def tell_about_the_probe(self, *, is_in: bool, may_be_in: bool) -> None:
+        self.probe_is_in, self.probe_may_be_in = is_in, may_be_in
 
     def condition(self, name: str) -> bool | None:
         return self.conditions.get(name)
@@ -244,7 +250,13 @@ class Switches:
 class Bench:
     """Prüfstand. ``ready``, ``enabled`` und ``homed`` führen Schritt für Schritt hin."""
 
-    def __init__(self, by_hand: Collection[str] = (), *, resting_speed: float = 0.0) -> None:
+    def __init__(
+        self,
+        by_hand: Collection[str] = (),
+        *,
+        resting_speed: float = 0.0,
+        probe: ProbeSetup | None = None,
+    ) -> None:
         """Die Achsen in ``by_hand`` haben keinen Referenzschalter. ``resting_speed`` ist nur hinter
         einem Relais nicht 0."""
         self.clock = Clock()
@@ -269,6 +281,7 @@ class Bench:
             {axis: room for axis, room in HOMING_ROOMS.items() if axis not in by_hand},
             Timing(0.3),
             resting_speed,
+            probe,
             clock=self.clock,
             sleep=self.clock.sleep,
         )

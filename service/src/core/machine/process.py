@@ -20,6 +20,7 @@ from typing import Protocol
 from core.machine.driver import Braking, ControlFailedError, Driver, seconds_text
 from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
+from core.machine.probing import ProbeSetup
 from core.machine.release_chain import BRAKE_AFTER_SECONDS, Timing
 from core.machine.release_proof import UnprovenChainError
 from core.machine.tool_change import ToolChanger
@@ -107,6 +108,7 @@ class MachineProcess:
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
         resting_speed: float,
+        probe: ProbeSetup | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -131,6 +133,7 @@ class MachineProcess:
             homing_rooms,
             timing,
             resting_speed,
+            probe or ProbeSetup(),
             self._outbox.append,
         )
         self._inbox: deque[dict[str, object]] = deque()
