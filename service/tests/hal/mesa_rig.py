@@ -1,8 +1,8 @@
 """Prüfstände mit nachgebildeter Mesa-Karte am echten LinuxCNC (P13).
 
 ``MesaRig`` ersetzt den Treiber der Karte durch ``card_model``. Die erzeugte HAL-Datei bleibt sonst,
-wie sie ist. ``DriverRig`` ändert an ihr gar nichts: Dort läuft der echte Treiber, und nachgebildet
-ist nur die Karte am anderen Ende des Netzwerkkabels (``card_server.c``).
+wie sie ist. ``DriverRig`` hängt an sie nur eine Zeile an: Dort läuft der echte Treiber, und
+nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels (``card_server.c``).
 """
 
 from __future__ import annotations
@@ -230,7 +230,7 @@ WORLD_VARIABLE = "XORIAN_CARD_WORLD"
 
 
 class DriverRig(_CardRig):
-    """Der echte Treiber hm2_eth lädt die erzeugte HAL-Datei, wie sie ist.
+    """Der echte Treiber hm2_eth lädt die erzeugte HAL-Datei.
 
     ``answers_as`` lässt eine andere Karte antworten als die aus dem Profil.
     """
@@ -282,6 +282,17 @@ class DriverRig(_CardRig):
         world.switched_on += 1
         self.wait(lambda: world.running == world.switched_on, "Karte eingeschaltet", 2.0)
 
+    def generate(self) -> Path:
+        """Wie sonst, aber mehr Pakete dürfen zu spät kommen, bis der Treiber aufgibt.
+
+        Von sich aus gibt er nach fünf hintereinander auf, also nach 5 ms. So lange lässt ein voller
+        Rechner ohne Echtzeitkern die Karte manchmal warten, auch schon beim Start.
+        """
+        path = super().generate()
+        with path.open("a", encoding="utf-8") as file:
+            file.write(f"setp {CARD_PINS[self.board].prefix}.packet-error-limit 300\n")
+        return path
+
     def restart(self) -> None:
         """Starte die Steuerung nach einem Ausfall neu, wie der Knopf in der Oberfläche."""
         self.runtime.stop()
@@ -292,8 +303,6 @@ class DriverRig(_CardRig):
     def start(self) -> None:
         """Starte die Steuerung."""
         self.runtime.start()
-        # So viele Pakete dürfen hier zu spät kommen, bis der Treiber aufgibt.
-        halcmd("setp", f"{CARD_PINS[self.board].prefix}.packet-error-limit", "300")
 
     def current(self, number: int, flows: bool) -> None:
         """Lass an einem Eingang ohne Schalter Strom fließen oder nicht."""
