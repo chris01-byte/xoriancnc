@@ -1348,7 +1348,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch der Rest reicht bis zum Nullpunkt des Teils daneben",
         WORK_PLACE,
-        "reaches_zero=self.reaches_zero and nearest in areas",
+        "reaches_zero=self.reaches_zero and is_there",
         "reaches_zero=self.reaches_zero",
     ),
     Mutation(
@@ -1489,9 +1489,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine tiefe erste Lage zeigt angeblich, wie hoch das Teil ist",
         WHEREABOUTS,
-        "    if any(patch.first_cut_mm > z_mm + _SAME_MM for patch in cuts):\n"
-        "        return None\n",
-        "",
+        "        patch.first_cut_mm > z_mm + _SAME_MM or patch.begun_mm > z_mm + "
+        "_MOST_AT_ONCE_MM\n",
+        "        patch.begun_mm > z_mm + _MOST_AT_ONCE_MM\n",
     ),
     Mutation(
         "Von zwei Lagen zählt nur die untere, wenn sie zusammengefasst sind",
@@ -1514,21 +1514,39 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Fräst es an einem von zwei Teilen, gilt auch das andere als ersetzt",
         WHEREABOUTS,
-        "                    rest = rest and rest.without(patch.area)\n",
+        "                    rest = rest and rest.without(patch.place)\n",
         "                    rest = None\n",
     ),
     Mutation(
         "Nach dem ersten Schnitt gilt das genullte Teil als Luft, auch neben den Schnitten",
         WHEREABOUTS,
-        "                if rest is not None and not _stays_on_one(leg, own):\n",
-        "                if rest is not None and rest is not place and not _stays_on_one(leg, "
-        "own):\n",
+        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
+        "                beside = overrun if rest is place or _stays_on_one(leg, own) else rest\n",
     ),
     Mutation(
         "Bleibt es ganz an der eigenen Stelle, kostet der Rest trotzdem eine Frage",
         WHEREABOUTS,
-        "                if rest is not None and not _stays_on_one(leg, own):\n",
-        "                if rest is not None:\n",
+        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
+        "                beside = rest\n",
+    ),
+    Mutation(
+        "Was unter dem Überlauf des Messerkopfs liegt, kostet auf der eigenen Bahn keine Frage",
+        WHEREABOUTS,
+        "                beside = overrun if _stays_on_one(leg, own) else rest\n",
+        "                beside = None if _stays_on_one(leg, own) else rest\n",
+    ),
+    Mutation(
+        "Vom Rest neben dem eigenen Teil zählt nichts, auch wenn der Überlauf darüber geht",
+        WHEREABOUTS,
+        "    return replace(rest, areas=areas) if areas else None\n",
+        "    return None\n",
+    ),
+    Mutation(
+        "Unter dem Überlauf liegt angeblich alles, was vom Teil daneben noch steht",
+        WHEREABOUTS,
+        "    areas = tuple(area for area in rest.areas if any(one.area.is_same_spot(area) for _, "
+        "one in own))\n",
+        "    areas = rest.areas\n",
     ),
     Mutation(
         "Wo er eben genullt hat, gilt trotzdem eigener Grund",
@@ -1788,8 +1806,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein freier Weg gilt auch 40 mm tiefer",
         WORK_PLACE,
-        "Area.around(there).wider(AROUND_MM).has(here) and here[2] >= there[2] - LOWER_MM",
-        "Area.around(there).wider(AROUND_MM).has(here)",
+        "Area.around(there).wider(_SAME_WAY_MM).has(here) and here[2] >= there[2] - LOWER_MM",
+        "Area.around(there).wider(_SAME_WAY_MM).has(here)",
     ),
     Mutation(
         "Ein freier Weg gilt auch für einen dickeren Fräser",
@@ -1813,16 +1831,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was niemand weiß, fragt der Dialog vor jedem Start wieder",
         WORK_PLACE,
-        "        is_complete = self.is_complete or any(meeting.place is None for meeting in "
-        "work.meetings)\n",
-        "        is_complete = self.is_complete\n",
+        "            self.is_complete or has_looked,\n",
+        "            self.is_complete,\n",
     ),
     Mutation(
         "Auch ohne dass jemand nachgesehen hat, gilt der Tisch danach als bekannt",
         WORK_PLACE,
-        "        is_complete = self.is_complete or any(meeting.place is None for meeting in "
-        "work.meetings)\n",
-        "        is_complete = True\n",
+        "            self.is_complete or has_looked,\n",
+        "            True,\n",
     ),
     Mutation(
         "Wer X an einer Kante nullt, lässt den Service vergessen, wie hoch das Teil ist",
@@ -1853,7 +1869,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo ein Programm fräst, merkt sich erst sein Ende",
         PROGRAM_RUNNER,
-        "        notes.change(places=places.with_begun(checked.work, program))\n",
+        "        notes.change(places=places.with_begun(checked.work, program, "
+        "has_looked=has_looked))\n",
         "",
     ),
     Mutation(
@@ -1915,13 +1932,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein freier Weg bleibt frei, auch wenn dort ein neues Teil steht",
         WORK_PLACE,
-        "            if way.program == program\n            or all(place.is_missed_by",
+        "            if (way.is_own and way.program == program)\n"
+        "            or all(place.is_missed_by",
         "            if True\n            or all(place.is_missed_by",
     ),
     Mutation(
         "Mit dem nächsten Stück verliert ein Programm seinen eigenen freien Weg",
         WORK_PLACE,
-        "            if way.program == program\n            or all(",
+        "            if (way.is_own and way.program == program)\n            or all(",
         "            if all(",
     ),
     Mutation(
@@ -1953,7 +1971,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jede Lage mit G52 gilt als ein anderes Teil",
         WHEREABOUTS,
-        "        return _is_same_corner(self.place.zero, site.zero)\n",
+        "        return is_same_corner(self.place.zero, site.zero)\n",
         "        return is_same_zero(self.place.zero, site.zero)\n",
     ),
     Mutation(
@@ -2082,7 +2100,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo der Messerkopf über das Teil hinausfuhr, steht es angeblich auch",
         WORK_PLACE,
-        "        return [area.narrower(self.widest_mm) for area in self.areas]\n",
+        "        return [area.without_overrun(self.widest_mm) for area in self.areas]\n",
         "        return list(self.areas)\n",
     ),
     Mutation(
@@ -2125,8 +2143,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einem Programm mehr vergisst der Service ein Teil, ohne es zu sagen",
         WORK_PLACE,
-        "            is_complete,\n        ).kept()\n",
-        "            is_complete,\n        )\n",
+        "            self.is_complete or has_looked,\n        ).kept()\n",
+        "            self.is_complete or has_looked,\n        )\n",
     ),
     Mutation(
         "Wer Z daneben auf dem Tisch nullt, hält ihn für die Oberseite",
@@ -2393,6 +2411,290 @@ FAULTS: tuple[Mutation, ...] = (
         "    same = [place]\n",
     ),
     Mutation(
+        "Eine große Platte von gestern macht das Teil von heute so groß wie sie",
+        WORK_PLACE,
+        "        return is_same_zero(self.zero, other.zero) and self.apart_from(other) <= "
+        "BEYOND_MM\n",
+        "        return self.apart_from(other) <= BEYOND_MM\n",
+    ),
+    Mutation(
+        "Von zwei Rohteilen, die in einem Zug geplant sind, bleibt nach dem Tausch des einen "
+        "keines",
+        WORK_PLACE,
+        "            for piece in (area.minus(near) if milled.is_same_spot(area) else [area])\n",
+        "            for piece in ([] if milled.is_same_spot(area) else [area])\n",
+    ),
+    Mutation(
+        "Ab dem 31. Schnitt wächst das Gemerkte über den Tisch hinweg zusammen",
+        WORK_PLACE,
+        "(least_mm <= _SAME_MM or (is_full and least_mm <= BEYOND_MM))",
+        "(least_mm <= _SAME_MM or is_full)",
+    ),
+    Mutation(
+        "Ab dem 31. Schnitt wachsen zwei Stellen eines Programms über das hohe Teil hinweg "
+        "zusammen",
+        WHEREABOUTS,
+        "(is_one or (is_full and grown_mm <= BEYOND_MM))",
+        "(is_one or is_full)",
+    ),
+    Mutation(
+        "Zu eins werden die zwei Stellen, die am weitesten auseinanderliegen",
+        WORK_PLACE,
+        "        key=lambda pair: areas[pair[0]].grown_by(areas[pair[1]]),\n",
+        "        key=lambda pair: -areas[pair[0]].grown_by(areas[pair[1]]),\n",
+    ),
+    Mutation(
+        "Wird Platz gebraucht, geht eine Stelle verloren",
+        WHEREABOUTS,
+        "            alike[one].join(alike[two])\n",
+        "",
+    ),
+    Mutation(
+        "Wird Platz gebraucht, geht eine gemerkte Stelle verloren",
+        WORK_PLACE,
+        "            found[one] = Area.around_all((found[one], found.pop(two)))\n",
+        "            found.pop(two)\n",
+    ),
+    Mutation(
+        "Die Stellen eines Programms werden mehr ohne Ende",
+        WHEREABOUTS,
+        "            self.patches.remove(alike[two])\n",
+        "",
+    ),
+    Mutation(
+        "Links vom neuen Teil steht vom alten nichts mehr",
+        WORK_PLACE,
+        "            Area((x_min, x[0]), self.y),\n",
+        "",
+    ),
+    Mutation(
+        "Rechts vom neuen Teil steht vom alten nichts mehr",
+        WORK_PLACE,
+        "            Area((x[1], x_max), self.y),\n",
+        "",
+    ),
+    Mutation(
+        "Vor dem neuen Teil steht vom alten nichts mehr",
+        WORK_PLACE,
+        "            Area(x, (y_min, y[0])),\n",
+        "",
+    ),
+    Mutation(
+        "Hinter dem neuen Teil steht vom alten nichts mehr",
+        WORK_PLACE,
+        "            Area(x, (y[1], y_max)),\n",
+        "",
+    ),
+    Mutation(
+        "Dieselbe Datei im anderen Schraubstock fährt durch ihr eigenes Teil von eben",
+        WORK_PLACE,
+        "            if (way.is_own and way.program == program)\n",
+        "            if way.program == program\n",
+    ),
+    Mutation(
+        "Ein Trockenlauf ohne Teile gibt den Weg durch sie frei",
+        WORK_PLACE,
+        "            if not (meeting.is_done and meeting.place and not "
+        "meeting.place.is_below(meeting.leg))\n",
+        "",
+    ),
+    Mutation(
+        "Auch der Weg über einem fertigen Teil bleibt nicht frei",
+        WORK_PLACE,
+        "            if not (meeting.is_done and meeting.place and not "
+        "meeting.place.is_below(meeting.leg))\n",
+        "            if not meeting.is_done\n",
+    ),
+    Mutation(
+        "Jeder bestätigte Weg gilt als einer über das eigene Teil",
+        WORK_PLACE,
+        "            DrivenWay(program, meeting.leg, meeting.is_own)\n",
+        "            DrivenWay(program, meeting.leg, True)\n",
+    ),
+    Mutation(
+        "Über Nacht vergisst der Service, dass ein Weg über das eigene Teil führt",
+        WORK_PLACE,
+        '            bool(document.get("is_own", False)),\n',
+        "            False,\n",
+    ),
+    Mutation(
+        "Ein freier Weg gilt auch 5 mm weiter vorn",
+        WORK_PLACE,
+        "_SAME_WAY_MM: Final = 2.0",
+        "_SAME_WAY_MM: Final = 5.0",
+    ),
+    Mutation(
+        "Zwischen zwei eigenen Löchern steht vielleicht das Teil, das 80 mm daneben berührt ist",
+        WHEREABOUTS,
+        "            if zero != other_zero or area.apart_from(other_area) > BEYOND_MM:\n",
+        "            if is_one_spot or zero != other_zero or area.apart_from(other_area) > "
+        "BEYOND_MM:\n",
+    ),
+    Mutation(
+        "Steht das berührte Teil zwischen zwei eigenen, fragt niemand",
+        WHEREABOUTS,
+        "both.apart_from(other) <= BEYOND_MM if is_one_spot else both.swallows(other)",
+        "both.swallows(other)",
+    ),
+    Mutation(
+        "Zwischen zwei weit entfernten eigenen Stellen steht angeblich auch das eigene Teil",
+        WHEREABOUTS,
+        "            if zero != other_zero or area.apart_from(other_area) > BEYOND_MM:\n",
+        "            if zero != other_zero:\n",
+    ),
+    Mutation(
+        "Vom Platz für den Werkzeugwechsel aus rät der Dialog, woanders zu beginnen",
+        WHEREABOUTS,
+        "min(self._arrived_at, self._parked_at)",
+        "self._arrived_at",
+    ),
+    Mutation(
+        "Das schmale hohe Teil zwischen zwei eigenen gilt als ersetzt",
+        WORK_PLACE,
+        "            if is_at_one or not ground.has(corner)\n",
+        "            if True\n",
+    ),
+    Mutation(
+        "Nach jedem Teil im selben Schraubstock stehen angeblich noch die Bohrungen des letzten",
+        WORK_PLACE,
+        "            if is_at_one or not ground.has(corner)\n",
+        "            if not ground.has(corner)\n",
+    ),
+    Mutation(
+        "Was der Messerkopf vom Nachbarn überfährt, steht danach nicht mehr da",
+        WHEREABOUTS,
+        "                    rest = rest and rest.without(patch.place)\n",
+        "                    rest = rest and rest.without(patch.area)\n",
+    ),
+    Mutation(
+        "Eine Bahn, kürzer als der Fräser breit ist, liegt angeblich neben dem Teil",
+        WORK_PLACE,
+        "            (low + width_mm, high - width_mm) if high - low > 2 * width_mm else (low, "
+        "high)\n",
+        "            (low + width_mm, high - width_mm)\n",
+    ),
+    Mutation(
+        "In einem Zug durchgeschnitten, gilt der Tisch als Oberseite der Platte",
+        WHEREABOUTS,
+        "        patch.first_cut_mm > z_mm + _SAME_MM or patch.begun_mm > z_mm + "
+        "_MOST_AT_ONCE_MM\n",
+        "        patch.first_cut_mm > z_mm + _SAME_MM\n",
+    ),
+    Mutation(
+        "Wer neben der Platte den Tisch berührt hat, macht ihn zu ihrer Oberseite",
+        WHEREABOUTS,
+        "max(solid if top_mm is not None else solid + begun)",
+        "max(solid)",
+    ),
+    Mutation(
+        "Ein zweiter Zug, der nichts wegnimmt, verrät angeblich die Oberseite",
+        WHEREABOUTS,
+        "        self.begun_mm = max(self.begun_mm, other.begun_mm)\n",
+        "        self.begun_mm = other.begun_mm if other.begun_mm < self.begun_mm else _NONE_YET\n",
+    ),
+    Mutation(
+        "Nach einem „Stopp“ verschweigt der Dialog das hohe Teil weiter hinten",
+        PROGRAM_CHECK,
+        "        if later:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem „Stopp“ nennt der Dialog ein Teil, gegen das der Rat davor schon hilft",
+        PROGRAM_CHECK,
+        '            yield Finding("low_start", _what_it_meets(later), later[0].leg.line)\n',
+        '            yield Finding("low_start", _what_it_meets(meetings), meetings[0].leg.line)\n',
+    ),
+    Mutation(
+        "Auch wer nach etwas anderem gefragt wurde, hat angeblich nach dem Tisch gesehen",
+        PROGRAM_CHECK,
+        "    return any(finding.message.startswith(_NOBODY_KNOWS_THE_TABLE) for finding in "
+        "findings)\n",
+        "    return True\n",
+    ),
+    Mutation(
+        "Der Service fragt nach dem Tisch vor jedem Start wieder",
+        PROGRAM_CHECK,
+        "    return any(finding.message.startswith(_NOBODY_KNOWS_THE_TABLE) for finding in "
+        "findings)\n",
+        "    return False\n",
+    ),
+    Mutation(
+        "Nach dem Start gilt der Tisch als angesehen, auch ohne Frage",
+        PROGRAM_RUNNER,
+        "        has_looked = has_asked_about_the_table(checked.check.findings)\n",
+        "        has_looked = True\n",
+    ),
+    Mutation(
+        "Der Dialog nennt das Programm, das gerade startet, statt dessen, dessen Höhe zählt",
+        WORK_PLACE,
+        "            program=self.program if free_mm == self.free_above_mm else other.program,\n",
+        "            program=self.program,\n",
+    ),
+    Mutation(
+        "Wer den Boden einer Tasche graviert, räumt das hohe Teil darum vom Tisch",
+        WORK_PLACE,
+        "        if one.is_second_height_of(place):\n            continue\n",
+        "",
+    ),
+    Mutation(
+        "Auch ein höheres Teil an derselben Ecke gilt nur als zweiter Nullpunkt",
+        WORK_PLACE,
+        "        return is_there and is_lower\n",
+        "        return is_there\n",
+    ),
+    Mutation(
+        "Ein tieferer Nullpunkt an irgendeiner Ecke gilt als zweiter am selben Teil",
+        WORK_PLACE,
+        "        is_there = self.system != other.system and is_same_corner(self.zero, "
+        "other.zero)\n",
+        "        is_there = self.system != other.system\n",
+    ),
+    Mutation(
+        "Ein flacheres Teil im selben Nullpunktsystem lässt das vorige stehen",
+        WORK_PLACE,
+        "        is_there = self.system != other.system and is_same_corner(self.zero, "
+        "other.zero)\n",
+        "        is_there = is_same_corner(self.zero, other.zero)\n",
+    ),
+    Mutation(
+        "Vom vorigen Teil bleibt stehen, was unter dem Rand der neuen Kontur liegt",
+        WORK_PLACE,
+        "        width_mm = max(0.0, self.widest_mm - AROUND_MM)\n",
+        "        width_mm = self.widest_mm\n",
+    ),
+    Mutation(
+        "Nach dem Lauf nimmt der Überlauf des Messerkopfs den Nachbarn doch vom Tisch",
+        WORK_PLACE,
+        "        for area in one.places if place.is_outlined else ():\n",
+        "        for area in one.areas if place.is_outlined else ():\n",
+    ),
+    Mutation(
+        "Die Ecke eines schmalen Teils gilt als die eigene, weil der Fräser dicht daran vorbeifuhr",
+        WORK_PLACE,
+        "        inside = (*other.places_in_it, *corner)\n",
+        "        inside = (*other.areas, *corner)\n",
+    ),
+    Mutation(
+        "Die Prüfung hält das schmale Teil für das eigene, weil der Fräser dicht daran vorbeifährt",
+        WHEREABOUTS,
+        "            inside = [zero, *(area for one in (*here, *cuts) for area in "
+        "one.places_in_it)]\n",
+        "            inside = areas\n",
+    ),
+    Mutation(
+        "Vom vorigen Teil im selben Schraubstock bleibt stehen, was am Rand der Schnitte liegt",
+        WORK_PLACE,
+        "        return self.clear_of(grounds_beside(self.zero, (*other.areas, *corner), "
+        "inside))\n",
+        "        return self.clear_of(grounds_beside(self.zero, inside, inside))\n",
+    ),
+    Mutation(
+        "Am Rand der eigenen Schnitte fragt der Dialog noch nach dem vorigen Teil",
+        WHEREABOUTS,
+        "            grounds = grounds_beside(place.zero, areas, inside) if cuts else []\n",
+        "            grounds = grounds_beside(place.zero, inside, inside) if cuts else []\n",
+    ),
+    Mutation(
         "Nach dreißig Stellen an einem Teil fallen die nächsten weg",
         WORK_PLACE,
         "            found[at] = Area.around_all((found[at], area))\n",
@@ -2443,13 +2745,16 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zwischen zwei eigenen Stellen steht angeblich nie etwas",
         WHEREABOUTS,
-        "        and (other is None or not Area.around_all((area, other_area)).swallows(other))\n",
-        "",
+        "            if other is None or not (\n"
+        "                both.apart_from(other) <= BEYOND_MM if is_one_spot else "
+        "both.swallows(other)\n"
+        "            ):\n",
+        "            if True:\n",
     ),
     Mutation(
         "Mitten im Programm rät der Dialog, das Werkzeug vor dem Start umzustellen",
         WHEREABOUTS,
-        "is_early=nth <= self._arrived_at,",
+        "is_early=nth <= min(self._arrived_at, self._parked_at),",
         "is_early=True,",
     ),
     Mutation(
@@ -2486,7 +2791,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Dialog rät, nur Z hochzufahren, und das Programm kommt über dem hohen Teil herunter",
         PROGRAM_CHECK,
-        "advice = _GO_OVER_THIS_PART if is_past_another else _GO_TO_THE_TOP",
+        "advice = _GO_TO_THE_TOP if len(later) == len(meetings) else _GO_OVER_THIS_PART",
         "advice = _GO_TO_THE_TOP",
     ),
     Mutation(
