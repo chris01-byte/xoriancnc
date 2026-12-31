@@ -13,9 +13,26 @@ from typing import Any
 import pytest
 
 from config.cards import CARDS
-from config.profile import ManualHoming, ProfileValidationError, SwitchHoming, load_profile
+from config.profile import (
+    ManualHoming,
+    ProfileValidationError,
+    SwitchHoming,
+    fastest_within,
+    load_profile,
+    overshoot_mm,
+)
 from core.configuration import generate_machine_configuration
-from tests.mesa_profiles import BOARDS, as_toml, changed, closed, document, load, opened
+from tests.mesa_profiles import (
+    BOARDS,
+    as_toml,
+    changed,
+    closed,
+    document,
+    load,
+    opened,
+    probe,
+    toolsetter,
+)
 
 
 def _sim(repository_root: Path) -> dict[str, Any]:
@@ -40,8 +57,8 @@ def test_loads_the_simulator_profile(repository_root: Path) -> None:
     assert (profile.machine_name, profile.controller_type) == ("Simulator", "sim")
     assert profile.axes["z"].homing == SwitchHoming(0, "plus", 400.0, 1.0)
     assert profile.spindle.rpm_max == 24000.0
-    assert profile.probe is not None and profile.probe.toolsetter is not None
-    assert (profile.probe.tip_diameter_mm, profile.has_card, profile.warnings) == (4.0, False, ())
+    assert profile.probe is not None and profile.toolsetter is not None
+    assert (profile.probe.tool, profile.has_card, profile.warnings) == (99, False, ())
 
 
 @pytest.mark.parametrize("board", BOARDS)
@@ -75,10 +92,6 @@ def test_a_simulator_profile_of_the_first_version_still_loads(
         path = tmp_path / "older.toml"
         path.write_text(f"{text}\n{section}\n", encoding="utf-8")
         assert load_profile(path).axes == today.axes
-    # Ein Taster, der umgekehrt meldete, war ein Öffner.
-    path.write_text(text.replace("invert = false", "invert = true"), encoding="utf-8")
-    probe = load_profile(path).probe
-    assert probe is not None and probe.input.is_normally_closed
     path.write_text(text.replace("[axes.x]", "[axes.x]\nspeed = 3"), encoding="utf-8")
     with pytest.raises(ProfileValidationError, match=r"axes\.x\.speed"):
         load_profile(path)
@@ -100,7 +113,8 @@ def test_what_the_first_version_allowed_the_simulator_still_loads(
     assert (profile.axes["x"].max_accel_mm_s2, profile.axes["y"].max_accel_mm_s2) == (20.0, 20.0)
     assert profile.axes["x"].max_velocity_mm_min == 200_000.0
     assert profile.axes["y"].max_velocity_mm_min == 3000.0
-    assert profile.probe is not None and profile.probe.input.input == 0
+    # Aus 600 mm/min käme eine so träge Achse nicht mehr rechtzeitig zum Stehen.
+    assert profile.probe is not None and profile.probe.fast_feed_mm_min == 597.0
 
 
 def test_a_card_profile_of_the_first_version_is_refused(tmp_path: Path) -> None:
@@ -248,8 +262,9 @@ def test_names_place_and_expectation_of_a_mistake(
     path: str,
     expected: str,
 ) -> None:
-    # Ohne Taster, denn dessen Stellen lägen bei manchem Fehler zusätzlich außerhalb.
-    source = changed(_sim(repository_root), {"probe": None}) if kind == "sim" else document()
+    # Ohne Messtaster, denn er läge bei manchem Fehler zusätzlich außerhalb.
+    without = {"probe": None, "toolsetter": None}
+    source = changed(_sim(repository_root), without) if kind == "sim" else document()
     if "axes.x.homing" in change and kind == "mesa":
         change = {**change, "axes.x.switches.home": None}
     text = as_toml(changed(source, change)).replace("Infinity", "inf").replace("NaN", "nan")
@@ -310,17 +325,14 @@ def test_every_homing_order_without_a_gap_is_fine(
 @pytest.mark.parametrize(
     ("change", "path"),
     [
-        ({"probe.fine_feed_mm_min": 200}, "probe.fine_feed_mm_min"),
+        ({"probe.fine_feed_mm_min": 601}, "probe.fine_feed_mm_min"),
         ({"probe.retract_distance_mm": 50}, "probe.retract_distance_mm"),
         ({"probe.fast_feed_mm_min": None}, "probe.fast_feed_mm_min"),
-        (
-            {"probe.toolsetter.position_machine_mm.x": 401},
-            "probe.toolsetter.position_machine_mm.x",
-        ),
-        (
-            {"probe.simulation.trigger_position_machine_mm.z": 1},
-            "probe.simulation.trigger_position_machine_mm.z",
-        ),
+        ({"probe.tool": 0}, "probe.tool"),
+        ({"toolsetter.x_mm": 401}, "toolsetter.x_mm"),
+        ({"toolsetter.y_mm": -1}, "toolsetter.y_mm"),
+        ({"toolsetter.fine_feed_mm_min": 601}, "toolsetter.fine_feed_mm_min"),
+        ({"toolsetter.plate_diameter_mm": None}, "toolsetter.plate_diameter_mm"),
     ],
 )
 def test_refuses_probe_values_that_cannot_work(
@@ -329,6 +341,79 @@ def test_refuses_probe_values_that_cannot_work(
     """# SAFETY: Fein- und Abhebeweg überfahren keine Suchgrenze, der Messtaster ist erreichbar."""
     (issue,) = _refused(tmp_path, changed(_sim(repository_root), change)).issues
     assert issue.path == path
+
+
+@pytest.mark.parametrize(
+    ("feed_mm_min", "accel_mm_s2", "measured_mm"),
+    [
+        (120, 300, 0.018),
+        (600, 300, 0.354),
+        (1500, 300, 2.134),
+        (3000, 300, 8.434),
+        (600, 200, 0.52),
+        (1500, 200, 3.175),
+    ],
+)
+def test_the_way_after_a_contact_is_never_promised_too_short(
+    feed_mm_min: float, accel_mm_s2: float, measured_mm: float
+) -> None:
+    """# SAFETY: Gemessen an LinuxCNC 2.9.4. Es bremst dabei nur mit halber Beschleunigung."""
+    promised = overshoot_mm(feed_mm_min, accel_mm_s2)
+    assert measured_mm <= promised < measured_mm + 0.26
+    assert fastest_within(promised, accel_mm_s2) == pytest.approx(feed_mm_min)
+
+
+@pytest.mark.parametrize("section", ["probe", "toolsetter"])
+def test_a_probe_must_give_way_further_than_the_axis_goes_on(
+    repository_root: Path, tmp_path: Path, section: str
+) -> None:
+    """# SAFETY: Bisher nahm das Profil jeden Vorschub an, auch 100000 mm/min. Der Taster bricht."""
+    sim = _sim(repository_root)
+    wanted = changed(sim, {f"{section}.fast_feed_mm_min": 100_000})
+    (issue,) = _refused(tmp_path, wanted).issues
+    assert (issue.path, issue.expected) == (f"{section}.fast_feed_mm_min", "höchstens 1860")
+    # Was sie dann nennt, ist auch erlaubt.
+    path = tmp_path / "fine.toml"
+    path.write_text(as_toml(changed(sim, {f"{section}.fast_feed_mm_min": 1860})), encoding="utf-8")
+    assert load_profile(path).probe is not None
+
+
+@pytest.mark.parametrize("missing", ["probe", "toolsetter"])
+def test_a_machine_may_have_only_one_of_the_two(
+    repository_root: Path, tmp_path: Path, missing: str
+) -> None:
+    path = tmp_path / "one.toml"
+    path.write_text(as_toml(changed(_sim(repository_root), {missing: None})), encoding="utf-8")
+    profile = load_profile(path)
+    assert (profile.probe is None, profile.toolsetter is None) == (
+        missing == "probe",
+        missing == "toolsetter",
+    )
+
+
+def test_a_simulated_probe_from_before_is_taken_over(repository_root: Path, tmp_path: Path) -> None:
+    """Auch eine Fassung mit profile_version 2 kannte noch den gedachten Kontaktpunkt."""
+    old = {
+        "tip_diameter_mm": 4.0,
+        "input": opened(0),
+        "fast_feed_mm_min": 120.0,
+        "fine_feed_mm_min": 30.0,
+        "max_search_distance_mm": 50.0,
+        "retract_distance_mm": 2.0,
+        "simulation": {"trigger_position_machine_mm": {"x": 50.0, "y": 50.0, "z": -80.0}},
+        "toolsetter": {
+            "position_machine_mm": {"x": 350.0, "y": 250.0, "z": -80.0},
+            "reference_height_mm": 100.0,
+        },
+    }
+    sim = _sim(repository_root)
+    path = tmp_path / "sim.toml"
+    path.write_text(as_toml(changed(sim, {"probe": old, "toolsetter": None})), encoding="utf-8")
+    today = load_profile(repository_root / "profiles" / "sim.toml")
+    assert replace(load_profile(path), source_path=today.source_path) == today
+    # An einer Karte kann niemand raten, wie weit ein echter Taster nachgibt.
+    paths = {issue.path for issue in _refused(tmp_path, {**document(), "probe": old}).issues}
+    assert {"probe.tool", "probe.overtravel_mm"} <= paths
 
 
 # ---- Fehler an der Karte -------------------------------------------------------------------------
@@ -438,7 +523,7 @@ def test_a_spindle_that_cannot_keep_up_is_refused(tmp_path: Path) -> None:
 def test_a_terminal_has_to_exist_on_this_card(tmp_path: Path, board: str) -> None:
     card = CARDS[board]
     for change, path in (
-        ({"probe": _probe(card.inputs)}, "probe.input.input"),
+        ({"probe": probe(opened(card.inputs))}, "probe.input.input"),
         ({"coolant.mist": {"output": card.outputs}}, "coolant.mist.output"),
         ({"axes.z.drive.channel": card.step_channels}, "axes.z.drive.channel"),
     ):
@@ -454,15 +539,22 @@ def test_a_terminal_has_to_exist_on_this_card(tmp_path: Path, board: str) -> Non
         assert [i.path for i in _refused(tmp_path, wanted).issues] == ["spindle.enable.output"]
 
 
-def _probe(number: int) -> dict[str, object]:
-    return {
-        "tip_diameter_mm": 4,
-        "input": opened(number),
-        "fast_feed_mm_min": 120,
-        "fine_feed_mm_min": 30,
-        "max_search_distance_mm": 50,
-        "retract_distance_mm": 2,
-    }
+def test_both_probes_may_hang_on_one_terminal(tmp_path: Path) -> None:
+    """Viele Maschinen haben nur einen Eingang dafür. Nichts anderes darf mit daran hängen."""
+    number = CARDS["7i76e"].inputs - 1
+    both = {"probe": probe(opened(number)), "toolsetter": toolsetter(opened(number))}
+    profile = load(tmp_path, **both)
+    # SAFETY: Ein Schließer meldet einen abgerissenen Draht nicht.
+    paths = [warning.path for warning in profile.warnings if warning.code == "normally_open"]
+    assert paths == ["probe.input.contact", "toolsetter.input.contact"]
+    mixed = {**both, "toolsetter": toolsetter(closed(number))}
+    (issue,) = _refused(tmp_path, changed(document(), mixed)).issues
+    assert issue.path == "toolsetter.input.contact"
+    shared = {"probe": probe(opened(number)), "spindle.at_speed": opened(number)}
+    (issue,) = _refused(tmp_path, changed(document(), shared)).issues
+    assert "keinen Eingang teilen" in issue.message
+    quiet = {"probe": probe(closed(number))}
+    assert not [w for w in load(tmp_path, **quiet).warnings if w.code == "normally_open"]
 
 
 def test_an_analog_spindle_needs_an_analog_output(tmp_path: Path) -> None:

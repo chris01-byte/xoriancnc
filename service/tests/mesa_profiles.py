@@ -30,6 +30,24 @@ def opened(number: int) -> dict[str, object]:
     return {"input": number, "contact": "normally_open"}
 
 
+_SPEEDS = {
+    "overtravel_mm": 5,
+    "fast_feed_mm_min": 600,
+    "fine_feed_mm_min": 60,
+    "retract_distance_mm": 2,
+}
+
+
+def probe(signal: Mapping[str, object]) -> dict[str, object]:
+    """Ein Taster in der Spindel, der an diesem Eingang hängt."""
+    return {"tool": 99, "input": signal, "max_search_distance_mm": 50, **_SPEEDS}
+
+
+def toolsetter(signal: Mapping[str, object]) -> dict[str, object]:
+    """Ein Messtaster vorn links auf dem Tisch."""
+    return {"x_mm": 10, "y_mm": 10, "plate_diameter_mm": 20, "input": signal, **_SPEEDS}
+
+
 def document(board: str = "7i76e") -> dict[str, Any]:
     """Beschreibe eine Fräse mit allem, was diese Karte überwachen kann."""
     # Zwölf Eingänge für die Achsen hat die 7i96S nicht. Dort hängen die Endschalter jeder Achse in

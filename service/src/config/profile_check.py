@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Final, Literal
 
@@ -23,6 +23,9 @@ from config.profile import (
     PulseTimes,
     SwitchHoming,
     Terminal,
+    ToolsetterProfile,
+    fastest_within,
+    overshoot_mm,
 )
 
 LONGEST_BRAKING_SECONDS: Final = 1.0
@@ -37,8 +40,18 @@ _NOTICED_AFTER_SECONDS: Final = 0.003
 # falls behind at full speed, and LinuxCNC stops the program with a following error.
 STEP_RATE_RESERVE: Final = 1.25
 
-Kind = Literal["estop", "limit", "home", "drive_fault", "spindle_fault", "at_speed", "probe"]
+Kind = Literal[
+    "estop",
+    "limit",
+    "home",
+    "drive_fault",
+    "spindle_fault",
+    "at_speed",
+    "probe",
+    "toolsetter",
+]
 _FAULTS: Final = frozenset({"drive_fault", "spindle_fault"})
+_FEELERS: Final = frozenset({"probe", "toolsetter"})
 _ENDS: Final[Mapping[str, str]] = {"min": "minus", "max": "plus"}
 
 
@@ -121,7 +134,11 @@ def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             "Nur dort bleibt der Name nach dem Umstecken gleich.",
         )
     if profile.probe is not None:
-        yield from _probe_issues(profile, profile.probe)
+        yield from _speed_issues("probe", profile.probe, profile.axes.values())
+        yield from _search_issues(profile.probe)
+    if profile.toolsetter is not None:
+        yield from _speed_issues("toolsetter", profile.toolsetter, [z])
+        yield from _place_issues(profile, profile.toolsetter)
 
 
 def _axis_issues(path: str, axis: AxisProfile) -> Iterator[ProfileIssue]:
@@ -160,35 +177,54 @@ def _axis_issues(path: str, axis: AxisProfile) -> Iterator[ProfileIssue]:
         )
 
 
-def _probe_issues(profile: MachineProfile, probe: ProbeProfile) -> Iterator[ProfileIssue]:
-    if probe.fine_feed_mm_min > probe.fast_feed_mm_min:
+def _speed_issues(
+    path: str, feeler: ProbeProfile | ToolsetterProfile, axes: Iterable[AxisProfile]
+) -> Iterator[ProfileIssue]:
+    """Prüfe, ob eine Achse nach der Berührung steht, bevor der Taster ganz eingedrückt ist."""
+    slowest = min(axis.max_accel_mm_s2 for axis in axes)
+    way = overshoot_mm(feeler.fast_feed_mm_min, slowest)
+    if way > feeler.overtravel_mm:
+        # SAFETY: The axis goes on after the contact, and the probe gives way only so far. Then it
+        # breaks, or it pushes the part away.
+        fastest = math.floor(fastest_within(feeler.overtravel_mm, slowest) / 10.0) * 10
         yield ProfileIssue(
-            "probe.fine_feed_mm_min",
-            f"höchstens fast_feed_mm_min, also {_number(probe.fast_feed_mm_min)}",
-            _number(probe.fine_feed_mm_min),
-            "Das zweite Antasten ist das genaue.",
+            f"{path}.fast_feed_mm_min",
+            f"höchstens {fastest}",
+            _number(feeler.fast_feed_mm_min),
+            f"Nach der Berührung führe die Achse noch {_millimetres(way)} weiter. Nachgeben kann "
+            f"er laut overtravel_mm nur {_number(feeler.overtravel_mm)} mm.",
         )
+    if feeler.fine_feed_mm_min > feeler.fast_feed_mm_min:
+        yield ProfileIssue(
+            f"{path}.fine_feed_mm_min",
+            f"höchstens fast_feed_mm_min, also {_number(feeler.fast_feed_mm_min)}",
+            _number(feeler.fine_feed_mm_min),
+            "Die zweite Suche ist die genaue.",
+        )
+
+
+def _search_issues(probe: ProbeProfile) -> Iterator[ProfileIssue]:
     if probe.retract_distance_mm >= probe.max_search_distance_mm:
         yield ProfileIssue(
             "probe.retract_distance_mm",
             f"weniger als max_search_distance_mm, also unter "
             f"{_number(probe.max_search_distance_mm)}",
             _number(probe.retract_distance_mm),
-            "Sonst fände das zweite Antasten nichts.",
+            "Sonst fände die zweite Suche nichts.",
         )
-    places = {"probe.simulation.trigger_position_machine_mm": probe.simulation_trigger_position_mm}
-    if probe.toolsetter is not None:
-        places["probe.toolsetter.position_machine_mm"] = probe.toolsetter.position_machine_mm
-    for path, place in places.items():
-        for (name, axis), value in zip(profile.axes.items(), place or (), strict=False):
-            if not axis.travel_min_mm <= value <= axis.travel_max_mm:
-                yield ProfileIssue(
-                    f"{path}.{name}",
-                    f"eine Stelle zwischen {_number(axis.travel_min_mm)} und "
-                    f"{_number(axis.travel_max_mm)}",
-                    _number(value),
-                    "Dorthin muss die Achse fahren können.",
-                )
+
+
+def _place_issues(profile: MachineProfile, toolsetter: ToolsetterProfile) -> Iterator[ProfileIssue]:
+    for name, value in (("x", toolsetter.x_mm), ("y", toolsetter.y_mm)):
+        axis = profile.axes[name]
+        if not axis.travel_min_mm <= value <= axis.travel_max_mm:
+            yield ProfileIssue(
+                f"toolsetter.{name}_mm",
+                f"eine Stelle zwischen {_number(axis.travel_min_mm)} und "
+                f"{_number(axis.travel_max_mm)}",
+                _number(value),
+                "Dorthin muss die Achse fahren können.",
+            )
 
 
 # ---- Fehler an der Karte -------------------------------------------------------------------------
@@ -308,15 +344,15 @@ def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
                 "ein freier Eingang",
                 str(number),
                 f"{names} können sich keinen Eingang teilen. Erlaubt sind mehrere Endschalter, "
-                "mehrere Störungsmeldungen und der Referenzschalter zusammen mit dem Endschalter, "
-                "zu dem die Achse beim Referenzieren fährt.",
+                "mehrere Störungsmeldungen, Taster und Messtaster und der Referenzschalter "
+                "zusammen mit dem Endschalter, zu dem die Achse beim Referenzieren fährt.",
             )
 
 
 def _may_share(profile: MachineProfile, uses: Sequence[_Use]) -> bool:
     """Dürfen sie das? Nur, wenn ihr Signal für alle dasselbe bedeutet."""
     kinds = {use.kind for use in uses}
-    if kinds <= {"limit"} or kinds <= _FAULTS:
+    if kinds <= {"limit"} or kinds <= _FAULTS or kinds == _FEELERS:
         return True
     homes = [use for use in uses if use.kind == "home"]
     if kinds != {"limit", "home"} or len(homes) != 1:
@@ -529,6 +565,18 @@ def _spindle_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
 
 def _contact_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
     for number, uses in _uses_by_input(profile).items():
+        for use in uses:
+            if use.kind in _FEELERS and not use.signal.is_normally_closed:
+                # SAFETY: The axis would push him into the part and wait for a signal that never
+                # comes. Whoever touches him with a finger before (ADR-0031) finds a plug that is
+                # out, but not a wire that breaks later.
+                yield ProfileWarning(
+                    "normally_open",
+                    f"{use.path}.contact",
+                    f"{use.label} hängt an einem Schließer. Reißt der Draht, meldet er keine "
+                    "Berührung mehr, und die Achse fährt weiter, bis er bricht.",
+                    str(number),
+                )
         watched = [use for use in uses if use.kind in {"limit", "home", *_FAULTS}]
         for use in watched:
             if not use.signal.is_normally_closed:
@@ -590,7 +638,9 @@ def _uses_by_input(profile: MachineProfile) -> dict[int, list[_Use]]:
     add("spindle.at_speed", "at_speed", "„Drehzahl erreicht“", spindle.at_speed)
     add("spindle.fault", "spindle_fault", "Störungsmeldung der Spindel", spindle.fault)
     if profile.probe is not None:
-        add("probe.input", "probe", "Messtaster", profile.probe.input)
+        add("probe.input", "probe", "Taster", profile.probe.input)
+    if profile.toolsetter is not None:
+        add("toolsetter.input", "toolsetter", "Messtaster", profile.toolsetter.input)
     by_input: dict[int, list[_Use]] = defaultdict(list)
     for use in uses:
         by_input[use.signal.input].append(use)

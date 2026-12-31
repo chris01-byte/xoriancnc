@@ -5,17 +5,20 @@ Was ein Profil bedeutet, steht hier. Ob es zusammenpasst, prüft ``config.profil
 
 from __future__ import annotations
 
+import math
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, TypeGuard
 
 from api.schemas import ApiSchemaValidator
 from config.cards import CARDS, Card
 from config.issues import ProfileIssue, schema_issues
 
 PROFILE_VERSION: Final = 2
+_SIGNAL_TAKES_SECONDS: Final = 0.005
+"""So spät erfährt LinuxCNC höchstens, dass ein Taster ausgelöst hat."""
 DEFAULT_BACKOFF_MM: Final = 1.0
 _LIMITS_SINCE_VERSION_2: Final = {
     "max_accel_mm_s2": (20.0, 50_000.0),
@@ -221,25 +224,48 @@ class CoolantProfile:
 
 
 @dataclass(frozen=True)
-class ProbeToolsetterProfile:
-    """Fester Messtaster mit bekannten Maschinenkoordinaten und Referenzhöhe."""
-
-    position_machine_mm: tuple[float, float, float]
-    reference_height_mm: float
-
-
-@dataclass(frozen=True)
 class ProbeProfile:
-    """Vollständig profilierte Bewegungs- und Signalparameter eines Tasters."""
+    """Der Taster, der wie ein Werkzeug in der Spindel steckt (ADR-0031)."""
 
-    tip_diameter_mm: float
+    tool: int
+    """Unter dieser Nummer steht er in der Werkzeugtabelle."""
     input: InputSignal
+    overtravel_mm: float
+    """So weit gibt er nach, ohne Schaden zu nehmen."""
     fast_feed_mm_min: float
     fine_feed_mm_min: float
     max_search_distance_mm: float
     retract_distance_mm: float
-    toolsetter: ProbeToolsetterProfile | None = None
-    simulation_trigger_position_mm: tuple[float, float, float] | None = None
+
+
+@dataclass(frozen=True)
+class ToolsetterProfile:
+    """Der Messtaster: ein fester Schalter auf dem Tisch, der Werkzeuglängen misst (ADR-0031)."""
+
+    x_mm: float
+    y_mm: float
+    plate_diameter_mm: float
+    input: InputSignal
+    overtravel_mm: float
+    fast_feed_mm_min: float
+    fine_feed_mm_min: float
+    retract_distance_mm: float
+
+
+def overshoot_mm(feed_mm_min: float, accel_mm_s2: float) -> float:
+    """Sage, wie weit eine Achse höchstens noch fährt, nachdem ein Taster ausgelöst hat.
+
+    SAFETY: LinuxCNC brakes single moves with only half of the acceleration, so it is v²/a and not
+    half of that. Until it notices the signal at all, some milliseconds go by.
+    """
+    speed = feed_mm_min / 60.0
+    return speed**2 / accel_mm_s2 + speed * _SIGNAL_TAKES_SECONDS
+
+
+def fastest_within(overtravel_mm: float, accel_mm_s2: float) -> float:
+    """Nenne den Vorschub in mm/min, nach dem eine Achse gerade noch so früh steht."""
+    late = _SIGNAL_TAKES_SECONDS * accel_mm_s2 / 2.0
+    return 60.0 * (math.sqrt(late**2 + overtravel_mm * accel_mm_s2) - late)
 
 
 @dataclass(frozen=True)
@@ -264,6 +290,7 @@ class MachineProfile:
     spindle: SpindleProfile
     coolant: CoolantProfile = field(default_factory=CoolantProfile)
     probe: ProbeProfile | None = None
+    toolsetter: ToolsetterProfile | None = None
     estop_feedback: InputSignal | None = None
     warnings: tuple[ProfileWarning, ...] = ()
     obstacle: str | None = None
@@ -280,6 +307,22 @@ class MachineProfile:
     def has_card(self) -> bool:
         """Melde, ob das Profil eine echte Karte beschreibt und nicht den Simulator."""
         return self.controller_type == "mesa"
+
+    @property
+    def tooth_direction(self) -> Literal["plus", "minus"]:
+        """Sage, wohin in X ein breites Werkzeug über dem Messtaster eine Schneide zeigen muss.
+
+        Es steht dabei neben ihm, auf der Seite, auf der die Achse mehr Platz hat.
+        """
+        x, setter = self.axes["x"], self.toolsetter
+        assert setter is not None
+        return "plus" if setter.x_mm > (x.travel_min_mm + x.travel_max_mm) / 2.0 else "minus"
+
+    def beside_the_toolsetter(self, radius_mm: float) -> float:
+        """Nenne die Stelle in X, an der eine Schneide dieses Werkzeugs über seiner Mitte steht."""
+        assert self.toolsetter is not None
+        away = -radius_mm if self.tooth_direction == "plus" else radius_mm
+        return self.toolsetter.x_mm + away
 
     @property
     def manual_sequence(self) -> int:
@@ -351,9 +394,9 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _upgraded(path: Path, document: dict[str, Any]) -> dict[str, Any]:
-    """Setze ein Profil der ersten Fassung um, soweit das ohne Raten geht."""
+    """Setze ein älteres Profil um, soweit das ohne Raten geht."""
     if "profile_version" in document:
-        return document
+        return _with_todays_probe(document)
     controller = document.get("controller")
     if isinstance(controller, dict) and controller.get("type") == "mesa":
         issue = ProfileIssue(
@@ -377,12 +420,55 @@ def _upgraded(path: Path, document: dict[str, Any]) -> dict[str, Any]:
     axes = changed.get("axes")
     if isinstance(axes, dict):
         changed["axes"] = {name: _upgraded_axis(axis) for name, axis in axes.items()}
-    probe = changed.get("probe")
-    if isinstance(probe, dict) and isinstance(probe.get("input"), dict):
-        contact = "normally_closed" if probe["input"].get("invert") else "normally_open"
-        # Im Simulator hängt der Taster an keiner Klemme, und so hohe Nummern gibt es nicht mehr.
-        changed["probe"] = {**probe, "input": {"input": 0, "contact": contact}}
-    return {"profile_version": PROFILE_VERSION, **changed}
+    return _with_todays_probe({"profile_version": PROFILE_VERSION, **changed})
+
+
+def _with_todays_probe(document: dict[str, Any]) -> dict[str, Any]:
+    """Ersetze im Profil eines Simulators einen Taster aus der Zeit vor ADR-0031.
+
+    Er war nur gedacht, und seine Werte bedeuten nichts mehr. An einer Karte nennt die Prüfung, was
+    fehlt: Wie weit ein echter Taster nachgibt, kann hier niemand raten.
+    """
+    probe, controller = document.get("probe"), document.get("controller")
+    is_simulated = isinstance(controller, dict) and controller.get("type") == "sim"
+    if not is_simulated or not isinstance(probe, dict) or "tip_diameter_mm" not in probe:
+        return document
+    axes = document.get("axes")
+    found = [axis.get("max_accel_mm_s2") for axis in axes.values()] if _are_tables(axes) else []
+    slowest = min((float(a) for a in found if isinstance(a, int | float) and a > 0), default=20.0)
+    fast = min(600.0, math.floor(fastest_within(5.0, slowest)))
+    speeds = {
+        "overtravel_mm": 5.0,
+        "fast_feed_mm_min": fast,
+        "fine_feed_mm_min": min(60.0, fast),
+        "retract_distance_mm": 2.0,
+    }
+    closed = {"contact": "normally_closed"}
+    changed = {
+        **document,
+        "probe": {
+            "tool": 99,
+            "input": {"input": 0, **closed},
+            "max_search_distance_mm": 50.0,
+            **speeds,
+        },
+    }
+    ends = [axes[name].get("travel_max_mm") if _are_tables(axes) else None for name in "xy"]
+    if "toolsetter" in probe and all(isinstance(end, int | float) for end in ends):
+        # Kurz vor dem Ende des Verfahrwegs stört er kein Programm.
+        changed["toolsetter"] = {
+            "x_mm": ends[0] - 10.0,
+            "y_mm": ends[1] - 10.0,
+            "plate_diameter_mm": 16.0,
+            "input": {"input": 1, **closed},
+            **speeds,
+        }
+    return changed
+
+
+def _are_tables(axes: object) -> TypeGuard[dict[str, dict[str, Any]]]:
+    """Melde, ob alle drei Achsen da sind. Sonst nennt das Schema, was fehlt."""
+    return isinstance(axes, dict) and all(isinstance(axes.get(name), dict) for name in "xyz")
 
 
 def _upgraded_axis(axis: object) -> object:
@@ -418,7 +504,8 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         coolant=CoolantProfile(
             flood=_to_terminal(coolant.get("flood")), mist=_to_terminal(coolant.get("mist"))
         ),
-        probe=_to_probe_profile(document["probe"]) if "probe" in document else None,
+        probe=_to_probe(document.get("probe")),
+        toolsetter=_to_toolsetter(document.get("toolsetter")),
         estop_feedback=_to_input(document.get("safety", {}).get("estop_feedback")),
     )
 
@@ -497,30 +584,28 @@ def _to_input(raw: Mapping[str, Any] | None) -> InputSignal | None:
     return InputSignal(raw["input"], raw["contact"]) if raw else None
 
 
-def _to_probe_profile(raw: Mapping[str, Any]) -> ProbeProfile:
-    toolsetter, simulation = raw.get("toolsetter"), raw.get("simulation")
-    signal = raw["input"]
+def _to_probe(raw: Mapping[str, Any] | None) -> ProbeProfile | None:
+    if not raw:
+        return None
+    signal = InputSignal(raw["input"]["input"], raw["input"]["contact"])
     return ProbeProfile(
-        tip_diameter_mm=float(raw["tip_diameter_mm"]),
-        input=InputSignal(signal["input"], signal["contact"]),
-        fast_feed_mm_min=float(raw["fast_feed_mm_min"]),
-        fine_feed_mm_min=float(raw["fine_feed_mm_min"]),
-        max_search_distance_mm=float(raw["max_search_distance_mm"]),
-        retract_distance_mm=float(raw["retract_distance_mm"]),
-        toolsetter=ProbeToolsetterProfile(
-            position_machine_mm=_to_position(toolsetter["position_machine_mm"]),
-            reference_height_mm=float(toolsetter["reference_height_mm"]),
-        )
-        if toolsetter
-        else None,
-        simulation_trigger_position_mm=_to_position(simulation["trigger_position_machine_mm"])
-        if simulation
-        else None,
+        tool=raw["tool"], input=signal, **_numbers(raw, "max_search_distance_mm", *_SPEEDS)
     )
 
 
-def _to_position(raw: Mapping[str, Any]) -> tuple[float, float, float]:
-    return float(raw["x"]), float(raw["y"]), float(raw["z"])
+def _to_toolsetter(raw: Mapping[str, Any] | None) -> ToolsetterProfile | None:
+    if not raw:
+        return None
+    signal = InputSignal(raw["input"]["input"], raw["input"]["contact"])
+    places = ("x_mm", "y_mm", "plate_diameter_mm")
+    return ToolsetterProfile(input=signal, **_numbers(raw, *places, *_SPEEDS))
+
+
+_SPEEDS: Final = ("overtravel_mm", "fast_feed_mm_min", "fine_feed_mm_min", "retract_distance_mm")
+
+
+def _numbers(raw: Mapping[str, Any], *names: str) -> dict[str, float]:
+    return {name: float(raw[name]) for name in names}
 
 
 def _to_modbus_profile(raw: Mapping[str, Any]) -> ModbusProfile:
