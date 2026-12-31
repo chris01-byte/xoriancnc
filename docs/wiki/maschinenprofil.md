@@ -64,7 +64,8 @@ home = { input = 3, contact = "normally_closed" }
 | `[spindle]` | Drehzahlen, Ansteuerung, Messwerte vom Umrichter | ja |
 | `[coolant]` | Ausgänge für Kühlmittel und Nebel | nein |
 | `[safety.estop_feedback]` | Rückmeldung der Not-Aus-Kette | bei einer Mesa-Karte |
-| `[probe]` | Taster und Messtaster. Das Antasten ist zurzeit gesperrt, aber an einer Karte hält ein ausgelöster Taster jede Fahrt an | nein |
+| `[probe]` | der Taster, der wie ein Werkzeug in der Spindel steckt. [So trägt man ihn ein](antasten.md#in-das-profil-eintragen) | nein |
+| `[toolsetter]` | der Messtaster, ein fester Schalter auf dem Tisch für Werkzeuglängen | nein |
 
 **Jedes Feld mit Grenzen und Bedeutung** nennt die [Nachschlageseite](referenz/maschinenprofil.md).
 

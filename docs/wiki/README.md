@@ -20,6 +20,7 @@ Dieses Wiki erklärt die Software für Menschen und dient KI-Agenten als Nachsch
 | an der Oberfläche arbeiten | [Bedienung](bedienung.md) |
 | wissen, welchen G-Code ich benutzen kann und was der Startdialog meint | [Programme](programme.md) |
 | Nullpunkt und Werkzeuglänge richtig setzen | [Nullpunkte und Werkzeuge](nullpunkte-und-werkzeuge.md) |
+| die Maschine selbst messen lassen, wo das Teil liegt und wie lang ein Werkzeug ist | [Antasten](antasten.md) |
 | eine Störung verstehen und beheben | [Störungen](stoerungen.md) |
 | wissen, was mich schützt und was nicht | [Sicherheit](sicherheit.md) |
 | eine eigene Maschine beschreiben | [Maschinenprofil](maschinenprofil.md) |

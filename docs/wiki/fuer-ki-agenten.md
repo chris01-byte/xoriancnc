@@ -25,7 +25,7 @@ Menschen beim Bedienen helfen.
 5. Was die Maschine tut, sagt das Statusfeld `activity` mit genau einem Wert.
 6. „Stopp“ ist kein Not-Aus. Der Not-Aus ist Hardware und wird nur angezeigt.
 7. Bedienen geht nur am Rechner der Maschine mit Zugangsschlüssel, aus dem Netz nur zusehen.
-8. Probelauf, Antasten und Längenmessung sind gesperrt.
+8. Der Probelauf ist gesperrt. Antasten und Längen messen gehen, geprüft im Simulator.
 9. Jeder Start braucht eine gültige Startprüfung, und jede Bewegung danach macht sie ungültig.
 10. Texte der Oberfläche und die Doku sind deutsch, Bezeichner und Commits englisch.
 
@@ -82,6 +82,7 @@ Prüfe Aussagen über Verhalten am Code oder am Simulator, nicht an ihnen.
 | Welcher Begriff ist richtig? | [Glossar](../glossar.md) |
 | Warum ist es so gebaut? | [Entscheidungen](referenz/entscheidungen.md) |
 | Welcher Fehler ist bekannt, welcher behoben? | [Lösungskonzept, Abschnitt 10](../loesungskonzept/loesungskonzept.md#10-rückverfolgung-aller-befunde) |
+| Wo liegt im Simulator das gedachte Teil zum Antasten? | [Antasten](antasten.md#im-simulator-ausprobieren), Quelle `service/src/core/simulated_part.py` |
 | Wie verhält sich LinuxCNC wirklich? | [Für Entwickler](../service/steuerung.md#für-entwickler) |
 | Wie finde ich eine Ursache an der Maschine? | [Störungen](stoerungen.md) |
 | Was ist offen? | [Stand und Geschichte](geschichte.md), Einzelheiten im [Lösungskonzept, Abschnitt 7.2](../loesungskonzept/loesungskonzept.md#72-die-pakete) |
@@ -141,8 +142,10 @@ weißt.
 | Die Oberfläche kann den Not-Aus auslösen | Sie zeigt ihn nur an |
 | `[custom_hal]` und `[network]` gehören ins Profil | Das erste macht ein Profil ungültig, das zweite hat keine Wirkung mehr (ADR-0028) |
 | Ein geändertes Programm wirkt sofort | Gefahren wird die Laufkopie. Neu laden |
+| Taster und Messtaster sind dasselbe | Der Taster (`probe`) steckt in der Spindel und findet das Teil. Der Messtaster (`toolsetter`) steht auf dem Tisch und misst Werkzeuge |
+| Nach dem Antasten stimmt der Nullpunkt | Messen ändert nichts. Erst `probe.apply` setzt ihn, im genannten Koordinatensystem |
 | `mode` sagt, was die Maschine tut | Das sagt `activity`. `mode` ist nur die Betriebsart von LinuxCNC |
-| Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummern 0029 bis 0033 sind für geplante Pakete vergeben |
+| Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummern 0032 und 0033 sind für geplante Pakete vergeben |
 
 ## Geplant: Agenten bereiten Aufträge vor
 

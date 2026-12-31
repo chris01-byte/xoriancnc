@@ -44,12 +44,16 @@ ausprobieren.
 | [`tool.length_reference.set`](#toollength_referenceset) | `idle` | ja | nein | gilt weiter |
 | [`tool.length_from_position`](#toollength_from_position) | `idle` | ja | nein | gilt weiter |
 | [`tool_change.confirm`](#tool_changeconfirm) | `tool_change` | nein | nein | gilt weiter |
-| [`probe.edge`](#probeedge) | nie, gesperrt | – | – | – |
-| [`probe.corner`](#probecorner) | nie, gesperrt | – | – | – |
-| [`probe.bore`](#probebore) | nie, gesperrt | – | – | – |
-| [`probe.tool_length`](#probetool_length) | nie, gesperrt | – | – | – |
-| [`probe.apply`](#probeapply) | nie, gesperrt | – | – | – |
-| [`probe.abort`](#probeabort) | immer, solange die Steuerung bereit ist | nein | nein | verfällt |
+| [`probe.edge`](#probeedge) | `idle` | ja | nein | verfällt |
+| [`probe.surface`](#probesurface) | `idle` | ja | nein | verfällt |
+| [`probe.corner_outside`](#probecorner_outside) | `idle` | ja | nein | verfällt |
+| [`probe.corner_inside`](#probecorner_inside) | `idle` | ja | nein | verfällt |
+| [`probe.bore`](#probebore) | `idle` | ja | nein | verfällt |
+| [`probe.tool_length`](#probetool_length) | `idle` | ja | nein | verfällt |
+| [`probe.calibrate_length`](#probecalibrate_length) | `idle` | ja | nein | verfällt |
+| [`probe.calibrate_tip`](#probecalibrate_tip) | `idle` | ja | nein | verfällt |
+| [`probe.calibrate_toolsetter`](#probecalibrate_toolsetter) | `idle` | ja | nein | verfällt |
+| [`probe.apply`](#probeapply) | `idle` | ja | nein | verfällt |
 
 „Verfällt“ heißt: `program.start` braucht danach eine neue `program.check`.
 
@@ -227,7 +231,7 @@ Die Antwort trägt in `data`:
 | `changes[].id` | ganze Zahl ab 1 | Damit nimmt wcs.take_back sie zurück. |
 | `changes[].at` | Text |  |
 | `changes[].cause` | Abschnitt | Wodurch sich ein Nullpunkt geändert hat. |
-| `changes[].cause.kind` | `"button"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
+| `changes[].cause.kind` | `"button"`, `"probe"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. probe: angetastet. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
 | `changes[].cause.detail` | Text oder `null` | Die Zeile in MDI oder der Name des Programms, sonst null. |
 | `changes[].place` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"`, `"g28"`, `"g30"` | Das Nullpunktsystem oder die feste Stelle. |
 | `changes[].before` | Abschnitt | Lage einer Stelle. Eine feste Stelle (G28, G30) hat keine Drehung. |
@@ -325,7 +329,7 @@ Die Antwort trägt in `data`:
 | `check_id` | Text bis 64 Zeichen | Kennung für program.start. |
 | `program` | Text | Sicherer Dateiname eines gespeicherten Programms ohne Pfadbestandteile. |
 | `findings` | Liste | Sperrende zuerst. Leer, wenn nichts auffiel. |
-| `findings[].code` | `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"` | Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; unsupported_code = ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau; spindle_unable = so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an; tool_length_mismatch = ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite; tool_length_unused = das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt; tool_data_differs = LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen; tool_length_changed = Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet; tool_table_changed = das Programm ändert Werkzeuglängen; tool_change_aborted = der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren; low_start = das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt; zero_from_position = das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht; slanting_move = X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann; slanting_move_in_air = dasselbe, aber nach den Schnitten davor über dem Werkstück; wcs_changed = das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet; shift_active = es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie; shift_ignored = es gilt eine, und das Programm fährt trotzdem ohne sie; shift_changed = seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen; origin_changed = ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar; probing = das Programm tastet an, die Bahn danach ist unbekannt; tapping = Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert; tapping_cycle = Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen; spindle_off = das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5, nach einem Werkzeugwechsel oder weil M72 oder M73 sie ausgeschaltet hat; spindle_speed_unset = die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der Drehzahl oder in der Richtung des Werkzeugs davor; spindle_speed_limited = das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt oder in der wohl ein Punkt die Tausender trennen sollte (S12.000 sind 12 U/min), oder es rechnet eine erst aus, und niemand erfährt, welche; unset_parameter = das Programm liest einen Wert, den es nicht selbst gesetzt hat; preview_failed = ohne Vorschau ist nichts davon geprüft; corners_rounded = das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht. |
+| `findings[].code` | `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"` | Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; unsupported_code = ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau; spindle_unable = so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0; probe_in_spindle = die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an; tool_length_mismatch = ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite; tool_length_unused = das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt; tool_data_differs = LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen; tool_length_changed = Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet; tool_table_changed = das Programm ändert Werkzeuglängen; tool_change_aborted = der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren; low_start = das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt; zero_from_position = das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht; slanting_move = X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann; slanting_move_in_air = dasselbe, aber nach den Schnitten davor über dem Werkstück; wcs_changed = das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet; shift_active = es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie; shift_ignored = es gilt eine, und das Programm fährt trotzdem ohne sie; shift_changed = seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen; origin_changed = ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar; probing = das Programm tastet an, die Bahn danach ist unbekannt; tapping = Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert; tapping_cycle = Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen; spindle_off = das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5, nach einem Werkzeugwechsel oder weil M72 oder M73 sie ausgeschaltet hat; spindle_speed_unset = die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der Drehzahl oder in der Richtung des Werkzeugs davor; spindle_speed_limited = das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt oder in der wohl ein Punkt die Tausender trennen sollte (S12.000 sind 12 U/min), oder es rechnet eine erst aus, und niemand erfährt, welche; unset_parameter = das Programm liest einen Wert, den es nicht selbst gesetzt hat; preview_failed = ohne Vorschau ist nichts davon geprüft; corners_rounded = das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht. |
 | `findings[].severity` | `"block"`, `"confirm"`, `"note"` | block = der Start ist gesperrt; confirm = er verlangt eine ausdrückliche Bestätigung; note = nur ein Hinweis. |
 | `findings[].message` | Text | Ein deutscher Satz für den Bediener. |
 | `findings[].line` | ganze Zahl ab 1 oder `null` | Zeile, die den Befund auslöst; null, wenn es keine einzelne ist. |
@@ -345,7 +349,7 @@ Die Antwort trägt in `data`:
 | `origin.rotation_deg` | Zahl | Drehung des Nullpunktsystems um Z. |
 | `origin.changed_at` | Text oder `null` | Letzte Änderung dieses Nullpunkts, soweit sie im Verlauf steht, sonst null. |
 | `origin.changed_by` | Abschnitt oder `null` | Wodurch er sich da geändert hat; null, wenn es nicht im Verlauf steht. |
-| `origin.changed_by.kind` | `"button"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
+| `origin.changed_by.kind` | `"button"`, `"probe"`, `"mdi"`, `"program"`, `"taken_back"`, `"unknown"` | button: an der Oberfläche gesetzt. probe: angetastet. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat. |
 | `origin.changed_by.detail` | Text oder `null` | Die Zeile in MDI oder der Name des Programms, sonst null. |
 | `tool_changes` | ganze Zahl ab 0 oder `null` | So oft wartet das Programm darauf, dass jemand das Werkzeug wechselt; null ohne Vorschau. Steckt es schon in der Spindel, wartet es nicht. |
 | `estimated_seconds` | Zahl ab 0 oder `null` | Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau. |
@@ -362,7 +366,7 @@ Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Best
 |---|---|---|---|
 | `check_id` | Text bis 64 Zeichen | ja | Kennung aus program_check. Sie verfällt, sobald sich Lage, Nullpunkt, Werkzeug oder Programm ändern können. |
 | `mode` | `"normal"`, `"z_locked"` | ja | z_locked = Probelauf mit festgehaltener Z-Achse, bis LP-12 immer not_available. |
-| `confirmed` | Liste aus: `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"` | ja | Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required. |
+| `confirmed` | Liste aus: `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"` | ja | Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "program.start", "params": {"check_id": "<aus program.check>", "mode": "normal", "confirmed": []}}
@@ -431,7 +435,7 @@ Die Antwort trägt in `data`:
 | `tools` | Liste | Werkzeuge der Tabelle. |
 | `tools[].tool` | ganze Zahl von 1 bis 9999 | Nummer, wie im Programm hinter T. |
 | `tools[].pocket` | ganze Zahl von 1 bis 9999 | Platz im Magazin. Jeder darf nur einmal vorkommen. |
-| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. |
+| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"probe"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel. |
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | Freier Text. |
@@ -455,7 +459,7 @@ Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht. Rechnet LinuxCNC ein
 | `tools` | Liste | ja | Werkzeuge der Tabelle. |
 | `tools[].tool` | ganze Zahl von 1 bis 9999 | ja | Nummer, wie im Programm hinter T. |
 | `tools[].pocket` | ganze Zahl von 1 bis 9999 | ja | Platz im Magazin. Jeder darf nur einmal vorkommen. |
-| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"other"` | ja | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. |
+| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"probe"`, `"other"` | ja | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel. |
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | ja | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | ja | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | ja | Freier Text. |
@@ -474,7 +478,7 @@ Die Antwort trägt in `data`:
 | `tools` | Liste | Werkzeuge der Tabelle. |
 | `tools[].tool` | ganze Zahl von 1 bis 9999 | Nummer, wie im Programm hinter T. |
 | `tools[].pocket` | ganze Zahl von 1 bis 9999 | Platz im Magazin. Jeder darf nur einmal vorkommen. |
-| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. |
+| `tools[].type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"probe"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel. |
 | `tools[].length_mm` | Zahl von -1000 bis 1000 | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `tools[].diameter_mm` | Zahl über 0, höchstens 500 | Durchmesser in mm. |
 | `tools[].comment` | Text bis 120 Zeichen | Freier Text. |
@@ -555,74 +559,143 @@ Das verlangte Werkzeug ist eingesetzt, Spindel und Achsen dürfen wieder anlaufe
 
 ## `probe.edge`
 
-**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.
+Eine Kante in der genannten Richtung suchen (ADR-0031), so wie jeder Antastablauf: schnell suchen, abheben, langsam suchen, abheben.
+
+Angenommen heißt: Er fährt.
+
+Sucht eine Kante. Der Taster steht daneben, die Kugel tiefer als die Oberkante.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `axis` | `"x"`, `"y"`, `"z"` | ja | Achse. |
-| `direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster. |
-| `wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | Koordinatensystem für das Werkstück. |
+| `axis` | `"x"`, `"y"` | ja |  |
+| `direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster, also zum Teil hin. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.edge", "params": {"axis": "x", "direction": "plus", "wcs": "g54"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.edge", "params": {"axis": "x", "direction": "plus"}}
 ```
 
-## `probe.corner`
+## `probe.surface`
 
-**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.
+Eine Oberfläche suchen, senkrecht nach unten. Hat der Taster in der Werkzeugtabelle keine Länge, lehnt er mit `not_available` ab.
+
+Angenommen heißt: Er fährt.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.surface", "params": {}}
+```
+
+## `probe.corner_outside`
+
+Zuerst die Kante in X suchen, dann um die Ecke herum und die Kante in Y suchen. Reicht der Platz für den Bogen nicht, lehnt er mit `limit_violation` ab.
+
+Angenommen heißt: Er fährt.
+
+Sucht eine Außenecke: zuerst die Kante in X, dann um die Ecke herum die in Y. Der Taster steht neben der Kante in X.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `x_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster die Kante in X. |
-| `y_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster die Kante in Y. |
-| `wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | Koordinatensystem für das Werkstück. |
+| `x_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster, also zum Teil hin. |
+| `y_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster, also zum Teil hin. |
+| `distance_mm` | Zahl von 2 bis 100 | ja | So weit steht der Taster höchstens von der Ecke weg, in Y gemessen. So weit neben ihr berührt er danach auch die zweite Kante. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.corner", "params": {"x_direction": "plus", "y_direction": "plus", "wcs": "g54"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.corner_outside", "params": {"x_direction": "plus", "y_direction": "plus", "distance_mm": 10}}
+```
+
+## `probe.corner_inside`
+
+Von innen zuerst die Kante in X suchen, dann die in Y.
+
+Angenommen heißt: Er fährt.
+
+Sucht eine Innenecke: zuerst die Wand in X, dann die in Y. Der Taster steht in der Ecke.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `x_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster, also zum Teil hin. |
+| `y_direction` | `"plus"`, `"minus"` | ja | In diese Richtung sucht der Taster, also zum Teil hin. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.corner_inside", "params": {"x_direction": "plus", "y_direction": "plus"}}
 ```
 
 ## `probe.bore`
 
-**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.
+In einer Bohrung oder Tasche nach rechts, links, hinten und vorn suchen. Danach steht der Taster in ihrer Mitte.
 
-| Parameter | Werte | Pflicht | Bedeutung |
-|---|---|---|---|
-| `wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | Koordinatensystem für das Werkstück. |
+Angenommen heißt: Er fährt.
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.bore", "params": {"wcs": "g54"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.bore", "params": {}}
 ```
 
 ## `probe.tool_length`
 
-**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.
+Z ganz nach oben, über den Messtaster, ihn nach unten suchen und wieder ganz nach oben. Gesucht wird nur bis 5 mm über seine Bezugshöhe. Ist er nicht eingerichtet, lehnt er mit `not_available` ab.
+
+Angenommen heißt: Er fährt.
+
+Vermisst dieses Werkzeug am Messtaster. Z fährt zuerst ganz nach oben und dann darüber. Bei probe.calibrate_toolsetter muss seine Länge in der Werkzeugtabelle stimmen: Aus ihr folgt die Bezugshöhe.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `tool` | ganze Zahl von 1 bis 9999 | ja | Nummer des Werkzeugs in der Spindel. |
+| `tool` | ganze Zahl von 1 bis 9999 | ja | Nummer des Werkzeugs in der Spindel. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.tool_length", "params": {"tool": 1}}
 ```
 
-## `probe.apply`
+## `probe.calibrate_length`
 
-**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.
+Die Länge des Tasters messen: Er sucht nach unten, über der Fläche, an der die Bezugshöhe gemerkt ist. Gibt es keine, lehnt er mit `not_available` ab.
+
+Angenommen heißt: Er fährt.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.calibrate_length", "params": {}}
+```
+
+## `probe.calibrate_tip`
+
+In einem Ring von bekanntem Durchmesser messen, wie groß die Kugel wirkt.
+
+Angenommen heißt: Er fährt.
+
+Misst in einem Ring, wie groß die Kugel wirkt. Der Taster steht darin, ungefähr in der Mitte. Übernommen wird der Wert über die Werkzeugtabelle.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `result_id` | Text bis 64 Zeichen | ja | Kennung des Antastergebnisses, das der neue Nullpunkt oder die neue Länge werden soll. |
+| `diameter_mm` | Zahl von 5 bis 200 | ja | Innendurchmesser des Rings. Er muss genau bekannt sein, der Innenring eines Kugellagers genügt. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.apply", "params": {"result_id": "<aus probe_result>"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.calibrate_tip", "params": {"diameter_mm": 30}}
 ```
 
-## `probe.abort`
+## `probe.calibrate_toolsetter`
 
-Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025).
+Wie `probe.tool_length`, mit einem Werkzeug von bekannter Länge. Heraus kommt die Bezugshöhe des Messtasters, und sie gilt sofort.
 
-Angenommen heißt: Alle Achsen stehen, nichts steht mehr aus.
+Angenommen heißt: Er fährt.
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.abort", "params": {}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.calibrate_toolsetter", "params": {"tool": 1}}
+```
+
+## `probe.apply`
+
+Aus dem Ergebnis einen Nullpunkt machen, keine Bewegung. Mit `not_found` lehnt er ab, wenn es nicht mehr gilt, und mit `not_available`, wenn das Nullpunktsystem gedreht ist.
+
+Angenommen heißt: Der Nullpunkt gilt.
+
+Macht aus dem letzten Ergebnis einen Nullpunkt, gleich wo die Achsen jetzt stehen. Vorher nimmt der Service die Verschiebung dieser Achsen zurück (G52, G92).
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `result_id` | Text bis 64 Zeichen | ja | Kennung des Ergebnisses, das der Bediener vor sich hatte. Gilt inzwischen ein anderes oder keines, lehnt der Service mit not_found ab. |
+| `wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | In diesem Nullpunktsystem. Gilt ein anderes, wird es dabei gewählt. |
+| `position_mm` | Abschnitt | nein | Diesen Wert hat die Achse danach an der gemessenen Stelle, ohne Angabe 0. Nur für Achsen, die gemessen sind. |
+| `position_mm.x, y, z` | Zahl von -10000 bis 10000 | nein |  |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.apply", "params": {"result_id": "<aus probing.result>", "wcs": "g54", "position_mm": {"x": 0}}}
 ```

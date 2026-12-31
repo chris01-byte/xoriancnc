@@ -194,33 +194,32 @@ Pflicht: nein. Nebel oder Sperrluft, M7.
 
 ## `[probe]`
 
-Pflicht: nein. Antastparameter. Jeder Bewegungswert ist explizit, damit der Generator keine Sicherheitswerte erfindet.
+Pflicht: nein. Der Taster, der wie ein Werkzeug in der Spindel steckt (ADR-0031). Länge und Durchmesser der Kugel stehen in der Werkzeugtabelle, nicht hier. Ohne den Abschnitt gibt es kein Antasten.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `tip_diameter_mm` | Zahl über 0, höchstens 100 | ja | Durchmesser der Tastkugel in mm. |
-| `input` | [Eingang](#eingang) | ja | Eingang, an dem der Taster hängt. |
-| `fast_feed_mm_min` | Zahl über 0 | ja | Geschwindigkeit der ersten Suche in mm/min. |
-| `fine_feed_mm_min` | Zahl über 0 | ja | Geschwindigkeit des zweiten, genauen Antastens in mm/min. |
-| `max_search_distance_mm` | Zahl über 0 | ja | Weiter als so viel mm sucht der Taster nicht. |
-| `retract_distance_mm` | Zahl über 0 | ja | So weit hebt er nach jeder Berührung ab, in mm. |
+| `tool` | ganze Zahl von 1 bis 9999 | ja | Unter dieser Nummer steht er in der Werkzeugtabelle, etwa 99. Mit ihm in der Spindel lässt sie sich nicht einschalten. |
+| `input` | [Eingang](#eingang) | ja | Eingang, an dem er hängt. Im Simulator ohne Bedeutung. |
+| `overtravel_mm` | Zahl von 0.5 bis 50 | ja | So weit gibt er nach der Berührung nach, ohne Schaden zu nehmen. Steht im Datenblatt, bei verschiedenen Werten zählt der kleinste. |
+| `fast_feed_mm_min` | Zahl über 0 | ja | Vorschub der ersten Suche und auf dem Weg um eine Ecke. Danach muss die Achse innerhalb von overtravel_mm stehen. |
+| `fine_feed_mm_min` | Zahl über 0 | ja | Vorschub der zweiten, genauen Suche. Bei 60 mm/min misst sie auf etwa 0,002 mm genau. |
+| `max_search_distance_mm` | Zahl von 5 bis 500 | ja | Weiter sucht er nicht. |
+| `retract_distance_mm` | Zahl von 0.5 bis 50 | ja | So weit hebt er nach jeder Berührung ab. |
 
-### `[probe.toolsetter]`
+## `[toolsetter]`
 
-Pflicht: nein. Fester Messtaster für die Werkzeuglängenvermessung.
-
-| Feld | Werte | Pflicht | Bedeutung |
-|---|---|---|---|
-| `position_machine_mm` | [Lage](#lage) | ja | Explizite Maschinenkoordinaten in mm; sie sind nie WCS-Koordinaten. |
-| `reference_height_mm` | Zahl | ja | Bezugshöhe der Tastfläche in mm. Wie sie in die Länge eingeht, legt LP-11 neu fest. |
-
-### `[probe.simulation]`
-
-Pflicht: nein. Deterministischer Kontaktpunkt des Simulator-Tasters; ein weiter entfernter Punkt erzeugt den No-contact-Pfad.
+Pflicht: nein. Der Messtaster: ein fester Schalter auf dem Tisch, der Werkzeuglängen misst (ADR-0031). Seine Höhe steht nicht hier, sie wird an der Maschine eingerichtet.
 
 | Feld | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
-| `trigger_position_machine_mm` | [Lage](#lage) | ja | Explizite Maschinenkoordinaten in mm; sie sind nie WCS-Koordinaten. |
+| `x_mm` | Zahl | ja | Mitte seiner Tastfläche in Maschinenkoordinaten. |
+| `y_mm` | Zahl | ja | Mitte seiner Tastfläche in Maschinenkoordinaten. |
+| `plate_diameter_mm` | Zahl von 2 bis 200 | ja | So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide statt in der Mitte. |
+| `input` | [Eingang](#eingang) | ja | Eingang, an dem er hängt. Hängt er mit dem Taster an einem, steht hier derselbe. |
+| `overtravel_mm` | Zahl von 0.5 bis 50 | ja | So weit gibt er nach der Berührung nach, ohne Schaden zu nehmen. Steht im Datenblatt, bei verschiedenen Werten zählt der kleinste. |
+| `fast_feed_mm_min` | Zahl über 0 | ja | Vorschub der ersten Suche. Danach muss Z innerhalb von overtravel_mm stehen. |
+| `fine_feed_mm_min` | Zahl über 0 | ja | Vorschub der zweiten, genauen Suche. |
+| `retract_distance_mm` | Zahl von 0.5 bis 50 | ja | So weit hebt Z nach der ersten Berührung ab. |
 
 ## Bausteine
 
@@ -232,14 +231,6 @@ Ein Eingang der Karte und was daran hängt.
 |---|---|---|---|
 | `input` | ganze Zahl von 0 bis 31 | ja | Nummer des Eingangs, wie sie im Handbuch der Karte an der Klemme steht, ab 0. |
 | `contact` | `"normally_closed"`, `"normally_open"` | ja | normally_closed = Öffner: Es fließt Strom, solange nichts ausgelöst ist. Ein abgerissener Draht wirkt dann wie ausgelöst. normally_open = Schließer: Ein abgerissener Draht bleibt unbemerkt, davor warnt die Prüfung. |
-
-### Lage
-
-Explizite Maschinenkoordinaten in mm; sie sind nie WCS-Koordinaten.
-
-| Feld | Werte | Pflicht | Bedeutung |
-|---|---|---|---|
-| `x, y, z` | Zahl | ja | In mm. |
 
 ### Register
 

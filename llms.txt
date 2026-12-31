@@ -16,6 +16,7 @@ Wichtig für Agenten: Keine echte Maschine ansteuern. „Stopp“ ist kein Not-A
 - [Bedienung](docs/wiki/bedienung.md): Bildschirm, Anhalten, Referenzfahrt, Joggen, Programm, Werkzeugwechsel
 - [Programme](docs/wiki/programme.md): erlaubter und gesperrter G-Code, Einstellungen für CAM, Startdialog
 - [Nullpunkte und Werkzeuge](docs/wiki/nullpunkte-und-werkzeuge.md): Koordinaten, Werkzeuglängen, Z einrichten
+- [Antasten](docs/wiki/antasten.md): Taster und Messtaster, Abläufe, Kalibrieren, das gedachte Teil im Simulator
 - [Störungen](docs/wiki/stoerungen.md): Anzeige, Ursache, Abhilfe
 - [Sicherheit](docs/wiki/sicherheit.md): Schutzfunktionen, Ausfälle, Zugang, bekannte Grenzen
 - [Maschinenprofil](docs/wiki/maschinenprofil.md): eine Maschine beschreiben

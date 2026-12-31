@@ -10,7 +10,7 @@
 
 ## Wo das Projekt steht
 
-**Stand 29. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator, die Ansteuerung der Mesa-Karten mit einer
+**Stand 31. Dezember 2026:** Alles läuft mit LinuxCNC 2.9.4 im Simulator, die Ansteuerung der Mesa-Karten mit einer
 nachgebildeten Karte. An einer Maschine ist nichts geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber
 abnehmen. F2 (Elektrik, Motoren stromlos) braucht jetzt eine echte Karte, F3 und F4 folgen, siehe
 [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
@@ -44,7 +44,7 @@ war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test 
 | LP-8 | IT-Sicherheit | fertig |
 | LP-9 | Mesa-Karten, neues Maschinenprofil | fertig |
 | LP-10 | Nullpunkte, Werkzeuge, Profilstände | fertig |
-| LP-11 | Antasten und Werkzeuglänge | offen |
+| LP-11 | Antasten und Werkzeuglänge | fertig |
 | LP-12 | Probelauf | offen |
 | LP-13 | Einrichtbetrieb und Assistent | offen |
 | LP-14 | Editor und Expertenmodus | offen |

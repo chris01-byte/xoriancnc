@@ -1,0 +1,246 @@
+# Antasten
+
+*[Zur Startseite des Wikis](README.md)*
+
+Antasten heißt: Die Maschine findet selbst, wo das Teil liegt und wie lang ein Werkzeug ist. Diese Seite zeigt, wie das
+geht, was es dafür braucht und wo die Grenzen sind.
+
+> [!WARNING]
+> Geprüft ist es im Simulator und mit einer nachgebildeten Karte. An einem echten Taster lief es noch nie.
+
+- [Taster und Messtaster](#taster-und-messtaster)
+- [Im Simulator ausprobieren](#im-simulator-ausprobieren)
+- [Den Taster vorbereiten](#den-taster-vorbereiten)
+- [Das Teil antasten](#das-teil-antasten)
+- [Vom Ergebnis zum Nullpunkt](#vom-ergebnis-zum-nullpunkt)
+- [Werkzeuglängen messen](#werkzeuglängen-messen)
+- [Fahren mit dem Taster](#fahren-mit-dem-taster)
+- [Wenn es nicht geht](#wenn-es-nicht-geht)
+- [In das Profil eintragen](#in-das-profil-eintragen)
+- [Was es nicht kann](#was-es-nicht-kann)
+
+## Taster und Messtaster
+
+Das sind zwei verschiedene Geräte. Eine Maschine kann eines davon haben, beide oder keines.
+
+| | **Taster** | **Messtaster** |
+|---|---|---|
+| Was es ist | ein Stift mit einer Kugel, der sich wie ein Werkzeug in die Spindel setzen lässt | ein Schalter, der fest auf dem Tisch steht |
+| Was er findet | Kanten, Ecken, Oberflächen, die Mitte einer Bohrung | wie lang ein Werkzeug ist |
+| Wo man ihn bedient | **„Einrichten“**, Taste **„Antasten“** | **„Werkzeuge“**, Taste **„Werkzeug messen“** |
+
+Beide sind Schalter und melden nur eines: berührt oder nicht. Die Steuerung merkt sich, wo die Achsen in diesem
+Augenblick standen, und rechnet den Radius der Kugel heraus.
+
+## Im Simulator ausprobieren
+
+Im Simulator liegt ein gedachtes Teil auf dem Tisch. Nur der Taster berührt es, ein Fräser fährt hindurch. Den Messtaster
+berührt jedes Werkzeug. Alle Angaben sind Maschinenkoordinaten:
+
+| Was | Wo |
+|---|---|
+| Platte | X 100 bis 220, Y 80 bis 180, Oberseite bei Z −130 |
+| Tasche darin | X 115 bis 155, Y 100 bis 160 |
+| Bohrung darin | Mitte X 190, Y 130, Durchmesser 30 mm |
+| Messtaster | X 390, Y 290, Oberseite bei Z −110 |
+| Wirkliche Länge eines Werkzeugs | 40 mm und dazu die halbe Nummer: T5 ist 42,5 mm lang, T99 ist 89,5 mm lang |
+| Wirklicher Durchmesser der Tastkugel | 3,97 mm |
+
+**Der erste Versuch,** nach Einschalten und Referenzfahrt:
+
+1. Unter **„Werkzeuge“** ein **„Werkzeug anlegen“**: Nummer 99, Tasche 99, Art **„Taster“**, Durchmesser 4, Länge 89,5.
+   Dann **„Werkzeug speichern“**.
+2. **„Was steckt?“** drücken, T99 wählen, **„So ist es“**.
+3. In MDI nacheinander `G53 G0 Z-5`, `G53 G0 X90 Y130` und `G53 G0 Z-45.5`. Die Kugel steht jetzt links neben der Platte,
+   5 mm unter ihrer Oberseite.
+4. Unter **„Einrichten“** auf **„Antasten“** drücken, dann **„Kante“**, dann **„rechts“**, denn dort liegt das Teil. Zum
+   Schluss **„Antasten starten“**.
+5. Der Taster fährt hin, hebt ab, sucht noch einmal langsam und hebt wieder ab. Als Ergebnis steht da: X in der Maschine
+   100,015 mm. Die Kante liegt in Wirklichkeit bei 100. Der Rest kommt daher, dass die Kugel nur 3,97 mm groß wirkt und
+   nicht 4 mm, wie auf ihr steht. Genau das findet man beim [Vorbereiten](#den-taster-vorbereiten).
+
+**Eine Werkzeuglänge messen:**
+
+1. T5 mit Länge 42,5 anlegen und mit **„Was steckt?“** nennen.
+2. **„Werkzeug messen“** drücken, dann **„Messtaster einrichten“** und **„Messen starten“**. Jetzt weiß die Steuerung, wie
+   hoch der Messtaster steht.
+3. T6 anlegen, ruhig mit einer falschen Länge, etwa 40, und nennen.
+4. **„Werkzeug messen“**, **„Werkzeuglänge“**, **„Messen starten“**. Heraus kommt 43, so lang ist T6 wirklich. Mit **„In die
+   Tabelle übernehmen“** steht es auch dort.
+
+## Den Taster vorbereiten
+
+**Einmal, wenn er neu ist oder eine neue Spitze hat:**
+
+1. **Rundlauf einstellen.** Mit einer Messuhr an der Kugel und den Schrauben am Taster. Läuft sie nicht rund, stimmt keine
+   Kante, und die Steuerung kann es nicht merken.
+2. **In die Werkzeugtabelle eintragen,** unter der Nummer, die im Profil steht, meist 99. Art **„Taster“**. Bei
+   **„Durchmesser (mm)“** steht der der Kugel, bei **„Länge (mm)“** vorläufig 0.
+3. **Der Steuerung sagen, dass er steckt:** **„Was steckt?“** und dort T99.
+4. **Einmal mit dem Finger antippen.** Erst dann sucht er. So merkt die Steuerung, ob das Kabel steckt: Ein loses sieht
+   sonst aus wie ein Taster, der nichts berührt, und die Achse drückte ihn in das Teil. Das gilt nach jedem Einschalten
+   und jedem Einsetzen neu. Im Simulator entfällt es.
+5. **Seine Länge messen.** Zuerst muss die Bezugshöhe gemerkt sein, wie unter
+   [Z einrichten](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) beschrieben. Dann den Taster über
+   **dieselbe** Fläche fahren und unter **„Werkzeuge“** auf **„Werkzeug messen“** und **„Länge des Tasters“** drücken.
+   Danach **„In die Tabelle übernehmen“**. Ohne Länge findet er Kanten, aber keine Höhe.
+6. **Seine Kugel messen.** Einen Ring fest und eben auf den Tisch legen, dessen Innendurchmesser genau bekannt ist. Ein
+   Kugellager genügt, sein Innenring stimmt auf wenige Tausendstel. Den Taster hineinfahren, ungefähr in die Mitte, und
+   **„Kugel des Tasters“** wählen. Der Durchmesser, der herauskommt, ist etwas kleiner als der aufgedruckte. Das ist
+   richtig: Der Taster schaltet erst, wenn er sich ein wenig bewegt hat.
+
+**Jedes Mal beim Einsetzen:** **„Was steckt?“** beantworten und einmal antippen.
+
+## Das Teil antasten
+
+Den Taster von Hand an seinen Platz fahren, dann unter **„Einrichten“** auf **„Antasten“** drücken. Auf den Tasten sieht
+man, wo er stehen muss:
+
+![Ein Druck auf „Antasten“ zeigt, was sich finden lässt](bilder/antasten-auswahl.png)
+
+| Taste | Wo der Taster vorher steht | Was herauskommt |
+|---|---|---|
+| **„Kante“** | neben der Kante, die Kugel tiefer als die Oberseite | X oder Y |
+| **„Oberfläche“** | darüber | Z |
+| **„Ecke außen“** | links oder rechts neben dem Teil, nahe der Ecke, tiefer als die Oberseite | X und Y |
+| **„Ecke innen“** | in der Tasche, nahe der Ecke | X und Y |
+| **„Bohrung“** | darin, ungefähr in der Mitte. Eine rechteckige Tasche geht genauso | die Mitte in X und Y, dazu der Durchmesser |
+
+1. Wählen, was gesucht wird, und wo das Teil **vom Taster aus** liegt. Vorgeschlagen ist nichts, denn in der falschen
+   Richtung fährt er ins Leere oder in ein Spannmittel.
+2. Bei der Außenecke dazu, wie weit er höchstens neben der Ecke steht. So weit fährt er um sie herum. Lieber etwas mehr
+   angeben als zu wenig.
+3. Lesen, was über der Taste steht. Es darf nichts im Weg sein, auch keine Hand.
+4. **„Antasten starten“** drücken.
+
+![Außenecke: Die Skizze zeigt den Weg](bilder/antasten-ecke.png)
+
+Jede Stelle berührt er zweimal, erst schnell und dann langsam, und es zählt die zweite. Weicht sie mehr als 0,3 mm von der
+ersten ab, gilt keine: Dann ist das Teil locker, oder das Signal war eine Störung. Beim Fahren wirkt der Regler für den
+Vorschub nicht.
+
+**Anhalten** geht mit **„Stopp“**, wie bei allem. Danach fährt nichts mehr von selbst. Der Taster drückt dann vielleicht
+noch gegen das Teil. Mit den Tasten von ihm wegfahren, langsam.
+
+## Vom Ergebnis zum Nullpunkt
+
+Messen allein ändert keinen Nullpunkt. Zuerst steht da, was gemessen ist:
+
+![Das Ergebnis, bevor ein Nullpunkt daraus wird](bilder/antasten-ergebnis.png)
+
+1. Prüfen, ob die Zahlen zum Augenschein passen.
+2. Benutzt man mehrere Koordinatensysteme, das richtige wählen.
+3. Soll die Stelle nicht 0 sein, die Zahl eintragen. Liegt die Ecke im Programm bei X −5, also −5.
+4. **„Nullpunkt setzen“** drücken.
+
+Der Nullpunkt liegt dann an der **gemessenen** Stelle, auch wenn die Achsen inzwischen woanders stehen. Im
+[Verlauf](nullpunkte-und-werkzeuge.md#verlauf-ansehen-und-zurücknehmen) steht dabei „angetastet“, und zurücknehmen lässt
+es sich dort wie jede andere Änderung.
+
+**Ein Ergebnis gilt zehn Minuten.** Es verfällt früher, wenn jemand die Maschine ausschaltet, einen Nullpunkt oder ein
+Werkzeug ändert oder ein anderes Werkzeug einsetzt. Bis dahin findet man es unter **„Antasten“** wieder.
+
+**Wer den Fräser danach einsetzt,** braucht dessen richtige Länge. Sie muss gegen dieselbe Höhe gemessen sein wie die des
+Tasters. Wer sich an diese Seite hält, hat das.
+
+## Werkzeuglängen messen
+
+**Der Messtaster will einmal eingerichtet sein,** nach dem Einbauen und wenn er verrutscht ist:
+
+1. Ein Werkzeug einsetzen, dessen Länge in der Tabelle **genau** stimmt, und es mit **„Was steckt?“** nennen. Es bekommt
+   seine Länge wie unter [Z einrichten](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt). Der Taster geht
+   dafür nicht: Zwei federnde Schalter drücken sich gegenseitig, und keiner misst dann richtig.
+2. Einmal mit dem Finger auf den Messtaster drücken.
+3. **„Werkzeug messen“**, **„Messtaster einrichten“**, **„Messen starten“**.
+
+**Danach geht jedes andere Werkzeug so:** einsetzen, nennen, **„Werkzeug messen“**, **„Werkzeuglänge“**, **„Messen
+starten“**. Von wo aus, ist gleich: Z fährt zuerst ganz nach oben, dann über den Messtaster und langsam hinunter. Neben dem
+Ergebnis steht, was bisher in der Tabelle steht. Erst **„In die Tabelle übernehmen“** ändert sie.
+
+![Gemessene Länge neben der in der Tabelle](bilder/laenge-messen.png)
+
+> [!CAUTION]
+> **Ein breites Werkzeug misst er an einer Schneide.** Ein Planfräser ist in der Mitte hohl. Dort gemessen, käme er
+> Millimeter zu kurz heraus, und jedes Programm führe um so viel zu tief. Ist ein Werkzeug breiter als die Tastfläche,
+> steht im Fenster, wohin eine Schneide zeigen muss. Die Spindel von Hand dorthin drehen und erst dann bestätigen.
+
+**Wird die Länge eines Werkzeugs anders, mit dem Z schon genullt ist,** gehört Z danach neu gesetzt. Das gilt hier genauso
+wie bei [jeder anderen Änderung](nullpunkte-und-werkzeuge.md#werkzeuge-anlegen).
+
+## Fahren mit dem Taster
+
+- **Die Spindel dreht sich nicht, solange er steckt.** Sie risse Taster und Kabel ab. Ein Programm, das sie einschaltet,
+  startet nicht, `M3` in MDI lehnt die Steuerung ab, und auch darunter bleibt der Ausgang aus. Dasselbe gilt, solange er
+  nur stecken **könnte**, etwa nach einem Neustart. Dann **„Was steckt?“** beantworten.
+- **Von Hand geht es langsamer.** So schnell, dass die Achse nach einer Berührung noch steht, bevor er ganz eingedrückt
+  ist. Wie schnell das ist, steht unter der Geschwindigkeit.
+- **Berührt er etwas, hält die Achse an.** Danach geht es nur noch mit 120 mm/min weiter, in jede Richtung. Die Steuerung
+  weiß nicht, wohin es frei ist. Also langsam **zurück**.
+- **Mit `G0` in MDI schützt ihn niemand vor dem Tisch.** Löst er dabei aus, hält LinuxCNC zwar an, aber aus dem Eilgang
+  reicht sein Federweg meist nicht.
+
+## Wenn es nicht geht
+
+| Meldung | Was zu tun ist |
+|---|---|
+| Die Taste ist grau, „nicht im Profil“ | Im Profil steht kein Taster. [Eintragen](#in-das-profil-eintragen) |
+| Bitte den Taster einmal mit dem Finger antippen | Genau das tun. Bleibt die Meldung, kommt kein Signal an: Kabel, Stecker und Eingang im Profil prüfen. Unter **„Diagnose“** steht, was er gerade meldet |
+| Der Taster ist ausgelöst | Er berührt etwas, dann wegfahren. Berührt er nichts, ist das Kabel lose, oder im Profil steht der falsche Kontakt |
+| Dafür muss T99 stecken, der Taster | Unter **„Werkzeuge“** mit **„Was steckt?“** sagen, was wirklich steckt |
+| T99 steht nicht als Taster in der Werkzeugtabelle | Dort die Art auf **„Taster“** stellen. Ein Fräser unter dieser Nummer gäbe kein Signal |
+| Der Taster hat auf 50 mm nichts berührt | Falsche Richtung, zu weit weg oder zu hoch. Näher heranfahren |
+| Auf dem Weg zur nächsten Stelle ist etwas im Weg | Beim Fahren um die Ecke oder durch die Bohrung kam er an. Bei einer Außenecke war meist der angegebene Abstand zu klein, sonst steht ein Spannmittel dort |
+| Der Taster hat beim zweiten Mal nicht an derselben Stelle ausgelöst | Das Teil ist locker, der Stecker sitzt nicht, oder der Taster hat Spiel |
+| Es gibt keine Bezugshöhe | [Z einrichten](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), Teil „Einmal“ |
+
+## In das Profil eintragen
+
+Taster und Messtaster stehen im [Maschinenprofil](maschinenprofil.md) in zwei eigenen Abschnitten. Jedes Feld erklärt die
+[Nachschlageseite](referenz/maschinenprofil.md#probe). Ein Beispiel für eine Mesa-Karte:
+
+```toml
+[probe]
+tool = 99                       # unter dieser Nummer steht er in der Werkzeugtabelle
+input = { input = 20, contact = "normally_closed" }
+overtravel_mm = 4.0             # so weit gibt er nach, laut Datenblatt der kleinste Wert
+fast_feed_mm_min = 300.0        # erste Suche
+fine_feed_mm_min = 60.0         # zweite, genaue Suche
+max_search_distance_mm = 30.0   # weiter sucht er nicht
+retract_distance_mm = 2.0       # so weit hebt er ab
+
+[toolsetter]
+x_mm = 390.0                    # Mitte seiner Tastfläche, in Maschinenkoordinaten
+y_mm = 290.0
+plate_diameter_mm = 16.0        # breitere Werkzeuge misst er an der Schneide
+input = { input = 21, contact = "normally_closed" }
+overtravel_mm = 5.0
+fast_feed_mm_min = 300.0
+fine_feed_mm_min = 60.0
+retract_distance_mm = 2.0
+```
+
+- **Öffner nehmen,** wenn es geht (`normally_closed`). Reißt dann ein Draht ab, wirkt es wie „ausgelöst“, und alles hält
+  an. Bei einem Schließer merkt es nur, wer antippt. Die Prüfung verlangt dafür eine eigene Bestätigung.
+- **Beide an einem Eingang** gehen auch, dann steht in beiden Abschnitten derselbe. Die Steuerung kann sie aber nicht
+  unterscheiden: Liegt der Taster als Öffner ausgesteckt im Schrank, ist auch der Messtaster dauernd „ausgelöst“.
+- **Ist der Vorschub der ersten Suche zu schnell,** lehnt die Prüfung ihn ab und nennt den größten, der geht. Er folgt aus
+  der Beschleunigung der langsamsten Achse und daraus, wie weit der Taster nachgibt.
+- **Wo der Messtaster steht:** Mit einem spitzen Werkzeug über seine Mitte fahren und X und Y bei **„Maschine“** ablesen.
+- **Eine Tastplatte** für den Fräser trägt man als Messtaster ein. Das geht nur, wenn sie fest an einer Stelle liegt.
+
+Steht in einem alten Profil noch `tip_diameter_mm`, nennt die Prüfung, was sich geändert hat. Beim Simulator stellt die
+Steuerung es selbst um.
+
+Was man **an der Maschine** prüft, bevor er zum ersten Mal sucht, steht in der
+[Checkliste](../service/hardware-inbetriebnahme.md#taster-und-messtaster).
+
+## Was es nicht kann
+
+- Ob die Kugel rund läuft, merkt es nicht.
+- Ein schräg gespanntes Teil findet es nicht. Es misst immer entlang der Achsen. Für ein gedrehtes Koordinatensystem lehnt
+  es das Übernehmen ab.
+- Einen Zapfen von außen misst es nicht, nur Bohrungen und Taschen. Mit zwei Kanten und der halben Summe geht es von Hand.
+- Es misst nicht von selbst mitten im Programm, etwa nach jedem Werkzeugwechsel.
+- Es kennt nur einen Taster.
+
+Warum es so gebaut ist, steht in [ADR-0031](../adr/ADR-0031-antasten-mit-absoluten-zielen.md).

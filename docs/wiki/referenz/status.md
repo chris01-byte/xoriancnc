@@ -17,9 +17,9 @@ Werte: Liste aus: Text
 
 ## `activity`
 
-Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe.
+Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; probing = ein Antastablauf läuft (ADR-0031); jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe.
 
-Werte: `"starting"`, `"failed"`, `"estop"`, `"off"`, `"tool_change"`, `"homing"`, `"jogging"`, `"program_paused"`, `"program"`, `"moving"`, `"idle"`
+Werte: `"starting"`, `"failed"`, `"estop"`, `"off"`, `"tool_change"`, `"homing"`, `"probing"`, `"jogging"`, `"program_paused"`, `"program"`, `"moving"`, `"idle"`
 
 ## `machine_state`
 
@@ -177,18 +177,43 @@ Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht ak
 | `io.drive_faults.x, y, z` | `true`, `false` oder `null` |  |
 | `io.spindle_fault` | `true`, `false` oder `null` | Störungsmeldung der Spindel, null wie bei drive_faults. |
 | `io.spindle_at_speed` | `true`, `false` oder `null` | Der Antrieb der Spindel meldet, dass sie ihre Drehzahl erreicht hat. null, wenn laut Profil nichts das meldet: Dann wartet der Vorschub die Hochlaufzeit ab. |
-| `io.probe` | `true`, `false` oder `null` | Der Taster ist ausgelöst; reine Beobachtung. null, wenn laut Profil keiner angeschlossen ist. |
-| `io.probe_configured` | `true`, `false` | Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe. |
-| `io.toolsetter_configured` | `true`, `false` | Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe. |
-| `io.probe_parameters` | Abschnitt oder `null` | Vom Service gelieferte, ausschließlich anzeigbare Profilwerte für geführte Antastdialoge. |
-| `io.probe_parameters.tip_diameter_mm` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
-| `io.probe_parameters.fast_feed_mm_min` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
-| `io.probe_parameters.fine_feed_mm_min` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
-| `io.probe_parameters.max_search_distance_mm` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
-| `io.probe_parameters.retract_distance_mm` | Zahl über 0 | Wert aus dem Profil, Abschnitt [probe]. |
 | `io.estop_feedback` | `true`, `false` | Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt. |
 | `io.spindle_enable` | `true`, `false` | true, solange die Spindel freigegeben ist. |
 | `io.warnings` | Liste aus: Text | Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt. |
+
+## `probing`
+
+Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031).
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `probing.running` | `"edge"`, `"surface"`, `"corner_outside"`, `"corner_inside"`, `"bore"`, `"tool_length"`, `"calibrate_length"`, `"calibrate_tip"`, `"calibrate_toolsetter"` oder `null` | Dieser Ablauf läuft gerade. null, wenn keiner läuft. |
+| `probing.jog_limit_mm_min` | Zahl über 0 oder `null` | Schneller joggt gerade keine Achse, was auch immer verlangt ist, denn der Taster steckt oder kann stecken. null: Es gibt keine eigene Grenze. |
+| `probing.result` | Abschnitt oder `null` | Das letzte Ergebnis, solange es gilt. Es gibt immer nur eines. |
+| `probing.result.result_id` | Text bis 64 Zeichen |  |
+| `probing.result.kind` | `"edge"`, `"surface"`, `"corner_outside"`, `"corner_inside"`, `"bore"`, `"tool_length"`, `"calibrate_length"`, `"calibrate_tip"`, `"calibrate_toolsetter"` | edge: Kante in X oder Y. surface: Oberfläche in Z. corner_outside, corner_inside: Außen- und Innenecke. bore: Mitte einer Bohrung. tool_length: Werkzeuglänge am Messtaster. calibrate_length: Länge des Tasters an der Fläche, an der die Bezugshöhe gemerkt ist. calibrate_tip: wirksamer Durchmesser der Tastkugel in einem Ring. calibrate_toolsetter: Bezugshöhe des Messtasters. |
+| `probing.result.measured_at` | Text |  |
+| `probing.result.expires_at` | Text |  |
+| `probing.result.failure` | Text oder `null` | Warum es kein Ergebnis gibt, in einem Satz für den Bediener. Dann sind alle Werte null. Die Achsen stehen noch da, wo der Ablauf endete. |
+| `probing.result.spot` | Abschnitt oder `null` | Die gemessene Stelle: Dorthin käme der Nullpunkt, wenn hier 0 sein soll. Radius der Kugel und Länge des Tasters sind eingerechnet. null ohne eine Stelle am Teil. |
+| `probing.result.spot.x, y, z` | Zahl |  |
+| `probing.result.diameter_mm` | Zahl über 0 oder `null` | Durchmesser der Bohrung. Bei calibrate_tip der wirksame Durchmesser der Kugel. |
+| `probing.result.tool` | ganze Zahl ab 1 oder `null` | Mit diesem Werkzeug ist gemessen. |
+| `probing.result.length_mm` | Zahl über 0 oder `null` | Gemessene Länge dieses Werkzeugs. |
+| `probing.result.shift_mm` | Zahl oder `null` | Bei calibrate_toolsetter: So viel höher liegt die neue Bezugshöhe als die bisherige. null, wenn es keine gab. |
+| `probing.probe` | Abschnitt oder `null` | Der Taster. null, wenn im Profil keiner steht. |
+| `probing.probe.tool` | ganze Zahl von 1 bis 9999 | Unter dieser Nummer steht er in der Werkzeugtabelle. |
+| `probing.probe.tripped` | `true`, `false` oder `null` | Er ist gerade ausgelöst. null, solange es niemand weiß. |
+| `probing.probe.proven` | `true`, `false` | Sein Signal ist seit dem Einschalten einmal gekommen und wieder gegangen, beim Taster auch seit dem Einsetzen. Vorher startet keine Suche: Ein nicht gestecktes Kabel sieht sonst aus wie ein freier Taster. Im Simulator immer true. |
+| `probing.probe.max_search_distance_mm` | Zahl über 0 | Weiter sucht er nicht. |
+| `probing.toolsetter` | Abschnitt oder `null` | Der Messtaster. null, wenn im Profil keiner steht. |
+| `probing.toolsetter.tripped` | `true`, `false` oder `null` | Er ist gerade ausgelöst. null, solange es niemand weiß. |
+| `probing.toolsetter.proven` | `true`, `false` | Sein Signal ist seit dem Einschalten einmal gekommen und wieder gegangen, beim Taster auch seit dem Einsetzen. Vorher startet keine Suche: Ein nicht gestecktes Kabel sieht sonst aus wie ein freier Taster. Im Simulator immer true. |
+| `probing.toolsetter.plate_diameter_mm` | Zahl über 0 | So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide. |
+| `probing.toolsetter.tooth_direction` | `"plus"`, `"minus"` | Bei einem breiteren Werkzeug muss vorher eine Schneide in diese Richtung in X zeigen. Dann steht sie über seiner Mitte. |
+| `probing.toolsetter.reference` | Abschnitt oder `null` | Womit seine Bezugshöhe gemerkt ist. null, solange er nicht eingerichtet ist. |
+| `probing.toolsetter.reference.tool` | ganze Zahl ab 0 | Damit ist sie gesetzt, 0 = mit der leeren Spindel. |
+| `probing.toolsetter.reference.set_at` | Text |  |
 
 ## `link`
 
@@ -238,7 +263,7 @@ Worauf die Maschine wartet, bis jemand bestätigt. Leer, wenn nichts offen ist.
 | `pending[].tool` | Abschnitt | Das verlangte Werkzeug mit seinen Werten aus der Tabelle. tool 0 allein heißt: Spindel leeren. |
 | `pending[].tool.tool` | ganze Zahl von 1 bis 9999 oder `0` | Nummer, wie im Programm hinter T. |
 | `pending[].tool.pocket` | ganze Zahl von 1 bis 9999 | Platz im Magazin. Jeder darf nur einmal vorkommen. |
-| `pending[].tool.type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. |
+| `pending[].tool.type` | `"end_mill"`, `"drill"`, `"face_mill"`, `"probe"`, `"other"` | Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel. |
 | `pending[].tool.length_mm` | Zahl von -1000 bis 1000 | Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein. |
 | `pending[].tool.diameter_mm` | Zahl über 0, höchstens 500 | Durchmesser in mm. |
 | `pending[].tool.comment` | Text bis 120 Zeichen | Freier Text. |
@@ -264,7 +289,7 @@ Werte: Text oder `null`
 
 Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service.
 
-Werte: Liste aus: `"dry_run"`, `"probe"`
+Werte: Liste aus: `"dry_run"`
 
 ## `axes`
 

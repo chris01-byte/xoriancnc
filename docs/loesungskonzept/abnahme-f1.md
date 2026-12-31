@@ -1,6 +1,6 @@
 # Abnahme F1: am Simulator sicher bedienbar
 
-Stand 29.12.2026, nach LP-9. Seit LP-8 öffnet sich die Oberfläche nur noch mit dem Zugangsschlüssel.
+Stand 31.12.2026, nach LP-11. Seit LP-8 öffnet sich die Oberfläche nur noch mit dem Zugangsschlüssel.
 
 **F1 steht noch auf „nein".** Was Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) an Arbeit
 und Prüfung verlangt, ist getan. Es fehlt nur noch der Durchgang des Betreibers, alle Punkte unten
@@ -13,8 +13,8 @@ nicht dazu, das ist F2 und F3.
 
 | Voraussetzung | Beleg |
 |---|---|
-| LP-1 bis LP-9 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 597 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| LP-1 bis LP-11 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
+| Alle Integrationstests grün | 655 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6, LP-7 und LP-9 in mehreren Runden, für die Oberfläche mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
@@ -95,6 +95,19 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Die Steuerung ist noch an: In einem Terminal den Service mit `Strg+C` beenden und neu starten, dann einschalten und
       referenzieren. Links steht „zuletzt T2?", und die Nullpunkte und Werkzeuge sind noch da.
 
+**Antasten** (Ansicht „Einrichten", das gedachte Teil liegt bei X 100 bis 220 und Y 80 bis 180)
+
+- [ ] Unter **Werkzeuge** T99 anlegen, Tasche 99, Art „Taster", Durchmesser 4, Länge 89,5, und mit „Was steckt?" nennen.
+      `M3 S1000` in MDI lehnt die Steuerung jetzt ab.
+- [ ] In MDI nacheinander `G53 G0 Z-5`, `G53 G0 X90 Y130` und `G53 G0 Z-45.5`. „Antasten", „Kante", „rechts" und
+      „Antasten starten" drücken: X in der Maschine ist auf wenige Hundertstel 100. Der Nullpunkt hat sich noch nicht
+      geändert.
+- [ ] „Nullpunkt setzen": Jetzt schon. Unter „Nullpunkte" steht „angetastet" dabei, und zurücknehmen geht auch.
+- [ ] Noch einmal antasten und dabei „Stopp" drücken: Alles steht, und der Dialog sagt, dass nichts gemessen ist.
+- [ ] Mit „1 mm" gegen die Kante fahren: Die Achse hält an, und danach geht es nur langsam weiter. Wegfahren.
+- [ ] Unter **Werkzeuge** T5 mit der Länge 42,5 anlegen und nennen. „Werkzeug messen", „Messtaster einrichten". Dann T2
+      nennen und „Werkzeuglänge" messen: Es sind 41 mm. Nicht übernehmen.
+
 **Stopp in jeder Lage**, abwechselnd mit dem Knopf und mit Esc. Jedes Mal: Alles steht, danach „Bereit",
 und nichts fährt von selbst weiter.
 
@@ -126,7 +139,6 @@ und nichts fährt von selbst weiter.
 | Beobachtung | Kommt mit |
 |---|---|
 | Nach einem Neustart weiß LinuxCNC nicht, welches Werkzeug steckt. Der Bildschirm nennt das letzte und fragt | bleibt so, nachsehen kann nur ein Mensch |
-| Antasten und Längenvermessung sind gesperrt | LP-11 |
 | Der Probelauf ist gesperrt | LP-12 |
 
 ## Ergebnis

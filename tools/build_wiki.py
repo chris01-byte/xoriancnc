@@ -47,7 +47,6 @@ NOTHING = "\N{EN DASH}"
 # Solche kleinen Bausteine kommen im Profil oft vor. Sie werden einmal erklärt.
 BUILDING_BLOCKS = {
     "input_signal": "Eingang",
-    "machine_position": "Lage",
     "modbus_register": "Register",
 }
 # Was eine Aktion braucht, damit das Beispiel zum Vertrag passt.
@@ -82,11 +81,13 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "tool.set_in_spindle": {"tool": 3},
     "tool.length_reference.set": {"tool": 0},
     "tool_change.confirm": {"event_id": "<aus pending>", "tool": 1},
-    "probe.edge": {"axis": "x", "direction": "plus", "wcs": "g54"},
-    "probe.corner": {"x_direction": "plus", "y_direction": "plus", "wcs": "g54"},
-    "probe.bore": {"wcs": "g54"},
+    "probe.edge": {"axis": "x", "direction": "plus"},
+    "probe.corner_outside": {"x_direction": "plus", "y_direction": "plus", "distance_mm": 10},
+    "probe.corner_inside": {"x_direction": "plus", "y_direction": "plus"},
     "probe.tool_length": {"tool": 1},
-    "probe.apply": {"result_id": "<aus probe_result>"},
+    "probe.calibrate_tip": {"diameter_mm": 30},
+    "probe.calibrate_toolsetter": {"tool": 1},
+    "probe.apply": {"result_id": "<aus probing.result>", "wcs": "g54", "position_mm": {"x": 0}},
 }
 # Aktionen, deren Antwort in ``data`` etwas mitbringt: Datei und Baustein des Vertrags.
 ANSWERS: Mapping[str, tuple[str, str]] = {

@@ -40,7 +40,7 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“** |
 | **„Nicht referenziert“** | Die Steuerung kennt die Lage der Achsen nicht | **„Referenzfahrt“** |
 | **„Bereit“** | Alles steht, die Maschine wartet | – |
-| **„Joggen“**, **„Referenzfahrt“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
+| **„Joggen“**, **„Referenzfahrt“**, **„Antasten“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
 | **„Pause“** | Ein Programm ist angehalten und geht auf Druck weiter | **„Fortsetzen“** oder **„Stopp“** |
 | **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
 | **„Störung“** | LinuxCNC ist ausgefallen. In der Ansicht steht **„Steuerung ausgefallen“** mit der Ursache | [Störungen](stoerungen.md#was-ich-sehe) |
@@ -87,7 +87,7 @@ soll nichts in Gang setzen.
 2. Referenzfahrt
 3. Steckt schon ein Werkzeug, es der Steuerung [nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
 4. Werkzeuge eintragen oder prüfen
-5. Werkstück spannen, Nullpunkt setzen
+5. Werkstück spannen, Nullpunkt setzen, von Hand oder durch [Antasten](antasten.md)
 6. Programm laden und die Bahn ansehen
 7. Starten, dabei bleiben, bei jedem Werkzeugwechsel bestätigen
 8. Am Ende **„Maschine ausschalten“**
@@ -138,6 +138,10 @@ Unter **„Geschwindigkeit“** stellt man ein, wie schnell. Nach jedem Einschal
 
 Reißt die Verbindung ab, während jemand hält, bremst die Achse nach spätestens einer halben Sekunde von
 selbst. Zum Weiterfahren neu drücken.
+
+**Steckt ein Taster in der Spindel,** fährt jede Achse höchstens so schnell, dass er eine Berührung übersteht. Wie schnell,
+steht unter den Tasten. Berührt er etwas, hält sie an, und es geht nur langsam weiter. Mehr dazu unter
+[Antasten](antasten.md#fahren-mit-dem-taster).
 
 **Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y,
 Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.

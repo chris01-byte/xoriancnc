@@ -67,9 +67,9 @@ In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit U
 
 | Ansicht | Taste | Inhalt |
 |---|---|---|
-| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten (gesperrt bis LP-11) |
+| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten |
 | Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Pause, Fortsetzen, Einzelsatz |
-| Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Länge messen (gesperrt bis LP-11) |
+| Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Werkzeug messen |
 | Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
 | Diagnose | F5 | Schalter und Eingänge, Freigabekette, Verbindungen, Umrichter, Protokoll |
 | Konfiguration | F6 | Maschinenprofile mit Assistent und Expertenmodus, hinter einer Rückfrage |

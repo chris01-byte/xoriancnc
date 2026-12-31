@@ -230,20 +230,56 @@ Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
 
 ## Taster und Messtaster
 
-1. Polarität und Pin des Tasters im Profil gegen die reale Verdrahtung
-   prüfen. Den Taster **von Hand und ohne Bewegung** auslösen: Das
-   Tastersignal in der Diagnose muss eindeutig zwischen inaktiv und aktiv
-   wechseln. Ein bereits aktives Signal darf keinen Antastzyklus starten.
-2. Vor dem ersten G38-Zyklus Antastvorschub, Feinvorschub, Suchweg und
-   Abhebeweg auf die reale Maschine prüfen. Arbeitsbereich freihalten und
-   den Hardware-Not-Aus jederzeit erreichbar halten.
-3. Den Tastspitzen-Durchmesser mit einem geeigneten Messmittel bestimmen;
-   kein Nennmaß übernehmen. Der gemessene Durchmesser gehört als
-   `tip_diameter_mm` ins Profil und wird für die WCS-Kompensation verwendet.
-4. Bei einem festen Messtaster dessen Maschinenposition und Referenzhöhe
-   kontrolliert einmessen. Erst anschließend die geführte
-   Werkzeuglängenvermessung verwenden. Simulatorprüfungen ersetzen diese
-   Hardwareprüfung nicht.
+Bisher nur im Simulator und an einer nachgebildeten Karte geprüft. Wie man sie benutzt und ins Profil einträgt, steht im
+Wiki unter [Antasten](../wiki/antasten.md). Hier steht, was davor an der Maschine zu prüfen ist. Jede Stufe erst, wenn
+die vorige stimmt. Zum Antasten einen Rest aus Holz oder Kunststoff aufspannen, und die Hand bleibt am Not-Aus.
+
+**Ohne Bewegung**
+
+1. Den Taster einsetzen, sein Kabel stecken und unter „Werkzeuge", „Was steckt?" nennen. Unter „Diagnose" steht
+   „Taster" auf „frei". Solange ihn ein Finger drückt, steht dort „ausgelöst". Dasselbe am Messtaster.
+2. Beide Kabel nacheinander abziehen. Bei einem Öffner steht danach „ausgelöst". Bei einem Schließer bleibt es bei „frei":
+   Ein loses Kabel fällt dann nur noch beim Antippen auf.
+3. Aus- und einschalten, referenzieren und „Antasten" öffnen, ohne den Taster zu berühren. „Antasten starten" muss grau
+   bleiben, bis ihn jemand einmal angetippt hat.
+4. **Den Umrichter vom Netz trennen** und am Ausgang der Karte messen, der die Spindel einschaltet. Mit dem Taster laut
+   Steuerung in der Spindel `M3 S1000` in MDI eingeben: Sie lehnt ab, und der Ausgang bleibt aus. Die Steuerung neu
+   starten und dasselbe versuchen, ohne vorher „Was steckt?" zu beantworten. Erst mit einem Fräser geht er an.
+
+**Von Hand dagegen fahren**
+
+5. Bei 10 % gegen den Rest joggen. Die Achse hält an, ohne zu rucken, und die Meldung nennt den Taster. Danach geht es nur
+   langsam weiter. Vom Teil wegfahren.
+6. Dasselbe mit 100 %. Wie weit er eingedrückt ist, zeigt der Istwert gegenüber Schritt 5. Es muss weniger sein als
+   `overtravel_mm`. Ist es mehr, im Profil eine kleinere Beschleunigung eintragen: Die Achse bremst dann schlechter, als
+   dort steht.
+7. Mit der Messuhr prüfen, ob die Achse nach diesem Halt noch dort steht, wo der Istwert es sagt. Sonst verliert sie dabei
+   Schritte.
+
+**Antasten**
+
+8. Eine Kante antasten und während der schnellen Suche „Stopp" drücken. Alles steht, und nichts fährt von selbst weiter.
+9. Dieselbe Kante fünfmal antasten. Streuen die Ergebnisse um mehr als etwa 0,02 mm, hat etwas Spiel: Taster, Spannung
+   des Teils oder Achse.
+10. Den Taster in der Spindel um 180° drehen und noch einmal antasten. Der halbe Unterschied ist der Rundlauffehler der
+    Kugel. Mit den Schrauben am Taster nachstellen, bis er verschwindet.
+11. Länge und Kugel messen lassen ([so geht es](../wiki/antasten.md#den-taster-vorbereiten)). Danach ein Endmaß oder eine
+    Leiste bekannter Breite links und rechts antasten: Der Unterschied muss ihre Breite sein.
+12. Eine Ecke antasten, den Nullpunkt übernehmen, einen Fräser einsetzen und nennen. `G0 X0 Y0`, weit genug über dem Teil,
+    muss seine Mitte genau über die Ecke stellen.
+
+**Messtaster**
+
+13. Mit einem spitzen Werkzeug von Hand über seine Mitte fahren, X und Y bei „Maschine" ablesen und ins Profil eintragen.
+14. „Messtaster einrichten" mit einem Werkzeug, dessen Länge genau stimmt. Beim ersten Mal nachsehen, ob es wirklich über
+    der Tastfläche ankommt, und sonst sofort „Stopp" drücken.
+15. Dasselbe Werkzeug dreimal messen. Die Längen dürfen nicht mehr streuen als beim Antasten.
+16. Ein zweites Werkzeug messen, einmal am Messtaster und einmal von Hand über „Länge aus Z-Position". Beide Längen müssen
+    zusammenpassen. Sonst stimmen alte und neue Werkzeuge nicht zueinander, und eines von beiden führe zu tief.
+17. Mit „Was steckt?" sagen, die Spindel sei leer, und „Werkzeuglänge" wählen. Die Steuerung muss ablehnen: Ohne Werkzeug
+    drückte die Spannmutter den Messtaster zusammen.
+18. Einen Fräser messen, der breiter ist als die Tastfläche. Der Dialog sagt, wohin eine Schneide zeigen muss, und genau
+    sie muss den Taster treffen.
 
 ## Abschluss
 

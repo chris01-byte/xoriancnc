@@ -96,7 +96,8 @@ Warum es so gebaut ist, steht in
 |---|---|
 | Nichts ist an einer Maschine geprüft | mit den Freigabestufen F2 bis F4, siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine) |
 | Die Ansteuerung der Mesa-Karte lief bisher nur mit dem echten Treiber und einer nachgebildeten Karte | mit der Freigabestufe F2 |
-| Probelauf, Antasten und Längenmessung sind gesperrt, weil sie gefährlich falsch arbeiteten | LP-11, LP-12 |
+| Der Probelauf ist gesperrt, weil er gefährlich falsch arbeitete | LP-12 |
+| Antasten und Längen messen lief noch nie mit einem echten Taster. Ob seine Kugel rund läuft und wie weit er wirklich nachgibt, weiß die Software nicht | mit der Freigabestufe F3 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
 
 Was die Prüfung im Dezember 2026 fand und was davon behoben ist, steht im

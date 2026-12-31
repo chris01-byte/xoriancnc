@@ -54,9 +54,14 @@ Ein Programm läuft weiter, ein gehaltener Jog hält an. Soll die Maschine sofor
 
 Nein. Ein neuer Start beginnt immer mit der ersten Zeile.
 
-### Warum gibt es keinen Probelauf und kein Antasten?
+### Warum gibt es keinen Probelauf?
 
-Beides arbeitete gefährlich falsch und ist deshalb gesperrt. Mit den Paketen LP-11 und LP-12 kommt es neu.
+Er arbeitete gefährlich falsch und ist deshalb gesperrt. Mit dem Paket LP-12 kommt er neu.
+
+### Kann die Maschine selbst antasten und Werkzeuge messen?
+
+Ja, mit einem Taster in der Spindel und einem Messtaster auf dem Tisch. Man kann auch nur eines davon haben. Beides steht
+unter [Antasten](antasten.md), und im Simulator lässt es sich ohne Gerät ausprobieren.
 
 ### Kann ich die Maschine vom Handy aus bedienen?
 

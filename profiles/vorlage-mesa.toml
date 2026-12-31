@@ -131,6 +131,28 @@ spinup_s = 5.0                   # TODO gemessen bis zur größten Drehzahl
 at_speed = { input = 13, contact = "normally_open" } # TODO weglassen, wenn es das Signal nicht gibt
 fault = { input = 14, contact = "normally_closed" }  # TODO
 
+# Taster in der Spindel und Messtaster auf dem Tisch, nur wenn es sie gibt. Dann die Rauten davor
+# löschen und jeden Wert anpassen. Was sie bedeuten, steht in docs/wiki/antasten.md.
+#
+# [probe]
+# tool = 99                      # unter dieser Nummer steht er in der Werkzeugtabelle
+# input = { input = 15, contact = "normally_closed" }
+# overtravel_mm = 4.0            # laut Datenblatt, der kleinste Wert
+# fast_feed_mm_min = 300.0
+# fine_feed_mm_min = 60.0
+# max_search_distance_mm = 30.0
+# retract_distance_mm = 2.0
+#
+# [toolsetter]
+# x_mm = 390.0                   # Mitte seiner Tastfläche, in Maschinenkoordinaten
+# y_mm = 290.0
+# plate_diameter_mm = 16.0
+# input = { input = 16, contact = "normally_closed" }
+# overtravel_mm = 5.0
+# fast_feed_mm_min = 300.0
+# fine_feed_mm_min = 60.0
+# retract_distance_mm = 2.0
+
 [coolant]
 flood = { output = 0 } # TODO oder den Abschnitt weglassen
 mist = { output = 1 }  # TODO

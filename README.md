@@ -5,10 +5,10 @@ LinuxCNC-Echtzeitkerns. Zielplattform: Ubuntu + Mesa-Karten (Ethernet).
 
 > [!WARNING]
 > **Nicht mit angeschlossenen Motoren betreiben.** Die externe Prüfung vom
-> 23. Dezember 2026 fand 22 Fehler der höchsten Stufe. Probelauf, Antasten und
-> Längenvermessung sind seitdem gesperrt. Einzelheiten stehen im
+> 23. Dezember 2026 fand 22 Fehler der höchsten Stufe. Einzelheiten stehen im
 > [Prüfbericht](audit/2026-12-23/pruefbericht.md), die Abhilfe im
-> [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md).
+> [Lösungskonzept](docs/loesungskonzept/loesungskonzept.md). Der Probelauf ist
+> noch gesperrt.
 
 **Anleitungen und Nachschlagewerk** stehen im [Wiki](docs/wiki/README.md): von der
 [Inbetriebnahme](docs/wiki/inbetriebnahme.md) bis zu jedem einzelnen Kommando. KI-Agenten beginnen
@@ -20,10 +20,10 @@ LP-0 (Sperren), LP-1 (Tests und automatische Prüfung), LP-2 (Start, Überwachun
 und Freigabekette), LP-3 (Zustand, Kommandos, Totmann), LP-4 (Vorschau,
 Laufkopie, Startprüfung), LP-5 (Status, Meldungen, Alter der Werte), LP-6
 (Werkzeugwechsel), LP-7 (Bildschirm und Bedienung), LP-8 (IT-Sicherheit), LP-9
-(Mesa-Karten und neues Maschinenprofil) und LP-10 (Nullpunkte und Werkzeuge je
-Maschine, mit Verlauf). Alles davon läuft mit LinuxCNC 2.9.4 im
-Simulator oder mit einer nachgebildeten Karte, nichts davon ist an einer Maschine
-geprüft. Als Nächstes kommt LP-11 (Antasten).
+(Mesa-Karten und neues Maschinenprofil), LP-10 (Nullpunkte und Werkzeuge je
+Maschine, mit Verlauf) und LP-11 (Antasten und Werkzeuglänge). Alles davon läuft
+mit LinuxCNC 2.9.4 im Simulator oder mit einer nachgebildeten Karte, nichts davon
+ist an einer Maschine geprüft. Als Nächstes kommt LP-12 (Probelauf).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -42,12 +42,11 @@ Stelle, so wie an CNC-Steuerungen üblich
 ([Bildschirm](docs/ui/bildschirmstruktur.md)). Dazwischen liegen sechs
 Ansichten: **Einrichten** (Referenzfahrt, Jog, Nullpunkte und Antasten),
 **Ausführen** (serverseitige 3D-Vorschau, laufender Satz, Startprüfung),
-**Werkzeuge** (Tabelle, Längen, was in der Spindel steckt), **Programm** (Bearbeiten, Prüfen und MDI),
+**Werkzeuge** (Tabelle, Längen messen, was in der Spindel steckt), **Programm** (Bearbeiten, Prüfen und MDI),
 **Diagnose** (Schalter, Freigabekette, Verbindungen und Protokoll) und
 **Konfiguration** (Assistent sowie Expertenentwurf). Alle Bewegungs- und
-Freigabeentscheidungen bleiben im Machine-Service. Gesperrt sind derzeit
-Probelauf, Antasten und die geführte Längenvermessung
-([Gründe](docs/api/README.md#gesperrte-funktionen)).
+Freigabeentscheidungen bleiben im Machine-Service. Gesperrt ist derzeit noch der
+Probelauf ([Gründe](docs/api/README.md#gesperrte-funktionen)).
 
 ## Idee in einem Absatz
 

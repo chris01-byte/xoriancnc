@@ -48,7 +48,8 @@ nullen will und das Wählen vergisst, verstellt sonst das erste Teil.
 
 ![Beim Nullen ist zu wählen, welches Koordinatensystem gemeint ist](bilder/nullen.png)
 
-Antasten mit einem Messtaster ist zurzeit gesperrt und kommt mit Paket LP-11.
+**Mit einem Taster** findet die Maschine Kanten, Ecken, Bohrungen und die Oberfläche selbst, und der halbe Durchmesser
+ist schon eingerechnet. Wie das geht, steht unter [Antasten](antasten.md).
 
 Nullpunkte überstehen Ausschalten und Neustart. **Fällt der Strom aus,** kann die letzte Änderung fehlen. Danach fragt
 der Startdialog deshalb in jedem Koordinatensystem einmal, ob der Nullpunkt stimmt.
@@ -217,12 +218,12 @@ drücken:
 |---|---|
 | **„Nummer“** | wie im Programm hinter `T` |
 | **„Tasche“** | Platz im Magazin. Ohne Magazin einfach dieselbe Zahl wie die Nummer. Jede nur einmal |
-| **„Art“** | Schaftfräser, Bohrer, Planfräser oder sonstige. Nur zur Anzeige |
+| **„Art“** | Schaftfräser, Bohrer, Planfräser, Taster oder sonstige. Bei **„Taster“** zählt sie: Nur mit einem Taster wird [angetastet](antasten.md) |
 | **„Länge (mm)“** | siehe oben |
 | **„Durchmesser (mm)“** | gebraucht für `G41` und `G42`, sonst zum Vergleichen beim Wechsel |
 
-**„Länge messen“** mit einem Messtaster ist zurzeit gesperrt. Längen trägt man von Hand ein oder lässt sie die Steuerung
-ausrechnen, wie der nächste Abschnitt es zeigt.
+Die Länge trägt man von Hand ein, lässt sie die Steuerung ausrechnen, wie der nächste Abschnitt es zeigt, oder misst sie
+[mit einem Messtaster](antasten.md#werkzeuglängen-messen).
 
 Hat jemand die Tabelle an einem anderen Gerät geändert, während man selbst daran schreibt, lehnt die Steuerung das
 Speichern ab. Dann das Fenster schließen, neu öffnen und noch einmal ändern.
@@ -240,7 +241,8 @@ ginge die gemessene Länge dabei verloren.
 
 ## Z einrichten, Schritt für Schritt
 
-So stimmen alle Werkzeuge zueinander, ohne Messtaster. Gebraucht wird ein fester Punkt, den jedes Werkzeug berühren
+So stimmen alle Werkzeuge zueinander, ganz ohne Messtaster. Mit einem braucht man es nur einmal, für das Werkzeug, mit
+dem man ihn einrichtet. Gebraucht wird ein fester Punkt, den jedes Werkzeug berühren
 kann, etwa ein Endmaß auf dem Tisch.
 
 **Einmal: die Bezugshöhe merken.**

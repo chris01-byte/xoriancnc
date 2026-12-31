@@ -376,6 +376,10 @@ aus. Deshalb müssen Datei und Ordner root gehören:
 sudo install -m 0644 -o root -g root custom.hal /etc/xoriancnc/custom.hal
 ```
 
+LinuxCNC lädt keinen Baustein zweimal. Diese gehören schon der Steuerung und fehlen deshalb für
+eigene Zeilen: `flipflop`, `logic`, `oneshot`, `watchdog`, `mux2`, `limit2`, `near`, `bitslice` und
+bei einem Taster oder Messtaster `timedelay`.
+
 Kann jemand anders sie ändern oder ist sie nur ein Verweis auf eine andere Datei, startet
 die Steuerung nicht und sagt warum. Steht darin ein Fehler, nennt die Meldung seine Zeile.
 
