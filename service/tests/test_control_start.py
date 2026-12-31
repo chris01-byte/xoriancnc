@@ -414,6 +414,33 @@ def test_the_call_to_milltask_never_disturbs_the_machine(
         assert names == ["program_ended", "tool_change_aborted"]
 
 
+@pytest.mark.parametrize("ends", ["stopped", "in the middle"])
+def test_a_probe_that_nobody_confirmed_may_be_in_after_a_restart(
+    repository_root: Path, tmp_path: Path, ends: str
+) -> None:
+    """# SAFETY: „T99 M6“, der Taster steckt schon, und statt zu bestätigen drückt jemand „Stopp“,
+    oder die Steuerung endet. Danach hieß es, das wisse niemand, und „M3“ drehte ihn (B-361)."""
+    probe = {**_TOOL, "tool": 99, "pocket": 99, "type": "probe", "length_mm": 80.0}
+    tools = [_TOOL, probe]
+    with Rig(repository_root, tmp_path, tools=tools) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        workplace.accept("tool.set_in_spindle", tool=1)
+        workplace.accept("mdi.execute", line="T99 M6")
+        rig.until("tool_change")
+        if ends == "stopped":
+            workplace.accept("program.stop")
+            rig.until("idle", 5.0)
+        workplace.service.drain_events()
+
+    with Rig(repository_root, tmp_path, tools=tools) as rig, Workplace(rig) as workplace:
+        rig.make_ready()
+        assert halcmd("gets", "xorian-probe-is-in") == "TRUE"
+        tool = workplace.service.snapshot()["tool"]
+        assert (tool["last_number"], tool["doubtful_numbers"]) == (None, [1, 99])  # type: ignore[index]
+        assert workplace.request("mdi.execute", line="M3 S1000")["reason"] == "not_available"
+        assert rig.machine["probing"]["jog_limit_mm_min"] == 1867  # type: ignore[index]
+
+
 def test_a_probe_still_counts_as_in_after_a_restart(repository_root: Path, tmp_path: Path) -> None:
     """# SAFETY: LinuxCNC beginnt mit einer leeren Spindel, was auch steckt. Mit dem Taster darin
     dreht sie sich auch dann nicht, und beim Joggen steht jede Achse rechtzeitig (ADR-0031)."""

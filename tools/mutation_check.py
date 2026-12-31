@@ -441,20 +441,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Welches Werkzeug steckte, weiß nach einem Neustart niemand",
         COMMANDS,
-        "                notes.change(tool_in_spindle=known)\n",
-        "                pass\n",
+        "            notes.change(tool_in_spindle=known, tools_in_doubt=doubt)\n",
+        "            pass\n",
     ),
     Mutation(
         "Nach jedem Start heißt es, zuletzt sei die Spindel leer gewesen",
         COMMANDS,
-        '        if machine["tool_told"] or is_doubtful:\n',
-        "        if True:\n",
+        '        if not machine["tool_told"] and not wanted:\n            return\n',
+        "",
     ),
     Mutation(
         "Nach einem abgebrochenen Wechsel nennt der Service das falsche Werkzeug",
         COMMANDS,
-        "known = None if is_doubtful else number",
-        "known = number",
+        "known, doubt = None, tuple(sorted(before | wanted))",
+        "doubt = tuple(sorted(before | wanted))",
     ),
     Mutation(
         "Auch wenn es jemand bestätigt hat, steht noch „zuletzt“ da",
@@ -1221,8 +1221,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach dem Nullen zählt seine nächste Zeile nicht mehr in Zoll",
         OPERATIONS,
-        "        if in_inches:\n",
-        "        if False:\n",
+        '        if others:\n            yield from self._enter(" ".join(sorted(others)))\n',
+        "",
     ),
     Mutation(
         "Zurückgenommen wird immer das Nullpunktsystem, das gerade gilt",
@@ -1263,14 +1263,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Neustart nennt der Startdialog nicht, was zuletzt steckte",
         PROGRAM_RUNNER,
-        "last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle",
-        "last_tool=None",
+        "last_tools=() if basis.tool_told else self._machine.notes.now.last_tools",
+        "last_tools=()",
     ),
     Mutation(
         "Der Startdialog hält ein bestätigtes Werkzeug für eines von vor dem Neustart",
         PROGRAM_RUNNER,
-        "last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle",
-        "last_tool=self._machine.notes.now.tool_in_spindle",
+        "last_tools=() if basis.tool_told else self._machine.notes.now.last_tools",
+        "last_tools=self._machine.notes.now.last_tools",
     ),
     Mutation(
         "Jede Rundung von LinuxCNC gilt als vermessenes Werkzeug",
@@ -3363,14 +3363,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch nach neuem Nullen fragt der Dialog nach dem Fräser von davor",
         ZEROED_WITH,
-        "if one.system == system and one.holds(zero)",
-        "if one.system == system",
+        "    for system in systems:\n"
+        "        zeroed = next((one for one in known if one.system == system and "
+        "one.holds(zero)), None)",
+        "    for system in systems:\n"
+        "        zeroed = next((one for one in known if one.system == system), None)",
     ),
     Mutation(
         "Ein Fräser aus G55 fragt auch in G54",
         ZEROED_WITH,
-        "if one.system == system and one.holds(zero)",
-        "if one.holds(zero)",
+        "    for system in systems:\n"
+        "        zeroed = next((one for one in known if one.system == system and "
+        "one.holds(zero)), None)",
+        "    for system in systems:\n"
+        "        zeroed = next((one for one in known if one.holds(zero)), None)",
     ),
     Mutation(
         "Von mehrmals Nullen gilt das älteste",
@@ -8507,7 +8513,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Vorschau gilt alles als geprüft",
         PROGRAM_CHECK,
-        "        findings.append(_without_preview(preview))\n",
+        "        findings.append(_without_preview(preview, situation))\n",
         "        pass\n",
     ),
     Mutation(
@@ -9179,7 +9185,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Abgleich prüft die modalen G-Codes nicht",
         OFFSETS,
-        "            and set(modes_of(stat).split()) <= set(modes.split())\n",
+        "            and _g_codes(modes_of(stat)) <= _g_codes(modes)\n",
         "",
     ),
     Mutation(
@@ -9474,9 +9480,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein befehlswidriges Programm ohne Vorschau startet trotzdem",
         PROGRAM_CHECK,
-        "        findings.append(_without_preview(preview))\n"
+        "        findings.append(_without_preview(preview, situation))\n"
         "        findings.extend(_unsupported(preview))\n",
-        "        findings.append(_without_preview(preview))\n",
+        "        findings.append(_without_preview(preview, situation))\n",
     ),
     Mutation(
         "Fehlende Werkzeuge verschwinden, wenn die Vorschau aufgibt",
@@ -13990,20 +13996,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Berührung kommt 50 ms zu spät an",
         PROBE_SIGNAL,
-        '"setp xorian-touch.on-delay 0",',
-        '"setp xorian-touch.on-delay 0.05",',
+        'f"setp {touch}.on-delay 0",',
+        'f"setp {touch}.on-delay 0.05",',
     ),
     Mutation(
         "Eine Berührung beim Joggen hält die Achse nicht an",
         PROBE_SIGNAL,
-        '"net xorian-touched xorian-touched.out => xorian-jog-stop.in-01",',
-        '"net xorian-touched xorian-touched.out",',
+        'f"net {touched} {touched}.out => xorian-jog-stop.in-{number + 1:02d}",',
+        'f"net {touched} {touched}.out",',
     ),
     Mutation(
         "Solange der Taster etwas berührt, joggt niemand mehr weg",
         PROBE_SIGNAL,
-        '"net xorian-touched xorian-touched.out => xorian-jog-stop.in-01",',
-        '"net xorian-touch => xorian-jog-stop.in-01",',
+        'f"net {touched} {touched}.out => xorian-jog-stop.in-{number + 1:02d}",',
+        'f"net {touch} => xorian-jog-stop.in-{number + 1:02d}",',
     ),
     Mutation(
         "Beim Joggen bremst LinuxCNC selbst, ohne Rampe",
@@ -14032,14 +14038,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Maschinenprozess erfährt nicht, was vor dem Neustart steckte",
         CONFIGURATION,
-        '*([] if last_tool is None else [f"LAST_TOOL = {last_tool}"]),',
+        '        *(f"LAST_TOOL = {number}" for number in last_tools),\n',
         "",
     ),
     Mutation(
         "Der Service sagt dem Generator nicht, was vor dem Neustart steckte",
         SIMULATOR,
-        "            notes.tool_in_spindle,\n",
-        "            None,\n",
+        "            notes.last_tools,\n",
+        "            (),\n",
     ),
     Mutation(
         "Mit dem Taster in der Spindel ist das Joggen nicht begrenzt",
@@ -14056,14 +14062,17 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit ausgelöstem Taster joggt die Achse schnell weiter",
         PROBING,
-        "return _JOGS_WITH_A_CONTACT_MM_MIN if touches else self._setup.jog_mm_min",
-        "return self._setup.jog_mm_min",
+        'is_sure = "probe" in self.proven and not self._is_tripped\n'
+        '        touches = presses or self._inputs().get("probe", False)',
+        'is_sure, touches = "probe" in self.proven or self._is_tripped, False',
     ),
     Mutation(
         "Kann der Taster nur stecken, joggt die Achse so schnell wie ohne",
         PROBING,
-        "        if not self.may_hold_the_probe:\n            return math.inf\n",
-        "        if not self.holds_the_probe:\n            return math.inf\n",
+        "        if not self.may_hold_the_probe:\n"
+        "            return _JOGS_SLOWLY_MM_MIN if presses else math.inf\n",
+        "        if not self.holds_the_probe:\n"
+        "            return _JOGS_SLOWLY_MM_MIN if presses else math.inf\n",
     ),
     Mutation(
         "Ein Programm wartet ohne ein Wort auf die Spindel, weil der Taster steckt",
@@ -14080,7 +14089,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Neustart dreht die Spindel mit dem Taster",
         TOOL_DATA,
-        "tool in {in_spindle, last_tool, *wanted}",
+        "tool in {in_spindle, *last_tools, *wanted}",
         "tool in {in_spindle, *wanted}",
     ),
     Mutation(
@@ -14222,21 +14231,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zum Messtaster fährt Z nicht zuerst ganz nach oben",
         PROBING,
-        '        yield from self._traverse({"z": 0.0})\n'
-        '        yield from self._traverse({"x": at["x"], "y": at["y"]})\n',
-        '        yield from self._traverse({"x": at["x"], "y": at["y"]})\n',
+        '        yield from self._traverse({"z": 0.0})\n        yield from self._approach(',
+        "        yield from self._approach(",
     ),
     Mutation(
         "Nach dem Messen der Länge bleibt Z unten",
         PROBING,
-        "        yield from self._with_fixed_feed(self._down_to(lowest, motion))\n"
+        "        yield from self._with_fixed_feed(self._over_and_down(params, motion))\n"
         '        yield from self._traverse({"z": 0.0})\n',
-        "        yield from self._with_fixed_feed(self._down_to(lowest, motion))\n",
+        "        yield from self._with_fixed_feed(self._over_and_down(params, motion))\n",
     ),
     Mutation(
         "Ohne Werkzeug drückt die Spannmutter den Messtaster zusammen",
         PROBING,
-        'yield from self._touch("z", -1, motion, until=lowest)',
+        'yield from self._touch("z", -1, motion, until=params["lowest_mm"])',
         'yield from self._touch("z", -1, motion)',
     ),
     Mutation(
@@ -14248,7 +14256,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Berührung neben dem Weg zählt",
         PROBING,
-        "        if not low - _ARRIVED_WITHIN_MM <= contact[index] <= high + _ARRIVED_WITHIN_MM:\n",
+        "        if not low - _ON_THE_WAY_WITHIN_MM <= contact[index] <= high + "
+        "_ON_THE_WAY_WITHIN_MM:\n",
         "        if False:\n",
     ),
     Mutation(
@@ -14260,11 +14269,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Bei gedrehtem Nullpunkt sucht der Taster schräg",
         PROBING,
-        'words = " ".join(f"{name}{value:.9f}" for name, value in zip("XYZ", place, '
-        "strict=True))\n"
-        '        yield from self._travel(f"G38.3 {words} F{feed_mm_min:.9f}")',
-        'words = f"{axis.upper()}{place[index]:.9f}"\n'
-        '        yield from self._travel(f"G38.3 {words} F{feed_mm_min:.9f}")',
+        'words = " ".join(f"{name}{value:.9f}" for name, value in zip("XYZ", place, strict=True))',
+        'words = f"{axis.upper()}{place[index]:.9f}"',
     ),
     Mutation(
         "Nach dem Antasten gelten nicht mehr die Befehle des Bedieners",
@@ -14521,14 +14527,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Programm, das den Taster dreht, darf starten",
         PROGRAM_CHECK,
-        "        findings.extend(_with_the_probe(preview.turning_tools, situation))\n",
+        "        *((tool, True) for tool in preview.turning_tools),\n",
         "",
     ),
     Mutation(
         "Ein Programm darf starten, obwohl vielleicht noch der Taster steckt",
         PROGRAM_CHECK,
-        "        elif tool.number == situation.in_spindle and may_be_in(\n",
-        "        elif False and may_be_in(\n",
+        "        elif tool.number == situation.in_spindle and situation.may_hold_the_probe:\n",
+        "        elif False:\n",
     ),
     Mutation(
         "Die Startprüfung erfährt nicht, welches Werkzeug der Taster ist",
@@ -14565,6 +14571,446 @@ FAULTS: tuple[Mutation, ...] = (
         APP,
         '    "probing": "Antasten",\n',
         "",
+    ),
+    Mutation(
+        "Eine neue Länge gilt erst, wenn jemand das Werkzeug neu nennt",
+        OPERATIONS,
+        "        if length_counts and before is not None and now is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine neue Länge gilt auch, wenn der Service sie nicht will",
+        OPERATIONS,
+        "        if length_counts and before is not None and now is not None:\n",
+        "        if before is not None and now is not None:\n",
+    ),
+    Mutation(
+        "Neben einer fremden Längenkorrektur gilt plötzlich die der Tabelle",
+        OPERATIONS,
+        "if not followed.same_as(offsets) or wanted.same_as(offsets):",
+        "if wanted.same_as(offsets):",
+    ),
+    Mutation(
+        "Ohne Referenzfahrt scheitert das Speichern der Werkzeugtabelle",
+        OPERATIONS,
+        "        if not self._driver.powered or not self._driver.now.all_homed:\n"
+        "            # Zeilen",
+        "        if False:\n            # Zeilen",
+    ),
+    Mutation(
+        "Vor der Referenzfahrt vergisst er die neue Länge",
+        OPERATIONS,
+        "            self._to_restore, self._aligned = wanted, False\n            return\n",
+        "            return\n",
+    ),
+    Mutation(
+        "Ob LinuxCNC mit der neuen Länge rechnet, prüft niemand",
+        OPERATIONS,
+        "        if not wanted.same_as(Offsets.of(self._driver.stat)):\n"
+        "            raise OperationError(\n"
+        '                f"LinuxCNC rechnet noch',
+        "        if False:\n"
+        "            raise OperationError(\n"
+        '                f"LinuxCNC rechnet noch',
+    ),
+    Mutation(
+        "Mit der neuen Länge verschiebt sich ein genulltes Teil still",
+        COMMANDS,
+        "        zeroed_in = offsets.wcs if belong_together else None\n",
+        "        zeroed_in = None\n",
+    ),
+    Mutation(
+        "Auch ein nachgestellter Fräser rechnet mit der alten Länge weiter",
+        COMMANDS,
+        "belong_together = differs_by > NEGLIGIBLE_MM and is_zeroed_with(",
+        "belong_together = is_zeroed_with(",
+    ),
+    Mutation(
+        "Dass jetzt eine andere Länge gilt, sagt niemand",
+        COMMANDS,
+        '            self._events.append(new_event("message", "info" if counts else "warning", '
+        "change.text))\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Dass die alte Länge weiter gilt, steht nicht als Warnung da",
+        COMMANDS,
+        '"info" if counts else "warning", change.text',
+        '"info", change.text',
+    ),
+    Mutation(
+        "Nach gescheitertem Sichern bleibt LinuxCNC bei der neuen Länge",
+        COMMANDS,
+        "await self._load_tools(before.tools, None, length_counts=True)",
+        "await self._load_tools(before.tools, None, length_counts=False)",
+    ),
+    Mutation(
+        "Mit einem anderen Werkzeug genullt zählt wie mit diesem",
+        ZEROED_WITH,
+        "    if zeroed is None or zeroed.tool != tool:\n",
+        "    if zeroed is None:\n",
+    ),
+    Mutation(
+        "Mit einer anderen Länge genullt zählt wie mit dieser",
+        ZEROED_WITH,
+        "    return abs(zeroed.length_mm - length_mm) <= _SAME_MM\n",
+        "    return True\n",
+    ),
+    Mutation(
+        "Ist Z inzwischen neu genullt, zählt noch das alte Werkzeug",
+        ZEROED_WITH,
+        "zeroed = next((one for one in known if one.system == system and one.holds(zero)), "
+        "None)\n"
+        "    if zeroed is None or zeroed.tool != tool:",
+        "zeroed = next((one for one in known if one.system == system), None)\n"
+        "    if zeroed is None or zeroed.tool != tool:",
+    ),
+    Mutation(
+        "Mitten im Wechsel beendet, gilt nach dem Start das alte Werkzeug",
+        COMMANDS,
+        '            *((requested["tool"],) if requested is not None else ()),\n',
+        "",
+    ),
+    Mutation(
+        "Nach zwei Neustarts ohne Antwort ist vergessen, was stecken kann",
+        COMMANDS,
+        'before = {known} if machine["tool_told"] else {*now.last_tools}',
+        "before = {known}",
+    ),
+    Mutation(
+        "Was nach einem abgebrochenen Wechsel stecken kann, steht nach dem Neustart nirgends",
+        MACHINE_NOTES,
+        "return self.tools_in_doubt if self.tool_in_spindle is None else (self.tool_in_spindle,)",
+        "return () if self.tool_in_spindle is None else (self.tool_in_spindle,)",
+    ),
+    Mutation(
+        "Der Zweifel übersteht das Speichern der Notizen nicht",
+        MACHINE_NOTES,
+        'tuple(map(int, document.get("tools_in_doubt", ()))),',
+        "(),",
+    ),
+    Mutation(
+        "Nach dem Neustart nennt der Status nicht, welche Werkzeuge stecken können",
+        COMMANDS,
+        "                doubtful = list(notes.tools_in_doubt)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ist bestätigt, was steckt, bleibt der alte Zweifel im Status",
+        COMMANDS,
+        '            if not tool["confirmed"] and not doubtful:\n',
+        "            if not doubtful:\n",
+    ),
+    Mutation(
+        "Solange LinuxCNC auf den Taster wartet, dreht die Spindel",
+        OPERATIONS,
+        "is_in = self._tool_change.wanted == probing.tool or may_be_in(",
+        "is_in = may_be_in(",
+    ),
+    Mutation(
+        "„Zuletzt war sie leer“ steht da, obwohl vielleicht etwas steckte",
+        TOOL_DATA,
+        '    if not names:\n        return "Zuletzt war sie leer."\n',
+        '    if 0 in last_tools:\n        return "Zuletzt war sie leer."\n',
+    ),
+    Mutation(
+        "Nach einer Berührung joggt eine zweite Achse schnell weiter",
+        OPERATIONS,
+        "        self._jogs.end_faster_than(self._probing.jog_limit_mm_min)\n",
+        "",
+    ),
+    Mutation(
+        "Auch ein langsamer Jog endet, sobald etwas berührt",
+        JOGS,
+        "abs(jog.velocity_mm_s) * 60.0 > limit_mm_min + _ROUNDING:",
+        "jog.velocity_mm_s:",
+    ),
+    Mutation(
+        "Nur Jogs nach plus enden, wenn es langsamer gehen muss",
+        JOGS,
+        "abs(jog.velocity_mm_s) * 60.0 > limit",
+        "jog.velocity_mm_s * 60.0 > limit",
+    ),
+    Mutation(
+        "Nach dem Stopp geht jeder weitere Schritt tiefer in das Teil",
+        OPERATIONS,
+        "            text = self._probing.obstacle_to_jogging(axis, int(sign))\n",
+        "            text = None\n",
+    ),
+    Mutation(
+        "Gesperrt ist nur der dauernde Jog, nicht der Schritt",
+        OPERATIONS,
+        '_JOGS = frozenset({"jog.start", "jog.increment"})',
+        '_JOGS = frozenset({"jog.start"})',
+    ),
+    Mutation(
+        "Gesperrt ist der Weg zurück statt der ins Teil",
+        PROBING,
+        "            if contact.directions.get(axis) == sign:\n",
+        "            if contact.directions.get(axis) == -sign:\n",
+    ),
+    Mutation(
+        "Klemmt der Taster, kommt niemand mehr in diese Richtung",
+        PROBING,
+        "            if (furthest - place) * sign >= _PRESSES_NO_LONGER_MM:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein prellender Kontakt gibt die Richtung ins Teil frei",
+        PROBING,
+        "            if now - self._free_since >= RELEASED_AFTER_SECONDS:\n",
+        "            if True:\n",
+    ),
+    Mutation(
+        "Eine zweite Bewegung verdeckt, in welche Richtung es ins Teil ging",
+        PROBING,
+        "        if self._was_free:\n            self._furthest = {",
+        "        if True:\n            self._furthest = {",
+    ),
+    Mutation(
+        "Ein Taster im Schrank sperrt eine Richtung",
+        PROBING,
+        'counts = name == "toolsetter" or self.may_hold_the_probe',
+        "counts = True",
+    ),
+    Mutation(
+        "Der Messtaster sperrt keine Richtung",
+        PROBING,
+        'counts = name == "toolsetter" or self.may_hold_the_probe',
+        'counts = name == "probe" and self.may_hold_the_probe',
+    ),
+    Mutation(
+        "Nach einer Suche weiß niemand, in welche Richtung das Teil liegt",
+        PROBING,
+        "        self.heads_to({axis: 1 if target > here[index] else -1})\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Jog weiß niemand, in welche Richtung das Teil liegt",
+        OPERATIONS,
+        "            self._probing.heads_to(self._jogs.directions)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Schritt weiß niemand, in welche Richtung das Teil liegt",
+        OPERATIONS,
+        "        self._probing.heads_to({axis: int(_signed(direction, 1))})\n",
+        "",
+    ),
+    Mutation(
+        "Nach einer getippten Fahrt ist die Richtung des letzten Jogs gesperrt",
+        OPERATIONS,
+        "        if name in _MOVES_ANYWHERE:\n            self._probing.heads_to({})\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Eilgang ist die Richtung der letzten Suche gesperrt",
+        PROBING,
+        '        self.heads_to({})\n        yield from self._travel(f"G53 G0 {words}")',
+        '        yield from self._travel(f"G53 G0 {words}")',
+    ),
+    Mutation(
+        "Mit einem Taster ohne Signal joggt die Achse schnell",
+        PROBING,
+        'is_sure = "probe" in self.proven and not self._is_tripped',
+        "is_sure = not self._is_tripped",
+    ),
+    Mutation(
+        "Drückt etwas auf den Messtaster, joggt die Achse schnell weiter",
+        PROBING,
+        "            return _JOGS_SLOWLY_MM_MIN if presses else math.inf\n",
+        "            return math.inf\n",
+    ),
+    Mutation(
+        "Klemmt der Messtaster, hält eine Berührung des Tasters nichts an",
+        PROBE_SIGNAL,
+        '"net xorian-not-second xorian-second.out-not => xorian-contact-again.in-01",',
+        '"setp xorian-contact-again.in-01 1",',
+    ),
+    Mutation(
+        "Für LinuxCNC endet die Berührung, sobald der zweite auslöst",
+        PROBE_SIGNAL,
+        '"net xorian-not-second xorian-second.out-not => xorian-contact-again.in-01",',
+        '"net xorian-not-both xorian-both.and => xorian-contact-again.in-01",',
+    ),
+    Mutation(
+        "Ein laut Tabelle zu langes Werkzeug fährt seitlich in den Messtaster",
+        PROBE_CYCLES,
+        "            if reference.height_mm + tool.length_mm > -_PASSES_ABOVE_BY_MM:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Zum Messtaster geht es ganz im Eilgang",
+        PROBING,
+        '            yield from self._pass(axis, params["at"][axis], motion, too_long)\n',
+        '            yield from self._traverse({axis: params["at"][axis]})\n',
+    ),
+    Mutation(
+        "Der Eilgang endet erst über dem Messtaster",
+        PROBING,
+        "            beside = center[side] + math.copysign(clear_mm, away[side])\n",
+        "            beside = center[side]\n",
+    ),
+    Mutation(
+        "Der Eilgang führt auf die andere Seite des Messtasters",
+        PROBING,
+        "math.copysign(clear_mm, away[side])",
+        "math.copysign(clear_mm, -away[side])",
+    ),
+    Mutation(
+        "Wie breit das Werkzeug ist, zählt beim Heranfahren nicht",
+        PROBE_CYCLES,
+        '"clear_mm": setter.plate_diameter_mm / 2.0 + radius_mm + _ENDS_BESIDE_BY_MM,',
+        '"clear_mm": setter.plate_diameter_mm / 2.0 + _ENDS_BESIDE_BY_MM,',
+    ),
+    Mutation(
+        "Das Profil erlaubt am Messtaster ein Tempo, bei dem X zu spät steht",
+        PROFILE_CHECK,
+        'yield from _speed_issues("toolsetter", profile.toolsetter, profile.axes.values())',
+        'yield from _speed_issues("toolsetter", profile.toolsetter, [z])',
+    ),
+    Mutation(
+        "Niemand fragt, wo ein breites Werkzeug am tiefsten ist",
+        PROBE_CYCLES,
+        "            if lowest_point is None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein Senker wird außen gemessen",
+        PROBE_CYCLES,
+        '            if lowest_point == "edge":\n',
+        "            if True:\n",
+    ),
+    Mutation(
+        "Wohin die Schneide zeigen soll, steht nicht im Status",
+        PROBE_CYCLES,
+        '                directions = {"x": self._profile.tooth_direction}\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "In welche Richtung gesucht wird, steht nicht im Status",
+        PROBE_CYCLES,
+        "directions=_directions_of(params)",
+        "directions={}",
+    ),
+    Mutation(
+        "Die Richtung der letzten Suche steht auch danach noch im Status",
+        PROBE_CYCLES,
+        'order = self._order if seen.get("running") is not None else None',
+        "order = self._order",
+    ),
+    Mutation(
+        "Gleich nach M5 fährt ein noch drehender Fräser auf den Messtaster",
+        COMMANDS,
+        '            if spindle["at_rest"] is None:\n'
+        "                self._wait_until_she_may_stand()\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Ausschalten der Spindel geht nie wieder eine Messung",
+        COMMANDS,
+        '        if still > 0:\n            text = (\n                "Die Spindel ist gerade',
+        '        if True:\n            text = (\n                "Die Spindel ist gerade',
+    ),
+    Mutation(
+        "Eine gestreifte Ecke wird zum Nullpunkt",
+        PROBE_CYCLES,
+        '    if order.kind == "corner_outside":\n'
+        "        _require_flat_contacts(tool, contacts, places)\n",
+        "",
+    ),
+    Mutation(
+        "Der Versatz des Tasters zählt bei der gestreiften Ecke nicht",
+        PROBE_CYCLES,
+        "stood = contact.at[index] - (tool.x_mm, tool.y_mm, 0.0)[index]",
+        "stood = contact.at[index]",
+    ),
+    Mutation(
+        "Ein Programm fräst mit dem Taster",
+        PROGRAM_CHECK,
+        "        *((tool, False) for tool in preview.feeding_tools),\n",
+        "",
+    ),
+    Mutation(
+        "Ein Programm, das mit dem Taster nur antastet, darf nicht starten",
+        RECORDER,
+        "tool for tool in self._feeding.values() if tool.number not in self._probes_with",
+        "tool for tool in self._feeding.values()",
+    ),
+    Mutation(
+        "Ohne Vorschau steht nicht da, dass der Taster steckt",
+        PROGRAM_CHECK,
+        "    if situation.may_hold_the_probe:\n        maybe",
+        "    if False:\n        maybe",
+    ),
+    Mutation(
+        "Nach G7 landet X auf der halben Stelle",
+        OPERATIONS,
+        '            yield from self._enter("G8")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Nach dem Nullen zählt seine nächste Zeile im Radius statt im Durchmesser",
+        OPERATIONS,
+        'others = {"G7", "G20"} & {*modes_of(self._driver.stat).split()}',
+        'others = {"G20"} & {*modes_of(self._driver.stat).split()}',
+    ),
+    Mutation(
+        "Nach dem Antasten schneidet LinuxCNC die Ecken beliebig ab",
+        OFFSETS,
+        '    if "G64" not in codes or tolerance <= 0:\n',
+        "    if True:\n",
+    ),
+    Mutation(
+        "In Zoll gilt danach die Bahntoleranz einer anderen Einheit",
+        OFFSETS,
+        '    millimetres = 25.4 if "G20" in codes else 1.0\n',
+        "    millimetres = 1.0\n",
+    ),
+    Mutation(
+        "Die Bahntoleranz in mm gilt nach G20 als Zoll",
+        OFFSETS,
+        'lines += [f"G64 P{tolerance}", codes] if is_named else [modes]',
+        'lines += [codes, f"G64 P{tolerance}"] if is_named else [modes]',
+    ),
+    Mutation(
+        "Eine Lage, die nur auf ein paar Schritte genau ist, bricht die Messung ab",
+        PROBING,
+        "        if not low - _ON_THE_WAY_WITHIN_MM <= contact[index] <= high + "
+        "_ON_THE_WAY_WITHIN_MM:\n",
+        "        if not low <= contact[index] <= high:\n",
+    ),
+    Mutation(
+        "Dreht ein Programm den Taster und fräst dann mit ihm, steht es zweimal da",
+        PROGRAM_CHECK,
+        "        if tool.number in told:\n            continue\n",
+        "",
+    ),
+    Mutation(
+        "Womit ein Programm fräst, merkt sich die Vorschau nicht",
+        RECORDER,
+        "        if number not in self._feeding:\n"
+        "            self._feeding[number] = UsedTool(number, self.line)\n",
+        "",
+    ),
+    Mutation(
+        "Als Stelle zum Fräsen mit dem Taster steht die letzte da, nicht die erste",
+        RECORDER,
+        "        if number not in self._feeding:\n            self._feeding[number]",
+        "        if True:\n            self._feeding[number]",
+    ),
+    Mutation(
+        "Wie weit die Achse zurück ist, zählt von der Berührung statt von der weitesten Stelle",
+        PROBING,
+        "            elif (place - furthest) * sign > 0:\n"
+        "                self._furthest[axis] = sign, place\n",
+        "",
+    ),
+    Mutation(
+        "Neben einer seitlichen Korrektur steht da, dass jetzt die neue Länge gilt",
+        COMMANDS,
+        "for a, b in zip(offsets.tool, its, strict=True)):\n            return None\n",
+        "for a, b in zip(offsets.tool[2:], its[2:], strict=True)):\n            return None\n",
     ),
 )
 

@@ -23,13 +23,14 @@ from core.probe_cycles import EXPIRES_AFTER_SECONDS
 from core.state_machine import PROBE_ACTIONS, PROBING_ACTIONS
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableStore
+from core.zero_points import origin_number
 from core.zeroed_with import ZeroedWith
 from tests.fakes import FakeMachineControl, command_service, execute, validate_snapshot
 from tests.mesa_profiles import as_toml, changed
 
-PROBE, MILL, FACE_MILL, UNMEASURED = 99, 1, 5, 7
-LENGTHS = {PROBE: 89.5, MILL: 40.5, FACE_MILL: 42.5, UNMEASURED: 0.0}
-DIAMETERS = {PROBE: 4.0, MILL: 6.0, FACE_MILL: 50.0, UNMEASURED: 6.0}
+PROBE, MILL, FACE_MILL, UNMEASURED, LONG = 99, 1, 5, 7, 8
+LENGTHS = {PROBE: 89.5, MILL: 40.5, FACE_MILL: 42.5, UNMEASURED: 0.0, LONG: 107.5}
+DIAMETERS = {PROBE: 4.0, MILL: 6.0, FACE_MILL: 50.0, UNMEASURED: 6.0, LONG: 6.0}
 PARAMS: dict[str, dict[str, object]] = {
     "probe.edge": {"axis": "x", "direction": "plus"},
     "probe.surface": {},
@@ -89,7 +90,7 @@ class Workplace:
         assert self.state["result"] is None and self.state["running"] == action
         self.control.ends_probing(*contacts, failure=failure)
         result = self.state["result"]
-        assert result is not None
+        assert result is not None and self.state["directions"] == {}
         return cast(dict[str, Any], result)
 
     @property
@@ -153,8 +154,8 @@ def test_every_cycle_reaches_the_machine_process(
         "probe.edge": {"axis", "direction"},
         "probe.corner_outside": {"x_direction", "y_direction", "distance_mm", "tip_radius_mm"},
         "probe.corner_inside": {"x_direction", "y_direction"},
-        "probe.tool_length": {"at", "lowest_mm"},
-        "probe.calibrate_toolsetter": {"at", "lowest_mm"},
+        "probe.tool_length": {"at", "center", "clear_mm", "lowest_mm"},
+        "probe.calibrate_toolsetter": {"at", "center", "clear_mm", "lowest_mm"},
     }.get(action, set())
 
 
@@ -276,6 +277,59 @@ def test_nothing_is_probed_while_the_spindle_runs_down(place: Workplace) -> None
     assert place.request("probe.edge")["reason"] == "busy"
 
 
+@pytest.mark.parametrize("action", ["probe.edge", "probe.tool_length"])
+def test_without_a_measured_speed_it_waits_as_long_as_she_runs_up(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """# SAFETY: Ohne Umrichter mit Modbus weiß niemand, ob sie steht. Gleich nach „M5“ fuhr ein
+    Fräser, der sich noch drehte, auf den Messtaster (B-367)."""
+    tool = MILL if action in AT_THE_TOOLSETTER else PROBE
+    place = Workplace(repository_root, tmp_path, tool, spindle__spinup_s=4.0)
+    place.control.measured = {"rpm_actual": None, "stale": True}
+    monkeypatch.setattr("core.commands.time.monotonic", lambda: 1003.2)
+    place.control.spindle_switched_at = 1002.0
+
+    refused = place.request(action)
+
+    assert (refused["reason"], place.control.requests) == ("busy", [])
+    assert refused["message"] == (
+        "Die Spindel ist gerade erst ausgeschaltet, und niemand misst, ob sie schon steht. Bitte "
+        "noch 3 s warten."
+    )
+    place.control.spindle_switched_at = 999.0
+    assert place.request(action)["status"] == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("action", "params", "directions"),
+    [
+        ("edge", {"axis": "y", "direction": "minus"}, {"y": "minus"}),
+        (
+            "corner_outside",
+            {"x_direction": "plus", "y_direction": "minus", "distance_mm": 10.0},
+            {"x": "plus", "y": "minus"},
+        ),
+        (
+            "corner_inside",
+            {"x_direction": "minus", "y_direction": "plus"},
+            {"x": "minus", "y": "plus"},
+        ),
+        ("bore", {}, {}),
+        ("surface", {}, {}),
+    ],
+)
+def test_the_status_says_where_it_searches(
+    place: Workplace, action: str, params: dict[str, object], directions: dict[str, str]
+) -> None:
+    """Die Skizze zeigt auch an einem zweiten Gerät, wohin die Achsen gerade fahren."""
+    assert place.state["directions"] == {}
+    assert place.request(f"probe.{action}", params)["status"] == "accepted"
+    assert place.state["directions"] == directions
+    # Hat der Maschinenprozess noch nicht begonnen, sucht auch noch niemand.
+    place.control.probing |= {"running": None, "number": 0}
+    assert place.state["directions"] == {}
+
+
 # ---- Am Messtaster -------------------------------------------------------------------------------
 
 
@@ -283,8 +337,10 @@ def test_a_tool_is_measured_against_the_height_of_the_toolsetter(at_the_setter: 
     """# SAFETY: Länge ist Kontakthöhe minus Bezugshöhe. Bisher kam sie mit falschem Vorzeichen
     heraus (B-05). Ohne Werkzeug endet die Suche über dem Messtaster."""
     result = at_the_setter.probe("tool_length", ("z", "minus", (390.0, 290.0, -69.75)))
-    assert at_the_setter.sent["at"] == {"x": 390.0, "y": 290.0}
-    assert at_the_setter.sent["lowest_mm"] == -105.0
+    sent = at_the_setter.sent
+    assert sent["at"] == sent["center"] == {"x": 390.0, "y": 290.0}
+    # Halbe Tastfläche, halber Fräser und 1 cm Luft: Bis dorthin geht es im Eilgang.
+    assert (sent["lowest_mm"], sent["clear_mm"]) == (-105.0, 8.0 + 3.0 + 10.0)
     assert (result["length_mm"], result["tool"], result["failure"]) == (40.25, MILL, None)
     assert (result["spot"], result["diameter_mm"], result["shift_mm"]) == (None, None, None)
 
@@ -299,11 +355,53 @@ def test_a_wide_tool_is_measured_at_its_tooth(
     assert reference is not None
     moved = replace(reference, at_mm=(setter_x, 290.0))
     place.control.notes.change(toolsetter_reference=moved)
-    assert place.request("probe.tool_length", {"tool": FACE_MILL})["status"] == "accepted"
+    order = {"tool": FACE_MILL, "lowest_point": "edge"}
+    assert place.request("probe.tool_length", order)["status"] == "accepted"
     assert place.sent["at"] == {"x": stands_at, "y": 290.0}
+    assert (place.sent["center"], place.sent["clear_mm"]) == ({"x": setter_x, "y": 290.0}, 43.0)
     # Dorthin muss die Schneide zeigen, damit sie über seiner Mitte steht.
     direction = place.state["toolsetter"]["tooth_direction"]
     assert direction == ("plus" if stands_at < setter_x else "minus")
+    assert place.state["directions"] == {"x": direction}
+
+
+@pytest.mark.parametrize("action", ["tool_length", "calibrate_toolsetter"])
+def test_for_a_wide_tool_somebody_has_to_say_where_it_is_lowest(
+    repository_root: Path, tmp_path: Path, action: str
+) -> None:
+    """# SAFETY: Ein dicker Bohrer, ein Senker und ein V-Nutfräser haben ihre Spitze in der Mitte.
+    An der Schneide gemessen kamen sie bis zu 8 mm zu kurz heraus (B-366)."""
+    place = Workplace(repository_root, tmp_path, FACE_MILL)
+    refused = place.request(f"probe.{action}", {"tool": FACE_MILL})
+    assert (refused["reason"], place.control.requests) == ("not_available", [])
+    assert "in der Mitte liegt oder außen an den Schneiden" in str(refused["message"])
+
+    order = {"tool": FACE_MILL, "lowest_point": "center"}
+    assert place.request(f"probe.{action}", order)["status"] == "accepted"
+    assert place.sent["at"] == place.sent["center"] == {"x": 390.0, "y": 290.0}
+    assert place.sent["clear_mm"] == 8.0 + 25.0 + 10.0
+    assert place.state["directions"] == {}
+
+
+def test_a_narrow_tool_always_stands_above_the_middle(at_the_setter: Workplace) -> None:
+    """Dort trifft es die Tastfläche so oder so."""
+    order = {"tool": MILL, "lowest_point": "edge"}
+    assert at_the_setter.request("probe.tool_length", order)["status"] == "accepted"
+    assert at_the_setter.sent["at"] == {"x": 390.0, "y": 290.0}
+    assert at_the_setter.state["directions"] == {}
+
+
+def test_a_tool_that_cannot_pass_above_the_toolsetter_never_goes_there(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Seine Bezugshöhe ist -110 mm. Ein Werkzeug mit 107,5 mm hängt auch ganz oben nur
+    2,5 mm darüber, und eines mit 115 mm traf ihn von der Seite (B-365)."""
+    place = Workplace(repository_root, tmp_path, LONG)
+    refused = place.request("probe.tool_length", {"tool": LONG})
+    assert (refused["reason"], place.control.requests) == ("not_available", [])
+    assert "T8 ist laut Tabelle 107,5 mm lang" in str(refused["message"])
+    place.control.tools = ToolsInUse((ToolData(LONG, 107.0, 6.0), ToolData(MILL, 40.5, 6.0)))
+    assert place.request("probe.tool_length", {"tool": LONG})["status"] == "accepted"
 
 
 @pytest.mark.parametrize(
@@ -399,6 +497,36 @@ def test_a_probe_that_stands_beside_the_spindle_is_calculated_like_that(place: W
     assert edge["spot"] == {"x": 99.9}
     edge = place.probe("edge", ("y", "plus", (0.0, 98.0, -45.0)), axis="y")
     assert edge["spot"] == {"y": 100.2}
+
+
+@pytest.mark.parametrize("offset_mm", [0.0, 0.2, -0.2])
+@pytest.mark.parametrize(
+    ("beside", "says"),
+    [
+        ((98.0, 180.04, -45.0), None),
+        ((98.0, 180.1, -45.0), "Bei der Suche in X stand der Taster schon neben der Ecke"),
+        ((98.0, 182.5, -45.0), "Bei der Suche in X"),
+    ],
+)
+def test_a_ball_that_grazes_the_corner_measures_nothing(
+    place: Workplace, offset_mm: float, beside: tuple[float, float, float], says: str | None
+) -> None:
+    """# SAFETY: Mit ihrer Flanke trifft sie die Ecke später, bis zu 1,4 mm. Die Kante in Y fand sie
+    danach trotzdem, und der Nullpunkt in X lag ohne ein Wort daneben (B-368). Ob die Kugel neben
+    der Mitte der Spindel sitzt, ändert daran nichts."""
+    place.control.tools = ToolsInUse((ToolData(PROBE, 89.5, 4.0, 0.0, offset_mm),))
+    contacts = (("x", "plus", beside), ("y", "minus", (115.0, 182.0, -45.0)))
+    result = place.probe("corner_outside", *contacts)
+    assert (result["failure"] is None) is (says is None)
+    assert (says or "") in (result["failure"] or "")
+    assert (result["spot"] is None) is (says is not None)
+
+
+def test_the_way_around_the_corner_has_to_end_beside_the_part(place: Workplace) -> None:
+    """Auch die zweite Kante trifft sie mit der Seite, oder es ist keine Messung."""
+    contacts = (("x", "plus", (98.0, 170.0, -45.0)), ("y", "minus", (99.0, 182.0, -45.0)))
+    result = place.probe("corner_outside", *contacts)
+    assert "Bei der Suche in Y" in result["failure"]
 
 
 @pytest.mark.parametrize("action", ["corner_outside", "corner_inside"])
@@ -571,6 +699,10 @@ def test_applying_moves_the_zero_point_to_the_measured_spot(place: Workplace) ->
     record = place.control.zero_history.record
     assert record is not None
     assert (record.changes[-1].cause.kind, record.changes[-1].place) == ("probe", "g54")
+    # SAFETY: Er hat ihn selbst gesetzt. Fragte der nächste Start danach, läse bald niemand mehr
+    # eine Frage.
+    known = place.control.zero_points.look(place.control.basis().zero)
+    assert known.points[origin_number(1, 0)] == 100.0
     # Übernommen heißt erledigt. Ein zweiter Tipp trifft nichts mehr.
     assert place.state["result"] is None
     again = place.request("probe.apply", {"result_id": result["result_id"], "wcs": "g54"})
@@ -663,7 +795,7 @@ def test_without_probe_and_toolsetter_the_status_says_so(
 ) -> None:
     place = Workplace(repository_root, tmp_path, probe=None, toolsetter=None)
     seen = {"running": None, "probe": None, "toolsetter": None}
-    assert place.service._probing.document(seen) == {**seen, "result": None}
+    assert place.service._probing.document(seen) == {**seen, "directions": {}, "result": None}
 
 
 @pytest.mark.parametrize(

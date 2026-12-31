@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
@@ -28,7 +28,13 @@ from core.preview.program_text import SpindleUse
 from core.preview.spindle_watch import MOST_PLACES
 from core.state_machine import AXES, COORDINATE_SYSTEMS, AxisName
 from core.texts import decimal_text, timestamp
-from core.tool_data import SAY_WHAT_IS_IN_IT, AbortedChange, ToolData, may_be_in
+from core.tool_data import (
+    SAY_WHAT_IS_IN_IT,
+    AbortedChange,
+    ToolData,
+    may_be_in,
+    what_was_in,
+)
 from core.work_place import Meeting
 from core.zero_history import Change
 from core.zeroed_with import Shortened
@@ -287,8 +293,8 @@ class Situation:
     """So stehen die Werkzeuge in der Tabelle, die der Bediener sieht."""
     in_spindle: int = 0
     """Dieses Werkzeug steckt laut Steuerung, 0 für keines."""
-    last_tool: int | None = None
-    """Dieses steckte vor dem Neustart. Seither hat noch niemand gesagt, was jetzt steckt."""
+    last_tools: tuple[int, ...] = ()
+    """Eines davon steckte vor dem Neustart. Seither hat noch niemand gesagt, was jetzt steckt."""
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
@@ -308,6 +314,11 @@ class Situation:
     """Dieses Werkzeug ist der Taster (ADR-0031)."""
     brake_line: int | None = None
     """Hier schaltet das Programm mit ``M53 P0`` die geregelte Bremse der Freigabekette ab."""
+
+    @property
+    def may_hold_the_probe(self) -> bool:
+        """Melde, ob der Taster beim Start steckt oder stecken kann."""
+        return may_be_in(self.probe_tool, self.in_spindle, self.aborted, self.last_tools)
 
 
 @dataclass(frozen=True)
@@ -394,7 +405,7 @@ def find_problems(
         line, reason = unsafe
         findings.append(Finding("unsafe_code", f"Diese Zeile ist gesperrt. {reason}", line))
     elif isinstance(preview, PreviewError):
-        findings.append(_without_preview(preview))
+        findings.append(_without_preview(preview, situation))
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(situation.asks_of_the_spindle, situation))
         findings.extend(_missing(preview.missing_tools))
@@ -405,10 +416,10 @@ def find_problems(
     else:
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(preview, situation))
-        findings.extend(_with_the_probe(preview.turning_tools, situation))
+        findings.extend(_with_the_probe(preview, situation))
         findings.extend(_travel(preview.extents, axes))
         findings.extend(_missing(_missing_tools(preview, tools)))
-        findings.extend(_lengths(preview, tools, situation.in_spindle, situation.last_tool))
+        findings.extend(_lengths(preview, tools, situation.in_spindle, situation.last_tools))
         if preview.tool_table_line is not None:
             findings.append(
                 Finding(
@@ -488,28 +499,35 @@ def _unsupported(preview: Summary | PreviewError) -> Iterator[Finding]:
         yield Finding("unsupported_code", _UNSUPPORTED[found.kind], found.line)
 
 
-def _with_the_probe(turning: Sequence[UsedTool], situation: Situation) -> Iterator[Finding]:
-    """Sperre ein Programm, das die Spindel mit dem Taster darin dreht.
+def _with_the_probe(preview: Summary, situation: Situation) -> Iterator[Finding]:
+    """Sperre ein Programm, das die Spindel mit dem Taster darin dreht oder mit ihm fräst.
 
     SAFETY: She would tear off probe and cable. Many programs for a single tool have no M6 at all,
     and they turn whatever is in. The realtime part holds her back, but only in the middle of it.
+    And with a spindle that has a switch of its own there is no M3 either. Such a program drove the
+    probe into the part like a cutter, and the only question was the usual one (B-363).
     """
-    probe = situation.probe_tool
-    for tool in turning:
+    probe, told = situation.probe_tool, set[int]()
+    for tool, turns in (
+        *((tool, True) for tool in preview.turning_tools),
+        *((tool, False) for tool in preview.feeding_tools),
+    ):
+        does = "dreht sich die Spindel" if turns else "fährt das Programm im Vorschub"
+        if tool.number in told:
+            continue
+        told.add(tool.number)
         if tool.number == probe:
+            harm = "Das risse ihn und sein Kabel ab." if turns else "Es tastet mit ihm nichts an."
             yield Finding(
                 "probe_in_spindle",
-                f"Hier dreht sich die Spindel mit T{probe}, dem Taster. Das risse ihn und sein "
-                "Kabel ab. Vorher muss ein Fräser hinein.",
+                f"Hier {does}, mit T{probe}, dem Taster. {harm} Vorher muss ein Fräser hinein.",
                 tool.line,
             )
-        elif tool.number == situation.in_spindle and may_be_in(
-            probe, situation.in_spindle, situation.aborted, situation.last_tool
-        ):
+        elif tool.number == situation.in_spindle and situation.may_hold_the_probe:
             yield Finding(
                 "probe_in_spindle",
-                f"Hier dreht sich die Spindel, und vielleicht steckt noch T{probe}, der Taster. "
-                f"Bitte {SAY_WHAT_IS_IN_IT}.",
+                f"Hier {does}, und vielleicht steckt noch T{probe}, der Taster. Bitte "
+                f"{SAY_WHAT_IS_IN_IT}.",
                 tool.line,
             )
 
@@ -942,11 +960,14 @@ def _missing(tools: Iterable[UsedTool]) -> Iterator[Finding]:
         yield Finding("tool_missing", text, tool.line)
 
 
-def _without_preview(error: PreviewError) -> Finding:
+def _without_preview(error: PreviewError, situation: Situation) -> Finding:
     message = (
         "Verfahrweg, Werkzeuge und Spindel sind nicht geprüft, und auch nicht, ob das Werkzeug "
         f"beim Losfahren in ein höheres Teil fährt. {error}"
     )
+    if situation.may_hold_the_probe:
+        maybe = "" if situation.in_spindle == situation.probe_tool else "vielleicht "
+        message = f"In der Spindel steckt {maybe}T{situation.probe_tool}, der Taster. {message}"
     return Finding("preview_failed", message, error.line)
 
 
@@ -989,7 +1010,7 @@ def _missing_tools(preview: Summary, tools: Mapping[int, ToolData]) -> tuple[Use
 
 
 def _lengths(
-    preview: Summary, tools: Mapping[int, ToolData], in_spindle: int, last_tool: int | None
+    preview: Summary, tools: Mapping[int, ToolData], in_spindle: int, last_tools: Collection[int]
 ) -> Iterator[Finding]:
     """Finde Werkzeuge, mit deren Länge LinuxCNC nicht richtig rechnet.
 
@@ -1061,9 +1082,11 @@ def _lengths(
             # SAFETY: After every restart LinuxCNC believes in an empty spindle and G49, but the
             # zero point is still there. The same program went 50 mm deeper than the day before.
             says = "Laut Steuerung ist kein Werkzeug in der Spindel."
-            if last_tool is not None:
-                was = f"Zuletzt steckte T{last_tool}." if last_tool else "Zuletzt war sie leer."
-                says = f"Nach einem Neustart hält die Steuerung die Spindel für leer. {was}"
+            if last_tools:
+                says = (
+                    "Nach einem Neustart hält die Steuerung die Spindel für leer. "
+                    f"{what_was_in(last_tools)}"
+                )
             yield Finding(
                 "tool_length_unused",
                 f"{says} Das Programm rechnet deshalb ohne Werkzeuglänge. {only_right_if} Sonst "

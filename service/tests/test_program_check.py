@@ -80,8 +80,10 @@ def _find(
         ({5: 3, 99: 8}, {"in_spindle": 5}, 8),
         ({5: 3}, {"in_spindle": 99}, None),
         ({0: 3}, {"in_spindle": 0}, None),
-        ({0: 3}, {"in_spindle": 0, "last_tool": 99}, 3),
-        ({0: 3}, {"in_spindle": 0, "last_tool": 5}, None),
+        ({0: 3}, {"in_spindle": 0, "last_tools": (99,)}, 3),
+        # Eine Aufforderung war noch offen, als die Steuerung endete (B-361).
+        ({0: 3}, {"in_spindle": 0, "last_tools": (1, 99)}, 3),
+        ({0: 3}, {"in_spindle": 0, "last_tools": (5,)}, None),
         ({5: 3}, {"in_spindle": 5, "aborted": AbortedChange((99,), 5)}, 3),
         ({7: 3}, {"in_spindle": 5, "aborted": AbortedChange((99,), 5)}, None),
         ({}, {"in_spindle": 99}, None),
@@ -102,6 +104,59 @@ def test_no_program_turns_the_probe(
     # Ohne Taster im Profil ist T99 ein Werkzeug wie jedes andere.
     codes = {finding.code for finding in _find(profile, preview, TOOLS, **situation)}
     assert "probe_in_spindle" not in codes
+
+
+@pytest.mark.parametrize(
+    ("feeding", "turning", "situation", "line", "says"),
+    [
+        ({99: 4}, {}, {"in_spindle": 99}, 4, "Es tastet mit ihm nichts an."),
+        ({5: 4, 99: 9}, {}, {"in_spindle": 5}, 9, "mit T99, dem Taster"),
+        ({5: 4}, {}, {"in_spindle": 99}, None, ""),
+        ({0: 4}, {}, {"in_spindle": 0, "last_tools": (1, 99)}, 4, "vielleicht steckt noch T99"),
+        ({0: 4}, {}, {"in_spindle": 0}, None, ""),
+        # Dreht sich die Spindel, genügt dieser eine Grund.
+        ({99: 4}, {99: 3}, {"in_spindle": 99}, 3, "Das risse ihn und sein Kabel ab."),
+    ],
+)
+def test_no_program_mills_with_the_probe(
+    profile: MachineProfile,
+    feeding: dict[int, int],
+    turning: dict[int, int],
+    situation: dict[str, Any],
+    line: int | None,
+    says: str,
+) -> None:
+    """# SAFETY: Hat die Spindel einen eigenen Schalter, steht im Programm kein M3. Gefragt war nur,
+    ob jemand sie einschaltet, und der Taster fuhr wie ein Fräser in das Teil (B-363)."""
+    fed, turned = (
+        tuple(UsedTool(number, at) for number, at in tools.items()) for tools in (feeding, turning)
+    )
+    preview = Summary(INSIDE, feeding_tools=fed, turning_tools=turned)
+    found = _find(profile, preview, TOOLS, probe_tool=99, **situation)
+    blocked = [finding for finding in found if finding.code == "probe_in_spindle"]
+    assert [finding.line for finding in blocked] == ([] if line is None else [line])
+    assert all(finding.blocks and says in finding.message for finding in blocked)
+
+
+@pytest.mark.parametrize(
+    ("situation", "begins"),
+    [
+        ({"in_spindle": 99}, "In der Spindel steckt T99, der Taster. Verfahrweg"),
+        (
+            {"in_spindle": 5, "aborted": AbortedChange((99,), 5)},
+            "In der Spindel steckt vielleicht T99, der Taster. Verfahrweg",
+        ),
+        ({"in_spindle": 5}, "Verfahrweg"),
+    ],
+)
+def test_without_a_preview_the_question_names_the_probe(
+    profile: MachineProfile, situation: dict[str, Any], begins: str
+) -> None:
+    """# SAFETY: Dann weiß niemand, ob es mit ihm antastet oder fräst."""
+    found = _find(profile, PreviewError("Zu lang."), TOOLS, probe_tool=99, **situation)
+    (finding,) = [one for one in found if one.code == "preview_failed"]
+    assert finding.severity == "confirm"
+    assert finding.message.startswith(begins)
 
 
 # ---- Verfahrweg ----------------------------------------------------------------------------------
@@ -449,8 +504,13 @@ def test_working_with_an_unknown_tool_must_be_confirmed(profile: MachineProfile)
     assert finding.message.startswith("Laut Steuerung ist kein Werkzeug in der Spindel.")
     assert "unter „Werkzeuge“ angeben, was wirklich in der Spindel steckt" in finding.message
     # Nach einem Neustart sagt der Dialog, was der Service noch weiß.
-    for last_tool, says in ((3, "Zuletzt steckte T3."), (0, "Zuletzt war sie leer.")):
-        (finding,) = _find(profile, preview, TOOLS, last_tool=last_tool)
+    for last_tools, says in (
+        ((3,), "Zuletzt steckte T3."),
+        ((0,), "Zuletzt war sie leer."),
+        ((1, 3), "Zuletzt steckte T1 oder T3."),
+        ((0, 3), "Zuletzt war sie leer, oder es steckte T3."),
+    ):
+        (finding,) = _find(profile, preview, TOOLS, last_tools=last_tools)
         begins = f"Nach einem Neustart hält die Steuerung die Spindel für leer. {says}"
         assert finding.message.startswith(begins)
     # Wer nirgends eine Länge einträgt, setzt Z immer mit dem Werkzeug, das steckt.

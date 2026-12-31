@@ -11,7 +11,7 @@ import re
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Literal, Protocol, cast
 
@@ -24,7 +24,6 @@ from core.machine.driver import (
     OperationError,
     Steps,
     UnsafeStateError,
-    seconds_text,
 )
 from core.machine.homing_watch import HomingRoom, HomingSample, HomingWatch
 from core.machine.jogs import HeldJogs
@@ -50,7 +49,7 @@ from core.state_machine import (
     RejectionReason,
     check_command,
 )
-from core.texts import code_number, decimal_text
+from core.texts import code_number, decimal_text, seconds_text
 from core.tool_data import (
     SAY_WHAT_IS_IN_IT,
     AbortedChange,
@@ -112,6 +111,11 @@ _WORKS_WITHOUT_POWER = frozenset(
 # Hier hat LinuxCNC vielleicht schon getan, was ein Stopp unterbricht.
 _SETS_THE_ZERO_POINT = frozenset(
     {"wcs.zero_axis", "wcs.set_active", "wcs.take_back", "probe.apply"}
+)
+_JOGS = frozenset({"jog.start", "jog.increment"})
+# Wohin sie fahren, weiß erst LinuxCNC.
+_MOVES_ANYWHERE = frozenset(
+    {"mdi.execute", "program.start", "program.resume", "axis.home", "axis.leave_limit"}
 )
 # Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
 _BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
@@ -302,6 +306,10 @@ class Operations:
         if not self._driver.powered:
             self._aligned = self._alignment_failed = False
             self._typed_modes = None
+        # SAFETY: The realtime part stops a jog where a contact begins, but the command for a second
+        # axis may arrive just after that. It went on along the part with full speed (B-362).
+        # LinuxCNC has already said why the first one stands.
+        self._jogs.end_faster_than(self._probing.jog_limit_mm_min)
         disobedient = self._jogs.watch()
         if disobedient is not None:
             self._stop_by_itself(
@@ -319,8 +327,12 @@ class Operations:
         if probing.tool is None:
             return
         in_spindle = readings.tool_in_spindle(self._driver.stat)
-        last_tool = None if is_told else probing.last_tool
-        is_in = may_be_in(probing.tool, in_spindle, self._tool_change.aborted, last_tool)
+        last_tools = () if is_told else probing.last_tools
+        # SAFETY: He puts it in while LinuxCNC still waits. And with „T99“ and then „M6 M3“ the
+        # spindle was released for some milliseconds, until somebody here saw the change.
+        is_in = self._tool_change.wanted == probing.tool or may_be_in(
+            probing.tool, in_spindle, self._tool_change.aborted, last_tools
+        )
         probing.may_hold_the_probe = is_in
         self._chain.tell_about_the_probe(is_in=is_in, may_be_in=is_in or not is_told)
         if shall_turn and is_in and not self._probe_would_turn:
@@ -418,6 +430,10 @@ class Operations:
             reason = "invalid_params" if text is not None else None
         if reason is None and name in PROBING_ACTIONS:
             reason, text = self._obstacle_to_probing(_kind_of(name)) or (None, None)
+        if reason is None and name in _JOGS:
+            axis, sign = message["params"]["axis"], _signed(message["params"]["direction"], 1)
+            text = self._probing.obstacle_to_jogging(axis, int(sign))
+            reason = "not_available" if text is not None else None
         if reason is None and name == "program.start":
             # SAFETY: Compared in the very tick that starts the program. Nothing can come between.
             outdated = message["params"]["revision"] != self._revision
@@ -547,11 +563,14 @@ class Operations:
             # last steps would never come.
             running.waiting.append(command_id)
             return
+        if name in _MOVES_ANYWHERE:
+            self._probing.heads_to({})
         if name == "machine.enable" and self._driver.powered and self._chain.released:
             pass  # Schon ein. Ein laufendes Programm bleibt unberührt.
         elif name == "jog.start":
             velocity = _signed(params["direction"], self._jog_speed(params["velocity_mm_min"]))
             reason = self._jogs.start(params["owner"], params["axis"], velocity, sent_at)
+            self._probing.heads_to(self._jogs.directions)
         elif name == "jog.renew":
             reason = self._jogs.renew(params["owner"], params["axis"], sent_at)
         elif name == "jog.stop":
@@ -615,7 +634,9 @@ class Operations:
             case "program.resume":
                 return self._resume_program()
             case "tool.table.update":
-                return self._load_tool_table(tools_from(params["tools"]))
+                return self._load_tool_table(
+                    tools_from(params["tools"]), length_counts=params["length_counts"]
+                )
             case "tool.set_in_spindle":
                 return self._name_tool(params["tool"], params["length_mm"])
             case "probe.apply":
@@ -983,6 +1004,7 @@ class Operations:
         # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
         # distance on top would turn the step around (B-66).
         velocity = _signed(direction, self._jog_speed(velocity_mm_min))
+        self._probing.heads_to({axis: int(_signed(direction, 1))})
         driver.jog(driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
         self._accept_early()
         yield from driver.until_settled()
@@ -1109,15 +1131,19 @@ class Operations:
     def _issue_in_millimetres(self, line: str) -> Steps:
         """Gib eine Zeile mit Maßen in mm ein, auch wenn gerade Zoll gelten.
 
-        SAFETY: After a typed G20 the „X-3“ of the operator would be 76 mm. And his own next line
-        still counts in inches.
+        SAFETY: After a typed G20 the „X-3“ of the operator would be 76 mm, and after a G7 1.5 mm.
+        And his own next line still counts as he has typed it.
         """
         if not self._aligned:
             yield from self._align_interpreter()
-        in_inches = "G20" in modes_of(self._driver.stat).split()
+        others = {"G7", "G20"} & {*modes_of(self._driver.stat).split()}
+        if "G7" in others:
+            # SAFETY: LinuxCNC halves every X while it reads the line. In one with „G8“ it would
+            # still do so.
+            yield from self._enter("G8")
         yield from self._enter(f"G21 {line}")
-        if in_inches:
-            yield from self._enter("G20")
+        if others:
+            yield from self._enter(" ".join(sorted(others)))
 
     def _issue(self, line: str) -> Steps:
         """Gib eine G-Code-Zeile ein. Lehnt LinuxCNC sie ab, scheitert der Vorgang damit."""
@@ -1279,8 +1305,10 @@ class Operations:
             yield from self._halt()
         yield from self._settle()
 
-    def _load_tool_table(self, tools: Sequence[ToolData]) -> Steps:
+    def _load_tool_table(self, tools: Sequence[ToolData], *, length_counts: bool) -> Steps:
         driver = self._driver
+        number = readings.tool_in_spindle(driver.stat)
+        before = _tool_with(number, readings.tools_in_use(driver.stat).tools)
         driver.send("load_tool_table")
         yield from driver.wait_at_most(lambda: driver.settled, 2.0)
         # SAFETY: Proven by what LinuxCNC calculates with. The answer decides which table the
@@ -1288,6 +1316,33 @@ class Operations:
         if not readings.tools_in_use(driver.stat).holds(tools):
             driver.raise_on_error()
             raise OperationError("LinuxCNC hat die Werkzeugtabelle nicht übernommen.")
+        now = _tool_with(number, tools)
+        if length_counts and before is not None and now is not None:
+            yield from self._let_the_new_length_count(before, now)
+
+    def _let_the_new_length_count(self, before: ToolData, now: ToolData) -> Steps:
+        """Rechne mit der neuen Länge des Werkzeugs, das steckt, falls bisher seine alte galt.
+
+        SAFETY: LinuxCNC goes on with the old one until somebody names the tool again. A tool had
+        just been measured, the screen said Z 15, and its tip stood 18 mm deep in the part.
+        """
+        offsets = self._offsets
+        followed, wanted = (
+            replace(offsets, tool=(tool.x_mm, tool.y_mm, tool.length_mm)) for tool in (before, now)
+        )
+        if not followed.same_as(offsets) or wanted.same_as(offsets):
+            return
+        if not self._driver.powered or not self._driver.now.all_homed:
+            # Zeilen nimmt LinuxCNC erst nach der Referenzfahrt wieder an.
+            self._to_restore, self._aligned = wanted, False
+            return
+        yield from self._issue(f"G43 H{now.number}")
+        yield from self._driver.until_settled()
+        if not wanted.same_as(Offsets.of(self._driver.stat)):
+            raise OperationError(
+                f"LinuxCNC rechnet noch mit der alten Länge von T{now.number}. Bitte "
+                f"{SAY_WHAT_IS_IN_IT}."
+            )
 
     def _name_tool(self, tool: int, length_mm: float) -> Steps:
         """Sag LinuxCNC, welches Werkzeug steckt und wie lang es ist.
@@ -1624,6 +1679,10 @@ def _names(axes: Sequence[AxisName]) -> str:
 
 def _signed(direction: str, value: float) -> float:
     return value if direction == "plus" else -value
+
+
+def _tool_with(number: int, tools: Iterable[ToolData]) -> ToolData | None:
+    return next((tool for tool in tools if tool.number == number), None)
 
 
 def _not_accepted(error: Exception) -> OperationError:

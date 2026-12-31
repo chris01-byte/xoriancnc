@@ -95,6 +95,9 @@ class Notes:
     """Je Nullpunktsystem das Programm, das darin zuletzt gefräst hat."""
     tool_in_spindle: int | None = None
     """Dieses steckte zuletzt, 0 für keines. ``None``: Das weiß niemand."""
+    tools_in_doubt: tuple[int, ...] = ()
+    """Dann ist es eines von diesen: LinuxCNC hatte ein anderes verlangt, und niemand hat bestätigt,
+    dass es steckt. Leer: Nicht einmal das weiß jemand."""
     tool_deviations: tuple[ToolData, ...] = ()
     """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
     length_reference: LengthReference | None = None
@@ -106,6 +109,11 @@ class Notes:
     """Womit Z genullt ist, das Neueste vorn."""
     is_from_older: bool = False
     """Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gilt, was sie hinterließ."""
+
+    @property
+    def last_tools(self) -> tuple[int, ...]:
+        """Nenne, was zuletzt gesteckt haben kann. Leer: Das weiß niemand."""
+        return self.tools_in_doubt if self.tool_in_spindle is None else (self.tool_in_spindle,)
 
     def as_text(self) -> bytes:
         """Schreibe es auf."""
@@ -134,6 +142,7 @@ class Notes:
             measured_with if isinstance(measured_with, str) else None,
             {str(wcs): str(name) for wcs, name in programs.items()},
             tool if isinstance(tool, int) and tool >= 0 else None,
+            tuple(map(int, document.get("tools_in_doubt", ()))),
             tuple(
                 ToolData(int(number), *map(float, measures))
                 for number, *measures in document.get("tool_deviations", ())

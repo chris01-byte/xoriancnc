@@ -6,7 +6,7 @@ sagt es nicht genau: LinuxCNC rundet darin. Verbindlich ist nur, was es im Speic
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Final
 
@@ -96,16 +96,25 @@ class AbortedChange:
 
 
 def may_be_in(
-    tool: int | None, in_spindle: int, aborted: AbortedChange | None, last_tool: int | None
+    tool: int | None, in_spindle: int, aborted: AbortedChange | None, last_tools: Iterable[int]
 ) -> bool:
     """Melde, ob dieses Werkzeug in der Spindel steckt oder stecken kann. ``None`` gibt es nicht.
 
     SAFETY: The number of LinuxCNC alone is not enough. After an aborted change the new tool may be
     in already. And after a restart LinuxCNC begins with an empty spindle, whatever is really in it.
-    ``last_tool`` is what was in before, as long as nobody has named another one since.
+    One of ``last_tools`` was in before, as long as nobody has named another one since.
     """
     wanted = () if aborted is None else aborted.wanted
-    return tool is not None and tool in {in_spindle, last_tool, *wanted}
+    return tool is not None and tool in {in_spindle, *last_tools, *wanted}
+
+
+def what_was_in(last_tools: Collection[int]) -> str:
+    """Sage in einem Satz, was zuletzt in der Spindel steckte. 0 heißt: nichts."""
+    names = " oder ".join(f"T{number}" for number in sorted(last_tools) if number)
+    if not names:
+        return "Zuletzt war sie leer."
+    begins = "Zuletzt war sie leer, oder es steckte" if 0 in last_tools else "Zuletzt steckte"
+    return f"{begins} {names}."
 
 
 def wrong_axes(

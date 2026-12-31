@@ -56,6 +56,11 @@ class ToolChange:
         """Melde, ob LinuxCNC auf ein Werkzeug wartet."""
         return self._tool is not None
 
+    @property
+    def wanted(self) -> int | None:
+        """Nenne das Werkzeug, auf das LinuxCNC wartet, 0 für keines."""
+        return self._tool
+
     def document(self) -> dict[str, int] | None:
         """Liefere die offene Anforderung. Jede hat eine eigene Nummer."""
         return {"request": self._request, "tool": self._tool} if self._tool is not None else None

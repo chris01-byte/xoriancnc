@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,7 +34,7 @@ pytestmark = [
     pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed"),
 ]
 
-PROBE, MILL, OTHER, WIDE = 99, 1, 2, 3
+PROBE, MILL, OTHER, WIDE, LONG = 99, 1, 2, 3, 150
 DEEP = TOP_MM + tool_length_mm(PROBE) - 5.0
 """So tief steht die Spindel, wenn die Kugel 5 mm unter der Oberkante ist."""
 ACCURATE_MM = 0.01
@@ -56,7 +57,14 @@ TOOLS = [
     _tool(OTHER, 35.0),  # Wirklich ist es 41 mm lang.
     _tool(WIDE, 35.0, 50.0),
     _tool(PROBE, tool_length_mm(PROBE), TIP_DIAMETER_MM),  # Schon kalibriert.
+    _tool(LONG, 60.0),  # Wirklich ist es 115 mm lang und hängt auch ganz oben noch zu tief.
 ]
+_COUNTS_THE_SPINDLE = (
+    "loadrt updown names=turns",
+    "addf turns servo-thread",
+    "net xorian-spindle-enable => turns.countup",
+)
+"""So oft bekam die Spindel ihre Freigabe, und sei es für eine Tausendstelsekunde."""
 
 
 class Mill(Workplace):
@@ -107,7 +115,9 @@ class Mill(Workplace):
 @pytest.fixture(scope="module")
 def shared(repository_root: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Mill]:
     with (
-        Rig(repository_root, tmp_path_factory.mktemp("rig"), tools=TOOLS) as rig,
+        Rig(
+            repository_root, tmp_path_factory.mktemp("rig"), _COUNTS_THE_SPINDLE, tools=TOOLS
+        ) as rig,
         Mill(rig) as workplace,
     ):
         yield workplace
@@ -184,7 +194,7 @@ def test_every_cycle_finds_the_part_where_it_is(
 
 def test_the_ball_is_measured_in_a_ring(mill: Mill) -> None:
     """Auf dem Papier hat sie 4 mm. Damit läge jede Kante um 0,015 mm daneben."""
-    mill.accept("tool.table.update", tools=[*TOOLS[:3], _tool(PROBE, 89.5, 4.0)])
+    mill.accept("tool.table.update", tools=[*TOOLS[:3], _tool(PROBE, 89.5, 4.0), TOOLS[4]])
     mill.stand_at(BORE_X_MM + 3, BORE_Y_MM - 2, DEEP)
     result = mill.probe("calibrate_tip", diameter_mm=BORE_DIAMETER_MM)
     assert result["diameter_mm"] == pytest.approx(TIP_DIAMETER_MM, abs=ACCURATE_MM)
@@ -244,7 +254,8 @@ def test_with_a_turned_and_shifted_zero_point_it_still_searches_straight(mill: M
     for line in ("G10 L2 P2 X33 Y-12 Z-7 R30", "G55", "G52 X3 Y4 Z-2", "G43"):
         mill.type(line)
     mill.stand_at(90, 130, DEEP)
-    mill.type("G91 G20")
+    for line in ("G64 P0.01 Q0.02", "G7 G91 G20"):
+        mill.type(line)
     offsets = mill.rig.runtime.basis().start.offsets
 
     result = mill.probe("edge", axis="x", direction="plus")
@@ -254,13 +265,28 @@ def test_with_a_turned_and_shifted_zero_point_it_still_searches_straight(mill: M
     assert mill.here["z"] == pytest.approx(DEEP, abs=0.002)
     # Danach gilt wieder, was der Bediener eingestellt hat.
     assert mill.rig.runtime.basis().start.offsets == offsets
-    assert {"G20", "G91", "G43", "G55"} <= set(mill.status["active_gcodes"])
+    assert {"G7", "G20", "G91", "G43", "G55"} <= set(mill.status["active_gcodes"])
+    # SAFETY: Ohne die Bahntoleranz rundet LinuxCNC Ecken, so weit es will.
+    assert _stat().settings[3:5] == pytest.approx((0.01 / 25.4, 0.02 / 25.4), rel=1e-3)
     refused = mill.request("probe.apply", result_id=result["result_id"], wcs="g55")
     assert refused["reason"] == "not_available" and "gedreht" in refused["message"]
+    # SAFETY: Mit G7 halbiert LinuxCNC jedes X, das jemand eingibt.
     mill.accept("probe.apply", result_id=result["result_id"], wcs="g54")
+    zero = mill.rig.runtime.basis().start.offsets
+    assert (zero.wcs, zero.origin[0]) == ("g54", pytest.approx(PLATE.left, abs=ACCURATE_MM))
+    assert {"G7", "G20", "G91"} <= set(mill.status["active_gcodes"])
 
 
 # ---- Werkzeuglänge -------------------------------------------------------------------------------
+
+
+def _stat() -> Any:
+    """Der Status, wie LinuxCNC selbst ihn nennt."""
+    import linuxcnc
+
+    stat = linuxcnc.stat()
+    stat.poll()
+    return stat
 
 
 def test_the_tool_setter_measures_every_other_tool(mill: Mill) -> None:
@@ -272,24 +298,98 @@ def test_the_tool_setter_measures_every_other_tool(mill: Mill) -> None:
     assert first["shift_mm"] is None
     reference = mill.status["probing"]["toolsetter"]["reference"]
     assert reference["tool"] == MILL
-    for number in (OTHER, WIDE):
+    for number, measured in ((OTHER, {}), (WIDE, {"lowest_point": "edge"})):
         mill.accept("tool.set_in_spindle", tool=number)
-        result = mill.probe("tool_length", tool=number)
+        result = mill.probe("tool_length", tool=number, **measured)
         assert result["length_mm"] == pytest.approx(tool_length_mm(number), abs=ACCURATE_MM)
         assert mill.here["z"] == pytest.approx(0, abs=0.001), "Er endet ganz oben."
     beside = mill.here["x"]
     assert beside == pytest.approx(mill.rig.profile.toolsetter.x_mm - 25.0, abs=0.01)  # type: ignore[union-attr]
     # Dieselbe Länge kommt heraus, wenn sie schon in der Tabelle steht.
-    measured = [_tool(WIDE, result["length_mm"], 50.0)]
-    mill.accept("tool.table.update", tools=[*TOOLS[:2], *measured, TOOLS[3]])
+    entry = _tool(WIDE, result["length_mm"], 50.0)
+    mill.accept("tool.table.update", tools=[*TOOLS[:2], entry, *TOOLS[3:]])
     assert mill.result is None, "Mit anderen Maßen gilt das Ergebnis nicht mehr."
-    again = mill.probe("tool_length", tool=WIDE)
+    refused = mill.request("probe.tool_length", tool=WIDE)
+    assert refused["reason"] == "not_available" and "tiefste Stelle" in refused["message"]
+    again = mill.probe("tool_length", tool=WIDE, lowest_point="center")
+    assert mill.here["x"] == pytest.approx(mill.rig.profile.toolsetter.x_mm, abs=0.01)  # type: ignore[union-attr]
     assert again["length_mm"] == pytest.approx(result["length_mm"], abs=ACCURATE_MM)
+
+
+def _save(mill: Mill, number: int, length_mm: float) -> None:
+    """Übernimm die Länge in die Tabelle, wie der Knopf im Dialog."""
+    tools = [_tool(number, length_mm) if tool["tool"] == number else tool for tool in TOOLS]
+    mill.accept("tool.table.update", tools=tools)
+    mill.rig.until("idle")
+
+
+def test_a_measured_length_counts_at_once(mill: Mill) -> None:
+    """# SAFETY: T2 steht mit 35 mm in der Tabelle, wirklich ist es 41 mm lang. Nach dem Speichern
+    rechnete LinuxCNC weiter mit 35, und nach „G0 Z10“ stand die Spitze bei 4 (B-360)."""
+    mill.type("G10 L2 P1 Z-130")
+    mill.accept("tool.set_in_spindle", tool=MILL)
+    mill.probe("calibrate_toolsetter", tool=MILL)
+    mill.accept("tool.set_in_spindle", tool=OTHER)
+    result = mill.probe("tool_length", tool=OTHER)
+    mill.heard.clear()
+
+    _save(mill, OTHER, result["length_mm"])
+
+    real = tool_length_mm(OTHER)
+    assert mill.status["tool"]["length_offset_mm"] == pytest.approx(real, abs=ACCURATE_MM)
+    assert any("so rechnet die Steuerung ab sofort" in text for text in mill.heard), mill.heard
+    mill.stand_at(300, 200, -5)
+    mill.type("G0 Z10")
+    tip = mill.here["z"] - real + 130.0
+    assert tip == pytest.approx(10.0, abs=ACCURATE_MM)
+
+    # Mit genau dieser Länge genullt, bleibt sie, bis jemand es anders will.
+    mill.accept("wcs.zero_axis", axis="z", wcs="g54", position_mm=0)
+    mill.heard.clear()
+    _save(mill, OTHER, 35.0)
+    assert mill.status["tool"]["length_offset_mm"] == pytest.approx(real, abs=ACCURATE_MM)
+    assert any("Z in G54 ist aber mit" in text for text in mill.heard), mill.heard
+
+
+def test_a_new_length_waits_for_the_reference(mill: Mill) -> None:
+    """Ausgeschaltet nimmt LinuxCNC keine Zeile an. Nach der Referenzfahrt gilt sie von selbst."""
+    mill.accept("tool.set_in_spindle", tool=OTHER)
+    mill.accept("machine.disable")
+    mill.rig.until("off")
+    tools = [_tool(OTHER, 47.0) if tool["tool"] == OTHER else tool for tool in TOOLS]
+    mill.accept("tool.table.update", tools=tools)
+    assert mill.status["tool"]["length_offset_mm"] == 47.0
+    assert _stat().tool_offset[2] == 35.0
+    mill.rig.make_ready()
+    mill.rig.wait(lambda: _stat().tool_offset[2] == 47.0, "abgeglichen")
+    assert mill.status["tool"]["length_offset_mm"] == 47.0
+
+
+def test_a_tool_that_hangs_too_low_only_nudges_the_toolsetter(mill: Mill) -> None:
+    """# SAFETY: Es ist länger, als in der Tabelle steht. Im Eilgang fuhr es 8 mm hinter die erste
+    Berührung, und zur Seite gibt ein Messtaster nicht nach (B-365)."""
+    mill.accept("tool.set_in_spindle", tool=MILL)
+    mill.probe("calibrate_toolsetter", tool=MILL)
+    mill.stand_at(390, 200, 0)
+    mill.accept("tool.set_in_spindle", tool=LONG)
+    mill.begin("tool_length", tool=LONG)
+    mill.rig.until("idle", 20.0)
+    result = mill.result
+    assert result is not None and "zu lang" in result["failure"], result
+    setter = mill.rig.profile.toolsetter
+    assert setter is not None
+    into = mill.here["y"] - (setter.y_mm - setter.plate_diameter_mm / 2.0)
+    assert 0.0 < into < 1.0, "So weit bremst Y aus 600 mm/min."
+    # Laut Tabelle zu lang: Dann fährt es gar nicht erst los.
+    _save(mill, LONG, 115.0)
+    refused = mill.request("probe.tool_length", tool=LONG)
+    assert refused["reason"] == "not_available" and "115 mm lang" in refused["message"]
 
 
 def test_the_probe_measures_its_own_length_at_the_fixed_point(mill: Mill) -> None:
     """# SAFETY: Gegen dieselbe Höhe wie alle anderen Werkzeuge, sonst läge jede Z-Null daneben."""
-    mill.accept("tool.table.update", tools=[*TOOLS[:3], _tool(PROBE, 0.0, TIP_DIAMETER_MM)])
+    unmeasured = _tool(PROBE, 0.0, TIP_DIAMETER_MM)
+    mill.accept("tool.table.update", tools=[*TOOLS[:3], unmeasured, TOOLS[4]])
     mill.accept("tool.set_in_spindle", tool=MILL)
     # Von Hand: T1 berührt die Platte, Nummer 1 gibt aber kein Signal.
     mill.stand_at(108, 90, TOP_MM + tool_length_mm(MILL))
@@ -392,11 +492,49 @@ def test_a_jog_into_the_part_ends_softly(mill: Mill) -> None:
     assert state["jog_limit_mm_min"] == 120
     assert len(mill.heard) == 1 and "Taster" in mill.heard[0], mill.heard
     assert mill.request("probe.surface")["reason"] == "not_available"
+    # SAFETY: Nicht noch weiter hinein, auch nicht in kleinen Schritten (B-364).
+    step = {"axis": "x", "distance_mm": 1.0, "velocity_mm_min": 600.0}
+    refused = mill.request("jog.increment", direction="plus", **step)
+    assert refused["reason"] == "not_available" and "zurück" in refused["message"]
     # Zurück geht es, nur langsam.
     begin, place = time.monotonic(), mill.here["x"]
     _jog(mill, "minus", 6000.0, 1.5)
     way = place - mill.here["x"]
     assert 1.0 < way < 2.5 * (time.monotonic() - begin)
+    mill.rig.wait(lambda: not mill.status["probing"]["probe"]["tripped"], "wieder frei")
+    time.sleep(0.1)
+    mill.accept("jog.increment", direction="plus", **{**step, "distance_mm": 0.05})
+    mill.rig.until("idle")
+
+
+@contextmanager
+def _a_broken_wire_at_the_toolsetter() -> Iterator[None]:
+    """Ein Öffner meldet dann dauernd „ausgelöst“."""
+    halcmd("unlinkp", "xorian-sim-toolsetter.and")
+    halcmd("sets", "xorian-sim-toolsetter", "1")
+    try:
+        yield
+    finally:
+        halcmd("net", "xorian-sim-toolsetter", "xorian-sim-toolsetter.and")
+
+
+def test_a_broken_wire_at_the_toolsetter_takes_nothing_from_the_probe(mill: Mill) -> None:
+    """# SAFETY: LinuxCNC hält nur an, wo eine Berührung beginnt. Beide führen zu demselben Pin, und
+    solange der eine ausgelöst war, fuhr der andere 36 mm in das Teil (B-371)."""
+    contact = PLATE.left - TIP_DIAMETER_MM / 2
+    mill.stand_at(96.5, 130, DEEP)
+    with _a_broken_wire_at_the_toolsetter():
+        mill.rig.wait(lambda: mill.status["probing"]["jog_limit_mm_min"] == 120, "langsam")
+        _jog(mill, "plus", 6000.0, 3.0)
+        assert 0.0 < mill.here["x"] - contact < 0.2
+        # Und schnell, so wie eine getippte Zeile.
+        for line, seconds in (("G53 G0 X80", 5.0), ("G53 G1 X120 F1500", 9.0)):
+            mill.rig.request("mdi.execute", line=line)
+            mill.rig.until("idle", seconds)
+        assert 0.0 < mill.here["x"] - contact < 3.0
+        mill.rig.request("mdi.execute", line="G53 G0 X80")
+        mill.rig.until("idle", 5.0)
+    assert any("Taster" in text for text in mill.heard), mill.heard
 
 
 def test_the_spindle_never_turns_with_the_probe(mill: Mill) -> None:
@@ -423,6 +561,25 @@ def test_the_spindle_never_turns_with_the_probe(mill: Mill) -> None:
     assert any("dreht sich die Spindel nicht" in text for text in mill.heard), mill.heard
 
     mill.accept("tool.set_in_spindle", tool=MILL)
+    before = int(halcmd("getp", "turns.count"))
     mill.type("M3 S1000")
     assert halcmd("gets", "xorian-spindle-enable") == "TRUE"
     mill.type("M5")
+    assert int(halcmd("getp", "turns.count")) == before + 1
+
+
+def test_the_spindle_is_not_released_while_the_probe_goes_in(mill: Mill) -> None:
+    """# SAFETY: „T99“, dann „M6 M3“. LinuxCNC schaltet sie ein, sobald der Wechsel bestätigt ist,
+    und bis der Maschinenprozess davon erfuhr, vergingen bis zu 5 ms."""
+    before = int(halcmd("getp", "turns.count"))
+    for _ in range(3):
+        mill.accept("tool.set_in_spindle", tool=MILL)
+        mill.type(f"T{PROBE}")
+        mill.accept("mdi.execute", line="M6 M3 S3000")
+        mill.rig.until("tool_change")
+        (pending,) = mill.status["pending"]
+        mill.accept("tool_change.confirm", event_id=pending["event_id"], tool=PROBE)
+        mill.rig.until("idle", 5.0)
+        time.sleep(0.2)
+    assert int(halcmd("getp", "turns.count")) == before
+    assert any("dreht sich die Spindel nicht" in text for text in mill.heard), mill.heard

@@ -16,6 +16,7 @@ from typing import Any
 
 from core.machine.readings import g_code_name
 from core.state_machine import COORDINATE_SYSTEMS, PROGRAM_START_CODES
+from core.texts import code_number
 
 # So viel darf durch Rundung verloren gehen.
 _SAME_MM = 1e-4
@@ -23,6 +24,8 @@ _SAME_MM = 1e-4
 _SYSTEM_AT = 8
 # Ebene, Einheit, Maßangabe, Vorschubart, Rückzug, Bahnsteuerung, Kreismitte, Durchmesser.
 _MODES_AT = (3, 5, 6, 7, 10, 11, 14, 15)
+
+_TOLERANCE = " G64 P"
 
 Vector = tuple[float, float, float]
 _NONE: Vector = (0.0, 0.0, 0.0)
@@ -111,7 +114,10 @@ class Offsets:
             f"G52 {_words(self.g92)}" if any(self.g92) else "G92.2",
         ]
         if modes != PROGRAM_START_CODES:
-            lines.append(modes)
+            # SAFETY: „G64“ without P would let LinuxCNC cut every corner as far as it likes. The
+            # tolerance comes first, while G21 counts.
+            codes, is_named, tolerance = modes.partition(_TOLERANCE)
+            lines += [f"G64 P{tolerance}", codes] if is_named else [modes]
         return lines
 
     def restored(self, stat: Any, modes: str) -> bool:
@@ -119,7 +125,7 @@ class Offsets:
         return (
             self.same_as(Offsets.of(stat))
             and not interpreter_uses_another_system(stat)
-            and set(modes_of(stat).split()) <= set(modes.split())
+            and _g_codes(modes_of(stat)) <= _g_codes(modes)
         )
 
     def same_as(self, other: Offsets) -> bool:
@@ -134,9 +140,25 @@ class Offsets:
 
 
 def modes_of(stat: Any) -> str:
-    """Nenne die modalen G-Codes, mit denen der Interpreter die nächste Zeile liest."""
-    codes = (stat.gcodes[index] for index in _MODES_AT)
-    return " ".join(g_code_name(code) for code in codes if code != -1)
+    """Nenne die modalen G-Codes, mit denen der Interpreter die nächste Zeile liest.
+
+    Gilt eine Bahntoleranz, steht sie ganz hinten, in mm.
+    """
+    codes = [
+        g_code_name(code) for code in (stat.gcodes[index] for index in _MODES_AT) if code != -1
+    ]
+    tolerance, straightens = stat.settings[3:5]
+    if "G64" not in codes or tolerance <= 0:
+        return " ".join(codes)
+    # LinuxCNC nennt sie in der Einheit, die gerade gilt.
+    millimetres = 25.4 if "G20" in codes else 1.0
+    p, q = (code_number(value * millimetres) for value in (tolerance, straightens))
+    others = " ".join(code for code in codes if code != "G64")
+    return f"{others}{_TOLERANCE}{p} Q{q}"
+
+
+def _g_codes(modes: str) -> set[str]:
+    return {word for word in modes.split() if word.startswith("G")}
 
 
 def interpreter_uses_another_system(stat: Any) -> bool:

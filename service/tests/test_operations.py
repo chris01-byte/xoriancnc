@@ -1380,7 +1380,7 @@ def test_a_step_that_linuxcnc_drops_is_reported() -> None:
         ("wcs.zero_axis", {"axis": "x", "wcs": "g54", "position_mm": 0.0}),
         ("program.start", {}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
-        ("tool.table.update", {"tools": []}),
+        ("tool.table.update", {"tools": [], "length_counts": True}),
     ],
 )
 @pytest.mark.parametrize("motion", list(MOTIONS))
@@ -1593,21 +1593,23 @@ def test_an_axis_is_zeroed_in_the_system_that_somebody_has_named() -> None:
     assert machine.g5x_index == 2
 
 
-@pytest.mark.parametrize("units", ["G20", "G21"])
-def test_the_axis_has_the_value_he_has_typed(units: str) -> None:
+@pytest.mark.parametrize("modes", ["G20", "G21", "G7", "G7 G20"])
+def test_the_axis_has_the_value_he_has_typed(modes: str) -> None:
     """An der linken Kante steht die Spindel um den halben Fräser daneben.
 
-    # SAFETY: Mit einem getippten G20 davor wären es 76 mm. Seine eigene nächste Zeile zählt weiter
-    in Zoll."""
+    # SAFETY: Mit einem getippten G20 davor wären es 76 mm, mit einem G7 1,5 mm. Seine eigene
+    nächste Zeile zählt weiter so, wie er es eingestellt hat."""
     bench = Bench().ready().homed()
     machine = bench.machine
     machine.axes[0].position = 42.0
-    assert bench.request("mdi.execute", line=units)["status"] == "accepted"
+    assert bench.request("mdi.execute", line=modes)["status"] == "accepted"
     bench.run_for(1.0)
+    before = _modes(bench)
+    assert set(modes.split()) <= set(before.split())
 
     assert bench.zeroes("x", position_mm=-3.0)["status"] == "accepted"
     assert machine.g5x_offset[0] == 45.0
-    assert machine.interpreter.modes[5] == {"G20": 200, "G21": 210}[units]
+    assert _modes(bench) == before
     # Kommt etwas anderes heraus, war es nichts.
     machine.ignored = {"mdi"}
     refused = bench.zeroes("x", position_mm=0.0)
@@ -1766,7 +1768,7 @@ def _calculates_like_the_status(bench: Bench) -> bool:
     )
 
 
-_START = "G17 G21 G90 G94 G98 G64 G91.1 G8"
+_START = "G17 G21 G90 G94 G98 G91.1 G8 G64 P0.050000 Q0.000000"
 
 
 def _modes(bench: Bench) -> str:
@@ -1857,21 +1859,30 @@ def test_stopping_a_typed_line_keeps_the_modes_of_the_operator() -> None:
     """# SAFETY: Wer G91 tippt, rechnet mit relativen Wegen. LinuxCNC fällt beim Abbruch auf die
     Marke irgendeiner früheren Bewegung zurück, auch der eines Programms."""
     bench = Bench().ready().homed()
+    bench.request("mdi.execute", line="G64 P0.01 Q0.02")
+    bench.run_until("idle")
     bench.request("mdi.execute", line="G20 G91")
     bench.run_until("idle")
     typed = _modes(bench)
     assert typed.split()[1:3] == ["G20", "G91"]
+    assert typed.split()[-3:] == ["G64", "P0.010000", "Q0.020000"]
     bench.request("mdi.execute", line="G0 X300")
     bench.run_for(0.2)
 
     def fall_back(interpreter: Interpreter) -> None:
         interpreter.modes.update({5: 210, 6: 900, 3: 180})
+        interpreter.tolerance = (0.5, 0.5)
 
     bench.machine.read_ahead = fall_back
     _stop(bench)
     bench.machine.read_ahead = lambda _interpreter: None
     bench.run_until("idle")
     assert _modes(bench) == typed
+    # SAFETY: In mm, nicht in Zoll. Sonst rundete er Ecken 25-mal so weit wie vorher.
+    lines = bench.machine.lines
+    *_, again = [at for at, line in enumerate(lines) if line == "G64 P0.010000 Q0.020000"]
+    units = [re.findall(r"\bG2[01]\b", line) for line in lines]
+    assert [unit for unit in units[:again] if unit][-1] == ["G21"] and units[again + 1] == ["G20"]
 
     # Ein Programm beginnt trotzdem wie seine Vorschau.
     bench.loaded([Move(1, 5.0)])
@@ -3415,13 +3426,14 @@ def test_the_false_alarm_about_external_offsets_stays_away() -> None:
 # ---- Werkzeugtabelle ---------------------------------------------------------------------------
 
 
-def _update_tools(bench: Bench, *entries: ToolEntry) -> str:
+def _update_tools(bench: Bench, *entries: ToolEntry, length_counts: bool = True) -> str:
     """Schreibe die Datei wie der Service und lass sie laden."""
     bench.machine.tool_file = entries
     tools = ToolsInUse(
         tuple(ToolData(entry.id, entry.zoffset, entry.diameter) for entry in entries)
     )
-    return bench.send("tool.table.update", tools=tool_documents(tools.tools))
+    documents = tool_documents(tools.tools)
+    return bench.send("tool.table.update", tools=documents, length_counts=length_counts)
 
 
 def _reported_lengths(bench: Bench) -> dict[int, float]:
@@ -3440,6 +3452,91 @@ def test_a_new_tool_table_is_proven_even_while_switched_off() -> None:
     refused = bench.answer(_update_tools(bench, ToolEntry(5, 20.0)))
     assert refused["message"] == "LinuxCNC hat die Werkzeugtabelle nicht übernommen."
     assert _reported_lengths(bench) == {5: 50.0}
+
+
+def _length_in_force(bench: Bench) -> float:
+    """Womit die nächste Zeile rechnet, so wie es auf dem Bildschirm steht."""
+    machine = bench.status["machine"]
+    assert isinstance(machine, dict)
+    return float(machine["offsets"]["tool"]["z"])
+
+
+@pytest.mark.parametrize("was", [60.0, 0.0])
+def test_a_new_length_of_the_tool_that_is_in_counts_at_once(was: float) -> None:
+    """# SAFETY: Eben gemessen und in die Tabelle übernommen. Bisher galt trotzdem die alte weiter,
+    und mit der Anzeige „Z 15“ stand die Spitze 18 mm im Teil (B-360)."""
+    bench = _with_tools((5, was), (6, 70.0))
+    bench.request("tool.set_in_spindle", tool=5, length_mm=was)
+    bench.machine.speed_word = 9000.0
+    bench.request("mdi.execute", line="O<TURN> CALL")
+    bench.run_until("idle")
+
+    updated = _update_tools(bench, ToolEntry(5, 43.0), ToolEntry(6, 70.0))
+
+    assert bench.answer(updated)["status"] == "accepted"
+    assert bench.machine.tool_offset[2] == bench.machine.interpreter.tool_offset[2] == 43.0
+    assert _length_in_force(bench) == 43.0
+    assert bench.machine.lines[-1] == "G43 H5"
+    assert bench.machine.spindle_speed == 9000.0, "Was läuft, läuft weiter."
+
+
+@pytest.mark.parametrize("switched_off", [True, False])
+def test_a_new_length_counts_as_soon_as_linuxcnc_takes_lines(switched_off: bool) -> None:
+    """Ausgeschaltet oder ohne Referenz nimmt LinuxCNC keine an. Danach gilt sie von selbst."""
+    bench = _with_tools((5, 60.0))
+    bench.request("tool.set_in_spindle", tool=5, length_mm=60.0)
+    bench.request("machine.disable")
+    bench.run_for(1.0)
+    if not switched_off:
+        bench.request("machine.enable")
+        bench.run_for(1.0)
+
+    assert bench.answer(_update_tools(bench, ToolEntry(5, 43.0)))["status"] == "accepted"
+    assert _length_in_force(bench) == 43.0, "Auf dem Bildschirm steht sie gleich."
+    assert bench.machine.tool_offset[2] == 60.0
+
+    if switched_off:
+        bench.request("machine.enable")
+    bench.homed()
+    bench.run_for(1.0)
+    assert bench.machine.tool_offset[2] == bench.machine.interpreter.tool_offset[2] == 43.0
+    assert _length_in_force(bench) == 43.0
+
+
+@pytest.mark.parametrize("case", ["not wanted", "another tool", "no compensation", "same length"])
+def test_otherwise_a_new_table_changes_no_length_in_force(case: str) -> None:
+    """# SAFETY: Nur wenn bisher die Länge dieses Werkzeugs galt, ist die neue gemeint."""
+    bench = _with_tools((5, 60.0), (6, 70.0))
+    bench.request("tool.set_in_spindle", tool=5, length_mm=60.0)
+    if case == "no compensation":
+        bench.request("mdi.execute", line="G49")
+        bench.run_until("idle")
+    in_force, lines = bench.machine.tool_offset[2], len(bench.machine.lines)
+    fifth = 60.0 if case in {"another tool", "same length"} else 43.0
+    sixth = 71.0 if case == "another tool" else 70.0
+
+    updated = _update_tools(
+        bench, ToolEntry(5, fifth), ToolEntry(6, sixth), length_counts=case != "not wanted"
+    )
+
+    assert bench.answer(updated)["status"] == "accepted"
+    bench.run_for(1.0)
+    assert bench.machine.tool_offset[2] == in_force
+    assert bench.machine.lines[lines:] == []
+
+
+def test_a_length_that_linuxcnc_does_not_take_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    bench = _with_tools((5, 60.0))
+    bench.request("tool.set_in_spindle", tool=5, length_mm=60.0)
+    entered = bench.process._command._do_mdi  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        bench.process._command,
+        "_do_mdi",
+        lambda line: None if line == "G43 H5" else entered(line),
+        raising=False,
+    )
+    answer = bench.answer(_update_tools(bench, ToolEntry(5, 43.0)))
+    assert "rechnet noch mit der alten Länge von T5" in str(answer["message"])
 
 
 @pytest.mark.parametrize("stop", ["program.stop", "machine.disable"])
@@ -3588,7 +3685,7 @@ def _tool_change(bench: Bench) -> object:
         ("wcs.zero_axis", {"axis": "z", "wcs": "g54", "position_mm": 0.0}),
         ("program.load", {"name": "part.ngc", "path": PROGRAM}),
         ("program.stop", {}),
-        ("tool.table.update", {"tools": []}),
+        ("tool.table.update", {"tools": [], "length_counts": True}),
     ],
 )
 def test_a_start_check_ends_with_every_change(name: str, params: dict[str, object]) -> None:

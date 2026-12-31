@@ -50,12 +50,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
     probe_tool = configuration.find("XORIAN", "PROBE_TOOL")
     pins = Pins(hal, noted("CONDITION"), noted("INPUT"), has_probe=probe_tool is not None)
-    last_tool = configuration.find("XORIAN", "LAST_TOOL")
     setup = ProbeSetup(
         int(probe_tool) if probe_tool is not None else None,
         float(configuration.find("XORIAN", "PROBE_JOG") or "inf"),
         frozenset(configuration.findall("XORIAN", "PROVEN")),
-        int(last_tool) if last_tool is not None else None,
+        frozenset(map(int, configuration.findall("XORIAN", "LAST_TOOL"))),
     )
 
     def of_joint(joint: int) -> Callable[[str], float]:

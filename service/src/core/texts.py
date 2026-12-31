@@ -20,6 +20,11 @@ def code_number(value: float) -> str:
     return f"{value:.6f}"
 
 
+def seconds_text(seconds: float, digits: int = 2) -> str:
+    """Schreibe eine Dauer mit Dezimalkomma."""
+    return f"{seconds:.{digits}f} s".replace(".", ",")
+
+
 def timestamp(moment: datetime) -> str:
     """Schreibe einen Zeitpunkt so, wie ihn der Vertrag verlangt."""
     return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

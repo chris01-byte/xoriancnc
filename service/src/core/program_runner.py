@@ -338,7 +338,7 @@ class ProgramRunner:
                     about_zero_points=tuple(about_zero_points),
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
-                    last_tool=None if basis.tool_told else self._machine.notes.now.tool_in_spindle,
+                    last_tools=() if basis.tool_told else self._machine.notes.now.last_tools,
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
                     shortened=shorter,

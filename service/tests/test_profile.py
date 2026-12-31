@@ -345,6 +345,9 @@ def test_every_homing_order_without_a_gap_is_fine(
     ("change", "path"),
     [
         ({"probe.fine_feed_mm_min": 601}, "probe.fine_feed_mm_min"),
+        # So suchte er stundenlang.
+        ({"probe.fine_feed_mm_min": 0.01}, "probe.fine_feed_mm_min"),
+        ({"toolsetter.fast_feed_mm_min": 4, "toolsetter.fine_feed_mm_min": 4}, None),
         ({"probe.retract_distance_mm": 50}, "probe.retract_distance_mm"),
         ({"probe.fast_feed_mm_min": None}, "probe.fast_feed_mm_min"),
         ({"probe.tool": 0}, "probe.tool"),
@@ -355,11 +358,11 @@ def test_every_homing_order_without_a_gap_is_fine(
     ],
 )
 def test_refuses_probe_values_that_cannot_work(
-    repository_root: Path, tmp_path: Path, change: dict[str, object], path: str
+    repository_root: Path, tmp_path: Path, change: dict[str, object], path: str | None
 ) -> None:
     """# SAFETY: Fein- und Abhebeweg überfahren keine Suchgrenze, der Messtaster ist erreichbar."""
-    (issue,) = _refused(tmp_path, changed(_sim(repository_root), change)).issues
-    assert issue.path == path
+    issues = _refused(tmp_path, changed(_sim(repository_root), change)).issues
+    assert [issue.path for issue in issues] == ([*change] if path is None else [path])
 
 
 @pytest.mark.parametrize(
@@ -391,6 +394,12 @@ def test_a_probe_must_give_way_further_than_the_axis_goes_on(
     wanted = changed(sim, {f"{section}.fast_feed_mm_min": 100_000})
     (issue,) = _refused(tmp_path, wanted).issues
     assert (issue.path, issue.expected) == (f"{section}.fast_feed_mm_min", "höchstens 1860")
+    # Der Taster berührt etwas in jeder Richtung, der Messtaster nur von oben und von der Seite. Es
+    # zählt immer die Achse, die am langsamsten bremst.
+    for axis in "xyz":
+        lazy = {f"axes.{axis}.max_accel_mm_s2": 40, f"{section}.fast_feed_mm_min": 1500}
+        (issue,) = _refused(tmp_path, changed(sim, lazy)).issues
+        assert issue.path == f"{section}.fast_feed_mm_min"
     # Was sie dann nennt, ist auch erlaubt.
     path = tmp_path / "fine.toml"
     path.write_text(as_toml(changed(sim, {f"{section}.fast_feed_mm_min": 1860})), encoding="utf-8")

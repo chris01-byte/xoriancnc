@@ -74,6 +74,16 @@ def with_new(known: Iterable[ZeroedWith], new: ZeroedWith) -> tuple[ZeroedWith, 
     return (new, *others)[:MOST]
 
 
+def is_zeroed_with(
+    known: Iterable[ZeroedWith], zero: ZeroPoints, system: int, tool: int, length_mm: float
+) -> bool:
+    """Melde, ob Z in diesem Nullpunktsystem mit diesem Werkzeug und dieser Länge genullt ist."""
+    zeroed = next((one for one in known if one.system == system and one.holds(zero)), None)
+    if zeroed is None or zeroed.tool != tool:
+        return False
+    return abs(zeroed.length_mm - length_mm) <= _SAME_MM
+
+
 def shortened(
     known: Sequence[ZeroedWith],
     zero: ZeroPoints,

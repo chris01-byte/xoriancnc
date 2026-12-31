@@ -337,6 +337,9 @@ class Recorder:
         self._spindle = SpindleWatch(brings_speeds_back=text.brings_modes_back)
         self._turning: dict[int, UsedTool] = {}
         """Mit diesen Werkzeugen dreht sich die Spindel, je das erste Mal."""
+        self._feeding: dict[int, UsedTool] = {}
+        """Mit diesen fährt es im Vorschub, je das erste Mal."""
+        self._probes_with: set[int] = set()
         self._starts_turning = 0
         """In dieser Zeile steht zuletzt ``M3`` oder ``M4``."""
         self._surface_speed_line: int | None = None
@@ -407,6 +410,9 @@ class Recorder:
             slowest_speed=self._spindle.slowest,
             fastest_speed=self._spindle.fastest,
             turning_tools=tuple(self._turning.values()),
+            feeding_tools=tuple(
+                tool for tool in self._feeding.values() if tool.number not in self._probes_with
+            ),
             lost_speed_line=self._spindle.lost_speed_line,
             orient_line=self._orient_line,
             reverse_line=self._reverse_line,
@@ -833,6 +839,7 @@ class Recorder:
         """Antastfahrt. Wo sie endet, weiß erst die Maschine, hier am Ende des Suchwegs."""
         if self._probing_line is None:
             self._probing_line = self.line
+        self._probes_with.add(self._number_in_the_spindle)
         # SAFETY: This is no cut, even if the search goes below the zero point. And where it ends,
         # no zero point has put the tool.
         self._straight("feed", self._machine_position((x * _MM, y * _MM, z * _MM)), is_probe=True)
@@ -1140,10 +1147,13 @@ class Recorder:
         lines.setdefault(self.line, sideways)
 
     def _begin_feed(self) -> None:
-        """Gib auf, wo LinuxCNC es auch täte."""
+        """Merke dir, womit es fährt, und gib auf, wo LinuxCNC es auch täte."""
         if self._feed_mm_min == 0 and not self._cuts_a_thread:
             # Nach einem Wechsel der Einheit nennt das Modul dem Interpreter irgendeinen Vorschub.
             raise PreviewError(_NO_FEED, line=self.line)
+        number = self._number_in_the_spindle
+        if number not in self._feeding:
+            self._feeding[number] = UsedTool(number, self.line)
 
     @property
     def _cuts_a_thread(self) -> bool:
@@ -1190,9 +1200,14 @@ class Recorder:
         if used.number > 0:
             self._used.setdefault(used.number, used)
 
+    @property
+    def _number_in_the_spindle(self) -> int:
+        """Nenne das Werkzeug, 0 für keines oder eines, das LinuxCNC nicht kennt."""
+        return max(0, self._tools[0].number)
+
     def _note_turning(self) -> None:
         """Merke dir, womit sich die Spindel ab hier dreht."""
-        number = max(0, self._tools[0].number)
+        number = self._number_in_the_spindle
         self._turning.setdefault(number, UsedTool(number, self.line))
 
     def _note_length(self) -> None:

@@ -192,6 +192,19 @@ class Interpreter:
     g92: tuple[float, ...] = (0.0,) * 9
     modes: dict[int, int] = field(default_factory=lambda: dict(_START_MODES))
     """Modale G-Codes nach ihrer Stelle in ``stat.gcodes``."""
+    tolerance: tuple[float, float] = (0.0, 0.0)
+    """``P`` und ``Q`` vom letzten ``G64``, in mm."""
+
+    @property
+    def unit_mm(self) -> float:
+        """So lang ist die Einheit, die gilt."""
+        return 25.4 if self.modes[5] == 200 else 1.0
+
+    def set_tolerance(self, line: str) -> None:
+        """Ein ``G64`` ohne ``P`` nimmt sie weg."""
+        if match := re.search(r"\bG64\b(?: P([\d.]+) Q([\d.]+))?", line):
+            unit_mm = 1.0 if "G21" in line else self.unit_mm
+            self.tolerance = (float(match[1] or 0) * unit_mm, float(match[2] or 0) * unit_mm)
 
     def set_mode(self, word: str) -> None:
         """Verstehe etwa ``G91``. Andere Wörter ändern hier nichts."""
@@ -440,8 +453,10 @@ class LinuxCncDouble:
         return (3, -1, self.turning_code if is_on else 5, -1)
 
     @property
-    def settings(self) -> tuple[float, float, float]:
-        return (0.0, 600.0, self.speed_word)
+    def settings(self) -> tuple[float, ...]:
+        interpreter = self.interpreter
+        tolerance = (value / interpreter.unit_mm for value in interpreter.tolerance)
+        return (0.0, 600.0, self.speed_word, *tolerance)
 
     @property
     def feedrate(self) -> float:
@@ -856,6 +871,10 @@ class CommandDouble:
     def _do_mdi(self, line: str) -> None:
         machine = self.machine
         machine.lines.append(line)
+        machine.interpreter.set_tolerance(line)
+        if machine.interpreter.modes[15] == 70:
+            # LinuxCNC halbiert jedes X schon beim Lesen, auch wenn in derselben Zeile G8 steht.
+            line = re.sub(r"\bX(-?[\d.]+)", lambda x: f"X{float(x[1]) / 2.0:.9f}", line)
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
         elif machine.block_delete and line.lstrip().startswith("/"):
@@ -896,7 +915,11 @@ class CommandDouble:
             interpreter = machine.interpreter
             interpreter.tool_offset = (0.0, 0.0, tool.zoffset, *(0.0,) * 6)
             machine.tool_offset = interpreter.tool_offset
-        elif re.search(r"\bG(?:40|49|43\.1|52|92\.2|10 L2 |[29][01]\b)", line):
+        elif match := re.fullmatch(r"G43 H(\d+)", line):
+            length = next(one.zoffset for one in machine.tool_table if one.id == int(match[1]))
+            machine.interpreter.tool_offset = (0.0, 0.0, length, *(0.0,) * 6)
+            machine.tool_offset = machine.interpreter.tool_offset
+        elif re.search(r"\bG(?:[78]\b|40|49|43\.1|52|64|92\.2|10 L2 |[29][01]\b)", line):
             self._set_offsets(line)
         elif match := re.fullmatch(r"(?:M61 Q\d+ )?S(\d+)", line):
             machine.speed_word = float(match[1])

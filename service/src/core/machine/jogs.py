@@ -20,6 +20,8 @@ JOG_LEASE_SECONDS = 0.5
 # SAFETY: First step of the stop ladder. To this comes the time the axis needs for braking.
 _STOP_MARGIN_SECONDS = 0.15
 
+_ROUNDING = 1e-6
+
 # So lange darf eine Achse nach dem Drücken noch stehen. Danach heißt Stillstand: Der Jog ist aus.
 _STARTS_WITHIN_SECONDS = 0.3
 
@@ -27,6 +29,8 @@ _STARTS_WITHIN_SECONDS = 0.3
 @dataclass
 class _Jog:
     owner: str
+    velocity_mm_s: float
+    """Negativ geht es nach minus."""
     expires_at: float
     moves_by: float
     """Ab dann muss sich die Achse bewegen, sonst ist der Jog zu Ende."""
@@ -46,6 +50,11 @@ class HeldJogs:
     def __bool__(self) -> bool:
         return bool(self._jogs)
 
+    @property
+    def directions(self) -> dict[AxisName, int]:
+        """Nenne, wohin die Achsen gerade joggen."""
+        return {axis: 1 if jog.velocity_mm_s > 0 else -1 for axis, jog in self._jogs.items()}
+
     def start(
         self, owner: str, axis: AxisName, velocity_mm_s: float, sent_at: float
     ) -> RejectionReason | None:
@@ -57,7 +66,8 @@ class HeldJogs:
             return "busy"
         # SAFETY: The deadline comes first, so the deadman covers whatever happens next.
         moves_by = self._driver.clock() + _STARTS_WITHIN_SECONDS
-        jog = self._jogs[axis] = _Jog(owner, sent_at + JOG_LEASE_SECONDS, moves_by)
+        expires_at = sent_at + JOG_LEASE_SECONDS
+        jog = self._jogs[axis] = _Jog(owner, velocity_mm_s, expires_at, moves_by)
         linuxcnc = self._driver.linuxcnc
         try:
             self._driver.jog(linuxcnc.JOG_CONTINUOUS, False, AXES.index(axis), velocity_mm_s)
@@ -84,6 +94,12 @@ class HeldJogs:
         for name, jog in tuple(self._jogs.items()):
             if jog.stands_by is None and (name == axis or jog.owner == owner):
                 self._end(name, jog)
+
+    def end_faster_than(self, limit_mm_min: float) -> None:
+        """Halte alle an, die schneller sind."""
+        for axis, jog in self._jogs.items():
+            if jog.stands_by is None and abs(jog.velocity_mm_s) * 60.0 > limit_mm_min + _ROUNDING:
+                self._end(axis, jog)
 
     def watch(self) -> AxisName | None:
         """Prüfe Fristen und Stillstand. Nenne eine Achse, die trotz Stopp weiterfährt."""

@@ -399,6 +399,8 @@ class Summary:
     turning_tools: tuple[UsedTool, ...] = ()
     """Mit diesen Werkzeugen dreht sie sich, und in welcher Zeile zuerst. 0 ist das vom Start, wenn
     LinuxCNC keines kennt."""
+    feeding_tools: tuple[UsedTool, ...] = ()
+    """Ebenso die, mit denen es im Vorschub fährt und nirgends antastet."""
     lost_speed_line: int | None = None
     """Hier dreht sie mit einer berechneten, und welche es war, erfährt niemand: Gleich danach holt
     ``M72`` oder ``M73`` die alte zurück."""
@@ -486,6 +488,7 @@ class Summary:
             slowest_speed=_spindle_speed(document["slowest_speed"]),
             fastest_speed=_spindle_speed(document["fastest_speed"]),
             turning_tools=_used_tools(document["turning_tools"]),
+            feeding_tools=_used_tools(document["feeding_tools"]),
             lost_speed_line=document["lost_speed_line"],  # type: ignore[arg-type]
             orient_line=document["orient_line"],  # type: ignore[arg-type]
             reverse_line=document["reverse_line"],  # type: ignore[arg-type]

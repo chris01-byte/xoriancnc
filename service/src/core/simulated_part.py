@@ -39,7 +39,7 @@ TIP_DIAMETER_MM: Final = 3.97
 """So groß wirkt die Tastkugel. Auf dem Papier hat sie 4 mm, deshalb kalibriert man."""
 TOOLSETTER_TOP_MM: Final = -110.0
 
-# Ein breites Werkzeug misst der Messtaster an der Schneide. So weit steht es dann neben ihm.
+# Einen Planfräser misst der Messtaster an einer Schneide. So weit steht er dann neben ihm.
 _WIDEST_TOOL_RADIUS_MM: Final = 60.0
 _SHORTEST_TOOL_MM: Final = 40.0
 _LONGER_PER_NUMBER_MM: Final = 0.5

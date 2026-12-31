@@ -32,12 +32,18 @@ AT_THE_TOOLSETTER: Final = frozenset({"tool_length", "calibrate_toolsetter"})
 # SAFETY: So much above the reference height the search for a tool ends. Without a tool the spindle
 # itself would press the tool setter down.
 _STAYS_ABOVE_MM: Final = 5.0
+# SAFETY: So much room there must be between the tool at the very top and the tool setter below it.
+_PASSES_ABOVE_BY_MM: Final = 3.0
+# So viel Platz bleibt noch, wo der Eilgang vor dem Messtaster endet.
+_ENDS_BESIDE_BY_MM: Final = 10.0
 _LONGEST_TOOL_MM: Final = 1000.0
 # So verschieden weit darf es in einem Ring in X und in Y sein.
 _ROUND_WITHIN_MM: Final = 0.05
 # So viel wirkt eine Kugel höchstens größer oder kleiner, als sie ist.
 _TIP_DIFFERS_AT_MOST_MM: Final = 0.5
 _ACCURATE_TO_DIGITS: Final = 4
+# So weit daneben verfälscht eine Kugel mit 4 mm Durchmesser die Kante um weniger als 1 µm.
+_BESIDE_THE_CORNER_MM: Final = 0.05
 
 
 class ProbeMachine(Protocol):
@@ -85,6 +91,8 @@ class Order:
     """Innendurchmesser des Rings, in dem die Kugel kalibriert wird."""
     reference: LengthReference | None = None
     """Gegen diese Bezugshöhe wird die Länge gerechnet."""
+    directions: Mapping[str, str] = field(default_factory=dict)
+    """Dorthin sucht er, oder dorthin zeigt die Schneide, an der er misst."""
 
 
 @dataclass(frozen=True)
@@ -160,7 +168,7 @@ class ProbeCycles:
         """
         self._require_a_known_tool(basis, cast(int | None, params.get("tool")))
         if kind in AT_THE_TOOLSETTER:
-            return self._at_the_toolsetter(kind, basis)
+            return self._at_the_toolsetter(kind, params.get("lowest_point"), basis)
         probe = self._profile.probe
         if probe is None:
             raise _not_available("Im Profil dieser Maschine steht kein Taster.")
@@ -186,7 +194,9 @@ class ProbeCycles:
         if kind == "calibrate_tip":
             return replace(order, ring_mm=float(cast(float, params["diameter_mm"])))
         extra = {"tip_radius_mm": tool.diameter_mm / 2.0} if kind == "corner_outside" else {}
-        return replace(order, params={**order.params, **params, **extra})
+        return replace(
+            order, params={**order.params, **params, **extra}, directions=_directions_of(params)
+        )
 
     def begins(self, order: Order) -> None:
         """Dieser Ablauf geht gleich hinaus. Ein früheres Ergebnis gilt nicht mehr."""
@@ -196,7 +206,7 @@ class ProbeCycles:
         """Er hat gar nicht erst begonnen."""
         self._order = None
 
-    def _at_the_toolsetter(self, kind: Kind, basis: MachineBasis) -> Order:
+    def _at_the_toolsetter(self, kind: Kind, lowest_point: object, basis: MachineBasis) -> Order:
         setter, number = self._profile.toolsetter, basis.start.tool
         if setter is None:
             raise _not_available("Im Profil dieser Maschine steht kein Messtaster.")
@@ -215,23 +225,41 @@ class ProbeCycles:
         if kind == "tool_length":
             reference = self._toolsetter_reference(setter, basis)
             lowest = reference.height_mm + _STAYS_ABOVE_MM
+            if reference.height_mm + tool.length_mm > -_PASSES_ABOVE_BY_MM:
+                # SAFETY: The way over there is level. It would hit the tool setter from the side.
+                raise _not_available(
+                    f"T{number} ist laut Tabelle {decimal_text(tool.length_mm)} mm lang. Damit "
+                    "käme es auch ganz oben nicht über den Messtaster hinweg. Ist es wirklich so "
+                    "lang, bitte von Hand messen, sonst zuerst die Länge berichtigen."
+                )
         elif tool.length_mm <= 0:
             raise _not_available(
                 f"T{number} hat in der Werkzeugtabelle keine Länge. Zum Einrichten taugt nur ein "
                 "Werkzeug, dessen Länge stimmt."
             )
-        x_mm = setter.x_mm
+        x_mm, radius_mm = setter.x_mm, tool.diameter_mm / 2.0
+        directions: Mapping[str, str] = {}
         if tool.diameter_mm > setter.plate_diameter_mm:
-            # SAFETY: A face mill is hollow in the middle. Measured there it would come out too
-            # short, and every program would go too deep by that much.
-            x_mm = self._profile.beside_the_toolsetter(tool.diameter_mm / 2.0)
+            # SAFETY: A face mill is hollow in the middle, a drill has its tip there. Measured in
+            # the wrong place either one comes out too short, and every program goes too deep by
+            # that much. Which of the two it is, only the operator knows.
+            if lowest_point is None:
+                raise _not_available(
+                    f"T{number} ist breiter als die Tastfläche. Bitte angeben, ob seine tiefste "
+                    "Stelle in der Mitte liegt oder außen an den Schneiden."
+                )
+            if lowest_point == "edge":
+                x_mm = self._profile.beside_the_toolsetter(radius_mm)
+                directions = {"x": self._profile.tooth_direction}
         travel = self._profile.axes["z"]
         params = {
             "at": {"x": x_mm, "y": setter.y_mm},
+            "center": {"x": setter.x_mm, "y": setter.y_mm},
+            "clear_mm": setter.plate_diameter_mm / 2.0 + radius_mm + _ENDS_BESIDE_BY_MM,
             "lowest_mm": lowest,
             "motion": _motion_of(setter, travel.travel_max_mm - travel.travel_min_mm),
         }
-        return Order(kind, params, tool, reference=reference)
+        return Order(kind, params, tool, reference=reference, directions=directions)
 
     def _require_a_known_tool(self, basis: MachineBasis, named: int | None) -> None:
         """Lehne ab, solange nicht sicher ist, was steckt, oder wenn es nicht das genannte ist.
@@ -393,7 +421,12 @@ class ProbeCycles:
     def document(self, seen: Mapping[str, Any]) -> dict[str, object]:
         """Ergänze, was der Maschinenprozess von den Tastern sieht, zur Form aus
         ``probe.schema.json``."""
-        document = {**seen, "result": None if self._result is None else self._result.as_document()}
+        order = self._order if seen.get("running") is not None else None
+        document = {
+            **seen,
+            "directions": {} if order is None else dict(order.directions),
+            "result": None if self._result is None else self._result.as_document(),
+        }
         probe, setter = self._profile.probe, self._profile.toolsetter
         if probe is not None:
             furthest_mm = probe.max_search_distance_mm
@@ -409,6 +442,15 @@ class ProbeCycles:
                 "reference": None if reference is None else reference.as_document(),
             }
         return document
+
+
+def _directions_of(params: Mapping[str, object]) -> dict[str, str]:
+    """Nenne, wohin ein Ablauf am Teil sucht. Bohrung und Oberfläche haben keine Richtung."""
+    if "axis" in params:
+        return {str(params["axis"]): str(params["direction"])}
+    return {
+        axis: str(params[f"{axis}_direction"]) for axis in "xy" if f"{axis}_direction" in params
+    }
 
 
 def evaluate(order: Order, contacts: Sequence[Contact]) -> Measured:
@@ -433,7 +475,27 @@ def evaluate(order: Order, contacts: Sequence[Contact]) -> Measured:
         right, left, back, front = places
         spot = {"x": (right + left) / 2.0, "y": (back + front) / 2.0}
         return Measured(_rounded(spot), round(back - front, _ACCURATE_TO_DIGITS))
+    if order.kind == "corner_outside":
+        _require_flat_contacts(tool, contacts, places)
     return Measured(_rounded({c.axis: place for c, place in zip(contacts, places, strict=True)}))
+
+
+def _require_flat_contacts(
+    tool: ToolData, contacts: Sequence[Contact], places: Sequence[float]
+) -> None:
+    """Prüfe, dass die Kugel beide Kanten mit ihrer Seite berührt hat und nicht die Ecke gestreift.
+
+    SAFETY: Standing half a radius beside the corner she touches it with her flank, up to 1.4 mm too
+    late. The other edge was found nevertheless, and the zero point was wrong without a word.
+    """
+    for contact, other, edge in zip(contacts, reversed(contacts), reversed(places), strict=True):
+        index = AXES.index(other.axis)
+        stood = contact.at[index] - (tool.x_mm, tool.y_mm, 0.0)[index]
+        if (stood - edge) * other.sign < -_BESIDE_THE_CORNER_MM:
+            raise ValueError(
+                f"Bei der Suche in {contact.axis.upper()} stand der Taster schon neben der Ecke "
+                "und hat sie nur gestreift. Bitte weiter zur Mitte der Kante stellen."
+            )
 
 
 def _edge(contact: Contact, tool: ToolData) -> float:

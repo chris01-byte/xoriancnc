@@ -137,7 +137,9 @@ def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
         yield from _speed_issues("probe", profile.probe, profile.axes.values())
         yield from _search_issues(profile.probe)
     if profile.toolsetter is not None:
-        yield from _speed_issues("toolsetter", profile.toolsetter, [z])
+        # SAFETY: On the last bit of the way there it searches in X and Y as well, for a tool that
+        # is longer than anybody thinks (B-365).
+        yield from _speed_issues("toolsetter", profile.toolsetter, profile.axes.values())
         yield from _place_issues(profile, profile.toolsetter)
 
 

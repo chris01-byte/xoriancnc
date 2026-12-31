@@ -110,19 +110,21 @@ def test_linuxcnc_starts_with_the_length_a_program_has_measured(
     assert "Z+41.250000" in line or "Z41.250000" in line
 
 
-@pytest.mark.parametrize("last_tool", [99, None])
+@pytest.mark.parametrize(
+    "notes", [Notes(tool_in_spindle=99), Notes(tools_in_doubt=(1, 99)), Notes()]
+)
 def test_the_machine_process_learns_what_was_in_the_spindle(
-    runtime: SimulatorRuntime, last_tool: int | None
+    runtime: SimulatorRuntime, notes: Notes
 ) -> None:
     """# SAFETY: LinuxCNC beginnt mit einer leeren Spindel. Steckt noch der Taster, risse ihn das
     erste „M3“ ab."""
     file = runtime._parameters._stored.with_suffix(".notes")
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_bytes(Notes(tool_in_spindle=last_tool).as_text())
+    file.write_bytes(notes.as_text())
 
     ini = runtime.generate().ini_path.read_text("utf-8")
 
-    assert ("\nLAST_TOOL = 99\n" in ini) is (last_tool is not None)
+    assert ("\nLAST_TOOL = 99\n" in ini) is (notes != Notes())
 
 
 def test_the_service_never_talks_to_linuxcnc_itself() -> None:

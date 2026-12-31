@@ -6,7 +6,7 @@ Er schreibt nur Dateien. LinuxCNC startet er nicht, und Hardware spricht er nich
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -82,11 +82,11 @@ def generate_machine_configuration(
     tool_table: ToolTableSnapshot | None = None,
     custom_hal: Sequence[str] = (),
     deviating_tools: Sequence[ToolData] = (),
-    last_tool: int | None = None,
+    last_tools: Collection[int] = (),
 ) -> GeneratedConfiguration:
     """Erzeuge alle Dateien, mit denen LinuxCNC startet. ``deviating_tools`` sind Werkzeuge, mit
-    denen es zuletzt anders rechnete, als sie in der Tabelle stehen. ``last_tool`` steckte zuletzt.
-    ``None``: Das weiß niemand."""
+    denen es zuletzt anders rechnete, als sie in der Tabelle stehen. Eines der ``last_tools``
+    steckte zuletzt. Leer: Das weiß niemand."""
     directory = runtime_directory.expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
     generated = GeneratedConfiguration(
@@ -107,7 +107,7 @@ def generate_machine_configuration(
         for name, signal in (("probe", part.probe), ("toolsetter", part.toolsetter)):
             if signal is not None:
                 notes += [f"INPUT = {name} {signal}", f"PROVEN = {name}"]
-    notes += _probe_notes(profile, last_tool)
+    notes += _probe_notes(profile, last_tools)
     # SAFETY: They come last and unchanged, so nothing here can undo them. In a file of their own
     # LinuxCNC names the right line if there is a mistake in them (ADR-0028).
     files = {generated.hal_path: hal}
@@ -283,7 +283,7 @@ def _render_ini(profile: MachineProfile, hal_files: Sequence[str], notes: Sequen
     return "\n".join(lines) + "\n"
 
 
-def _probe_notes(profile: MachineProfile, last_tool: int | None) -> list[str]:
+def _probe_notes(profile: MachineProfile, last_tools: Collection[int]) -> list[str]:
     """Sag dem Maschinenprozess, welches Werkzeug der Taster ist und wie schnell es mit ihm geht."""
     probe = profile.probe
     if probe is None:
@@ -294,7 +294,7 @@ def _probe_notes(profile: MachineProfile, last_tool: int | None) -> list[str]:
         f"PROBE_TOOL = {probe.tool}",
         "# SAFETY: Jogged faster into a part, the axis would stop too late for this probe.",
         f"PROBE_JOG = {fastest}",
-        *([] if last_tool is None else [f"LAST_TOOL = {last_tool}"]),
+        *(f"LAST_TOOL = {number}" for number in last_tools),
     ]
 
 

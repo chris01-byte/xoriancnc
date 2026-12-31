@@ -185,6 +185,43 @@ def test_only_the_beginning_of_a_contact_stops_a_jog(
     assert "\nNO_PROBE_JOG_ERROR = 1\n" in ini.partition("[TRAJ]")[2].partition("[KINS]")[0]
 
 
+@pytest.mark.parametrize(("stuck", "touches"), [("toolsetter", "probe"), ("probe", "toolsetter")])
+@pytest.mark.parametrize("controller", CONTROLLERS)
+def test_one_that_is_tripped_all_day_never_hides_the_other(
+    repository_root: Path, tmp_path: Path, controller: str, stuck: str, touches: str
+) -> None:
+    """# SAFETY: Am Messtaster ist ein Draht gerissen, oder ein Span liegt darauf. LinuxCNC hält nur
+    an, wo eine Berührung beginnt. Der Taster fuhr 36 mm in das Teil (B-371)."""
+    mill = _wired(repository_root, tmp_path, controller)
+    mill.spindle_holds(probe=True)
+    mill.press(stuck)
+    mill.run(1.0)
+    for _ in range(2):
+        assert mill.is_seen and not mill.stops_jogs
+        mill.press(touches)
+        assert not mill.is_seen, "Erst wieder frei, dann neu: Nur das hält LinuxCNC an."
+        assert mill.stops_jogs
+        mill.run()
+        assert mill.is_seen and mill.stops_jogs
+        mill.run(0.02)
+        assert mill.is_seen and not mill.stops_jogs, "Danach muss er wegfahren können."
+        mill.press(touches, on=False)
+        mill.run(0.06)
+        assert mill.is_seen
+
+
+@pytest.mark.parametrize("controller", CONTROLLERS)
+def test_both_at_once_are_one_contact(
+    repository_root: Path, tmp_path: Path, controller: str
+) -> None:
+    mill = _wired(repository_root, tmp_path, controller)
+    mill.spindle_holds(probe=True)
+    mill.run()
+    mill.hal[mill._pins["probe"]] = mill.hal[mill._pins["toolsetter"]] = True
+    mill.run(0.002)
+    assert mill.is_seen and mill.stops_jogs
+
+
 @pytest.mark.parametrize("controller", CONTROLLERS)
 def test_without_a_heartbeat_jogs_stop_as_before(
     repository_root: Path, tmp_path: Path, controller: str
@@ -273,16 +310,16 @@ def test_the_machine_process_learns_who_the_probe_is(
     assert lines[lines.index("PROBE_TOOL = 99") :][2] == f"PROBE_JOG = {fastest}"
 
 
-@pytest.mark.parametrize("last_tool", [99, 0, None])
+@pytest.mark.parametrize("last_tools", [(99,), (0,), (1, 99), ()])
 def test_the_machine_process_learns_what_was_in_the_spindle(
-    repository_root: Path, tmp_path: Path, last_tool: int | None
+    repository_root: Path, tmp_path: Path, last_tools: tuple[int, ...]
 ) -> None:
     """# SAFETY: Nach dem Neustart weiß LinuxCNC es nicht mehr, und der Taster steckt noch."""
     profile = load_profile(repository_root / "profiles" / "sim.toml")
-    generated = generate_machine_configuration(profile, tmp_path / "run", last_tool=last_tool)
-    notes = generated.ini_path.read_text("utf-8").partition("[XORIAN]")[2]
-    assert ("LAST_TOOL" in notes) is (last_tool is not None)
-    assert last_tool is None or f"\nLAST_TOOL = {last_tool}\n" in notes
+    generated = generate_machine_configuration(profile, tmp_path / "run", last_tools=last_tools)
+    notes = generated.ini_path.read_text("utf-8").partition("[XORIAN]")[2].splitlines()
+    named = [line for line in notes if line.startswith("LAST_TOOL")]
+    assert named == [f"LAST_TOOL = {number}" for number in last_tools]
 
 
 # ---- Das gedachte Teil ---------------------------------------------------------------------------

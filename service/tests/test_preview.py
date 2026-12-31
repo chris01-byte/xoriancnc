@@ -1841,6 +1841,27 @@ def test_the_preview_knows_what_turns_in_the_spindle(
     assert Summary.from_document(json.loads(summary.as_json())) == summary
 
 
+@pytest.mark.parametrize(
+    ("text", "feeding"),
+    [
+        ("G0 Z-3\nG1 X9 F99\nG1 X5", ((9, 2),)),
+        ("G0 X9", ()),
+        # Wer mit ihm antastet, fährt dazwischen auch im Vorschub zurück.
+        ("G38.2 Z-9 F99\nG1 Z2\nG38.2 Z-9 F9", ()),
+        ("G1 Z2 F99\nG38.2 Z-9", ()),
+        ("G38.2 Z-9 F99\nT5 M6\nG1 X9 F99", ((5, 3),)),
+        ("T5 M6\nG1 X9 F99\nT7 M6\nG1 X5 F99", ((5, 2), (7, 4))),
+    ],
+)
+def test_the_preview_knows_what_mills(
+    tmp_path: Path, text: str, feeding: tuple[tuple[int, int], ...]
+) -> None:
+    """# SAFETY: Danach entscheidet sich, ob ein Programm mit dem Taster fräsen würde (B-363)."""
+    summary = _interpret(tmp_path, f"{text}\nM2\n", start=_holding(9, 0.0))[1]
+    assert summary.feeding_tools == tuple(UsedTool(number, line) for number, line in feeding)
+    assert Summary.from_document(json.loads(summary.as_json())) == summary
+
+
 def test_an_oriented_spindle_is_noticed(tmp_path: Path) -> None:
     """# SAFETY: M19 hält sie an. LinuxCNC meldet der Vorschau weiter M3 (B-227)."""
     summary = _interpret(tmp_path, "F99 S900 M3\nG1 X9\nM+19 R0\nG1 X8\nm019 R90\nM2\n")[1]
@@ -2149,6 +2170,7 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         carried_from_start=SpindleSpeed(60.0, 63),
         carried_direction_lines=(66, 67),
         turning_tools=(replace(tool, line=69),),
+        feeding_tools=(replace(tool, line=70),),
         slowest_speed=SpindleSpeed(51.0, 52),
         fastest_speed=SpindleSpeed(53.0, 54),
         lost_speed_line=68,

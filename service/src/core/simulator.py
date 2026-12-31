@@ -185,7 +185,7 @@ class SimulatorRuntime:
             self._tool_table_snapshot,
             [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
             notes.tool_deviations,
-            notes.tool_in_spindle,
+            notes.last_tools,
         )
         return self._generated
 

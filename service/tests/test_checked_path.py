@@ -532,6 +532,29 @@ def test_a_cycle_goes_on_with_the_next_tool(text: str, line: int | None) -> None
     assert [(tool.number, tool.line) for tool in wrong] == ([] if line is None else [(7, line)])
 
 
+@pytest.mark.parametrize(
+    ("text", "turning", "feeding"),
+    [
+        ("S900 M3\nG2 X9 I2 F99", {9: 1}, {9: 2}),
+        ("G81 X1 Y1 Z-9 R2 F600", {}, {9: 1}),
+        # Nirgends steht ein M3 mit T7, und trotzdem dreht es sich, ab der Zeile danach.
+        ("S900 M3\nM70\nM5\nT7 M6\nM72\nG0 X1", {9: 1, 7: 6}, {}),
+        ("o1 sub\nM73\nM5\nT7 M6\no1 endsub\nS900 M3\no1 call\nG0 X1", {9: 6, 7: 8}, {}),
+        ("G38.3 Z-9 F99\nG1 Z2\nG2 X9 I2", {}, {}),
+    ],
+    ids=["arc", "cycle", "M72", "M73", "probing"],
+)
+def test_the_preview_knows_what_turns_and_what_mills(
+    text: str, turning: dict[int, int], feeding: dict[int, int]
+) -> None:
+    """# SAFETY: Danach entscheidet sich, ob ein Programm den Taster drehen oder mit ihm fräsen
+    würde (B-363). Was die Testhilfen nicht kennen, zeigt nur der echte Interpreter."""
+    start = StartState((5.0, 5.0, -5.0), tool=9, spindle=ToolData(9, 0.0, 6.0))
+    seen = _preview(f"{text}\nM2\n", start)
+    assert {tool.number: tool.line for tool in seen.turning_tools} == turning
+    assert {tool.number: tool.line for tool in seen.feeding_tools} == feeding
+
+
 def test_a_fault_in_a_subprogram_names_its_own_line() -> None:
     with pytest.raises(PreviewError) as error:
         _preview("G0 X9\nM98 P7\nM2\nO7\nG0 X12\nG999\nM99\n")

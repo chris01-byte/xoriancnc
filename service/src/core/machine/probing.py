@@ -15,6 +15,7 @@ from typing import Any, Final, Literal
 from core.machine import readings
 from core.machine.driver import Driver, OperationError, Steps
 from core.machine.offsets import Offsets, Vector
+from core.machine.probe_signal import RELEASED_AFTER_SECONDS
 from core.state_machine import AXES, AxisName, RejectionReason
 from core.texts import decimal_text
 
@@ -31,6 +32,7 @@ Kind = Literal[
     "calibrate_toolsetter",
 ]
 _AT_THE_TOOLSETTER: Final = frozenset({"tool_length", "calibrate_toolsetter"})
+_ON_THE_TABLE: Final[tuple[AxisName, ...]] = ("x", "y")
 _CALLED: Final[Mapping[Feeler, str]] = {"probe": "Der Taster", "toolsetter": "Der Messtaster"}
 
 # So viel weiter als beim ersten Mal sucht er beim zweiten.
@@ -39,11 +41,15 @@ _AGREE_WITHIN_MM: Final = 0.3
 # Näher an ihrer Grenze sucht keine Achse. Eine Suche ohne Weg ist für LinuxCNC ein Fehler.
 _SHORTEST_SEARCH_MM: Final = 0.3
 _ARRIVED_WITHIN_MM: Final = 0.001
+# Wo er auslöste, nennt LinuxCNC so genau, wie die Achse ihre Lage kennt: auf ein paar Schritte.
+_ON_THE_WAY_WITHIN_MM: Final = 0.05
 # Nach dem Loslassen wartet der Echtzeitteil 50 ms, ob es noch prellt.
 _FREE_WITHIN_SECONDS: Final = 0.5
 # Durch Rundung darf kein Ziel hinter der Grenze liegen, LinuxCNC lehnt es dann ab.
 _INSIDE_THE_LIMIT_MM: Final = 0.0002
-_JOGS_WITH_A_CONTACT_MM_MIN: Final = 120.0
+_JOGS_SLOWLY_MM_MIN: Final = 120.0
+# Ist die Achse so weit zurück, drückt dort nichts mehr. Dann klemmt er, oder ein Kabel ist ab.
+_PRESSES_NO_LONGER_MM: Final = 20.0
 
 
 @dataclass(frozen=True)
@@ -56,8 +62,8 @@ class ProbeSetup:
     """Schneller joggt niemand mit ihm. Er gäbe nicht weit genug nach."""
     proven: frozenset[str] = frozenset()
     """Deren Signal muss sich nicht zeigen, weil es kein Kabel gibt."""
-    last_tool: int | None = None
-    """Dieses Werkzeug steckte vor dem Neustart. Danach beginnt LinuxCNC mit einer leeren
+    last_tools: frozenset[int] = frozenset()
+    """Eines dieser Werkzeuge steckte vor dem Neustart. Danach beginnt LinuxCNC mit einer leeren
     Spindel."""
 
 
@@ -99,6 +105,43 @@ class _Cycle:
     """So heißt in Meldungen, wer dabei auslösen soll."""
 
 
+class _Contact:
+    """Verfolgt das Signal eines der beiden, und wohin die Maschine fuhr, als es kam."""
+
+    def __init__(self) -> None:
+        self._was_free, self._free_since = False, math.inf
+        self._furthest: dict[AxisName, tuple[int, float]] = {}
+        """In einer dieser Richtungen drückt etwas dagegen, und so weit kam die Achse darin. Leer,
+        solange nichts drückt oder niemand weiß, wohin es dabei ging."""
+
+    @property
+    def directions(self) -> dict[AxisName, int]:
+        """Nenne die Richtungen, in denen vielleicht etwas im Weg ist."""
+        return {axis: sign for axis, (sign, _) in self._furthest.items()}
+
+    def observe(
+        self, now: float, heading: Mapping[AxisName, int], here: Vector, *, is_tripped: bool
+    ) -> None:
+        """Kommt in jedem Takt. Kontakte prellen, also ist er erst nach einer Weile wieder frei."""
+        if not is_tripped:
+            self._free_since = min(self._free_since, now)
+            if now - self._free_since >= RELEASED_AFTER_SECONDS:
+                self._was_free, self._furthest = True, {}
+            return
+        if self._was_free:
+            self._furthest = {
+                axis: (sign, here[AXES.index(axis)]) for axis, sign in heading.items()
+            }
+        self._was_free, self._free_since = False, math.inf
+        for axis, (sign, furthest) in tuple(self._furthest.items()):
+            place = here[AXES.index(axis)]
+            if (furthest - place) * sign >= _PRESSES_NO_LONGER_MM:
+                # Und dabei bleibt es, auch wenn die Achse wieder dorthin fährt.
+                del self._furthest[axis]
+            elif (place - furthest) * sign > 0:
+                self._furthest[axis] = sign, place
+
+
 class Probing:
     """Fährt die Abläufe und verfolgt die Signale von Taster und Messtaster."""
 
@@ -118,6 +161,9 @@ class Probing:
         self._has_shown: dict[Feeler, bool] = {}
         """Falsch, solange einer ausgelöst ist, und wahr, sobald er danach wieder frei war."""
         self._begun: Callable[[], None] = lambda: None
+        self._heading: Mapping[AxisName, int] = {}
+        """Dorthin begann die letzte Fahrt. Leer, wenn sie nicht entlang der Achsen ging."""
+        self._contacts = {name: _Contact() for name in _CALLED}
         self.may_hold_the_probe = False
         """Der Taster steckt oder kann stecken, siehe ``tool_data.may_be_in``. Das trägt ein, wer
         den Werkzeugwechsel verfolgt."""
@@ -130,9 +176,9 @@ class Probing:
         return self._setup.tool
 
     @property
-    def last_tool(self) -> int | None:
-        """Nenne das Werkzeug, das vor dem Neustart steckte, soweit es jemand weiß."""
-        return self._setup.last_tool
+    def last_tools(self) -> frozenset[int]:
+        """Nenne, was vor dem Neustart gesteckt haben kann, soweit es jemand weiß."""
+        return self._setup.last_tools
 
     @property
     def holds_the_probe(self) -> bool:
@@ -155,6 +201,34 @@ class Probing:
                 self._has_shown[name] = False
             elif name in self._has_shown:
                 self._has_shown[name] = True
+        now, here = self._driver.clock(), self._here
+        for name, contact in self._contacts.items():
+            # Ein ausgesteckter Taster im Schrank drückt gegen nichts.
+            counts = name == "toolsetter" or self.may_hold_the_probe
+            is_tripped = counts and inputs.get(name, False)
+            contact.observe(now, self._heading, here, is_tripped=is_tripped)
+
+    def heads_to(self, directions: Mapping[AxisName, int]) -> None:
+        """Gleich beginnt eine Fahrt in diese Richtungen. Ohne eine geht sie irgendwohin."""
+        self._heading = directions
+
+    def obstacle_to_jogging(self, axis: AxisName, sign: int) -> str | None:
+        """Nenne, warum diese Achse jetzt nicht in diese Richtung joggen darf.
+
+        SAFETY: After a stop the probe may still press against the part, and nobody sees it on the
+        screen. Every further step in the same direction was carried out, twelve of them went 12 mm
+        into it. All the other directions stay free, for only the operator knows the way out.
+        """
+        for name, contact in self._contacts.items():
+            if contact.directions.get(axis) == sign:
+                return (
+                    f"{_CALLED[name]} ist in dieser Richtung schon gegen etwas gefahren. Bitte "
+                    "zurück, bis er wieder frei ist."
+                    if name == "probe"
+                    else "Hier drückt schon etwas auf den Messtaster. Bitte zurück, bis er wieder "
+                    "frei ist."
+                )
+        return None
 
     @property
     def proven(self) -> list[str]:
@@ -167,13 +241,16 @@ class Probing:
         """Nenne die höchste Geschwindigkeit, mit der jetzt jemand joggen darf.
 
         SAFETY: Only so fast that the axis stands before the probe is pressed in completely. And
-        slowly while it touches something: The realtime part stops a jog where a contact begins, and
-        after that nobody knows which direction leads away from the part.
+        slowly while anything is tripped: The realtime part stops a jog where a contact begins, and
+        after that nobody knows which direction leads away from it. Slowly as well until its signal
+        has shown up once: With its plug out nothing would stop the axis (B-369).
         """
+        presses = any(contact.directions for contact in self._contacts.values())
         if not self.may_hold_the_probe:
-            return math.inf
-        touches = self._inputs().get("probe", False)
-        return _JOGS_WITH_A_CONTACT_MM_MIN if touches else self._setup.jog_mm_min
+            return _JOGS_SLOWLY_MM_MIN if presses else math.inf
+        is_sure = "probe" in self.proven and not self._is_tripped
+        touches = presses or self._inputs().get("probe", False)
+        return self._setup.jog_mm_min if is_sure and not touches else _JOGS_SLOWLY_MM_MIN
 
     def obstacle_to(self, kind: Kind) -> tuple[RejectionReason, str] | None:
         """Nenne, warum dieser Ablauf jetzt nicht beginnen darf."""
@@ -233,7 +310,7 @@ class Probing:
         motion = Motion(**params["motion"])
         try:
             if kind in _AT_THE_TOOLSETTER:
-                yield from self._tool_length(params["at"], params["lowest_mm"], motion)
+                yield from self._tool_length(params, motion)
             else:
                 yield from self._with_fixed_feed(self._at_the_part(kind, params, motion))
             cycle.failure = None
@@ -294,17 +371,39 @@ class Probing:
             lower = yield from self._touch(axis, -1, motion)
             yield from self._pass(axis, (upper + lower) / 2.0, motion)
 
-    def _tool_length(self, at: Mapping[str, float], lowest: float, motion: Motion) -> Steps:
+    def _tool_length(self, params: Mapping[str, Any], motion: Motion) -> Steps:
         """Fahre ganz oben über den Messtaster, suche ihn nach unten und fahre wieder hinauf."""
-        self._require_inside("x", at["x"])
-        self._require_inside("y", at["y"])
+        for axis in _ON_THE_TABLE:
+            self._require_inside(axis, params["at"][axis])
         yield from self._traverse({"z": 0.0})
-        yield from self._traverse({"x": at["x"], "y": at["y"]})
-        yield from self._with_fixed_feed(self._down_to(lowest, motion))
+        yield from self._approach(params["center"], params["clear_mm"])
+        yield from self._with_fixed_feed(self._over_and_down(params, motion))
         yield from self._traverse({"z": 0.0})
 
-    def _down_to(self, lowest: float, motion: Motion) -> Steps:
-        yield from self._touch("z", -1, motion, until=lowest)
+    def _approach(self, center: Mapping[AxisName, float], clear_mm: float) -> Steps:
+        """Fahre im Eilgang so weit heran, wie das Werkzeug den Messtaster nicht berühren kann.
+
+        Es endet auf der Seite, auf der es beginnt. Näher als dort kommt es ihm unterwegs nirgends.
+        """
+        away = {axis: self._here[AXES.index(axis)] - center[axis] for axis in _ON_THE_TABLE}
+        side = max(_ON_THE_TABLE, key=lambda axis: abs(away[axis]))
+        if abs(away[side]) > clear_mm:
+            beside = center[side] + math.copysign(clear_mm, away[side])
+            yield from self._traverse({**center, side: beside})
+
+    def _over_and_down(self, params: Mapping[str, Any], motion: Motion) -> Steps:
+        """Fahre im Suchgang über den Messtaster und suche ihn dann nach unten.
+
+        SAFETY: Nobody knows how long the tool really is. One that hangs lower than the tool setter
+        even at the very top hit it from the side, in rapid.
+        """
+        too_long = (
+            "Das Werkzeug stößt schon ganz oben seitlich an den Messtaster. Es ist zu lang, um "
+            "darüberzufahren."
+        )
+        for axis in _ON_THE_TABLE:
+            yield from self._pass(axis, params["at"][axis], motion, too_long)
+        yield from self._touch("z", -1, motion, until=params["lowest_mm"])
 
     def _with_fixed_feed(self, steps: Steps) -> Steps:
         """Lass die Regler für den Vorschub nicht gelten, solange gesucht wird.
@@ -370,12 +469,13 @@ class Probing:
         machine = [*here[:index], target, *here[index + 1 :]]
         place = Offsets.of(stat).work_position(machine)
         words = " ".join(f"{name}{value:.9f}" for name, value in zip("XYZ", place, strict=True))
+        self.heads_to({axis: 1 if target > here[index] else -1})
         yield from self._travel(f"G38.3 {words} F{feed_mm_min:.9f}")
         if not stat.probe_tripped:
             return None
         contact = _vector(stat.probed_position)
         low, high = sorted((here[index], target))
-        if not low - _ARRIVED_WITHIN_MM <= contact[index] <= high + _ARRIVED_WITHIN_MM:
+        if not low - _ON_THE_WAY_WITHIN_MM <= contact[index] <= high + _ON_THE_WAY_WITHIN_MM:
             raise OperationError("LinuxCNC nennt eine Berührung, die nicht auf dem Weg liegt.")
         return contact
 
@@ -393,7 +493,7 @@ class Probing:
                 "sein Kabel einen Wackelkontakt?"
             )
 
-    def _pass(self, axis: AxisName, target: float, motion: Motion) -> Steps:
+    def _pass(self, axis: AxisName, target: float, motion: Motion, why: str | None = None) -> Steps:
         """Fahre an etwas vorbei. Auch das ist eine Suchfahrt: Löst er aus, ist etwas im Weg."""
         self._require_inside(axis, target)
         if abs(target - self._here[AXES.index(axis)]) < _ARRIVED_WITHIN_MM:
@@ -401,13 +501,15 @@ class Probing:
         obstacle = yield from self._search(axis, target, motion.fast_mm_min)
         if obstacle is not None:
             raise OperationError(
-                f"Auf dem Weg zur nächsten Stelle ist etwas im Weg, bei {axis.upper()} "
+                why
+                or f"Auf dem Weg zur nächsten Stelle ist etwas im Weg, bei {axis.upper()} "
                 f"{_mm(obstacle[AXES.index(axis)])} in Maschinenkoordinaten."
             )
 
     def _traverse(self, targets: Mapping[AxisName, float]) -> Steps:
         """Fahre im Eilgang zu diesen Maschinenkoordinaten."""
         words = " ".join(f"{axis.upper()}{place:.9f}" for axis, place in targets.items())
+        self.heads_to({})
         yield from self._travel(f"G53 G0 {words}")
         for axis, place in targets.items():
             if abs(self._here[AXES.index(axis)] - place) > _ARRIVED_WITHIN_MM:

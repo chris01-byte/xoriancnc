@@ -11,6 +11,8 @@ from core.machine.release_chain import AND, JOG_STOP_PIN, NAND, OR
 RELEASED_AFTER_SECONDS: Final = 0.05
 # LinuxCNC fragt in jedem Takt, ob der Jog enden soll.
 _JOG_ENDS_WITHIN_SECONDS: Final = 0.01
+# Kürzer als jeder Takt. So ist es genau einer.
+_ONE_CYCLE_SECONDS: Final = 0.0005
 
 IS_IN_THE_SPINDLE: Final = "xorian-probe-is-in"
 """Dieses Signal setzt der Maschinenprozess: LinuxCNC rechnet mit dem Taster."""
@@ -52,26 +54,41 @@ class ProbeSignal:
         if not self.exists:
             return {}
         sources = self._sources()
+        both = {"xorian-both": AND | 2, "xorian-contact-again": AND | 2}
         return {
             **({"xorian-probe-out": NAND | 1} if self._probe is not None else {}),
             **({"xorian-probe-counts": AND | 2} if self._is_told_apart else {}),
             "xorian-contact": OR | len(sources),
-            "xorian-jog-stop": OR | 2,
+            **(both if len(sources) > 1 else {}),
+            "xorian-jog-stop": OR | 1 + len(sources),
         }
 
     def loads(self) -> list[str]:
         """Lade, was sonst niemand braucht."""
-        return ["loadrt timedelay names=xorian-touch"] if self.exists else []
+        names = ",".join(self._touches())
+        return [f"loadrt timedelay names={names}"] if names else []
 
     def pulses(self) -> list[str]:
         """Nenne die Bausteine ``oneshot``. LinuxCNC lädt sie alle auf einmal."""
-        return ["xorian-touched"] if self.exists else []
+        names = [f"xorian-touched-{name}" for name in self._sources()]
+        return [*names, "xorian-second"] if len(names) > 1 else names
 
     def functions(self) -> list[str]:
         """Rechne den Weg in jedem Takt, am besten kurz bevor LinuxCNC das Signal liest."""
-        *before, last = self.gates() or [""]
-        names = [*before, "xorian-touch", "xorian-touched", last] if last else []
-        return [f"addf {name} servo-thread" for name in names]
+        touches, sources = self._touches(), self._sources()
+        order = (
+            "xorian-probe-out",
+            "xorian-probe-counts",
+            *touches,
+            *(f"xorian-touched-{name}" for name in sources),
+            "xorian-contact",
+            "xorian-both",
+            "xorian-second",
+            "xorian-contact-again",
+            "xorian-jog-stop",
+        )
+        present = {*self.gates(), *self.pulses(), *touches}
+        return [f"addf {name} servo-thread" for name in order if name in present]
 
     def wires(self) -> list[str]:
         """Verdrahte den Weg."""
@@ -93,23 +110,44 @@ class ProbeSignal:
                 f"net {MAY_BE_IN_THE_SPINDLE} => xorian-probe-counts.in-01",
                 "net xorian-probe-contact xorian-probe-counts.and",
             ]
+        sources = self._sources()
+        lines += [
+            "# A contact counts at once, its end only when it has stopped bouncing.",
+            "# LinuxCNC itself would stop a jog without a ramp (NO_PROBE_JOG_ERROR in the INI).",
+        ]
+        for number, (name, signal) in enumerate(sources.items()):
+            touch, touched = f"xorian-touch-{name}", f"xorian-touched-{name}"
+            also = f" xorian-both.in-{number:02d}" if len(sources) > 1 else ""
+            lines += [
+                f"net {signal} => {touch}.in",
+                f"setp {touch}.on-delay 0",
+                f"setp {touch}.off-delay {RELEASED_AFTER_SECONDS}",
+                f"net {touch} {touch}.out => xorian-contact.in-{number:02d} {touched}.in{also}",
+                f"setp {touched}.width {_JOG_ENDS_WITHIN_SECONDS}",
+                f"net {touched} {touched}.out => xorian-jog-stop.in-{number + 1:02d}",
+            ]
+        lines.append(f"net xorian-jog-stop xorian-jog-stop.or => {JOG_STOP_PIN}")
+        if len(sources) == 1:
+            return [*lines, "net xorian-contact xorian-contact.or => motion.probe-input"]
         return [
             *lines,
-            *(
-                f"net {signal} => xorian-contact.in-{number:02d}"
-                for number, signal in enumerate(self._sources())
-            ),
-            "# A contact counts at once, its end only when it has stopped bouncing.",
-            "net xorian-any-contact xorian-contact.or => xorian-touch.in",
-            "setp xorian-touch.on-delay 0",
-            f"setp xorian-touch.off-delay {RELEASED_AFTER_SECONDS}",
-            "net xorian-touch xorian-touch.out => motion.probe-input xorian-touched.in",
-            "# LinuxCNC itself would stop a jog without a ramp (NO_PROBE_JOG_ERROR in the INI).",
-            f"setp xorian-touched.width {_JOG_ENDS_WITHIN_SECONDS}",
-            "net xorian-touched xorian-touched.out => xorian-jog-stop.in-01",
-            f"net xorian-jog-stop xorian-jog-stop.or => {JOG_STOP_PIN}",
+            # SAFETY: LinuxCNC aborts a move only where a contact begins. With the tool setter
+            # tripped all day, for one by a broken wire, the probe went 36 mm into the part.
+            "# While one of them is tripped, a contact of the other one has to begin anew.",
+            "net xorian-both xorian-both.and => xorian-second.in",
+            f"setp xorian-second.width {_ONE_CYCLE_SECONDS}",
+            "net xorian-contact xorian-contact.or => xorian-contact-again.in-00",
+            "net xorian-not-second xorian-second.out-not => xorian-contact-again.in-01",
+            "net xorian-contact-again xorian-contact-again.and => motion.probe-input",
         ]
 
-    def _sources(self) -> list[str]:
+    def _touches(self) -> list[str]:
+        return [f"xorian-touch-{name}" for name in self._sources()]
+
+    def _sources(self) -> dict[str, str]:
+        """Nenne, wer auslösen kann, und sein Signal. Teilen sie sich eines, ist es einer."""
         probe = "xorian-probe-contact" if self._is_told_apart else self._probe
-        return [*dict.fromkeys(name for name in (probe, self._toolsetter) if name is not None)]
+        sources = {} if probe is None else {"probe": probe}
+        if self._toolsetter is not None and self._toolsetter != self._probe:
+            sources["toolsetter"] = self._toolsetter
+        return sources

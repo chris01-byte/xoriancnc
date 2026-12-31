@@ -43,12 +43,12 @@ from api.outbox import Outbox
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from api.status_reader import StatusReader, StatusSource
 from api.stop_memory import Stop, StopMemory
-from core.machine.driver import seconds_text
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import TOO_LONG, ProfileStoreError
 from core.program_store import ProgramStoreError
 from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
+from core.texts import seconds_text
 
 _LOGGER = logging.getLogger("xoriand.api")
 

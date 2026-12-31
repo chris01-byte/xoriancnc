@@ -18,6 +18,7 @@ from core.machine.control import Answer, ControlUnavailableError
 from core.machine_notes import Notes
 from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.tool_table import ToolTableError, ToolTableStore
+from core.zeroed_with import ZeroedWith
 from tests.fakes import (
     FakeMachineControl,
     command_service,
@@ -126,7 +127,8 @@ def test_a_new_table_is_loaded_by_linuxcnc_and_then_stored(
     validator.validate_tool_table(update["data"])
     assert read["data"] == update["data"]
     assert _written(control) == [[1]]
-    assert control.requests == [("tool.table.update", {"tools": [_as_linuxcnc_has_it(1)]})]
+    order = {"tools": [_as_linuxcnc_has_it(1)], "length_counts": True}
+    assert control.requests == [("tool.table.update", order)]
     # Daran merken alle Geräte, dass sie Vorschau und Tabelle neu laden müssen.
     assert after["preview_revision"] != before["preview_revision"]
     assert after["tool_table_checksum"] != before["tool_table_checksum"]
@@ -204,6 +206,8 @@ def test_a_table_that_cannot_be_stored_does_not_stay_in_linuxcnc(
     assert "nicht sicher gespeichert" in str(response["message"])
     assert _written(control) == ([] if fails == "writing" else [[2], []])
     assert len(control.names) == (0 if fails == "writing" else 2)
+    # Mit der alten Tabelle gilt auch die Länge des Werkzeugs wieder, das steckt.
+    assert all(order["length_counts"] for _, order in control.requests)
     assert control.tools == ToolsInUse()
     assert [tool.tool for tool in store.snapshot().tools] == [1]
 
@@ -458,17 +462,113 @@ def test_which_tool_is_in_the_spindle_outlives_a_restart(desk: Desk) -> None:
     assert (desk.tool["confirmed"], desk.tool["last_number"]) == (True, None)
 
 
+@pytest.mark.parametrize("change", ["aborted", "still open"])
 @pytest.mark.parametrize("is_told", [True, False])
-def test_after_an_aborted_change_nobody_knows_it(desk: Desk, is_told: bool) -> None:
+def test_until_a_change_is_confirmed_nobody_knows_it(
+    desk: Desk, is_told: bool, change: str
+) -> None:
     """# SAFETY: Vielleicht steckt schon das neue. Nach dem Neustart hieße es sonst „zuletzt T1“,
-    auch wenn seit dem Einschalten noch niemand gesagt hat, was steckt."""
+    auch wenn seit dem Einschalten noch niemand gesagt hat, was steckt. War das neue der Taster,
+    drehte sich die Spindel mit ihm (B-361)."""
     desk.control.tool_number = 1
     desk.service.drain_events()
-    assert desk.notes.tool_in_spindle == 1
+    assert desk.notes.last_tools == (1,)
     desk.control.tool_number, desk.control.tool_told = 1 if is_told else 0, is_told
-    desk.control.aborted_change = AbortedChange((2,), desk.control.tool_number)
+    if change == "aborted":
+        desk.control.aborted_change = AbortedChange((2,), desk.control.tool_number)
+    else:
+        desk.control.tool_change = {"request": 1, "tool": 2}
     desk.service.drain_events()
-    assert desk.notes.tool_in_spindle is None
+    assert (desk.notes.tool_in_spindle, desk.notes.last_tools) == (None, (1, 2))
+
+    # Damit endet die Steuerung und beginnt mit einer leeren Spindel. Niemand weiß es besser.
+    desk.control.aborted_change = desk.control.tool_change = None
+    desk.control.tool_number, desk.control.tool_told = 0, False
+    desk.service.drain_events()
+    assert desk.notes.last_tools == (1, 2)
+    assert (desk.tool["last_number"], desk.tool["doubtful_numbers"]) == (None, [1, 2])
+    validate_snapshot(desk.service.snapshot())
+    # Und noch ein Wechsel kommt dazu.
+    desk.control.tool_change = {"request": 1, "tool": 0}
+    desk.service.drain_events()
+    assert desk.notes.last_tools == (0, 1, 2)
+    # Bestätigt: Jetzt steht es fest, auch bevor die Notizen das wissen.
+    desk.control.tool_change, desk.control.tool_told = None, True
+    assert desk.tool["doubtful_numbers"] == []
+    desk.service.drain_events()
+    assert (desk.notes.last_tools, desk.tool["doubtful_numbers"]) == ((0,), [])
+
+
+def _saves(desk: Desk, length_mm: float) -> tuple[dict[str, Any], list[tuple[object, object]]]:
+    """Speichere T1 mit dieser Länge. Zurück kommen das Kommando und die Meldungen dazu."""
+    tools = [{**_tool(1, 1), "length_mm": length_mm}, _tool(2, 2)]
+    desk.service.drain_events()
+    answer = asyncio.run(execute(desk.service, "tool.table.update", {"tools": tools}))
+    said = [(event["severity"], event["message"]) for event in desk.service.drain_events()]
+    assert answer["status"] == "accepted" or said == []
+    return dict(desk.control.requests[-1][1]), said
+
+
+@pytest.mark.parametrize("length_mm", [8.0, 43.0])
+def test_a_new_length_of_the_tool_in_the_spindle_counts_at_once(
+    desk: Desk, length_mm: float
+) -> None:
+    """# SAFETY: T1 ist eben gemessen und in die Tabelle übernommen. Bisher rechnete LinuxCNC mit
+    der alten Länge weiter, und die Spitze stand tiefer, als auf dem Bildschirm stand (B-360)."""
+    desk.control.tool_number, desk.control.tool_length_mm = 1, 12.5
+    order, said = _saves(desk, length_mm)
+    assert order["length_counts"] is True
+    text = f"T1 ist jetzt {length_mm:g} mm lang, und so rechnet die Steuerung ab sofort."
+    assert said == [("info", text)]
+
+
+@pytest.mark.parametrize(
+    ("zeroed", "length_mm", "counts"),
+    [
+        (ZeroedWith(1, -60.0, 1, 12.5), 8.0, False),
+        (ZeroedWith(1, -60.0, 1, 12.5), 43.0, False),
+        # Wer nur einen abgenutzten Fräser nachstellt, will genau das.
+        (ZeroedWith(1, -60.0, 1, 12.5), 12.0, True),
+        # Mit einem anderen Werkzeug, einer anderen Länge, in einem anderen System, oder der
+        # Nullpunkt liegt längst woanders.
+        (ZeroedWith(1, -60.0, 2, 12.5), 8.0, True),
+        (ZeroedWith(1, -60.0, 1, 30.0), 8.0, True),
+        (ZeroedWith(2, -60.0, 1, 12.5), 8.0, True),
+        (ZeroedWith(1, -67.0, 1, 12.5), 8.0, True),
+    ],
+)
+def test_a_zero_point_keeps_the_length_it_was_set_with(
+    desk: Desk, zeroed: ZeroedWith, length_mm: float, counts: bool
+) -> None:
+    """# SAFETY: Beide gehören zusammen. Z ist mit 12,5 mm genullt. Gälte jetzt 8, führe schon die
+    nächste getippte Zeile um 4,5 mm zu tief."""
+    desk.control.tool_number, desk.control.tool_length_mm = 1, 12.5
+    desk.control.notes.change(zeroed_with=(zeroed,))
+    order, said = _saves(desk, length_mm)
+    assert order["length_counts"] is counts
+    ((severity, message),) = said
+    assert severity == ("info" if counts else "warning")
+    if not counts:
+        assert message == (
+            f"T1 ist jetzt {length_mm:g} mm lang. Z in G54 ist aber mit 12,5 mm genullt, und so "
+            "rechnet die Steuerung vorerst weiter. Bitte unter „Werkzeuge“ angeben, was wirklich "
+            "in der Spindel steckt, und Z danach neu setzen."
+        )
+
+
+@pytest.mark.parametrize(
+    "case", ["no compensation", "sideways", "another tool", "the same", "refused"]
+)
+def test_only_a_length_in_force_is_worth_a_message(desk: Desk, case: str) -> None:
+    """Neben einer eigenen Korrektur, etwa mit „G43.1 X5“, lässt der Maschinenprozess alles, wie es
+    ist. Dann darf auch nicht dastehen, dass jetzt die neue Länge gilt."""
+    desk.control.tool_number = 2 if case == "another tool" else 1
+    desk.control.tool_length_mm = 0.0 if case == "no compensation" else 12.5
+    desk.control.tool_side_mm = 5.0 if case == "sideways" else 0.0
+    if case == "refused":
+        desk.control.answers["tool.table.update"] = Answer("not_executed", "Probe")
+    order, said = _saves(desk, 12.5 if case == "the same" else 8.0)
+    assert (order["length_counts"], said) == (True, [])
 
 
 def test_naming_a_tool_brings_its_length(desk: Desk) -> None:

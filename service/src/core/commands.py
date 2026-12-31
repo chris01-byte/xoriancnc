@@ -54,8 +54,15 @@ from core.state_machine import (
     check_control,
 )
 from core.status_fields import add_field
-from core.texts import decimal_text
-from core.tool_data import ToolData, ToolsInUse, deviations, may_be_in, tool_documents
+from core.texts import decimal_text, seconds_text
+from core.tool_data import (
+    SAY_WHAT_IS_IN_IT,
+    ToolData,
+    ToolsInUse,
+    deviations,
+    may_be_in,
+    tool_documents,
+)
 from core.tool_table import (
     StagedToolTable,
     ToolDefinition,
@@ -66,6 +73,7 @@ from core.tool_table import (
 from core.typed_line import act_of, obstacle_to
 from core.zero_history import PLACES, Cause, Change, by_axis
 from core.zero_points import Act, ZeroPoints, origin_number
+from core.zeroed_with import NEGLIGIBLE_MM, is_zeroed_with
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -73,6 +81,7 @@ _LOGGER = logging.getLogger("xoriand.commands")
 _ANSWER_TIMEOUT_SECONDS = 10.0
 # Mehr nimmt auch die Werkzeugtabelle nicht an.
 _LONGEST_TOOL_MM = 1000.0
+_SAME_LENGTH_MM = 0.001
 
 
 class MachineControl(ProgramMachine, Protocol):
@@ -160,6 +169,29 @@ class _PendingToolChange:
             "since": self.since,
             "spindle_at_rest": spindle_at_rest,
         }
+
+
+@dataclass(frozen=True)
+class _NewLength:
+    """Das Werkzeug in der Spindel steht jetzt mit einer anderen Länge in der Tabelle."""
+
+    tool: int
+    was_mm: float
+    is_mm: float
+    zeroed_in: str | None
+    """In diesem Nullpunktsystem ist Z mit ihm und der alten Länge genullt. Dann gilt sie weiter."""
+
+    @property
+    def text(self) -> str:
+        """Sage dem Bediener, womit die Steuerung jetzt rechnet."""
+        was, now = (decimal_text(round(mm, 3)) for mm in (self.was_mm, self.is_mm))
+        if self.zeroed_in is None:
+            return f"T{self.tool} ist jetzt {now} mm lang, und so rechnet die Steuerung ab sofort."
+        return (
+            f"T{self.tool} ist jetzt {now} mm lang. Z in {self.zeroed_in.upper()} ist aber mit "
+            f"{was} mm genullt, und so rechnet die Steuerung vorerst weiter. Bitte "
+            f"{SAY_WHAT_IS_IN_IT}, und Z danach neu setzen."
+        )
 
 
 class _InvalidCommandParametersError(ValueError):
@@ -294,9 +326,9 @@ class MachineCommandService:
         elif action == "mdi.execute":
             line, basis = str(params["line"]), self._control.basis()
             loaded, probe = self.programs.copy, self._profile.probe
-            last_tool = None if basis.tool_told else self._control.notes.now.tool_in_spindle
+            last_tools = () if basis.tool_told else self._control.notes.now.last_tools
             number = None if probe is None else probe.tool
-            is_in = may_be_in(number, basis.start.tool, basis.aborted_change, last_tool)
+            is_in = may_be_in(number, basis.start.tool, basis.aborted_change, last_tools)
             obstacle = obstacle_to(
                 line,
                 self._profile.spindle,
@@ -542,11 +574,12 @@ class MachineCommandService:
     async def _put_tools_in_force(
         self, table: ToolTableSnapshot, staged: StagedToolTable, sent_at: float | None
     ) -> None:
-        before = self._control.tools
+        before, change = self._control.tools, self._new_length(table)
         content = table.as_linuxcnc_file().encode("utf-8")
         previous = await asyncio.to_thread(self._control.write_tool_file, content)
         try:
-            await self._load_tools(table.as_tool_data(), sent_at)
+            counts = change is None or change.zeroed_in is None
+            await self._load_tools(table.as_tool_data(), sent_at, length_counts=counts)
             await asyncio.to_thread(staged.put_in_force)
         except Exception:
             # SAFETY: The file as LinuxCNC had left it, not as stored here: ``G10 L1`` may have
@@ -555,11 +588,35 @@ class MachineCommandService:
             if self._control.tools != before:
                 await self._return_to(before)
             raise
+        if change is not None:
+            self._events.append(new_event("message", "info" if counts else "warning", change.text))
+
+    def _new_length(self, wanted: ToolTableSnapshot) -> _NewLength | None:
+        """Nenne die neue Länge des Werkzeugs in der Spindel, falls bisher seine alte gilt."""
+        basis = self._control.basis()
+        number, offsets = basis.start.tool, basis.start.offsets
+        was = basis.tools.get(number)
+        now = next((tool for tool in wanted.as_tool_data() if tool.number == number), None)
+        if was is None or now is None:
+            return None
+        its = was.x_mm, was.y_mm, was.length_mm
+        if any(abs(a - b) > _SAME_LENGTH_MM for a, b in zip(offsets.tool, its, strict=True)):
+            return None
+        differs_by = abs(now.length_mm - was.length_mm)
+        if differs_by <= _SAME_LENGTH_MM:
+            return None
+        # SAFETY: Zero point and length belong together. With a shorter one the next typed line
+        # would go too deep by the difference. Who only adjusts a worn cutter wants exactly that.
+        belong_together = differs_by > NEGLIGIBLE_MM and is_zeroed_with(
+            self._control.notes.now.zeroed_with, basis.zero, offsets.system, number, was.length_mm
+        )
+        zeroed_in = offsets.wcs if belong_together else None
+        return _NewLength(number, was.length_mm, now.length_mm, zeroed_in)
 
     async def _return_to(self, before: ToolsInUse) -> None:
         """LinuxCNC rechnet schon mit der neuen Tabelle, gespeichert ist weiter die alte."""
         try:
-            await self._load_tools(before.tools, None)
+            await self._load_tools(before.tools, None, length_counts=True)
         except (CommandRejectedError, ControlUnavailableError):
             # Vorschau und Startprüfung nehmen, was LinuxCNC hat. Nur die Anzeige stimmt nicht.
             message = (
@@ -568,8 +625,11 @@ class MachineCommandService:
             )
             self._events.append(new_event("message", "error", message))
 
-    async def _load_tools(self, tools: Sequence[ToolData], sent_at: float | None) -> None:
-        await self._send("tool.table.update", {"tools": tool_documents(tools)}, sent_at)
+    async def _load_tools(
+        self, tools: Sequence[ToolData], sent_at: float | None, *, length_counts: bool
+    ) -> None:
+        params = {"tools": tool_documents(tools), "length_counts": length_counts}
+        await self._send("tool.table.update", params, sent_at)
 
     # ---- Strecke messen ----------------------------------------------------------------------
 
@@ -700,6 +760,8 @@ class MachineCommandService:
             if spindle is None or spindle["at_rest"] is False:
                 text = "Die Spindel steht noch nicht. Bitte warten, bis sie ausgelaufen ist."
                 raise CommandRejectedError("busy", text)
+            if spindle["at_rest"] is None:
+                self._wait_until_she_may_stand()
             self._probing.begins(order)
             try:
                 await self._send(f"probe.{kind}", order.params, sent_at)
@@ -707,6 +769,25 @@ class MachineCommandService:
                 if not error.begun:
                     self._probing.refused()
                 raise
+
+    def _wait_until_she_may_stand(self) -> None:
+        """Lehne ab, solange die Spindel gerade erst ausgeschaltet ist und niemand sie misst.
+
+        SAFETY: A cutter that still turns ruins the tool setter. She runs down about as long as she
+        runs up, and that is all anybody knows without a drive that answers (B-367).
+        """
+        machine = self._control.machine
+        spindle = {} if machine is None else cast(Mapping[str, object], machine["spindle"])
+        switched_at = cast(float | None, spindle.get("switched_at"))
+        if switched_at is None:
+            return
+        still = (self._profile.spindle.spinup_s or 0.0) - (time.monotonic() - switched_at)
+        if still > 0:
+            text = (
+                "Die Spindel ist gerade erst ausgeschaltet, und niemand misst, ob sie schon steht. "
+                f"Bitte noch {seconds_text(math.ceil(still), digits=0)} warten."
+            )
+            raise CommandRejectedError("busy", text)
 
     def _is_a_probe(self, number: int) -> bool:
         """Melde, ob dieses Werkzeug in der Tabelle als Taster steht."""
@@ -875,14 +956,24 @@ class MachineCommandService:
             deviating = deviations(found.tools, self._tool_table_snapshot().as_tool_data())
             if deviating != now.tool_deviations:
                 notes.change(tool_deviations=deviating)
-        is_doubtful = machine["aborted_change"] is not None
-        if machine["tool_told"] or is_doubtful:
-            # SAFETY: After an aborted change nobody knows which of the two is in, not even if
-            # nobody has said it since the start. The next start named the old one.
-            number = cast(Mapping[str, int], machine["tool"])["number"]
-            known = None if is_doubtful else number
-            if known != now.tool_in_spindle:
-                notes.change(tool_in_spindle=known)
+        aborted = cast(Mapping[str, Sequence[int]] | None, machine["aborted_change"])
+        requested = cast(Mapping[str, int] | None, machine["tool_change"])
+        # SAFETY: From the request until somebody confirms it nobody knows which of the two is in,
+        # nor after an aborted change. The next start named the old one, and with the probe in it
+        # the spindle turned (B-361).
+        wanted = {
+            *(aborted["wanted"] if aborted is not None else ()),
+            *((requested["tool"],) if requested is not None else ()),
+        }
+        if not machine["tool_told"] and not wanted:
+            return
+        known: int | None = cast(Mapping[str, int], machine["tool"])["number"]
+        doubt: tuple[int, ...] = ()
+        if wanted:
+            before = {known} if machine["tool_told"] else {*now.last_tools}
+            known, doubt = None, tuple(sorted(before | wanted))
+        if (known, doubt) != (now.tool_in_spindle, now.tools_in_doubt):
+            notes.change(tool_in_spindle=known, tools_in_doubt=doubt)
 
     def _pending(self, spindle: Mapping[str, object] | None) -> list[dict[str, object]]:
         """Nenne, worauf die Maschine wartet, bis jemand bestätigt."""
@@ -940,7 +1031,10 @@ class MachineCommandService:
         if "tool" in snapshot:
             tool = cast(Mapping[str, object], snapshot["tool"])
             last = None if tool["confirmed"] else notes.tool_in_spindle
-            snapshot["tool"] = {**tool, "last_number": last}
+            doubtful = tool["doubtful_numbers"]
+            if not tool["confirmed"] and not doubtful:
+                doubtful = list(notes.tools_in_doubt)
+            snapshot["tool"] = {**tool, "last_number": last, "doubtful_numbers": doubtful}
         if "probing" in snapshot:
             seen = cast(Mapping[str, object], snapshot["probing"])
             add_field(snapshot, "probing", lambda: self._probing.document(seen), self._faults)
