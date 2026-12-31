@@ -264,6 +264,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .probing__description {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+  }
+
   .setup-view .jog,
   .program-view,
   .program-view:has(> .note) {

@@ -228,7 +228,6 @@ export function App() {
               <SetupView
                 availability={setupAvailability}
                 choice={jogChoice}
-                messages={state.messages}
                 onMeasure={shown.measureFrom}
                 onZero={() => shown.choose('work')}
                 sendCommand={sendCommand}
@@ -245,12 +244,7 @@ export function App() {
                 status={machine}
               />
             ) : activeView === 'tools' ? (
-              <ToolsView
-                messages={state.messages}
-                sendCommand={sendCommand}
-                status={machine}
-                toolTable={toolTable}
-              />
+              <ToolsView sendCommand={sendCommand} status={machine} toolTable={toolTable} />
             ) : activeView === 'diagnostics' ? (
               <DiagnosticsView
                 connection={state.connection}

@@ -33,7 +33,6 @@ const stoppingActions: ReadonlySet<CommandAction> = new Set<CommandAction>([
   'program.stop',
   'machine.disable',
   'jog.stop',
-  'probe.abort',
 ]);
 
 export interface WebSocketLike {

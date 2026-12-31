@@ -229,27 +229,6 @@ export const dialogFaults: readonly FaultyFile[] = [
     ],
   },
   {
-    file: 'components/probe-dialog.tsx',
-    tests: ['probe-dialog'],
-    faults: [
-      [
-        'Antasten startet ungelesen',
-        'disabled={!isSettled} onClick={() => void start()}',
-        'onClick={() => void start()}',
-      ],
-      [
-        'Messung wird ungelesen übernommen',
-        'disabled={!isSettled} onClick={() => void apply()}',
-        'onClick={() => void apply()}',
-      ],
-      [
-        'Antastergebnis lässt sich nach 0,7 s übernehmen',
-        "(result?.resultId ?? null), 'surpriseMs')",
-        '(result?.resultId ?? null))',
-      ],
-    ],
-  },
-  {
     file: 'features/setup/homing-dialog.tsx',
     tests: ['setup-view'],
     faults: [
@@ -410,10 +389,5 @@ export const dialogFaults: readonly FaultyFile[] = [
         'const isUncertain = false;',
       ],
     ],
-  },
-  {
-    file: 'features/setup/probe-choice.tsx',
-    tests: ['probe-dialog', 'setup-view', 'unavailable-functions'],
-    faults: [['Antasten: jede Wahl tastet eine Kante an', 'setKind(name)', "setKind('edge')"]],
   },
 ];

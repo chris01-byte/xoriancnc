@@ -32,9 +32,10 @@
               "properties": {
                 "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Unter dieser Nummer steht er in der Werkzeugtabelle." },
                 "tripped": { "$ref": "#/$defs/tripped" },
-                "proven": { "$ref": "#/$defs/proven" }
+                "proven": { "$ref": "#/$defs/proven" },
+                "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weiter sucht er nicht." }
               },
-              "required": ["tool", "tripped", "proven"],
+              "required": ["tool", "tripped", "proven", "max_search_distance_mm"],
               "additionalProperties": false
             },
             { "type": "null" }

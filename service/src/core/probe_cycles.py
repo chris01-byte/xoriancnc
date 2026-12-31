@@ -394,7 +394,10 @@ class ProbeCycles:
         """Ergänze, was der Maschinenprozess von den Tastern sieht, zur Form aus
         ``probe.schema.json``."""
         document = {**seen, "result": None if self._result is None else self._result.as_document()}
-        setter = self._profile.toolsetter
+        probe, setter = self._profile.probe, self._profile.toolsetter
+        if probe is not None:
+            furthest_mm = probe.max_search_distance_mm
+            document["probe"] = {**seen["probe"], "max_search_distance_mm": furthest_mm}
         if setter is not None:
             reference = self._control.notes.now.toolsetter_reference
             if reference is not None and reference.at_mm != (setter.x_mm, setter.y_mm):

@@ -71,6 +71,16 @@
   min-height: 64px;
 }
 
+/* Mit einem Satz darüber, der immer zu lesen ist. */
+.dialog__actions--told {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dialog__actions--told > .note {
+  grid-column: 1 / -1;
+}
+
 /* SAFETY: Two directions of one axis never touch each other. Whoever slips takes the wrong one. */
 .leave-limit__ways {
   display: grid;
@@ -216,6 +226,108 @@
 
 .facts dt {
   color: var(--color-text-muted);
+}
+
+/* Antasten. Links die Skizze, rechts, was zu tun ist. Wo jemand wählt, wohin es geht, liegen die
+   Skizzen auf den Tasten. */
+.dialog.probing {
+  width: min(760px, 100%);
+}
+
+.probing__kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 6px;
+}
+
+.probing__description {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+/* Ohne Tasten darunter, solange die Achsen fahren. */
+.probing__description:last-child {
+  padding-bottom: 18px;
+}
+
+.probing__text {
+  display: grid;
+  gap: 12px;
+}
+
+.sketch-key {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  width: 100%;
+  padding: 4px 0;
+}
+
+.sketch-key .sketch {
+  width: min(104px, 100%);
+}
+
+.sketch {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-line);
+  background: var(--color-field);
+}
+
+.sketch :is(path, circle) {
+  vector-effect: non-scaling-stroke;
+}
+
+.sketch :is(.sketch__part, .sketch__table, .sketch__spindle, .sketch__plate) {
+  fill: var(--color-key-edge);
+  stroke: var(--color-text);
+  stroke-width: 1.5;
+}
+
+.sketch .sketch__table {
+  fill: var(--color-key);
+}
+
+.sketch :is(.sketch__tool, .sketch__body) {
+  fill: var(--color-key-off-text);
+  stroke: var(--color-text);
+  stroke-width: 1.5;
+}
+
+.sketch .sketch__stylus {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 2;
+}
+
+.sketch :is(.sketch__probe, .sketch__chosen) {
+  fill: var(--color-preview-active);
+  stroke: var(--color-text);
+  stroke-width: 1;
+}
+
+.sketch .sketch__contact {
+  fill: none;
+  stroke: var(--color-preview-active);
+  stroke-dasharray: 3 2;
+  stroke-width: 1.5;
+}
+
+.sketch :is(.sketch__way, .sketch__around) {
+  fill: none;
+  stroke: var(--color-action);
+  stroke-width: 3;
+}
+
+.sketch .sketch__around {
+  stroke-dasharray: 5 3;
+  stroke-width: 2;
+}
+
+.sketch .sketch__tip {
+  fill: var(--color-action);
 }
 
 /* Werkzeugwechsel. Der Knopf liegt immer an derselben Stelle, wie lang der Text auch ist: Der

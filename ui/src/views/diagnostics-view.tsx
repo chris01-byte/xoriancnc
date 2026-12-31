@@ -4,8 +4,10 @@ import type { LogApi } from '../api/log-api';
 import {
   axes,
   type ControlState,
+  type FeelerState,
   type LinkState,
   type NetworkState,
+  type ProbingState,
   readNetwork,
   type ReleaseChain,
   type StatusData,
@@ -38,7 +40,13 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
       <div className="diagnostics-view__panes">
         <Pane title={de.diagnostics.io}>
           <Known missing={missing} value={machine?.io}>
-            {(io) => <IoSignals hasCard={machine?.link?.hostmot2 !== 'sim'} io={io} />}
+            {(io) => (
+              <IoSignals
+                hasCard={machine?.link?.hostmot2 !== 'sim'}
+                io={io}
+                probing={machine?.probing}
+              />
+            )}
           </Known>
         </Pane>
         <Pane title={de.diagnostics.release}>
@@ -139,9 +147,10 @@ interface IoSignalsProps {
   /** Im Simulator gibt es keine Karte, an der ein Antrieb etwas melden könnte. */
   hasCard: boolean;
   io: StatusFields['io'];
+  probing: ProbingState | undefined;
 }
 
-function IoSignals({ hasCard, io }: IoSignalsProps) {
+function IoSignals({ hasCard, io, probing }: IoSignalsProps) {
   const { free, triggered } = de.diagnostics;
   const switches = ['min', 'max', 'home'] as const;
   return (
@@ -176,9 +185,17 @@ function IoSignals({ hasCard, io }: IoSignalsProps) {
         </tbody>
       </table>
       <dl className="signals">
-        <Signal label={de.diagnostics.probe} state={stateOf(io.probe, 'notable')}>
-          {io.probe === null ? de.diagnostics.notConnected : io.probe ? triggered : free}
-        </Signal>
+        {probing === undefined
+          ? null
+          : (['probe', 'toolsetter'] as const).map((name) => (
+              <Signal
+                key={name}
+                label={de.diagnostics[name]}
+                state={stateOf(probing[name]?.tripped ?? null, 'notable')}
+              >
+                {feelerText(probing[name])}
+              </Signal>
+            ))}
         {/* Die Rückmeldung kommt an, solange Not-Aus nicht gedrückt ist. */}
         <Signal label={de.diagnostics.estop} state={io.estop_feedback ? 'normal' : 'fault'}>
           {io.estop_feedback ? free : triggered}
@@ -226,6 +243,15 @@ function IoSignals({ hasCard, io }: IoSignalsProps) {
 function stateOf(isActive: boolean | null, active: SignalState): SignalState {
   if (isActive === null) return 'unknown';
   return isActive ? active : 'normal';
+}
+
+/** SAFETY: Whether his plug is in nobody knows before somebody has tapped him. So it says so. */
+function feelerText(feeler: FeelerState | null): string {
+  if (feeler === null) return de.diagnostics.notConnected;
+  const { proven, tripped } = feeler;
+  if (tripped === null) return de.common.unknown;
+  const state = tripped ? de.diagnostics.triggered : de.diagnostics.free;
+  return proven ? state : interpolate(de.diagnostics.unproven, { state });
 }
 
 function faultText(isFaulty: boolean | null): string {

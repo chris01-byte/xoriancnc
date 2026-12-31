@@ -185,6 +185,12 @@
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
 }
 
+/* Mit einer Skizze auf jeder Taste. */
+.choice--sketches {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+}
+
 /* Mit einem Namen unter der Kennung, etwa dem Programm unter dem Nullpunktsystem. */
 .choice--named {
   grid-auto-flow: row;

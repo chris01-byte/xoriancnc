@@ -9,7 +9,14 @@ import { de } from '../src/i18n/de';
 import type { SetupActionAvailability } from '../src/state/action-availability';
 import { pressGuard } from '../src/state/press-guard';
 import { SetupView } from '../src/views/setup-view';
-import { baseStatus, cardStatus, rejectedResponse, withoutField } from './fixtures';
+import {
+  baseStatus,
+  cardStatus,
+  probeStatus,
+  rejectedResponse,
+  withoutField,
+  withResult,
+} from './fixtures';
 import { expectTextFocused } from './focus';
 import { pointer } from './pointer';
 
@@ -972,6 +979,67 @@ describe('Einrichten', () => {
     expect(await screen.findByRole('button', { name: 'Zurücknehmen' })).toBeEnabled();
     rendered.rerender(view({ ...available, wcs: false }));
     expect(button('Zurücknehmen')).toBeDisabled();
+  });
+
+  it('tastet am Teil an und zeigt nach dem Übernehmen, wo die Achsen am Werkstück stehen', async () => {
+    const onZero = vi.fn();
+    const seen = (status: StatusData) => (
+      <View availability={available} onZero={onZero} status={status} />
+    );
+    const { rerender } = render(seen(probeStatus));
+    choose(de.probing.title);
+    // Den Taster selbst misst man unter „Werkzeuge“.
+    const { kinds } = de.probing;
+    for (const name of [kinds.edge, kinds.corner_inside, kinds.bore, kinds.surface]) {
+      expect(button(name)).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('button', { name: kinds.calibrate_tip })).not.toBeInTheDocument();
+    rerender(seen(withResult()));
+    choose(de.probing.apply);
+    await act(async () => undefined);
+    expect(sendCommand).toHaveBeenLastCalledWith(
+      'probe.apply',
+      expect.objectContaining({ wcs: 'g54' }),
+    );
+    expect(onZero).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('sagt auf der Taste und im Dialog, wenn es an dieser Maschine keinen Taster gibt', () => {
+    const probing = { ...baseStatus.probing, probe: null };
+    const { rerender } = render(view(available, { ...baseStatus, probing }));
+    expect(button(/^Antasten/)).toHaveTextContent(de.probing.missing);
+    choose('Antasten' + de.probing.missing);
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.probing.why.noProbe);
+    choose(de.dialog.close);
+    // SAFETY: Ist er nicht zu lesen, weiß das niemand.
+    rerender(view(available, withoutField('probing')));
+    expect(button('Antasten')).toBeDisabled();
+  });
+
+  it('SAFETY: joggt mit dem Taster nicht schneller, als auf dem Schirm steht', () => {
+    render(view(available, probeStatus));
+    const speeds = () =>
+      [...document.querySelectorAll('.jog__speeds dd')].map((value) => value.textContent);
+    // 10 % von 6000 und 3000 mm/min liegen darunter.
+    expect(speeds().slice(0, 3)).toEqual(['600', '600', '300']);
+    choose('100 %');
+    expect(speeds()).toEqual([
+      '1860',
+      '1860',
+      '1860',
+      de.technology.feedUnit,
+      'mit dem Taster nicht schneller als 1860',
+    ]);
+    fireEvent.click(jogKey('X', 'plus'));
+    expect(sendCommand).toHaveBeenLastCalledWith(
+      'jog.increment',
+      expect.objectContaining({ axis: 'x', velocity_mm_min: 1860 }),
+    );
+    cleanup();
+    render(view());
+    choose('100 %');
+    expect(speeds()).toEqual(['6000', '6000', '3000', de.technology.feedUnit]);
   });
 
   it('misst eine Strecke ab hier und lässt die Istwerte sie zeigen', async () => {

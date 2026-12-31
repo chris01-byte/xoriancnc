@@ -375,8 +375,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Bei der Referenzfahrt sagt niemand, dass die Spindel dreht',
-        "    case 'homing':\n    case 'jogging':\n",
-        "    case 'jogging':\n",
+        "    case 'homing':\n    case 'probing':\n",
+        "    case 'probing':\n",
       ],
     ],
   },

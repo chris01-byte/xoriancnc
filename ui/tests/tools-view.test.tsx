@@ -7,7 +7,13 @@ import { de } from '../src/i18n/de';
 import { pressGuard } from '../src/state/press-guard';
 import { useToolTable } from '../src/state/use-tool-table';
 import { ToolsView } from '../src/views/tools-view';
-import { acceptedResponse, baseStatus, rejectedResponse, withoutField } from './fixtures';
+import {
+  acceptedResponse,
+  baseStatus,
+  rejectedResponse,
+  withoutField,
+  withResult,
+} from './fixtures';
 
 const mill: ToolEntry = {
   tool: 1,
@@ -67,9 +73,7 @@ function View({
 }) {
   const checksum = status?.tool_table_checksum ?? null;
   const toolTable = useToolTable(sendCommand, { checksum, isOnline });
-  return (
-    <ToolsView messages={[]} sendCommand={sendCommand} status={status} toolTable={toolTable} />
-  );
+  return <ToolsView sendCommand={sendCommand} status={status} toolTable={toolTable} />;
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -827,26 +831,82 @@ describe('Werkzeuglänge', () => {
     seen.mockRestore();
   });
 
+  const { probe, toolsetter } = baseStatus.probing;
+  const { kinds } = de.probing;
   it.each([
-    ['kein Messtaster da ist', { toolsetter_configured: false }, de.probe.noToolsetter],
-    ['kein Tastereingang da ist', { probe_configured: false }, de.probe.noInput],
-  ])('sagt, warum sie sich nicht messen lässt, wenn %s', async (_case, change, reason) => {
-    const status = { ...baseStatus, io: { ...baseStatus.io, ...change } };
-    render(<View sendCommand={toolService().sendCommand} status={status} />);
+    ['beide', { probe, toolsetter }, [kinds.tool_length, kinds.calibrate_toolsetter]],
+    ['beide', { probe, toolsetter }, [kinds.calibrate_length, kinds.calibrate_tip]],
+    ['nur den Messtaster', { probe: null, toolsetter }, [kinds.tool_length]],
+    ['nur den Taster', { probe, toolsetter: null }, [kinds.calibrate_tip]],
+  ])('misst mit dem, was es gibt: %s', async (_case, feelers, offered) => {
+    const probing = { ...baseStatus.probing, ...feelers };
+    render(<View sendCommand={toolService().sendCommand} status={{ ...baseStatus, probing }} />);
     await loaded();
-    fireEvent.click(button(new RegExp(de.tools.measureLength)));
-    expect(screen.getByRole('dialog')).toHaveTextContent(reason);
+    press(de.tools.measure);
+    for (const name of offered) expect(button(name)).toBeInTheDocument();
+    if (feelers.toolsetter === null) {
+      expect(screen.queryByRole('button', { name: kinds.tool_length })).not.toBeInTheDocument();
+    }
+    if (feelers.probe === null) {
+      expect(screen.queryByRole('button', { name: kinds.calibrate_tip })).not.toBeInTheDocument();
+    }
   });
 
-  it('fragt vor dem Messen, welches Werkzeug, und lässt es bestätigen', async () => {
-    const { sendCommand } = toolService();
-    render(<View sendCommand={sendCommand} />);
+  it('sagt, warum sich nichts messen lässt, wenn es weder den einen noch den anderen gibt', async () => {
+    const probing = { ...baseStatus.probing, probe: null, toolsetter: null };
+    render(<View sendCommand={toolService().sendCommand} status={{ ...baseStatus, probing }} />);
     await loaded();
-    press(de.tools.measureLength);
-    const choice = within(screen.getByRole('group', { name: de.probe.tool }));
-    expect(choice.getByRole('button', { name: 'T1' })).toHaveAttribute('aria-pressed', 'true');
-    press(de.probe.start);
-    press(de.probe.startConfirm);
-    await waitFor(() => expect(sendCommand).toHaveBeenCalledWith('probe.tool_length', { tool: 1 }));
+    expect(button(new RegExp(de.tools.measure))).toHaveTextContent(de.probing.missing);
+    fireEvent.click(button(new RegExp(de.tools.measure)));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.probing.why.neither);
+    press(de.dialog.close);
+    cleanup();
+    render(<View sendCommand={toolService().sendCommand} status={withoutField('probing')} />);
+    await loaded();
+    expect(button(de.tools.measure)).toBeDisabled();
+  });
+
+  /** T1 ist eben gemessen. */
+  const measured = (status = baseStatus) =>
+    withResult({ kind: 'tool_length', length_mm: 40.25, spot: null, tool: 1 }, status);
+
+  it('trägt die gemessene Länge ein und lässt alle anderen Werkzeuge, wie sie sind', async () => {
+    const service = toolService();
+    const { rerender } = render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press(de.tools.measure);
+    press(kinds.tool_length);
+    rerender(<View sendCommand={service.sendCommand} status={measured()} />);
+    press(de.probing.save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(service.updates()).toEqual([[drill, { ...mill, length_mm: 40.25 }]]);
+    expect(service.sendCommand).toHaveBeenCalledWith(
+      'tool.table.update',
+      expect.objectContaining({ based_on: 'c1' }),
+    );
+  });
+
+  it('SAFETY: sagt, warum sie nicht eingetragen ist, und bleibt dabei offen', async () => {
+    const service = toolService();
+    const { rerender } = render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press(de.tools.measure);
+    rerender(<View sendCommand={service.sendCommand} status={measured()} />);
+    service.sendCommand.mockResolvedValue(rejectedResponse('x', 'table_outdated', 'Zu alt.'));
+    press(de.probing.save);
+    expect(await screen.findByText('Zu alt.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('40,25 mm');
+  });
+
+  it('SAFETY: vor dem Messen entscheidet er, welche Maße gelten', async () => {
+    render(<View sendCommand={deviating().sendCommand} />);
+    await loaded();
+    press(de.tools.measure);
+    expect(screen.getByRole('dialog', { name: de.tools.deviationsTitle })).toBeInTheDocument();
+  });
+
+  it('kennt den Taster als Art eines Werkzeugs', async () => {
+    render(<View sendCommand={toolService([{ ...mill, type: 'probe' }]).sendCommand} />);
+    expect(await screen.findByRole('cell', { name: 'Taster' })).toBeInTheDocument();
   });
 });

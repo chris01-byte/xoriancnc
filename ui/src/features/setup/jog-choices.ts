@@ -10,14 +10,18 @@ export const jogSteps: readonly JogStep[] = [0.01, 0.1, 1, null];
 export type JogSpeed = 10 | 50 | 100;
 export const jogSpeeds: readonly JogSpeed[] = [10, 50, 100];
 
-/** Rechnet den gewählten Anteil je Achse in mm/min um, `null`, wenn die Grenze nicht bekannt ist. */
+/**
+ * Rechnet den gewählten Anteil je Achse in mm/min um, `null`, wenn die Grenze nicht bekannt ist. Mit
+ * dem Taster in der Spindel geht es höchstens so schnell wie `limit`.
+ */
 export function jogVelocity(
   setup: StatusFields['axes'] | undefined,
   axis: Axis,
   speed: JogSpeed,
+  limit: number | null = null,
 ): number | null {
   const maximum = setup?.[axis].max_velocity_mm_min;
-  return maximum === undefined ? null : (maximum * speed) / 100;
+  return maximum === undefined ? null : Math.min((maximum * speed) / 100, limit ?? Infinity);
 }
 
 /** Was auf einer Taste des Kreuzes steht: wie weit ein Druck fährt. */

@@ -83,7 +83,6 @@ export const connectionFaults: readonly FaultyFile[] = [
         "(freshness === 'lost')",
       ],
       ['Loslassen des Jogs wird gesperrt', "  'jog.stop',\n", ''],
-      ['Abbruch des Antastens wird gesperrt', "  'probe.abort',\n", ''],
       [
         'Kommandos sagen nicht, vor welchen Werten sie gegeben wurden',
         '      request.seen_at = this.seenAt;\n',

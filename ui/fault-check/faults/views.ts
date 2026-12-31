@@ -67,11 +67,6 @@ export const viewFaults: readonly FaultyFile[] = [
         "onPress={() => send('machine.disable', {})}",
       ],
       [
-        'Antasten öffnet, obwohl es gesperrt ist',
-        "setProbing(isFunctionUnavailable(status, 'probe') ? 'locked' : 'open')",
-        "setProbing('open')",
-      ],
-      [
         'Direkt unter „Stopp“ schaltet eine Taste ein',
         '          shape="play"\n          slot={8}\n',
         '          shape="play"\n          slot={2}\n',
@@ -470,11 +465,6 @@ export const viewFaults: readonly FaultyFile[] = [
         'tools.filter(({ tool }) => tool !== undefined) ?? []',
       ],
       [
-        'Länge messen öffnet, obwohl es gesperrt ist',
-        "  if (isFunctionUnavailable(status, 'probe')) return de.tools.measureLengthUnavailable;\n",
-        '',
-      ],
-      [
         'Beim Bearbeiten zählt das Werkzeug selbst als doppelt',
         'taken={othersThan(open.entry, open)}',
         'taken={open.table?.tools ?? []}',
@@ -756,28 +746,18 @@ export const viewFaults: readonly FaultyFile[] = [
     ],
   },
   {
-    file: 'features/setup/zero-dialog.tsx',
-    tests: ['setup-view'],
+    file: 'features/setup/use-system-choice.ts',
+    tests: ['setup-view', 'probing-dialog'],
     faults: [
       [
-        'Fährt die Achse noch einmal weg, bleibt der Hinweis beim Nullen unter den Knöpfen',
-        '<DialogNote key={here.at} tone="caution">',
-        '<DialogNote tone="caution">',
-      ],
-      [
         'Bei mehreren Nullpunktsystemen ist das erste vorgewählt',
-        'useState<Wcs>();',
-        'useState<Wcs | undefined>(inUse[0]?.wcs);',
+        'const [chosen, choose] = useState<Wcs>();',
+        'const [chosen, choose] = useState<Wcs | undefined>(inUse[0]?.wcs);',
       ],
       [
         'Bei mehreren Nullpunktsystemen fragt niemand',
         'const only = systems.length === 1 ? systems[0] : chosen;',
         'const only = systems[0] ?? chosen;',
-      ],
-      [
-        'Welches Programm zuletzt darin gefräst hat, steht nicht da',
-        "typeof name === 'string' ? <small>{name}</small> : null",
-        "typeof name === 'string' ? null : null",
       ],
       [
         'Stellt ein anderes Fenster etwas um, springt die Wahl beim Nullen mit',
@@ -786,8 +766,30 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Sind die Nullpunkte nicht zu lesen, wird trotzdem genullt',
-        'const wcs = origins === undefined ? undefined : only;',
-        'const wcs = only;',
+        'wcs: origins === undefined ? undefined : only,',
+        'wcs: only,',
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/system-choice.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Welches Programm zuletzt darin gefräst hat, steht nicht da',
+        "typeof name === 'string' ? <small>{name}</small> : null",
+        "typeof name === 'string' ? null : null",
+      ],
+    ],
+  },
+  {
+    file: 'features/setup/zero-dialog.tsx',
+    tests: ['setup-view'],
+    faults: [
+      [
+        'Fährt die Achse noch einmal weg, bleibt der Hinweis beim Nullen unter den Knöpfen',
+        '<DialogNote key={here.at} tone="caution">',
+        '<DialogNote tone="caution">',
       ],
       [
         'Schaltet ein anderes Fenster aus, ist die Taste zum Nullen grau ohne Grund',

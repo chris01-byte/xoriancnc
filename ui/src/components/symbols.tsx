@@ -13,6 +13,8 @@ const shapes = {
   arrow: 'M2 10h11V4.5L23 12l-10 7.5V14H2z',
   warning: 'M12 1.5 23.5 22H.5zM10.7 8.5v7h2.6v-7zM10.7 17.2v2.5h2.6v-2.5z',
   link: 'M13 1 4 13.5h6L8.5 23 20 9.5h-7z',
+  probe:
+    'M8.5 1h7v6h-7zM11 7h2v5h-2zM12 11.5a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2zM2 20.5h20V23H2z',
   dots: 'M2 9.5h5v5H2zM9.5 9.5h5v5h-5zM17 9.5h5v5h-5z',
   key: 'M8 6a6 6 0 1 0 5.7 8H16v3h3v-3h4v-4h-9.3A6 6 0 0 0 8 6zm0 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
 } as const;
@@ -49,6 +51,7 @@ const machineShapes: Partial<Record<MachineKind, ShapeName>> = {
   starting: 'dots',
   off: 'power',
   tool_change: 'tool',
+  probing: 'probe',
   jogging: 'cross',
   program_paused: 'pause',
   program: 'play',

@@ -9,7 +9,7 @@ import {
   type ZeroValues,
 } from './protocol';
 
-const causes = ['button', 'mdi', 'program', 'taken_back', 'unknown'] as const;
+const causes = ['button', 'probe', 'mdi', 'program', 'taken_back', 'unknown'] as const;
 
 /** Wodurch sich ein Nullpunkt geändert hat. */
 export interface ZeroCause {

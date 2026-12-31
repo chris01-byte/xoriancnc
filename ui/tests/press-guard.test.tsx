@@ -13,12 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccessDialog } from '../src/components/access-dialog';
 import { ConfirmDialog } from '../src/components/confirm-dialog';
 import { ConnectionLost } from '../src/components/connection-lost';
-import { ProbeDialog } from '../src/components/probe-dialog';
 import { StartDialog } from '../src/components/start-dialog';
 import { Stop } from '../src/components/stop';
 import { StopButton } from '../src/components/stop-button';
 import { StopNoticeBar } from '../src/components/stop-notice';
 import { ToolChangeDialog } from '../src/components/tool-change-dialog';
+import { ProbingDialog } from '../src/features/probing/probing-dialog';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { pressGuard, useSettled } from '../src/state/press-guard';
@@ -254,13 +254,14 @@ describe('Drücken, wo eben noch etwas anderes war', () => {
     ['die Tafel', <ConnectionLost key="" measuredAt={0} />],
     [
       'der Antastdialog',
-      <ProbeDialog
+      <ProbingDialog
         key=""
-        kind="edge"
-        messages={[]}
+        kinds={['edge']}
         onClose={vi.fn()}
+        question={de.probing.choose}
         sendCommand={neverAnswered}
         status={baseStatus}
+        title={de.probing.title}
       />,
     ],
     [

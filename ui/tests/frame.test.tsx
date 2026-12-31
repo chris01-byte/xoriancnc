@@ -43,6 +43,7 @@ describe('Zustandsfeld', () => {
     off: ['off', 'neutral'],
     tool_change: ['tool_change', 'action'],
     homing: ['homing', 'running'],
+    probing: ['probing', 'running'],
     jogging: ['jogging', 'running'],
     program_paused: ['program_paused', 'caution'],
     program: ['program', 'running'],

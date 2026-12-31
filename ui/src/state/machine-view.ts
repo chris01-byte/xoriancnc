@@ -30,6 +30,7 @@ const tones: Record<MachineKind, Tone> = {
   off: 'neutral',
   tool_change: 'action',
   homing: 'running',
+  probing: 'running',
   jogging: 'running',
   program_paused: 'caution',
   program: 'running',
@@ -145,6 +146,7 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
     case 'program':
     case 'program_paused':
     case 'homing':
+    case 'probing':
     case 'jogging':
     case 'moving':
     case 'idle': {

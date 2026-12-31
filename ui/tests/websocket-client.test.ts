@@ -443,14 +443,13 @@ describe('Alter der Verbindung', () => {
     ] as const) {
       await expect(client.sendCommand(action, {})).rejects.toThrow(ConnectionLostError);
     }
-    for (const action of ['program.stop', 'machine.disable', 'jog.stop', 'probe.abort'] as const) {
+    for (const action of ['program.stop', 'machine.disable', 'jog.stop'] as const) {
       void client.sendCommand(action, {}).catch(() => undefined);
     }
     expect(sent().map(({ action }) => action)).toEqual([
       'program.stop',
       'machine.disable',
       'jog.stop',
-      'probe.abort',
     ]);
   });
 

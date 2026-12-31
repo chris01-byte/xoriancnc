@@ -2,7 +2,7 @@ import { statusFieldNames, type Activity, type StatusData } from '../api/protoco
 import type { MachineStoreState } from './machine-store';
 
 /** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
-export type UnavailableFunction = 'dry_run' | 'probe';
+export type UnavailableFunction = 'dry_run';
 
 /** Liefert den Status, solange seine Werte noch jemand sehen darf. */
 export function visibleStatus({
@@ -48,6 +48,7 @@ const nothingMoves: readonly Activity[] = ['idle', 'off', 'estop'];
 const switchedOn: readonly Activity[] = [
   'tool_change',
   'homing',
+  'probing',
   'jogging',
   'program_paused',
   'program',
@@ -85,6 +86,7 @@ const rules = {
   'tool.set_in_spindle': { during: idle, needsReference: true },
   'tool.length_reference.set': { during: idle, needsReference: true },
   'tool.length_from_position': { during: idle, needsReference: true },
+  'probe.apply': { during: idle, needsReference: true },
 } satisfies Record<string, Rule>;
 
 export type RuledAction = keyof typeof rules;

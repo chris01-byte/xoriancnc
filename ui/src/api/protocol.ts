@@ -23,6 +23,7 @@ export const activities = [
   'off',
   'tool_change',
   'homing',
+  'probing',
   'jogging',
   'program_paused',
   'program',
@@ -33,7 +34,19 @@ export const activities = [
 export const programStates = ['none', 'loaded', 'active', 'finished', 'aborted', 'failed'] as const;
 /** Was seit dem Laden aus der gespeicherten Datei geworden ist. */
 export const sourceStates = ['unchanged', 'changed', 'deleted'] as const;
-export const toolTypes = ['end_mill', 'drill', 'face_mill', 'other'] as const;
+export const toolTypes = ['end_mill', 'drill', 'face_mill', 'probe', 'other'] as const;
+/** Antastabläufe (ADR-0031), siehe probe.schema.json. */
+export const probingKinds = [
+  'edge',
+  'surface',
+  'corner_outside',
+  'corner_inside',
+  'bore',
+  'tool_length',
+  'calibrate_length',
+  'calibrate_tip',
+  'calibrate_toolsetter',
+] as const;
 
 export type Axis = (typeof axes)[number];
 export type Wcs = (typeof wcsValues)[number];
@@ -44,6 +57,8 @@ export type ProgramState = (typeof programStates)[number];
 export type SourceState = (typeof sourceStates)[number];
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
+export type ProbingKind = (typeof probingKinds)[number];
+export type Direction = 'plus' | 'minus';
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
 export type AccessRole = 'observer' | 'operator';
 /** LinuxCNC samt Maschinenprozess. Der Service selbst läuft auch ohne sie. */
@@ -106,13 +121,55 @@ export interface AxisLimitState {
   home: boolean | null;
 }
 
-/** Lesbare, vom Service aus dem aktiven Profil gelieferte Antastwerte. */
-export interface ProbeParameters {
-  tip_diameter_mm: number;
-  fast_feed_mm_min: number;
-  fine_feed_mm_min: number;
+/** Was ein Taster gerade meldet. */
+export interface FeelerState {
+  /** `null`: Niemand weiß es. */
+  tripped: boolean | null;
+  /** Sein Signal ist seit dem Einschalten einmal gekommen und wieder gegangen. */
+  proven: boolean;
+}
+
+/** Der Taster, der wie ein Werkzeug in der Spindel steckt. */
+export interface ProbeState extends FeelerState {
+  /** Unter dieser Nummer steht er in der Werkzeugtabelle. */
+  tool: number;
+  /** Weiter sucht er nicht. */
   max_search_distance_mm: number;
-  retract_distance_mm: number;
+}
+
+/** Der feste Messtaster auf dem Tisch. */
+export interface ToolsetterState extends FeelerState {
+  plate_diameter_mm: number;
+  /** Dorthin in X muss bei einem breiteren Werkzeug vorher eine Schneide zeigen. */
+  tooth_direction: Direction;
+  /** Womit seine Höhe gemerkt ist, `null`, solange er nicht eingerichtet ist. */
+  reference: LengthReference | null;
+}
+
+/** Was ein Antastablauf ergeben hat, solange es gilt. */
+export interface ProbingResult {
+  result_id: string;
+  kind: ProbingKind;
+  measured_at: string;
+  expires_at: string;
+  /** Warum es keines gibt. Dann sind alle Werte `null`. */
+  failure: string | null;
+  /** Die gemessene Stelle in Maschinenkoordinaten, je gemessener Achse. */
+  spot: Partial<Position> | null;
+  diameter_mm: number | null;
+  tool: number | null;
+  length_mm: number | null;
+  shift_mm: number | null;
+}
+
+/** Alles zum Antasten (ADR-0031). `probe` und `toolsetter` sind `null`, wenn es sie nicht gibt. */
+export interface ProbingState {
+  running: ProbingKind | null;
+  /** Schneller joggt gerade keine Achse, weil der Taster steckt oder stecken kann. */
+  jog_limit_mm_min: number | null;
+  result: ProbingResult | null;
+  probe: ProbeState | null;
+  toolsetter: ToolsetterState | null;
 }
 
 export interface ToolEntry {
@@ -257,17 +314,12 @@ export interface StatusFields {
     spindle_fault: boolean | null;
     /** Gemeldet oder gerechnet. `null` im Simulator. */
     spindle_at_speed: boolean | null;
-    /** Reines Live-Signal des im aktiven Profil konfigurierten Tasters. */
-    probe: boolean | null;
-    /** Service-seitige Profilinformation; niemals eine UI-Freigabe. */
-    probe_configured: boolean;
-    toolsetter_configured: boolean;
-    probe_parameters: ProbeParameters | null;
     /** Kommt an, solange Not-Aus nicht gedrückt ist. */
     estop_feedback: boolean;
     spindle_enable: boolean;
     warnings: string[];
   };
+  probing: ProbingState;
   /** Ändert sich nur mit dem Profil. Ob ein Weg oder eine Geschwindigkeit geht, prüft der Service. */
   axes: Record<Axis, AxisSetup>;
   /**
@@ -358,12 +410,8 @@ export type CommandAction =
   | 'tool.length_reference.set'
   | 'tool.length_from_position'
   | 'tool_change.confirm'
-  | 'probe.edge'
-  | 'probe.corner'
-  | 'probe.bore'
-  | 'probe.tool_length'
-  | 'probe.apply'
-  | 'probe.abort';
+  | `probe.${ProbingKind}`
+  | 'probe.apply';
 
 export type CommandParams = Record<string, unknown>;
 
@@ -637,6 +685,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   active_mcodes: isStringArray,
   feed_rate_set: isNumber,
   io: isIo,
+  probing: isProbing,
   axes: (value) => isRecord(value) && axes.every((axis) => isAxisSetup(value[axis])),
   link: isLink,
   release: isRelease,
@@ -850,30 +899,59 @@ function isIo(value: unknown): value is StatusFields['io'] {
     isBooleanOrNull(value.drive_faults.z) &&
     isBooleanOrNull(value.spindle_fault) &&
     isBooleanOrNull(value.spindle_at_speed) &&
-    isBooleanOrNull(value.probe) &&
-    typeof value.probe_configured === 'boolean' &&
-    typeof value.toolsetter_configured === 'boolean' &&
-    (value.probe_parameters === null || isProbeParameters(value.probe_parameters)) &&
     typeof value.estop_feedback === 'boolean' &&
     typeof value.spindle_enable === 'boolean' &&
     isStringArray(value.warnings)
   );
 }
 
-function isProbeParameters(value: unknown): value is ProbeParameters {
+function isProbing(value: unknown): value is ProbingState {
   return (
     isRecord(value) &&
-    isNumber(value.tip_diameter_mm) &&
-    value.tip_diameter_mm > 0 &&
-    isNumber(value.fast_feed_mm_min) &&
-    value.fast_feed_mm_min > 0 &&
-    isNumber(value.fine_feed_mm_min) &&
-    value.fine_feed_mm_min > 0 &&
-    isNumber(value.max_search_distance_mm) &&
-    value.max_search_distance_mm > 0 &&
-    isNumber(value.retract_distance_mm) &&
-    value.retract_distance_mm > 0
+    (value.running === null || isOneOf(value.running, probingKinds)) &&
+    isNumberOrNull(value.jog_limit_mm_min) &&
+    (value.result === null || isProbingResult(value.result)) &&
+    (value.probe === null ||
+      (isFeeler(value.probe) &&
+        isCount(value.probe.tool) &&
+        isNumber(value.probe.max_search_distance_mm))) &&
+    (value.toolsetter === null ||
+      (isFeeler(value.toolsetter) &&
+        isNumber(value.toolsetter.plate_diameter_mm) &&
+        isOneOf(value.toolsetter.tooth_direction, ['plus', 'minus']) &&
+        (value.toolsetter.reference === null || isLengthReference(value.toolsetter.reference))))
   );
+}
+
+function isFeeler(value: unknown): value is FeelerState & Record<string, unknown> {
+  return isRecord(value) && isBooleanOrNull(value.tripped) && typeof value.proven === 'boolean';
+}
+
+function isProbingResult(value: unknown): value is ProbingResult {
+  return (
+    isRecord(value) &&
+    typeof value.result_id === 'string' &&
+    isOneOf(value.kind, probingKinds) &&
+    typeof value.measured_at === 'string' &&
+    typeof value.expires_at === 'string' &&
+    isTextOrNull(value.failure) &&
+    (value.spot === null || isSpot(value.spot)) &&
+    [value.diameter_mm, value.length_mm, value.shift_mm].every(isNumberOrNull) &&
+    (value.tool === null || isCount(value.tool))
+  );
+}
+
+/** SAFETY: A number it cannot read must not look like an axis that has not been measured. */
+function isSpot(value: unknown): value is Partial<Position> {
+  return (
+    isRecord(value) &&
+    axes.some((axis) => axis in value) &&
+    Object.entries(value).every(([axis, at]) => isOneOf(axis, axes) && isNumber(at))
+  );
+}
+
+function isNumberOrNull(value: unknown): value is number | null {
+  return value === null || isNumber(value);
 }
 
 function isBooleanOrNull(value: unknown): value is boolean | null {

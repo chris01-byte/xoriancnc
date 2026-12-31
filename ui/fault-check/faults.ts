@@ -3,6 +3,7 @@ import { connectionFaults } from './faults/connection.ts';
 import { dialogFaults } from './faults/dialogs.ts';
 import { frameFaults } from './faults/frame.ts';
 import { holdFaults } from './faults/holding.ts';
+import { probingFaults } from './faults/probing.ts';
 import { stopFaults } from './faults/stopping.ts';
 import { viewFaults } from './faults/views.ts';
 
@@ -24,6 +25,7 @@ export const faults: readonly Fault[] = [
   ...stopFaults,
   ...holdFaults,
   ...dialogFaults,
+  ...probingFaults,
   ...frameFaults,
   ...viewFaults,
 ].flatMap(({ faults: entries, file, tests }) =>

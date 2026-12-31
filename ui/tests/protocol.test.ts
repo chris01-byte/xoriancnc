@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import commonSchema from '../../docs/api/common.schema.json';
 import eventSchema from '../../docs/api/event.schema.json';
+import probeSchema from '../../docs/api/probe.schema.json';
+import toolSchema from '../../docs/api/tool.schema.json';
+import zeroSchema from '../../docs/api/zero.schema.json';
 import { parseProgramCheck } from '../src/api/program-check';
 import {
   isToolTable,
   parseServerDocument,
+  probingKinds,
   readNetwork,
   statusFieldNames,
+  toolTypes,
   type StatusFields,
 } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
@@ -20,6 +25,7 @@ import {
   programCheck,
   statusDelta,
   withProgram,
+  withResult,
 } from './fixtures';
 
 describe('Vertrag', () => {
@@ -70,6 +76,47 @@ describe('Vertrag', () => {
     for (const reason of commonSchema.$defs.rejection_reason.enum) {
       expect(de.commandReasons).toHaveProperty(reason);
     }
+  });
+
+  it('kennt jeden Antastablauf, jede Art von Werkzeug und jede Ursache aus dem Vertrag', () => {
+    expect(probingKinds).toEqual(probeSchema.$defs.kind.enum);
+    expect(Object.keys(de.probing.kinds).sort()).toEqual([...probingKinds].sort());
+    expect([...toolTypes].sort()).toEqual([...toolSchema.$defs.tool_type.enum].sort());
+    const causes = Object.keys(de.origins.causes);
+    expect(causes.sort()).toEqual([...zeroSchema.$defs.zero_cause.properties.kind.enum].sort());
+  });
+
+  it('kennt jedes Feld zum Antasten aus dem Vertrag', () => {
+    const { result, state } = probeSchema.$defs;
+    const { probing } = withResult();
+    expect(Object.keys(probing).sort()).toEqual([...state.required].sort());
+    expect(Object.keys(probing.result!).sort()).toEqual([...result.required].sort());
+    for (const name of ['probe', 'toolsetter'] as const) {
+      const [feeler] = state.properties[name].anyOf;
+      expect(Object.keys(probing[name]!).sort()).toEqual([...feeler!.required!].sort());
+    }
+    expect(parsed(fullStatus(withResult()))).toMatchObject({ data: { probing }, unreadable: [] });
+  });
+
+  it.each<[string, (probing: StatusFields['probing']) => object]>([
+    ['ein Ergebnis ohne Kennung', ({ result }) => ({ result: { ...result, result_id: 5 } })],
+    ['einen Ablauf, den es nicht gibt', ({ result }) => ({ result: { ...result, kind: 'boss' } })],
+    ['eine leere Stelle', ({ result }) => ({ result: { ...result, spot: {} } })],
+    ['eine Stelle ohne Zahl', ({ result }) => ({ result: { ...result, spot: { x: null } } })],
+    ['eine vierte Achse', ({ result }) => ({ result: { ...result, spot: { x: 1, a: 2 } } })],
+    ['eine Länge, die keine ist', ({ result }) => ({ result: { ...result, length_mm: '5' } })],
+    ['einen Taster ohne Nummer', ({ probe }) => ({ probe: { ...probe, tool: undefined } })],
+    ['ein Signal, das keines ist', ({ probe }) => ({ probe: { ...probe, tripped: 'nein' } })],
+    ['ungeprüft statt geprüft', ({ probe }) => ({ probe: { ...probe, proven: undefined } })],
+    [
+      'eine Schneide nach irgendwo',
+      ({ toolsetter }) => ({ toolsetter: { ...toolsetter, tooth_direction: 'links' } }),
+    ],
+    ['eine Grenze, die keine ist', () => ({ jog_limit_mm_min: '1860' })],
+  ])('SAFETY: glaubt beim Antasten nicht an %s', (_case, change) => {
+    const { probing } = withResult();
+    const broken = { ...probing, ...change(probing) };
+    expect(parsed(statusDelta(1, { probing: broken } as object)).unreadable).toEqual(['probing']);
   });
 
   it('kennt jedes Feld einer Meldung aus dem Vertrag', () => {

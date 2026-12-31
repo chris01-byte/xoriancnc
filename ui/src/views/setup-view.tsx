@@ -6,6 +6,7 @@ import {
   wcsValues,
   type Axis,
   type Position,
+  type ProbingKind,
   type StatusData,
 } from '../api/protocol';
 import { Choice } from '../components/choice';
@@ -13,13 +14,13 @@ import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
+import { ProbingDialog } from '../features/probing/probing-dialog';
 import { HomingDialog } from '../features/setup/homing-dialog';
 import type { HomingTarget } from '../features/setup/homing-steps';
 import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jog-choices';
 import { JogPad } from '../features/setup/jog-pad';
 import { LeaveLimitDialog } from '../features/setup/leave-limit-dialog';
 import { OriginsDialog } from '../features/setup/origins-dialog';
-import { ProbeChoice } from '../features/setup/probe-choice';
 import {
   useContinuousJog,
   type CommandSender,
@@ -30,14 +31,12 @@ import { useKeyJog } from '../features/setup/use-key-jog';
 import { ZeroDialog } from '../features/setup/zero-dialog';
 import { de, interpolate } from '../i18n/de';
 import { formatWhole } from '../i18n/format';
-import { isFunctionUnavailable, type SetupActionAvailability } from '../state/action-availability';
+import type { SetupActionAvailability } from '../state/action-availability';
 import { axesOnLimit } from '../state/limits';
-import type { Message } from '../state/machine-store';
 
 interface SetupViewProps {
   availability: SetupActionAvailability;
   choice: JogChoice;
-  messages?: readonly Message[];
   /** Ab dieser Stelle in Maschinenkoordinaten zählt jetzt eine Strecke. Die Istwerte zeigen sie. */
   onMeasure?: (from: Position) => void;
   /** Ein Nullpunkt ist gesetzt. Zu sehen sein soll danach, wo die Achsen am Werkstück stehen. */
@@ -50,7 +49,6 @@ interface SetupViewProps {
 export function SetupView({
   availability,
   choice: { setSpeed, setStep, speed, step },
-  messages = [],
   onMeasure,
   onZero,
   sendCommand,
@@ -60,16 +58,19 @@ export function SetupView({
   const [isLeavingLimit, setLeavingLimit] = useState(false);
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
   const [showsOrigins, setShowsOrigins] = useState(false);
-  const [probing, setProbing] = useState<'locked' | 'open' | null>(null);
+  const [isProbing, setProbing] = useState(false);
   const jog = useContinuousJog(sendCommand);
 
   const send = useCallback<(...command: Parameters<CommandSender>) => void>(
     (action, params) => void sendCommand(action, params).catch(() => undefined),
     [sendCommand],
   );
+  // SAFETY: With the probe in the spindle the service jogs no faster than that. What the page shows
+  // and what the axis does stay the same.
+  const jogLimit = status?.probing?.jog_limit_mm_min ?? null;
   const velocity = useCallback(
-    (axis: Axis) => jogVelocity(status?.axes, axis, speed),
-    [speed, status?.axes],
+    (axis: Axis) => jogVelocity(status?.axes, axis, speed, jogLimit),
+    [jogLimit, speed, status?.axes],
   );
   const makeStep = useCallback(
     (axis: Axis, direction: JogDirection) => {
@@ -148,7 +149,7 @@ export function SetupView({
             showsLabel
             value={speed}
           />
-          <SpeedFacts velocity={velocity} />
+          <SpeedFacts limit={jogLimit} velocity={velocity} />
         </div>
       </Pane>
 
@@ -186,12 +187,12 @@ export function SetupView({
           {de.setup.measure}
         </Softkey>
         <Softkey
-          detail={isFunctionUnavailable(status, 'probe') ? de.locked.short : undefined}
-          disabled={status === null}
-          onPress={() => setProbing(isFunctionUnavailable(status, 'probe') ? 'locked' : 'open')}
+          detail={status?.probing?.probe === null ? de.probing.missing : undefined}
+          disabled={status?.probing === undefined}
+          onPress={() => setProbing(true)}
           slot={3}
         >
-          {de.setup.probing}
+          {de.probing.title}
         </Softkey>
         <Softkey
           detail={keyJog.isOn ? de.common.on : de.common.off}
@@ -266,20 +267,23 @@ export function SetupView({
           sendCommand={sendCommand}
         />
       ) : null}
-      {probing === 'locked' ? (
+      {!isProbing ? null : status?.probing?.probe === null ? (
         <LockedDialog
-          onClose={() => setProbing(null)}
-          reason={de.probe.unavailable}
-          title={de.setup.probing}
+          onClose={() => setProbing(false)}
+          reason={de.probing.why.noProbe}
+          title={de.probing.title}
         />
-      ) : probing === 'open' ? (
-        <ProbeChoice
-          messages={messages}
-          onClose={() => setProbing(null)}
+      ) : (
+        <ProbingDialog
+          kinds={atThePart}
+          onClose={() => setProbing(false)}
+          onZero={onZero}
+          question={de.probing.choose}
           sendCommand={sendCommand}
           status={status}
+          title={de.probing.title}
         />
-      ) : null}
+      )}
     </section>
   );
 }
@@ -295,8 +299,24 @@ function JogHint({ keys, needsHoming }: { keys: boolean; needsHoming: boolean })
   return keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null;
 }
 
+/** Was sich am Teil antasten lässt. Den Taster selbst misst man unter „Werkzeuge“. */
+const atThePart = [
+  'edge',
+  'corner_outside',
+  'corner_inside',
+  'bore',
+  'surface',
+] as const satisfies readonly ProbingKind[];
+
 /** Wie schnell das je Achse ist. Die Grenzen im Profil können verschieden sein. */
-function SpeedFacts({ velocity }: { velocity: (axis: Axis) => number | null }) {
+function SpeedFacts({
+  limit,
+  velocity,
+}: {
+  /** So schnell geht es höchstens, weil der Taster steckt. */
+  limit: number | null;
+  velocity: (axis: Axis) => number | null;
+}) {
   return (
     <dl className="jog__speeds">
       {axes.map((axis) => {
@@ -311,6 +331,11 @@ function SpeedFacts({ velocity }: { velocity: (axis: Axis) => number | null }) {
       <div>
         <dd>{de.technology.feedUnit}</dd>
       </div>
+      {limit === null ? null : (
+        <div className="jog__limit">
+          <dd>{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}</dd>
+        </div>
+      )}
     </dl>
   );
 }

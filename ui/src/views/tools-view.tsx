@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react';
 
-import type { StatusData, ToolEntry, ToolTable } from '../api/protocol';
+import type { ProbingKind, StatusData, ToolEntry, ToolTable } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
-import { ProbeDialog } from '../components/probe-dialog';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
+import { ProbingDialog } from '../features/probing/probing-dialog';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { DeviationsDialog } from '../features/tools/deviations-dialog';
 import { InSpindleDialog } from '../features/tools/in-spindle-dialog';
@@ -14,12 +14,10 @@ import { LengthReferenceDialog } from '../features/tools/length-reference-dialog
 import { ToolEditor } from '../features/tools/tool-editor';
 import { de, interpolate } from '../i18n/de';
 import { formatMillimetres } from '../i18n/format';
-import { isAllowed, isFunctionUnavailable } from '../state/action-availability';
-import type { Message } from '../state/machine-store';
+import { isAllowed } from '../state/action-availability';
 import type { ToolTableState } from '../state/use-tool-table';
 
 interface ToolsViewProps {
-  messages: readonly Message[];
   sendCommand: CommandSender;
   status: StatusData | null;
   toolTable: ToolTableState;
@@ -43,7 +41,7 @@ interface Open {
 }
 
 /** Die Werkzeugtabelle, so wie der Service sie führt. */
-export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsViewProps) {
+export function ToolsView({ sendCommand, status, toolTable }: ToolsViewProps) {
   const { error, replace, table } = toolTable;
   const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -81,7 +79,7 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
   const change = (kind: Kind) => show(deviating.length === 0 ? kind : 'deviations');
   // SAFETY: Without the present one a change would delete all the others.
   const canChange = table !== null && isAllowed(status, 'tool.table.update');
-  const whyNotMeasuring = measuringProblem(status);
+  const measurable = whatToMeasure(status);
 
   /**
    * Speichere die ganze Tabelle. Zurück kommt, ob dieser Dialog damit fertig ist.
@@ -103,6 +101,16 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
     if (await saveAll(dialog, [...othersThan(dialog.entry, dialog), entry])) {
       setSelectedNumber(entry.tool);
     }
+  };
+  /** Trage ein gemessenes Maß ein. Zurück kommt, warum es nicht ging. */
+  const saveMeasured = async (dialog: Open, entry: ToolEntry): Promise<string | null> => {
+    if (dialog.table === null) return de.tools.updateError;
+    const why = await replace([...othersThan(entry, dialog), entry], dialog.table);
+    if (why === null) {
+      setSelectedNumber(entry.tool);
+      close(dialog);
+    }
+    return why;
   };
   const remove = async (dialog: Open) => {
     setOpen(null);
@@ -196,12 +204,12 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
           {de.tools.heightKey}
         </Softkey>
         <Softkey
-          detail={whyNotMeasuring === null ? undefined : de.locked.short}
-          disabled={status === null}
-          onPress={() => show('measure')}
+          detail={measurable?.length === 0 ? de.probing.missing : undefined}
+          disabled={!canChange || measurable === null}
+          onPress={() => change('measure')}
           slot={7}
         >
-          {de.tools.measureLength}
+          {de.tools.measure}
         </Softkey>
       </Softkeys>
 
@@ -260,20 +268,23 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
           title={de.tools.deleteTitle}
         />
       ) : null}
-      {open?.kind !== 'measure' ? null : whyNotMeasuring === null ? (
-        <ProbeDialog
-          kind="tool_length"
-          messages={messages}
-          onClose={() => close(open)}
-          sendCommand={sendCommand}
-          status={status}
-          tools={tools}
-        />
-      ) : (
+      {open?.kind !== 'measure' ? null : measurable?.length === 0 ? (
         <LockedDialog
           onClose={() => close(open)}
-          reason={whyNotMeasuring}
-          title={de.tools.measureLength}
+          reason={de.probing.why.neither}
+          title={de.tools.measure}
+        />
+      ) : (
+        <ProbingDialog
+          key={open.id}
+          kinds={measurable ?? []}
+          onClose={() => close(open)}
+          onSave={(entry) => saveMeasured(open, entry)}
+          question={de.probing.chooseTool}
+          sendCommand={sendCommand}
+          status={status}
+          title={de.tools.measure}
+          tools={open.table?.tools ?? []}
         />
       )}
     </section>
@@ -314,10 +325,12 @@ function touchOffProblem(status: StatusData | null): string | null {
   return isAllowed(status, 'tool.length_from_position') ? null : de.tools.notNow;
 }
 
-/** Warum sich die Länge gerade nicht messen lässt, `null`, wenn es geht. */
-function measuringProblem(status: StatusData | null): string | null {
-  if (isFunctionUnavailable(status, 'probe')) return de.tools.measureLengthUnavailable;
-  if (status?.io?.probe_configured === false) return de.probe.noInput;
-  if (status?.io?.toolsetter_configured !== true) return de.probe.noToolsetter;
-  return null;
+/** Was sich mit den Tastern dieser Maschine messen lässt, `null`, solange das nicht zu lesen ist. */
+function whatToMeasure(status: StatusData | null): readonly ProbingKind[] | null {
+  if (status?.probing === undefined) return null;
+  const { probe, toolsetter } = status.probing;
+  return [
+    ...(toolsetter === null ? [] : (['tool_length', 'calibrate_toolsetter'] as const)),
+    ...(probe === null ? [] : (['calibrate_length', 'calibrate_tip'] as const)),
+  ];
 }

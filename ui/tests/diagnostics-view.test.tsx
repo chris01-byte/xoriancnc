@@ -2,11 +2,11 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LogApi } from '../src/api/log-api';
-import type { StatusData, StatusFields } from '../src/api/protocol';
+import type { FeelerState, StatusData, StatusFields } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
 import { MachineStore } from '../src/state/machine-store';
 import { DiagnosticsView } from '../src/views/diagnostics-view';
-import { baseStatus, cardStatus, fullStatus, parsed, statusDelta } from './fixtures';
+import { baseStatus, cardStatus, fullStatus, parsed, statusDelta, withoutField } from './fixtures';
 
 afterEach(cleanup);
 
@@ -21,6 +21,16 @@ function renderView(status: StatusData | null) {
 }
 
 const { fine, free, noSwitch, notConnected, triggered } = de.diagnostics;
+/** Taster und Messtaster melden beide dasselbe. */
+function withFeelers(change: Partial<FeelerState>): StatusFields['probing'] {
+  const { probe, toolsetter } = baseStatus.probing;
+  return {
+    ...baseStatus.probing,
+    probe: { ...probe!, ...change },
+    toolsetter: { ...toolsetter!, ...change },
+  };
+}
+
 /** Der Wert neben einer Bezeichnung und wie auffällig er ist. */
 function signal(label: string): [string | null, string | undefined] {
   const row = screen.getByText(label, { selector: 'dt' }).parentElement!;
@@ -95,17 +105,18 @@ describe('Signale', () => {
           y: { ...idle, max: true },
           z: { ...idle, home: true },
         },
-        probe: true,
         estop_feedback: false,
         spindle_enable: true,
         warnings: ['Keine Endschalter an Y konfiguriert'],
       },
+      probing: withFeelers({ tripped: true }),
     });
     expect(limitSwitches('X')[0]).toEqual([triggered, 'fault']);
     expect(limitSwitches('Y')[1]).toEqual([triggered, 'fault']);
     // Auf dem Referenzschalter zu stehen ist keine Störung.
     expect(limitSwitches('Z')[2]).toEqual([triggered, 'notable']);
     expect(signal(de.diagnostics.probe)).toEqual([triggered, 'notable']);
+    expect(signal(de.diagnostics.toolsetter)).toEqual([triggered, 'notable']);
     expect(signal(de.diagnostics.spindleEnable)).toEqual(['ein', 'notable']);
     expect(screen.getByText('Keine Endschalter an Y konfiguriert')).toBeInTheDocument();
   });
@@ -146,10 +157,27 @@ describe('Signale', () => {
     expect(signal('Spindelantrieb')).toEqual(['gestört', 'fault']);
     cleanup();
 
-    renderView({ ...cardStatus, io: { ...io, probe: null, spindle_at_speed: null } });
+    renderView({
+      ...cardStatus,
+      io: { ...io, spindle_at_speed: null },
+      probing: { ...cardStatus.probing, probe: null, toolsetter: null },
+    });
     expect(signal(de.diagnostics.probe)).toEqual(unwired);
+    expect(signal(de.diagnostics.toolsetter)).toEqual(unwired);
     expect(signal('Drehzahl erreicht')).toEqual(unwired);
     expect(signal('Antrieb X')).toEqual([fine, 'normal']);
+  });
+
+  it('SAFETY: ein Taster, den noch niemand angetippt hat, ist nicht einfach „frei“', () => {
+    // Ohne Stecker sieht er genauso aus.
+    renderView({ ...cardStatus, probing: withFeelers({ proven: false }) });
+    expect(signal(de.diagnostics.probe)).toEqual(['frei, noch nicht geprüft', 'normal']);
+    cleanup();
+    renderView({ ...cardStatus, probing: withFeelers({ tripped: null }) });
+    expect(signal(de.diagnostics.toolsetter)).toEqual([de.common.unknown, 'unknown']);
+    cleanup();
+    renderView(withoutField('probing', cardStatus));
+    expect(screen.queryByText(de.diagnostics.probe)).not.toBeInTheDocument();
   });
 
   it('SAFETY: Not-Aus ist ausgelöst, wenn die Rückmeldung fehlt, nicht wenn sie kommt', () => {

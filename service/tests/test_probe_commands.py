@@ -514,7 +514,7 @@ def test_a_result_ends_with_what_it_was_measured_with(place: Workplace, what: st
     else:
         control.fail()
         place.service.drain_events()
-        assert place.service._probing.document({"probe": None, "toolsetter": {}})["result"] is None
+        assert place.service._probing.document({"probe": {}, "toolsetter": {}})["result"] is None
         return
     assert place.state["result"] is None
 

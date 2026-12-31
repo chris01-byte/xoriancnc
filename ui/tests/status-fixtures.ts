@@ -4,6 +4,7 @@ import type { ProgramCheck } from '../src/api/program-check';
 import type {
   ApiEvent,
   PendingToolChange,
+  ProbingResult,
   StatusData,
   StatusFields,
   StatusPatch,
@@ -81,19 +82,22 @@ export const baseStatus: StatusFields = {
     drive_faults: { x: null, y: null, z: null },
     spindle_fault: null,
     spindle_at_speed: null,
-    probe: false,
-    probe_configured: true,
-    toolsetter_configured: true,
-    probe_parameters: {
-      tip_diameter_mm: 4,
-      fast_feed_mm_min: 120,
-      fine_feed_mm_min: 30,
-      max_search_distance_mm: 50,
-      retract_distance_mm: 2,
-    },
     estop_feedback: true,
     spindle_enable: false,
     warnings: [],
+  },
+  probing: {
+    running: null,
+    jog_limit_mm_min: null,
+    result: null,
+    probe: { tool: 99, tripped: false, proven: true, max_search_distance_mm: 50 },
+    toolsetter: {
+      tripped: false,
+      proven: true,
+      plate_diameter_mm: 16,
+      tooth_direction: 'plus',
+      reference: { tool: 1, set_at: '2026-12-30T09:30:00Z' },
+    },
   },
   axes: {
     x: {
@@ -148,6 +152,38 @@ export const cardStatus: StatusFields = {
   link: { ...baseStatus.link, hostmot2: 'connected' },
   release: { ...baseStatus.release, card: true, drives: true },
 };
+
+/** In der Spindel steckt sicher der Taster. */
+export const probeStatus: StatusFields = {
+  ...baseStatus,
+  tool: { ...baseStatus.tool, number: 99 },
+  probing: { ...baseStatus.probing, jog_limit_mm_min: 1860 },
+};
+
+/** Was ein Ablauf eben ergeben hat. */
+export function probingResult(changes: Partial<ProbingResult> = {}): ProbingResult {
+  return {
+    result_id: 'result-1',
+    kind: 'edge',
+    measured_at: '2026-12-31T10:15:00Z',
+    expires_at: '2026-12-31T10:25:00Z',
+    failure: null,
+    spot: { x: 98.0163 },
+    diameter_mm: null,
+    tool: 99,
+    length_mm: null,
+    shift_mm: null,
+    ...changes,
+  };
+}
+
+/** Der Status danach. */
+export function withResult(
+  changes: Partial<ProbingResult> = {},
+  status: StatusFields = probeStatus,
+): StatusFields {
+  return { ...status, probing: { ...status.probing, result: probingResult(changes) } };
+}
 
 /** Ein Status, in dem sich ein Feld gerade nicht lesen lässt. */
 export function withoutField(
