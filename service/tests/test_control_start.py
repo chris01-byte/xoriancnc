@@ -77,7 +77,7 @@ def test_a_zero_point_and_its_history_survive(
     repository_root: Path, tmp_path: Path, what_is_gone: str
 ) -> None:
     """P09. # SAFETY: Fällt der Strom aus, kann die letzte Änderung fehlen. Dann fragt der nächste
-    Start danach, und sonst nicht (B-29)."""
+    Start danach und auch, was auf dem Tisch steht, und sonst nicht (B-29)."""
     with Rig(repository_root, tmp_path) as rig, Workplace(rig) as workplace:
         rig.make_ready()
         workplace.type("G53 G0 X30 Y20 Z-20")
@@ -102,13 +102,14 @@ def test_a_zero_point_and_its_history_survive(
         assert [change["cause"]["kind"] for change in changes] == ["button"] * 3
         workplace.type("G53 G0 Z0")
         workplace.load("G21 G90\nG0 Z5\nG0 X10\nG1 Z-2 F1200\nG0 Z20\nM2\n")
-        findings = workplace.check()["findings"]
+        check = workplace.check()
         if what_is_gone == "the control":
-            assert findings == []
+            assert codes(check) == []
         else:
-            (finding,) = findings
-            assert finding["code"] == "origin_changed"
-            assert finding["message"].startswith("Der Rechner ist ausgegangen, ohne dass")
+            assert codes(check) == ["low_start", "origin_changed"]
+            table, zero_point = (finding["message"] for finding in check["findings"])
+            assert table.startswith("Der Service weiß nicht, was auf dem Tisch steht")
+            assert zero_point.startswith("Der Rechner ist ausgegangen, ohne dass")
 
 
 def test_the_next_start_goes_on_with_the_same_tools(repository_root: Path, tmp_path: Path) -> None:

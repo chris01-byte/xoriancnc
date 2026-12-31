@@ -28,7 +28,8 @@ pytestmark = [
 ]
 
 DRILL = "G21 G90\nG53 G0 Z0\nG0 X10 Y30\nG0 Z5\nG1 Z-2 F1200\nG0 Z20\nM2\n"
-"""Es bohrt bei X10 Y30 und beginnt, wie es das Wiki rät: Dann fragt der Start nie nach der Höhe."""
+"""Es bohrt bei X10 Y30 und beginnt, wie es das Wiki rät. Dann fragt der Start nach der Höhe nur,
+wenn gleich daneben jemand etwas angetastet hat."""
 DRILL_AS_USUAL = "G21 G90\nG0 Z5\nG0 X10 Y30\nG1 Z-2 F1200\nG0 Z20\nM2\n"
 """So schreiben es viele von Hand."""
 _PART = "G0 Z5\nG0 X10 Y10\nG1 Z-1 F1200\nG1 X40\nG0 Z5\n"
@@ -471,16 +472,23 @@ def test_a_refused_command_from_a_second_window_forgets_nothing(workplace: Workp
 def test_measuring_in_a_spare_system_is_no_question(
     workplace: Workplace, observer: Observer
 ) -> None:
-    """So rät es das Wiki: ein System wählen, das sonst niemand benutzt, dort nullen, wegfahren,
-    ablesen, das eigene wieder wählen."""
-    workplace.accept("wcs.set_active", wcs="g59.3")
-    workplace.type("G53 G0 X150")
-    workplace.accept("wcs.zero_axis", axis="x")
-    workplace.type("G53 G0 X175")
-    assert workplace.rig.machine["position"]["work"]["x"] == pytest.approx(25.0)  # type: ignore[index]
-    workplace.accept("wcs.set_active", wcs="g54")
+    """So ging es, bevor es „Strecke messen“ gab: ein System wählen, das sonst niemand benutzt, dort
+    nullen, wegfahren, ablesen, das eigene wieder wählen.
+
+    # SAFETY: Neben seinem eigenen Teil hat er dabei vielleicht ein neues angetastet, und wie hoch
+    das ist, weiß niemand.
+    """
     workplace.load(DRILL)
-    assert _drills_at(workplace, observer) == (110.0, 130.0)
+    for x, asked in ((250.0, []), (150.0, ["low_start"])):
+        workplace.accept("wcs.set_active", wcs="g59.3")
+        workplace.type(f"G53 G0 X{x}")
+        workplace.accept("wcs.zero_axis", axis="x")
+        workplace.type(f"G53 G0 X{x + 25}")
+        here = workplace.rig.machine["position"]["work"]
+        assert here["x"] == pytest.approx(25.0)  # type: ignore[index]
+        workplace.accept("wcs.set_active", wcs="g54")
+        assert codes(workplace.check()) == asked
+        assert _drills_at(workplace, observer, *asked) == (110.0, 130.0)
 
 
 # ---- Was jemand gesehen hat ----------------------------------------------------------------------

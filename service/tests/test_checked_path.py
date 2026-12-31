@@ -745,7 +745,7 @@ def test_the_machine_stops_soon_after_leaving_the_checked_range(
     assert any("verlässt den geprüften Bereich" in message for message in messages)
 
 
-_CORNER = "G0 X20 Y20\nG1 X60 F3000\nG1 Y60\nM2\n"
+_CORNER = "G53 G0 Z0\nG0 X20 Y20\nG1 X60 F3000\nG1 Y60\nM2\n"
 
 
 def _distance_to_the_corner(observer: Observer) -> float:

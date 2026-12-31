@@ -148,9 +148,11 @@ def test_every_height_needs_the_length_of_the_tool(
 def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) -> None:
     """# SAFETY: Eine einzige Kontur verrät nicht, wie hoch das Teil ist. Der Fräser stand noch in
     ihr, und der nächste Start zog ihn im Eilgang quer hindurch."""
-    contour = "G0 X20 Y20\nG1 Z-20 F3000\nG1 X90 F600\nG0 Z-5\nM2\n"
+    contour = "G0 X20 Y20\nG1 Z-10 F3000\nG1 X90 F600\nG0 Z5\nM2\n"
     workplace.rig.move("M61 Q9")
-    workplace.rig.move("G0 X10 Y20 Z-5")
+    workplace.rig.move("G0 X10 Y20 Z-10")
+    workplace.accept("wcs.zero_axis", axis="z")
+    workplace.rig.move("G0 Z5")
     workplace.load(contour)
     assert codes(workplace.check()) == []
     assert workplace.start(workplace.check())["status"] == "accepted"
@@ -161,19 +163,19 @@ def test_a_stopped_run_is_remembered_even_after_loading(workplace: Workplace) ->
     # Nur die Spindel lief danach warm. Der Fräser steht noch genauso tief.
     assert workplace.run_to_the_end("M3 S3000\nG4 P0.2\nM5\nM2\n") == "finished"
     # Wie hoch das Programm selbst fährt, hilft nicht: Hier nennt es nur die Tiefe und hebt mit G91.
-    in_steps = contour.replace("G0 Z-5\n", "G91 G0 Z15\nG90\n")
+    in_steps = contour.replace("G0 Z5\n", "G91 G0 Z15\nG90\n")
     for text in (contour.replace("F600", "F900"), in_steps):
         workplace.load(text)
         (finding,) = workplace.check()["findings"]
         assert (finding["code"], finding["line"]) == ("low_start", 1)
         assert "letzte Lauf ist abgebrochen" in finding["message"]
 
-    workplace.rig.move("G0 Z-5")
+    workplace.rig.move("G0 Z5")
     assert codes(workplace.check()) == ["low_start"]
     workplace.rig.move("G53 G0 Z0")
     assert codes(workplace.check()) == []
     # Von hier aus stellt ihn jemand wieder über das Teil, so wie vor jedem ersten Programm.
-    workplace.rig.move("G0 X10 Y20 Z-5")
+    workplace.rig.move("G0 X10 Y20 Z5")
     assert codes(workplace.check()) == []
 
 
@@ -638,14 +640,14 @@ def test_a_program_begins_where_the_machine_stands(
 
 def test_an_arc_beyond_the_travel_never_starts(workplace: Workplace, observer: Observer) -> None:
     """# SAFETY: LinuxCNC prüft nur das Ende. Es fuhr los und brach hinter der Grenze ab (B-74)."""
-    workplace.load("G0 X392 Y100\nG3 X392 Y120 I0 J10 F3000\nM2\n")
+    workplace.load("G53 G0 Z0\nG0 X392 Y100\nG3 X392 Y120 I0 J10 F3000\nM2\n")
     check = workplace.check()
 
     (finding,) = check["findings"]
     assert (finding["code"], finding["severity"], finding["line"]) == (
         "travel_exceeded",
         "block",
-        2,
+        3,
     )
     assert "bis 402 mm" in finding["message"]
     assert workplace.start(check, "travel_exceeded")["reason"] == "start_blocked"

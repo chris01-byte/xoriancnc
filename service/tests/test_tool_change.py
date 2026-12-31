@@ -151,9 +151,11 @@ def test_one_example_leaves_nothing_behind_that_stops_the_other(
     _wait_for_the_change(workplace)
     workplace.accept("program.stop")
 
-    # Gefragt wird auch nach T1: Es hat eine Länge, und dieses Programm nutzt sie nicht.
+    # Gefragt wird auch nach T1: Es hat eine Länge, und dieses Programm nutzt sie nicht. Es fährt
+    # damit tiefer an dem Teil von eben vorbei.
     workplace.load(_example(repository_root, "nut.ngc"))
-    assert codes(workplace.check()) == ["tool_length_unused", "tool_change_aborted"]
+    questions = ["tool_length_unused", "low_start", "tool_change_aborted"]
+    assert codes(workplace.check()) == questions
 
 
 @pytest.mark.parametrize("left_behind", ["", "G92 Z5", "G55 G43 H3", "G20 G91"])
@@ -411,7 +413,7 @@ def test_nobody_zeroes_z_with_the_length_of_the_tool_before(workplace: Workplace
     T1 um 20 mm zu tief, ohne eine Frage."""
     workplace.type("M61 Q3")
     workplace.type("G43 H3")
-    _start(workplace, "G21 G90\nT1 M6\nG43 H1\nG0 X0 Y0\nG0 Z-15\nM2\n")
+    _start(workplace, "G21 G90\nT1 M6\nG43 H1\nG0 X0 Y0\nG1 Z-15 F3000\nM2\n")
     assert _wait_for_the_change(workplace)["tool"]["tool"] == 1
     workplace.accept("program.stop")
     workplace.rig.until("idle")
