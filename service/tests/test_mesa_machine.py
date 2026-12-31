@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from core.simulator import linuxcnc_available
+from tests import mesa_profiles
 from tests.hal.mesa_rig import AT_SPEED, ESTOP, MesaRig
 from tests.hal.observer import SPINDLE_OUTPUT, Observer
 from tests.hal.rig import halcmd
@@ -663,3 +664,54 @@ def test_with_both_ends_on_one_input_she_goes_one_millimetre(tmp_path: Path) -> 
         mill.wait(says_so, "die Meldung", 10.0)
         assert mill.place(0) == pytest.approx(begun - 1.0, abs=0.05)
         mill.until("off", 5.0)
+
+
+# ---- Taster --------------------------------------------------------------------------------------
+
+
+def test_a_probe_shows_its_signal_before_it_searches(tmp_path: Path) -> None:
+    """# SAFETY: Ohne Stecker sähe er immer frei aus, und Z drückte ihn in den Tisch (ADR-0031). Und
+    mit ihm in der Spindel geht deren Ausgang an der Karte nie an."""
+    entry = {"tool": 99, "pocket": 99, "type": "probe", "length_mm": 80.0, "diameter_mm": 4.0}
+    tools = [{**entry, "comment": ""}]
+    mill = MesaRig(tmp_path, tools=tools, probe=mesa_profiles.probe(closed(20)))
+    mill.table_at_mm = -9.0
+    motion = {"fast_mm_min": 600.0, "fine_mm_min": 60.0, "search_mm": 20.0, "retract_mm": 2.0}
+
+    def state() -> dict[str, object]:
+        return mill.runtime.snapshot()["probing"]["probe"]  # type: ignore[index,return-value]
+
+    with mill:
+        mill.make_ready()
+        mill.accept("tool.set_in_spindle", tool=99, length_mm=80.0)
+        mill.until("idle")
+        assert (state()["tripped"], state()["proven"]) == (False, False)
+        refused = mill.request("probe.surface", motion=motion)
+        assert refused.reason == "not_available"
+        assert "Bitte einmal mit dem Finger antippen" in str(refused.message)
+        # Beim Antippen unterbricht er den Strom, genau wie ein gezogener Stecker.
+        mill.tear_wire(20)
+        mill.wait(lambda: state()["tripped"] is True, "angetippt")
+        mill.tear_wire(20, torn=False)
+        mill.wait(lambda: state()["proven"] is True, "geprüft")
+
+        mill.move("G53 G0 Z-3")
+        mill.accept("probe.surface", motion=motion)
+        mill.until("idle", 20.0)
+        machine = mill.runtime.machine
+        assert machine is not None
+        probing = machine["probing"]
+        assert probing["failure"] is None  # type: ignore[index]
+        (contact,) = probing["contacts"]  # type: ignore[index]
+        assert contact["at"]["z"] == pytest.approx(-9.0, abs=0.1)
+        assert mill.place(2) == pytest.approx(-7.0, abs=0.2)
+
+        mill.request("mdi.execute", line="M3 S12000")
+        seen = [mill.output("7i76.0.0.spinena") for _ in range(20)]
+        mill.until("idle")
+        assert not any(seen)
+        mill.accept("tool.set_in_spindle", tool=0, length_mm=0.0)
+        mill.until("idle")
+        assert state()["proven"] is False, "Wer ihn herausnimmt, zieht auch sein Kabel."
+        mill.move("M3 S12000")
+        mill.wait(lambda: mill.output("7i76.0.0.spinena"), "Spindel ein", 5.0)

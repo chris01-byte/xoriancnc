@@ -50,19 +50,39 @@ async function makeReady(page: Page): Promise<void> {
   await expect(state(page)).toContainText('Bereit', { timeout: wholeTravel });
 }
 
-/** Lege das Werkzeug an, das `program` braucht, falls es fehlt. */
-async function ensureTool(page: Page): Promise<void> {
+interface Tool {
+  diameter: string;
+  length: string;
+  number: string;
+  type: 'Schaftfräser' | 'Taster';
+}
+const cutter: Tool = { diameter: '6', length: '10', number: '5', type: 'Schaftfräser' };
+
+/** Lege ein Werkzeug an, falls es fehlt. Ohne Angabe das, das `program` braucht. */
+async function ensureTool(page: Page, tool: Tool = cutter): Promise<void> {
   await openView(page, 'Werkzeuge');
   await expect(page.getByRole('table')).toBeVisible();
   await page.waitForTimeout(500);
-  if ((await button(page, 'T5').count()) > 0) return;
+  if ((await button(page, `T${tool.number}`).count()) > 0) return;
   await button(page, 'Werkzeug anlegen').click();
-  await page.getByLabel('Nummer').fill('5');
-  await page.getByLabel('Tasche').fill('5');
-  await page.getByLabel('Durchmesser (mm)').fill('6');
-  await page.getByLabel('Länge (mm)').fill('10');
+  await page.getByLabel('Nummer').fill(tool.number);
+  await page.getByLabel('Tasche').fill(tool.number);
+  await page.getByRole('dialog').getByRole('button', { name: tool.type, exact: true }).click();
+  await page.getByLabel('Durchmesser (mm)').fill(tool.diameter);
+  await page.getByLabel('Länge (mm)').fill(tool.length);
   await button(page, 'Werkzeug speichern').click();
-  await expect(button(page, 'T5')).toBeVisible();
+  await expect(button(page, `T${tool.number}`)).toBeVisible();
+}
+
+/** Sag der Steuerung, was wirklich steckt. */
+async function tellWhatIsIn(page: Page, what: string): Promise<void> {
+  await openView(page, 'Werkzeuge');
+  if (what !== 'nichts') await button(page, what).click();
+  await button(page, 'Was steckt?').click();
+  const dialog = page.getByRole('dialog', { name: 'Was steckt in der Spindel?' });
+  await dialog.getByRole('button', { name: what, exact: true }).click();
+  await dialog.getByRole('button', { name: 'So ist es' }).click();
+  await expect(dialog).toHaveCount(0);
 }
 
 async function uploadAndLoad(page: Page): Promise<void> {
@@ -319,15 +339,7 @@ test('Eine Strecke messen, ohne einen Nullpunkt anzurühren', async ({ page }) =
 test('Eine Werkzeuglänge gegen die Bezugshöhe, und welches Werkzeug steckt', async ({ page }) => {
   await makeReady(page);
   await ensureTool(page);
-  const says = async (what: string) => {
-    await button(page, 'Was steckt?').click();
-    const dialog = page.getByRole('dialog', { name: 'Was steckt in der Spindel?' });
-    await dialog.getByRole('button', { name: what, exact: true }).click();
-    await dialog.getByRole('button', { name: 'So ist es' }).click();
-    await expect(dialog).toHaveCount(0);
-  };
-  await openView(page, 'Werkzeuge');
-  await says('nichts');
+  await tellWhatIsIn(page, 'nichts');
   // Mit der leeren Spindel an den festen Punkt, dann mit T5.
   await goTo(page, 30, 20, -60);
   await openView(page, 'Werkzeuge');
@@ -344,9 +356,70 @@ test('Eine Werkzeuglänge gegen die Bezugshöhe, und welches Werkzeug steckt', a
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Danach gelten Nummer und Länge zusammen.
-  await says('T5');
+  await tellWhatIsIn(page, 'T5');
   await expect(page.locator('.technology__tool')).toContainText('5');
   await expect(page.locator('.technology__tool')).toContainText('Länge 35.250');
+});
+
+/** Der Taster und das gedachte Teil im Simulator, siehe docs/wiki/antasten.md. */
+const probe: Tool = { diameter: '3,97', length: '89,5', number: '99', type: 'Taster' };
+const part = { left: 100, front: 80 };
+
+test('SAFETY: Eine Ecke antasten, und erst der Knopf macht daraus einen Nullpunkt', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await ensureTool(page, probe);
+  await tellWhatIsIn(page, 'T99');
+  // Oben hinüber und dann neben der Ecke hinunter, wie von Hand.
+  await goTo(page, 92, 88, -5);
+  await goTo(page, 92, 88, -45.5);
+  await openView(page, 'Einrichten');
+  await button(page, 'Antasten').click();
+  await button(page, 'Ecke außen').click();
+  await expect(button(page, 'Antasten starten')).toBeDisabled();
+  await button(page, 'vorn links').click();
+  await page.getByLabel(/neben der Ecke/).fill('12');
+  await button(page, 'Antasten starten').click();
+  await expect(state(page)).toContainText('Antasten');
+  const result = page.getByRole('dialog', { name: 'Gemessen' });
+  await expect(result).toBeVisible({ timeout: 40_000 });
+  await expect(state(page)).toContainText('Bereit');
+
+  const systems = result.getByRole('group', { name: 'In welchem Koordinatensystem?' });
+  if ((await systems.count()) > 0) await systems.getByRole('button', { name: /^G54/ }).click();
+  await button(page, 'Nullpunkt setzen').click();
+  await expect(result).toHaveCount(0);
+  const [x, y] = await places(page);
+  await page.getByRole('button', { name: /^Werkstück/ }).click();
+  await expect.poll(() => read(page, 'X')).toBeCloseTo(x! - part.left, 1);
+  await expect.poll(() => read(page, 'Y')).toBeCloseTo(y! - part.front, 1);
+  await button(page, 'Nullpunkte').click();
+  await expect(page.getByRole('dialog').getByRole('listitem').first()).toContainText('angetastet');
+  await button(page, 'Schließen').click();
+});
+
+test('SAFETY: „Stopp“ hält auch eine Suche an, und mit dem Taster dreht keine Spindel', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await ensureTool(page, probe);
+  await tellWhatIsIn(page, 'T99');
+  await goTo(page, 20, 20, -5);
+  await execute(page, 'M3 S1000');
+  await expect(page.locator('.message-line')).toContainText('T99, der Taster');
+  await openView(page, 'Einrichten');
+  await button(page, 'Antasten').click();
+  await button(page, 'Kante').click();
+  await button(page, 'rechts').click();
+  await button(page, 'Antasten starten').click();
+  await expect(state(page)).toContainText('Antasten');
+  await expect.poll(async () => (await read(page, 'X')) !== 20).toBe(true);
+  await expectShortWay(page, 'X', 600, () => stopButton(page).click());
+  await expect(page.getByRole('dialog', { name: 'Nichts gemessen' })).toContainText('angehalten');
+  await button(page, 'Schließen').click();
+  await goTo(page, 20, 20, -5);
+  await tellWhatIsIn(page, 'nichts');
 });
 
 test('Eine unmögliche Fahrt lehnt LinuxCNC ab, und das steht auf Deutsch da', async ({ page }) => {

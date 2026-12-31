@@ -5,10 +5,12 @@ import { activities, wcsValues } from '../src/api/protocol';
 import {
   acceptedResponse,
   baseStatus,
+  probeStatus,
   rejectedResponse,
   toolChangeStatus,
   toolTable,
   withProgram,
+  withResult,
 } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
 import { button, openView, stopButton, views } from './pages';
@@ -135,11 +137,47 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     return service;
   },
   'gesperrte Funktion': async (page) => {
-    const service = await FakeService.open(page, {
-      ...baseStatus,
-      unavailable_functions: ['probe', 'dry_run'],
-    });
+    const probing = { ...baseStatus.probing, probe: null };
+    const service = await FakeService.open(page, { ...baseStatus, probing });
     await page.getByRole('button', { name: /^Antasten/ }).click();
+    return service;
+  },
+  Antasten: async (page) => {
+    const service = await FakeService.open(page, probeStatus);
+    await button(page, 'Antasten').click();
+    return service;
+  },
+  'Ecke antasten': async (page) => {
+    const service = await covers.Antasten!(page);
+    await button(page, 'Ecke außen').click();
+    await button(page, 'vorn links').click();
+    return service;
+  },
+  'Antasten, während die Achsen fahren': async (page) => {
+    const service = await covers['Ecke antasten']!(page);
+    const probing = { ...probeStatus.probing, running: 'corner_outside' as const };
+    service.show({ activity: 'probing', probing });
+    await expect(page.getByText('Die Achsen fahren.')).toBeVisible();
+    return service;
+  },
+  'angetastete Ecke mit neun Nullpunkten': async (page) => {
+    const service = await FakeService.open(page, { ...probeStatus, origins: manyOrigins });
+    await button(page, 'Antasten').click();
+    service.show(withResult({ kind: 'corner_outside', spot: { x: 98.016, y: 78.016 } }));
+    await expect(page.getByText('In welchem Koordinatensystem?')).toBeVisible();
+    return service;
+  },
+  'Länge eines breiten Werkzeugs': async (page) => {
+    const service = await FakeService.open(page);
+    const wide = { ...toolTable.tools[0]!, diameter_mm: 50 };
+    service.answers['tool.table.get'] = ({ id }) => ({
+      ...acceptedResponse(id),
+      data: { ...toolTable, tools: [wide] },
+    });
+    await openView(page, 'Werkzeuge');
+    await button(page, 'Werkzeug messen').click();
+    await button(page, 'Werkzeuglänge').click();
+    await expect(page.getByText('T1 ist breiter als der Messtaster')).toBeVisible();
     return service;
   },
   'keine Verbindung': async (page) => {
@@ -240,6 +278,21 @@ const additions: Record<string, (page: Page) => Promise<string>> = {
   'Bezugshöhe, abgelehnt': async (page) => {
     refuse(await covers.Bezugshöhe!(page), 'tool.length_reference.set');
     await button(page, 'Höhe merken').click();
+    return busy;
+  },
+  'Antasten, abgelehnt': async (page) => {
+    refuse(await covers['Ecke antasten']!(page), 'probe.corner_outside');
+    await button(page, 'Antasten starten').click();
+    return busy;
+  },
+  'Antasten, und die Achsen fahren weg': async (page) => {
+    driveAway(await covers['Ecke antasten']!(page), 'y');
+    return 'Die Achsen sind inzwischen verfahren.';
+  },
+  'Angetastete Ecke übernehmen, abgelehnt': async (page) => {
+    refuse(await covers['angetastete Ecke mit neun Nullpunkten']!(page), 'probe.apply');
+    await page.getByRole('dialog').getByRole('button', { name: /^G57/ }).click();
+    await button(page, 'Nullpunkt setzen').click();
     return busy;
   },
 };
@@ -350,7 +403,8 @@ for (const [name, size] of Object.entries(screens)) {
           await expectUncovered(stopButton(page), size);
         } else {
           await expect(page.getByRole('dialog')).toBeVisible();
-          await expectDialogFits(page, size);
+          // Solange er fährt, gibt es darin nichts zu drücken.
+          await expectDialogFits(page, size, !cover.includes('während die Achsen fahren'));
           await expectNothingSticksOut(page);
           await expectStopWorks(page, service, size);
         }
@@ -376,6 +430,7 @@ const titles: Record<Activity, string> = {
   off: 'Maschine aus',
   tool_change: 'Werkzeugwechsel',
   homing: 'Referenzfahrt',
+  probing: 'Antasten',
   jogging: 'Joggen',
   program_paused: 'Pause',
   program: 'Programm läuft',
@@ -442,7 +497,11 @@ async function expectStopWorks(page: Page, service: FakeService, screen: Screen)
 }
 
 /** Der Dialog liegt ganz unter der Kopfzeile. Seine Knöpfe sind auch zu sehen, wenn er rollt. */
-async function expectDialogFits(page: Page, { height, width }: Screen): Promise<void> {
+async function expectDialogFits(
+  page: Page,
+  { height, width }: Screen,
+  hasKeys = true,
+): Promise<void> {
   const header = (await page.locator('.frame__header').boundingBox())!;
   const dialog = page.locator('.dialog');
   const box = (await dialog.boundingBox())!;
@@ -455,7 +514,8 @@ async function expectDialogFits(page: Page, { height, width }: Screen): Promise<
     expect(box.x).toBeGreaterThanOrEqual(positions.x + positions.width);
   }
   const keys = dialog.locator('.dialog__actions button, .tool-change__confirm button');
-  expect(await keys.count()).toBeGreaterThan(0);
+  if (hasKeys) expect(await keys.count()).toBeGreaterThan(0);
+  else await expect(dialog.getByRole('button')).toHaveCount(0);
   for (const key of await keys.all()) {
     const place = (await key.boundingBox())!;
     expect(place.y + place.height, await key.innerText()).toBeLessThanOrEqual(box.y + box.height);
@@ -490,4 +550,19 @@ async function expectNothingSticksOut(page: Page): Promise<void> {
     return found;
   });
   expect(problems).toEqual([]);
+}
+
+for (const [name, { height, width }] of Object.entries(screens)) {
+  test(`SAFETY: Dass die Achsen gleich fahren, steht auf ${name} immer über der Taste`, async ({
+    page,
+  }) => {
+    // Unter dem Rand hätte es niemand gelesen, und die Taste ginge trotzdem.
+    await page.setViewportSize({ width, height });
+    await covers['Ecke antasten']!(page);
+    await expect(button(page, 'Antasten starten')).toBeEnabled();
+    const warning = page.locator('.dialog .note', {
+      hasText: 'Die Achsen fahren gleich von selbst.',
+    });
+    await expect.poll(() => hiddenPartsOf(warning)).toEqual([]);
+  });
 }

@@ -13,7 +13,7 @@ import mmap
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +31,7 @@ ESTOP, AT_SPEED = 0, 13
 
 @dataclass(frozen=True)
 class _Switch:
-    """Ein Schalter an der Maschine: an welchem Eingang, und wo er auslöst."""
+    """Ein Schalter an der Maschine, oder der Taster: an welchem Eingang, und wo er auslöst."""
 
     input: int
     axis: int
@@ -43,17 +43,28 @@ class _Switch:
 class _CardRig(Rig):
     """Eine Fräse mit Karte: Ihre Achsen fahren, und ihre Schalter schalten, wo sie sitzen."""
 
-    def __init__(self, directory: Path, board: str = "7i76e", **changes: object) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        board: str = "7i76e",
+        *,
+        tools: Sequence[Mapping[str, object]] = (),
+        **changes: object,
+    ) -> None:
         self.directory = directory
         self.board = board
         self.profile = mesa_profiles.load(directory, board, **changes)
         self.tool_table = ToolTableStore(directory / "runtime")
+        if tools:
+            self.tool_table.replace([dict(tool) for tool in tools])
         self.runtime = self._new_runtime()
         self.start_mm = [6.0, 5.0, -5.0]
         self.missing_switches: set[str] = set()
         """Diese Schalter lösen nie aus, etwa ``x-home``. Durch ihren Draht fließt weiter Strom."""
         self.moved_switches: dict[str, float] = {}
         """Diese Schalter sitzen woanders, etwa ``{"x-max": 50.0}``."""
+        self.table_at_mm: float | None = None
+        """In dieser Höhe berührt der Taster etwas, in Maschinenkoordinaten von Z."""
 
     def _new_runtime(self) -> SimulatorRuntime:
         return SimulatorRuntime(
@@ -65,6 +76,11 @@ class _CardRig(Rig):
     def switches(self) -> list[_Switch]:
         """Setze die Endschalter 4 mm hinter den Verfahrweg, den Referenzschalter 1 mm."""
         found = []
+        if self.table_at_mm is not None:
+            assert self.profile.probe is not None
+            signal = self.profile.probe.input
+            closed = signal.is_normally_closed
+            found.append(_Switch(signal.input, 2, self.table_at_mm, -1, closed))
         for index, (name, axis) in enumerate(self.profile.axes.items()):
             places = {
                 "min": (axis.travel_min_mm - 4.0, -1),
