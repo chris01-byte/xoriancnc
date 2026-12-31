@@ -20,6 +20,7 @@ Das Statusfeld `activity` hat immer genau einen Wert. Die erste zutreffende Zeil
 | `off` | Maschine aus | LinuxCNC ist nicht eingeschaltet |
 | `tool_change` | Werkzeugwechsel | HAL-Pin `iocontrol.0.tool-change` |
 | `homing` | Referenzfahrt | ein Gelenk referenziert, oder der Ablauf ist noch offen |
+| `probing` | Antasten | ein Antastablauf ist offen (ADR-0031) |
 | `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch. Steht seine Achse, ist er zu Ende |
 | `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten |
 | `program` | Programm läuft | gestartet, und das Ende ist noch nicht festgestellt |
@@ -40,7 +41,6 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `machine.disable` | immer | nein | nein |
 | `program.stop` | immer | nein | nein |
 | `jog.stop` | immer | nein | nein |
-| `probe.abort` | immer | nein | nein |
 | `machine.enable` | immer | nein | nein |
 | `axis.home` | `idle` | nein | nein |
 | `axis.leave_limit` | `off`, `estop` | nein | nein |
@@ -64,6 +64,16 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `tool.set_in_spindle` | `idle` | ja | nein |
 | `tool.length_reference.set` | `idle` | ja | nein |
 | `tool.length_from_position` | `idle` | ja | nein |
+| `probe.edge` | `idle` | ja | nein |
+| `probe.surface` | `idle` | ja | nein |
+| `probe.corner_outside` | `idle` | ja | nein |
+| `probe.corner_inside` | `idle` | ja | nein |
+| `probe.bore` | `idle` | ja | nein |
+| `probe.tool_length` | `idle` | ja | nein |
+| `probe.calibrate_length` | `idle` | ja | nein |
+| `probe.calibrate_tip` | `idle` | ja | nein |
+| `probe.calibrate_toolsetter` | `idle` | ja | nein |
+| `probe.apply` | `idle` | ja | nein |
 
 `machine.enable` hat bei eingeschalteter Maschine keine Wirkung, die Oberfläche bietet es dann
 nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbindung. Solange ein
@@ -104,7 +114,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 |---|---|---|
 | `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
-| `program.stop`, `probe.abort` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
+| `program.stop` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
 | `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
@@ -128,12 +138,31 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `position.measure_from_here` | Die jetzige Stelle merken. Danach nennt `position.measured` den Weg von dort. Ohne Referenz einer Achse ist sie vergessen | Sie ist gemerkt |
 | `tool.length_reference.set` | Die jetzige Höhe merken. Dagegen rechnet der Service Werkzeuglängen (ADR-0030). Mit `wrong_tool` lehnt er ab, solange nicht feststeht, was in der Spindel steckt, oder der Bediener etwas anderes nennt | Sie ist gemerkt |
 | `tool.length_from_position` | Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. An der Tabelle ändert das nichts. Steckt das Werkzeug, mit dem die Bezugshöhe gemerkt ist, merkt sich der Service, dass auch diese Länge zu ihr passt. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt, die Länge ihres Werkzeugs berichtigt ist oder die Länge keine sein kann | Die Antwort nennt sie |
+| `probe.edge` | Eine Kante in der genannten Richtung suchen (ADR-0031), so wie jeder Antastablauf: schnell suchen, abheben, langsam suchen, abheben | Er fährt |
+| `probe.surface` | Eine Oberfläche suchen, senkrecht nach unten. Hat der Taster in der Werkzeugtabelle keine Länge, lehnt er mit `not_available` ab | Er fährt |
+| `probe.corner_outside` | Zuerst die Kante in X suchen, dann um die Ecke herum und die Kante in Y suchen. Reicht der Platz für den Bogen nicht, lehnt er mit `limit_violation` ab | Er fährt |
+| `probe.corner_inside` | Von innen zuerst die Kante in X suchen, dann die in Y | Er fährt |
+| `probe.bore` | In einer Bohrung oder Tasche nach rechts, links, hinten und vorn suchen. Danach steht der Taster in ihrer Mitte | Er fährt |
+| `probe.tool_length` | Z ganz nach oben, über den Messtaster, ihn nach unten suchen und wieder ganz nach oben. Gesucht wird nur bis 5 mm über seine Bezugshöhe. Ist er nicht eingerichtet, lehnt er mit `not_available` ab | Er fährt |
+| `probe.calibrate_length` | Die Länge des Tasters messen: Er sucht nach unten, über der Fläche, an der die Bezugshöhe gemerkt ist. Gibt es keine, lehnt er mit `not_available` ab | Er fährt |
+| `probe.calibrate_tip` | In einem Ring von bekanntem Durchmesser messen, wie groß die Kugel wirkt | Er fährt |
+| `probe.calibrate_toolsetter` | Wie `probe.tool_length`, mit einem Werkzeug von bekannter Länge. Heraus kommt die Bezugshöhe des Messtasters, und sie gilt sofort | Er fährt |
+| `probe.apply` | Aus dem Ergebnis einen Nullpunkt machen, keine Bewegung. Mit `not_found` lehnt er ab, wenn es nicht mehr gilt, und mit `not_available`, wenn das Nullpunktsystem gedreht ist | Der Nullpunkt gilt |
 | `tool_change.confirm` | Werkzeugwechsel bestätigen, nur mit der Kennung der offenen Anforderung und der verlangten Nummer (ADR-0027) | LinuxCNC setzt fort |
 | `control.restart` | Steuerung mit demselben Profil neu starten. Gab es noch keines oder steht nicht fest, welches gilt, sieht der Service auch in der Datei aus `--profile` neu nach | Sie startet. Danach gilt Not-Aus, nichts ist referenziert, kein Programm geladen |
 
+Alle Antastabläufe lehnt er ab
+
+- mit `wrong_tool`, solange nicht sicher das richtige Werkzeug steckt: am Teil der Taster, am Messtaster jedes andere;
+- mit `busy`, solange die Spindel eingeschaltet ist;
+- mit `not_available`, solange der Taster ausgelöst ist, sein Signal sich seit dem Einschalten noch nicht gezeigt hat
+  oder er nicht im Profil steht.
+
+Was ein Ablauf gemessen hat, steht danach im Status unter `probing.result`, auch wenn er vorzeitig endete.
+
 ## Anhalten geht immer
 
-`machine.disable`, `program.stop`, `jog.stop` und `probe.abort` fragen keinen Zustand ab.
+`machine.disable`, `program.stop` und `jog.stop` fragen keinen Zustand ab.
 Sie wirken auch, wenn er sich nicht lesen lässt, und ersetzen sofort, was gerade läuft.
 Nur ohne bereite Steuerung lehnt der Service auch sie ab: Sie hätten keine Wirkung, und
 der Bediener muss das erfahren. Angehalten hat dann schon die Freigabekette (ADR-0024).
@@ -149,7 +178,7 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 
 | Verfällt mit | Verfällt nicht mit |
 |---|---|
-| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `wcs.take_back`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update`, `tool.set_in_spindle` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
+| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `wcs.take_back`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update`, `tool.set_in_spindle`, `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate_length`, `probe.calibrate_tip`, `probe.calibrate_toolsetter`, `probe.apply` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit
@@ -179,13 +208,12 @@ auch das Ziel.
 
 ## Gesperrte Funktionen
 
-Bevor der Service irgendetwas anderes prüft, lehnt er gesperrte Funktionen mit
+Bevor der Service irgendetwas anderes prüft, lehnt er eine gesperrte Funktion mit
 `not_available` ab. Die Sperre hängt nie vom Zustand ab:
 
 | Funktion | Kommandos |
 |---|---|
 | `dry_run` | `program.start` mit `mode: "z_locked"` |
-| `probe` | `probe.edge`, `probe.corner`, `probe.bore`, `probe.tool_length`, `probe.apply` |
 
 Ihre alte Umsetzung ist gelöscht. Gründe und Zeitpunkt der Aufhebung nennt
 [`docs/api/README.md`](../api/README.md), Abschnitt „Gesperrte Funktionen".

@@ -5,8 +5,8 @@
   "description": "Vertrag für die vom Service geführte Werkzeugtabelle. Längen und Durchmesser sind in mm.",
   "$defs": {
     "tool_type": {
-      "enum": ["end_mill", "drill", "face_mill", "other"],
-      "description": "Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar."
+      "enum": ["end_mill", "drill", "face_mill", "probe", "other"],
+      "description": "Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel."
     },
     "tool": {
       "type": "object",

@@ -41,6 +41,7 @@
           { "anyOf": [{ "required": ["active_mcodes"] }, { "properties": { "invalid": { "contains": { "const": "active_mcodes" } } } }] },
           { "anyOf": [{ "required": ["feed_rate_set"] }, { "properties": { "invalid": { "contains": { "const": "feed_rate_set" } } } }] },
           { "anyOf": [{ "required": ["io"] }, { "properties": { "invalid": { "contains": { "const": "io" } } } }] },
+          { "anyOf": [{ "required": ["probing"] }, { "properties": { "invalid": { "contains": { "const": "probing" } } } }] },
           { "anyOf": [{ "required": ["link"] }, { "properties": { "invalid": { "contains": { "const": "link" } } } }] },
           { "anyOf": [{ "required": ["release"] }, { "properties": { "invalid": { "contains": { "const": "release" } } } }] },
           { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
@@ -241,16 +242,6 @@
             "drive_faults": { "$ref": "#/$defs/axis_faults", "description": "Störungsmeldung des Antriebs je Achse. null = laut Profil nicht angeschlossen, im Simulator immer." },
             "spindle_fault": { "type": ["boolean", "null"], "description": "Störungsmeldung der Spindel, null wie bei drive_faults." },
             "spindle_at_speed": { "type": ["boolean", "null"], "description": "Der Antrieb der Spindel meldet, dass sie ihre Drehzahl erreicht hat. null, wenn laut Profil nichts das meldet: Dann wartet der Vorschub die Hochlaufzeit ab." },
-            "probe": { "type": ["boolean", "null"], "description": "Der Taster ist ausgelöst; reine Beobachtung. null, wenn laut Profil keiner angeschlossen ist." },
-            "probe_configured": { "type": "boolean", "description": "Ob das aktive Profil einen vollständigen Tasterblock enthält; keine Bewegungsfreigabe." },
-            "toolsetter_configured": { "type": "boolean", "description": "Ob der aktive Tasterblock einen festen Messtaster enthält; keine Bewegungsfreigabe." },
-            "probe_parameters": {
-              "description": "Vom Service gelieferte, ausschließlich anzeigbare Profilwerte für geführte Antastdialoge.",
-              "anyOf": [
-                { "$ref": "#/$defs/probe_parameters" },
-                { "type": "null" }
-              ]
-            },
             "estop_feedback": {
               "type": "boolean",
               "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
@@ -258,9 +249,10 @@
             "spindle_enable": { "type": "boolean", "description": "true, solange die Spindel freigegeben ist." },
             "warnings": { "type": "array", "items": { "type": "string" }, "description": "Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt." }
           },
-          "required": ["limits", "drive_faults", "spindle_fault", "spindle_at_speed", "probe", "probe_configured", "toolsetter_configured", "probe_parameters", "estop_feedback", "spindle_enable", "warnings"],
+          "required": ["limits", "drive_faults", "spindle_fault", "spindle_at_speed", "estop_feedback", "spindle_enable", "warnings"],
           "additionalProperties": false
         },
+        "probing": { "$ref": "probe.schema.json#/$defs/state", "description": "Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031)." },
         "link": {
           "type": "object",
           "description": "Verbindungszustand für Diagnosezwecke, niemals eine Freigabe für Bewegung. Solange linuxcnc nicht connected ist, sind alle Maschinenwerte dieses Status Platzhalter: Die UI zeigt sie nicht an. Was der Umrichter misst, liest der Service selbst, also auch dann: spindle.at_rest, rpm_actual, current_a, temp_c, drive_fault und stale.",
@@ -447,18 +439,6 @@
         "z": { "$ref": "#/$defs/axis_limit_states" }
       },
       "required": ["x", "y", "z"],
-      "additionalProperties": false
-    },
-    "probe_parameters": {
-      "type": "object",
-      "properties": {
-        "tip_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
-        "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." },
-        "retract_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Wert aus dem Profil, Abschnitt [probe]." }
-      },
-      "required": ["tip_diameter_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
       "additionalProperties": false
     }
   }

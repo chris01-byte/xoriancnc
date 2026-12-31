@@ -32,10 +32,10 @@
     "mode": { "enum": ["manual", "auto", "mdi"], "description": "Betriebsart von LinuxCNC. manual = Hand; auto = Programm; mdi = einzelne Zeile. Was die Maschine tut, sagt activity." },
     "activity": {
       "enum": [
-        "starting", "failed", "estop", "off", "tool_change", "homing", "jogging",
+        "starting", "failed", "estop", "off", "tool_change", "homing", "probing", "jogging",
         "program_paused", "program", "moving", "idle"
       ],
-      "description": "Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe."
+      "description": "Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; probing = ein Antastablauf läuft (ADR-0031); jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe."
     },
     "program_state": {
       "enum": ["none", "loaded", "active", "finished", "aborted", "failed"],
@@ -126,8 +126,8 @@
       "additionalProperties": false
     },
     "unavailable_function": {
-      "enum": ["dry_run", "probe"],
-      "description": "Gesperrte Funktion: dry_run = Probelauf, probe = Antasten einschließlich Werkzeuglängenmessung."
+      "enum": ["dry_run"],
+      "description": "Gesperrte Funktion: dry_run = Probelauf."
     }
   }
 }

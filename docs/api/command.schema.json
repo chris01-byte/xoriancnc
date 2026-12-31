@@ -50,11 +50,15 @@
             "tool.length_from_position",
             "tool_change.confirm",
             "probe.edge",
-            "probe.corner",
+            "probe.surface",
+            "probe.corner_outside",
+            "probe.corner_inside",
             "probe.bore",
             "probe.tool_length",
-            "probe.apply",
-            "probe.abort"
+            "probe.calibrate_length",
+            "probe.calibrate_tip",
+            "probe.calibrate_toolsetter",
+            "probe.apply"
           ]
         },
         "params": { "type": "object" },
@@ -193,24 +197,40 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.edge" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "probe.corner" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner" } } }
+          "if": { "properties": { "action": { "const": "probe.surface" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.corner_outside" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_outside" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.corner_inside" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_inside" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.bore" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.bore" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.tool_length" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "probe.apply" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
+          "if": { "properties": { "action": { "const": "probe.calibrate_length" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "probe.abort" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+          "if": { "properties": { "action": { "const": "probe.calibrate_tip" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.calibrate_tip" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.calibrate_toolsetter" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.apply" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
         }
       ]
     },
@@ -467,40 +487,69 @@
     },
     "params.probe.edge": {
       "type": "object",
+      "description": "Sucht eine Kante. Der Taster steht daneben, die Kugel tiefer als die Oberkante.",
       "properties": {
-        "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster." },
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+        "axis": { "$ref": "probe.schema.json#/$defs/side_axis" },
+        "direction": { "$ref": "probe.schema.json#/$defs/direction" }
       },
-      "required": ["axis", "direction", "wcs"],
+      "required": ["axis", "direction"],
       "additionalProperties": false
     },
-    "params.probe.corner": {
+    "params.probe.corner_outside": {
       "type": "object",
+      "description": "Sucht eine Außenecke: zuerst die Kante in X, dann um die Ecke herum die in Y. Der Taster steht neben der Kante in X.",
       "properties": {
-        "x_direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster die Kante in X." },
-        "y_direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster die Kante in Y." },
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "distance_mm": { "type": "number", "minimum": 2, "maximum": 100, "description": "So weit steht der Taster höchstens von der Ecke weg, in Y gemessen. So weit neben ihr berührt er danach auch die zweite Kante." }
       },
-      "required": ["x_direction", "y_direction", "wcs"],
+      "required": ["x_direction", "y_direction", "distance_mm"],
       "additionalProperties": false
     },
-    "params.probe.bore": {
+    "params.probe.corner_inside": {
       "type": "object",
-      "properties": { "wcs": { "$ref": "common.schema.json#/$defs/wcs" } },
-      "required": ["wcs"],
+      "description": "Sucht eine Innenecke: zuerst die Wand in X, dann die in Y. Der Taster steht in der Ecke.",
+      "properties": {
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" }
+      },
+      "required": ["x_direction", "y_direction"],
       "additionalProperties": false
     },
     "params.probe.tool_length": {
       "type": "object",
-      "properties": { "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer des Werkzeugs in der Spindel." } },
+      "description": "Vermisst dieses Werkzeug am Messtaster. Z fährt zuerst ganz nach oben und dann darüber. Bei probe.calibrate_toolsetter muss seine Länge in der Werkzeugtabelle stimmen: Aus ihr folgt die Bezugshöhe.",
+      "properties": { "tool": { "$ref": "probe.schema.json#/$defs/tool" } },
       "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.probe.calibrate_tip": {
+      "type": "object",
+      "description": "Misst in einem Ring, wie groß die Kugel wirkt. Der Taster steht darin, ungefähr in der Mitte. Übernommen wird der Wert über die Werkzeugtabelle.",
+      "properties": {
+        "diameter_mm": { "type": "number", "minimum": 5, "maximum": 200, "description": "Innendurchmesser des Rings. Er muss genau bekannt sein, der Innenring eines Kugellagers genügt." }
+      },
+      "required": ["diameter_mm"],
       "additionalProperties": false
     },
     "params.probe.apply": {
       "type": "object",
-      "properties": { "result_id": { "$ref": "common.schema.json#/$defs/message_id", "description": "Kennung des Antastergebnisses, das der neue Nullpunkt oder die neue Länge werden soll." } },
-      "required": ["result_id"],
+      "description": "Macht aus dem letzten Ergebnis einen Nullpunkt, gleich wo die Achsen jetzt stehen. Vorher nimmt der Service die Verschiebung dieser Achsen zurück (G52, G92).",
+      "properties": {
+        "result_id": { "$ref": "common.schema.json#/$defs/message_id", "description": "Kennung des Ergebnisses, das der Bediener vor sich hatte. Gilt inzwischen ein anderes oder keines, lehnt der Service mit not_found ab." },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "In diesem Nullpunktsystem. Gilt ein anderes, wird es dabei gewählt." },
+        "position_mm": {
+          "type": "object",
+          "description": "Diesen Wert hat die Achse danach an der gemessenen Stelle, ohne Angabe 0. Nur für Achsen, die gemessen sind.",
+          "properties": {
+            "x": { "type": "number", "minimum": -10000, "maximum": 10000 },
+            "y": { "type": "number", "minimum": -10000, "maximum": 10000 },
+            "z": { "type": "number", "minimum": -10000, "maximum": 10000 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["result_id", "wcs"],
       "additionalProperties": false
     }
   }

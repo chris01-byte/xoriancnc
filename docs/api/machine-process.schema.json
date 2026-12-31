@@ -55,7 +55,17 @@
             "program.set_single_block",
             "tool.table.update",
             "tool.set_in_spindle",
-            "tool_change.confirm"
+            "tool_change.confirm",
+            "probe.edge",
+            "probe.surface",
+            "probe.corner_outside",
+            "probe.corner_inside",
+            "probe.bore",
+            "probe.tool_length",
+            "probe.calibrate_length",
+            "probe.calibrate_tip",
+            "probe.calibrate_toolsetter",
+            "probe.apply"
           ]
         },
         "params": { "type": "object" },
@@ -148,8 +158,112 @@
         {
           "if": { "properties": { "name": { "const": "tool_change.confirm" } } },
           "then": { "properties": { "params": { "$ref": "#/$defs/tool_change" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.edge" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.edge" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.surface" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.search" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.corner_outside" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_outside" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.corner_inside" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_inside" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.bore" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.search" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.calibrate_length" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.search" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.calibrate_tip" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.search" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.tool_length" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.calibrate_toolsetter" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "probe.apply" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
         }
       ]
+    },
+    "params.probe.search": {
+      "type": "object",
+      "properties": { "motion": { "$ref": "probe.schema.json#/$defs/motion" } },
+      "required": ["motion"],
+      "additionalProperties": false
+    },
+    "params.probe.edge": {
+      "type": "object",
+      "properties": {
+        "axis": { "$ref": "probe.schema.json#/$defs/side_axis" },
+        "direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "motion": { "$ref": "probe.schema.json#/$defs/motion" }
+      },
+      "required": ["axis", "direction", "motion"],
+      "additionalProperties": false
+    },
+    "params.probe.corner_inside": {
+      "type": "object",
+      "properties": {
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "motion": { "$ref": "probe.schema.json#/$defs/motion" }
+      },
+      "required": ["x_direction", "y_direction", "motion"],
+      "additionalProperties": false
+    },
+    "params.probe.corner_outside": {
+      "type": "object",
+      "properties": {
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "distance_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "tip_radius_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So viel Platz braucht die Kugel neben der Ecke." },
+        "motion": { "$ref": "probe.schema.json#/$defs/motion" }
+      },
+      "required": ["x_direction", "y_direction", "distance_mm", "tip_radius_mm", "motion"],
+      "additionalProperties": false
+    },
+    "params.probe.tool_length": {
+      "type": "object",
+      "description": "Z fährt ganz nach oben, dann über diese Stelle, sucht nach unten bis höchstens lowest_mm und fährt wieder ganz nach oben. search_mm zählt hier nicht.",
+      "properties": {
+        "at": {
+          "type": "object",
+          "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+          "required": ["x", "y"],
+          "additionalProperties": false
+        },
+        "lowest_mm": { "type": "number" },
+        "motion": { "$ref": "probe.schema.json#/$defs/motion" }
+      },
+      "required": ["at", "lowest_mm", "motion"],
+      "additionalProperties": false
+    },
+    "params.probe.apply": {
+      "type": "object",
+      "description": "In diesen Achsen liegt der Nullpunkt danach genau dort. Aus welcher Messung das folgt, weiß nur der Service.",
+      "properties": {
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "zero": { "$ref": "probe.schema.json#/$defs/spot" }
+      },
+      "required": ["wcs", "zero"],
+      "additionalProperties": false
     },
     "params.wcs.take_back": {
       "type": "object",
@@ -355,8 +469,8 @@
         "release": { "$ref": "common.schema.json#/$defs/release" },
         "inputs": {
           "type": "object",
-          "description": "Eingänge der Karte, benannt nach ihrer Aufgabe: x-min, x-home, x-fault, spindle-fault, at-speed, probe. true = ausgelöst, gemeldet oder erreicht. Im Simulator leer.",
-          "propertyNames": { "pattern": "^([xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe)$" },
+          "description": "Eingänge der Karte, benannt nach ihrer Aufgabe: x-min, x-home, x-fault, spindle-fault, at-speed, probe, toolsetter. true = ausgelöst, gemeldet oder erreicht. Im Simulator nur die beiden letzten.",
+          "propertyNames": { "pattern": "^([xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe|toolsetter)$" },
           "additionalProperties": { "type": "boolean" }
         },
         "longest_gap_ms": {
@@ -486,6 +600,20 @@
           "type": "boolean",
           "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das mit height_confirmed begann."
         },
+        "probing": {
+          "type": "object",
+          "description": "Der laufende oder letzte Antastablauf (ADR-0031). Was seine Berührungen bedeuten, rechnet der Service aus.",
+          "properties": {
+            "number": { "type": "integer", "minimum": 0, "description": "Steigt mit jedem Ablauf um 1. Danach gehören contacts und failure zu diesem." },
+            "running": { "anyOf": [{ "$ref": "probe.schema.json#/$defs/kind" }, { "type": "null" }] },
+            "contacts": { "type": "array", "items": { "$ref": "probe.schema.json#/$defs/contact" }, "description": "Jede zweite, genaue Berührung, in der Reihenfolge des Ablaufs." },
+            "failure": { "type": ["string", "null"], "description": "Warum er vorzeitig endete." },
+            "proven": { "type": "array", "items": { "enum": ["probe", "toolsetter"] }, "uniqueItems": true, "description": "Deren Signal hat sich gezeigt, siehe probe.schema.json." },
+            "jog_limit_mm_min": { "$ref": "probe.schema.json#/$defs/jog_limit" }
+          },
+          "required": ["number", "running", "contacts", "failure", "proven", "jog_limit_mm_min"],
+          "additionalProperties": false
+        },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },
         "active_mcodes": { "type": "array", "items": { "type": "string" } },
         "feed_rate_set": { "type": "number", "minimum": 0 }
@@ -493,7 +621,7 @@
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs",
         "tool_offset", "offsets", "revision", "finished_command",
-        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "active_gcodes",
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "probing", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],
       "additionalProperties": false

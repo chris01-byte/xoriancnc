@@ -7,10 +7,10 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 |--------------------------|---------------------|-----------|
 | Achse                    | `axis`              | Physische Bewegungsachse (X, Y, Z). |
 | Achsen im Profil         | `axes`              | Statusfeld: Verfahrweg, Höchstgeschwindigkeit und Referenzfahrt jeder Achse, so wie das aktive Profil sie festlegt. |
-| Antasten                 | `probe`             | Werkstück-/Kantenposition mit Taster ermitteln. |
+| Antasten                 | `probing`           | Mit dem Taster eine Kante, eine Oberfläche, eine Ecke oder die Mitte einer Bohrung finden (ADR-0031). |
 | Bedienen                 | `operator`          | Rolle am Bildschirm der Maschine. Sie darf alles, was der Service gerade zulässt (ADR-0028). |
 | Abgebrochener Lauf       | `run_interrupted`   | Er endete, bevor sein Programm zu Ende war, etwa durch „Stopp“. Die Startprüfung fragt danach strenger (ADR-0026). |
-| Abheben                  | `retract`           | Kontrollierte Gegenbewegung nach einem Antastkontakt oder Abbruch. |
+| Abheben                  | `retract`           | Kurze Fahrt weg vom Teil nach jeder Berührung. |
 | Abgleich                 | `align`             | Nach jedem Lauf rechnet der Interpreter von LinuxCNC wieder mit dem, was der Status nennt (ADR-0025). |
 | Alter der Werte          | `sent_at`, `seen_at` | Zeit seit der Messung, nicht seit der Ankunft. Ab 0,5 s sind Werte grau, ab 2 s wird nur noch angehalten (ADR-0034). |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
@@ -49,7 +49,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Istwerte                 | `dro`               | Wo die Achsen gerade stehen, im Werkstück- oder Maschinenkoordinatensystem, mit Restweg. |
 | Link                     | `link`              | Beobachteter Verbindungszustand von Service, LinuxCNC oder HostMot2. |
 | Mesa-Karte               | `mesa`              | Geschlossene Ethernet-Steuerungskarte für LinuxCNC. |
-| Messtaster               | `toolsetter`        | Fester Taster an einer bekannten Maschinenposition zur Werkzeuglängenvermessung. |
+| Messtaster               | `toolsetter`        | Fester Schalter auf dem Tisch, an dem Werkzeuge vermessen werden. Nicht der Taster in der Spindel. |
 | Joggen                   | `jog`               | Manuelles kontinuierliches oder inkrementelles Verfahren einer Achse. |
 | Kennwort                 | `password`          | Geheimnis für den Zugang im Netz, mindestens acht Zeichen. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
@@ -100,8 +100,14 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |
 | Stopp                    | `stop`              | Hält jede Bewegung an: Programm, MDI, Joggen, Referenzfahrt. Es gibt genau einen Knopf dafür (ADR-0035). Kein Not-Aus. |
 | Störung                  | `activity: failed`  | Die Steuerung ist ausgefallen. Zustand und Ursache nennt `link`. |
-| Suchweg                  | `max_search_distance_mm` | Maximal zulässiger Weg eines Antastzyklus bis zum Kontakt. |
-| Tastspitze               | `probe_tip`         | Kugelförmige Spitze des Tasters; ihr gemessener Durchmesser kompensiert Kantenmessungen. |
+| Suchfahrt                | `search`            | Fahrt mit `G38.3`, die endet, sobald der Taster auslöst. |
+| Taster                   | `probe`             | Messgerät mit Kugel, das wie ein Werkzeug in der Spindel steckt (ADR-0031). |
+| Nachgeben                | `overtravel_mm`     | So weit weicht ein Taster nach der Berührung aus, ohne Schaden zu nehmen. |
+| Antastergebnis           | `probe_result`      | Was ein Ablauf gemessen hat. Zum Nullpunkt wird es erst, wenn der Bediener es übernimmt. |
+| Kalibrieren              | `calibrate`         | Messen, wie groß die Tastkugel wirkt, oder wie hoch der Messtaster steht. |
+| Signalprobe              | `proven`            | Der Bediener tippt den Taster einmal an, und die Steuerung sieht das Signal kommen und gehen. Vorher sucht sie nicht. |
+| Suchweg                  | `max_search_distance_mm` | So weit sucht der Taster höchstens, bis er etwas berührt. |
+| Tastkugel                | `tip`               | Kugel am Ende des Tasters. Ihr Durchmesser steht in der Werkzeugtabelle. |
 | Tastenreihe              | `softkeys`          | Acht feste Plätze rechts am Rand für das, was sich in einer Ansicht tun lässt. Oben hält an, unten setzt in Gang (ADR-0035). |
 | Strecke                  | `measured`          | Weg je Achse, seit jemand „Strecke messen“ gedrückt hat. Nullpunkte ändert das nicht (ADR-0030). |
 | Verlauf der Nullpunkte   | `zero_history`      | Die letzten 50 Änderungen: wann, wodurch, davor und danach (ADR-0030). |
