@@ -6,6 +6,8 @@ import { formatMillimetres } from '../../i18n/format';
 import { useSettled } from '../../state/press-guard';
 
 interface DeviationsDialogProps {
+  /** Das letzte Speichern ist noch unterwegs. */
+  isSaving: boolean;
   onCancel: () => void;
   onSave: (tools: ToolEntry[]) => void;
   /** Warum das letzte Speichern nicht ging. */
@@ -19,9 +21,15 @@ interface DeviationsDialogProps {
  * SAFETY: After `G10 L1` in a program the table went on showing the old length. Whoever set the next
  * tool by it was wrong by the difference.
  */
-export function DeviationsDialog({ onCancel, onSave, problem, table }: DeviationsDialogProps) {
+export function DeviationsDialog({
+  isSaving,
+  onCancel,
+  onSave,
+  problem,
+  table,
+}: DeviationsDialogProps) {
   const { deviations, tools } = table;
-  const isSettled = useSettled(table.checksum);
+  const isSettled = useSettled(table.checksum) && !isSaving;
   const hasSide = deviations.some(({ x_mm, y_mm }) => x_mm !== 0 || y_mm !== 0);
   return (
     <Dialog onCancel={onCancel} title={de.tools.deviationsTitle}>
@@ -44,6 +52,7 @@ export function DeviationsDialog({ onCancel, onSave, problem, table }: Deviation
           ))}
         </tbody>
       </table>
+      <p>{de.tools.deviationsZero}</p>
       {hasSide ? (
         <p className="note" data-tone="caution">
           {de.tools.sideDropped}

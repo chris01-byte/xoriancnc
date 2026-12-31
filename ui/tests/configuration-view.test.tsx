@@ -383,7 +383,9 @@ ip = "10.0.0.5"
   it('SAFETY: zeigt „Simulator“ nur, wenn es wirklich dasteht', async () => {
     // Zu diesem gültigen Profil für eine Karte stand „Simulator“ da (B-217).
     const text = 'controller = { type = "mesa" }\n[machine]\nname = "Fräse"\n';
-    const api = fakeApi([{ name: 'fraese', active: true, draft: false, changed_by_hand: false }]);
+    const api = fakeApi([
+      { name: 'fraese', active: true, draft: false, changed_by_hand: false, file_missing: false },
+    ]);
     api.read.mockResolvedValue(text);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText(de.configuration.unreadable);
@@ -463,9 +465,9 @@ ip = "10.0.0.5"
     // Geprüft war das eine, dann kam der erste Entwurf der Liste an und nahm seinen Platz ein. Das
     // „gültig“ blieb stehen, und „Aktivieren“ nahm den falschen (B-221).
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
-      { name: 'neu', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
+      { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     const texts = answersOnDemand(api);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
@@ -491,8 +493,8 @@ ip = "10.0.0.5"
 
   it('öffnet, was zuletzt gedrückt wurde, auch wenn es zuerst ankommt', async () => {
     const api = fakeApi([
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
-      { name: 'neu', active: false, draft: true, changed_by_hand: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
+      { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('1/6');
@@ -508,9 +510,9 @@ ip = "10.0.0.5"
 
   it('überschreibt keinen anderen Entwurf, dessen Name eingetippt wird', async () => {
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
-      { name: 'neu', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
+      { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const name = await screen.findByLabelText(de.configuration.profileName);
@@ -597,8 +599,8 @@ ip = "10.0.0.5"
   it('SAFETY: vergisst beim Wechsel des Profils jeden Haken', async () => {
     // „Hardware-Not-Aus ist geprüft“ galt weiter, auch für eine Maschine, die niemand geprüft hatte.
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const forward = async (to: string) => {
@@ -668,8 +670,8 @@ ip = "10.0.0.5"
   it('SAFETY: ordnet eine späte Antwort beim Speichern nicht dem nächsten Entwurf zu', async () => {
     // Danach ließ sich der vorige ohne Frage überschreiben, und der neue galt als fremd.
     const api = fakeApi([
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
-      { name: 'neu', active: false, draft: true, changed_by_hand: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
+      { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const name = await screen.findByLabelText(de.configuration.profileName);
@@ -681,7 +683,13 @@ ip = "10.0.0.5"
     fireEvent.click(second as HTMLElement);
     await waitFor(() => expect(name).toHaveValue('neu'));
     await act(async () =>
-      answer({ name: 'alt', active: false, draft: true, changed_by_hand: false }),
+      answer({
+        name: 'alt',
+        active: false,
+        draft: true,
+        changed_by_hand: false,
+        file_missing: false,
+      }),
     );
 
     fireEvent.click(button(de.configuration.saveDraft));
@@ -696,7 +704,9 @@ ip = "10.0.0.5"
   it('SAFETY: holt keinen alten Text zurück, wenn der Entwurf inzwischen anders lautet', async () => {
     // Datei am Terminal berichtigt, Service neu gestartet: Hier stand noch der alte Text. Prüfen und
     // Aktivieren brachten die falschen Schritte je Millimeter zurück (B-228).
-    const api = fakeApi([{ name: 'fraese', active: false, draft: true, changed_by_hand: false }]);
+    const api = fakeApi([
+      { name: 'fraese', active: false, draft: true, changed_by_hand: false, file_missing: false },
+    ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('1/6');
     fireEvent.click(button(de.configuration.expert));
@@ -745,7 +755,9 @@ ip = "10.0.0.5"
 
   it('hält das eigene Speichern nicht für das eines anderen', async () => {
     // Der Text ist schon da, die Antwort noch unterwegs, und er kommt gerade in die Ansicht zurück.
-    const api = fakeApi([{ name: 'fraese', active: false, draft: true, changed_by_hand: false }]);
+    const api = fakeApi([
+      { name: 'fraese', active: false, draft: true, changed_by_hand: false, file_missing: false },
+    ]);
     const view = (isShown: boolean) => (
       <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
     );
@@ -823,8 +835,8 @@ ip = "10.0.0.5"
   it('SAFETY: legt nichts mehr in den Editor, wenn jemand die Ansicht verlassen hat', async () => {
     // Die Antwort auf „Entwurf fortsetzen“ kam erst danach und ersetzte, was inzwischen dastand.
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     const view = (isShown: boolean) => (
       <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
@@ -845,7 +857,9 @@ ip = "10.0.0.5"
 
   it('SAFETY: legt nach dem Verlassen auch nicht den ersten Entwurf der Liste hinein', async () => {
     // Er war kurz da, ging und kam wieder. Die erste Liste traf ein, als er schon schrieb.
-    const api = fakeApi([{ name: 'alt', active: false, draft: true, changed_by_hand: false }]);
+    const api = fakeApi([
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
+    ]);
     const profiles = await api.list();
     let list: () => void = () => undefined;
     api.list.mockImplementationOnce(
@@ -907,12 +921,14 @@ ip = "10.0.0.5"
   });
 
   it('zeigt nach einem Neustart der Steuerung, welches Profil jetzt gilt', async () => {
-    const api = fakeApi([{ name: 'fraese', active: false, draft: true, changed_by_hand: false }]);
+    const api = fakeApi([
+      { name: 'fraese', active: false, draft: true, changed_by_hand: false, file_missing: false },
+    ]);
     const { rerender } = render(<Page api={api} sendCommand={acceptedCommand} status={null} />);
     await screen.findByText(de.configuration.draft);
     // Datei berichtigt, „Steuerung neu starten“ gedrückt: Der Service hat es selbst aktiviert.
     api.list.mockResolvedValue([
-      { name: 'fraese', active: true, draft: false, changed_by_hand: false },
+      { name: 'fraese', active: true, draft: false, changed_by_hand: false, file_missing: false },
     ]);
     rerender(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByText(de.configuration.active)).toBeInTheDocument();
@@ -929,10 +945,16 @@ ip = "10.0.0.5"
     const { rerender } = render(view('Unter 10.9.9.9 antwortet keine Karte.'));
     await listed('sim');
     const loaded = api.list.mock.calls.length;
-    const old = { name: 'sim', active: true, draft: false, changed_by_hand: false };
+    const old = {
+      name: 'sim',
+      active: true,
+      draft: false,
+      changed_by_hand: false,
+      file_missing: false,
+    };
     api.list.mockResolvedValue([
       old,
-      { name: 'sim-2', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim-2', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     rerender(view(null)); // „Steuerung neu starten“. Solange sie startet, fehlt der Grund.
     rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
@@ -953,8 +975,8 @@ ip = "10.0.0.5"
 
   it('fragt, bevor Ungespeichertes verloren geht', async () => {
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     const name = await screen.findByLabelText(de.configuration.profileName);
@@ -999,7 +1021,15 @@ ip = "10.0.0.5"
     api.save.mockImplementation(
       (name) =>
         new Promise((resolve) => {
-          answers.push(() => resolve({ name, active: false, draft: true, changed_by_hand: false }));
+          answers.push(() =>
+            resolve({
+              name,
+              active: false,
+              draft: true,
+              changed_by_hand: false,
+              file_missing: false,
+            }),
+          );
         }),
     );
     fireEvent.click(button(de.configuration.next));
@@ -1062,8 +1092,8 @@ ip = "10.0.0.5"
   it('löscht einen Entwurf erst nach einer Rückfrage, auch einen, der sich nicht öffnen lässt', async () => {
     // Er ließ sich weder öffnen noch ersetzen. Es blieb nur ein anderer Name.
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'kaputt', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'kaputt', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     api.read.mockImplementation(async (name) => {
       if (name === 'kaputt') throw new Error('kaputt.toml lässt sich nicht lesen.');
@@ -1083,7 +1113,9 @@ ip = "10.0.0.5"
 
   it('SAFETY: sagt, wenn in der Datei etwas anderes steht, als die Maschine benutzt', async () => {
     // Die Seite zeigte die neuen Werte samt Funktionstests, und die Maschine fuhr mit den alten.
-    const api = fakeApi([{ name: 'sim', active: true, draft: false, changed_by_hand: true }]);
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false, changed_by_hand: true, file_missing: false },
+    ]);
     api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByText('von Hand geändert')).toBeInTheDocument();
@@ -1101,7 +1133,9 @@ ip = "10.0.0.5"
 
   it('SAFETY: vergleicht mit dem, womit die Maschine arbeitet, nicht mit der Datei', async () => {
     // „Keine Abweichung zum aktiven Profil“ stand da, während sie mit anderen Werten fuhr (B-301).
-    const api = fakeApi([{ name: 'sim', active: true, draft: false, changed_by_hand: true }]);
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false, changed_by_hand: true, file_missing: false },
+    ]);
     api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
     const rendered = render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     fireEvent.click(await screen.findByRole('button', { name: de.configuration.reuse }));
@@ -1119,6 +1153,47 @@ ip = "10.0.0.5"
     fireEvent.click(button(de.configuration.expert));
     await waitFor(() => expect(section()).toHaveTextContent(de.configuration.unknownDiff));
     expect(screen.queryByRole('button', { name: de.configuration.reload })).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: sagt, wenn es die Datei des aktiven Profils nicht mehr gibt', async () => {
+    // „Zurzeit gilt noch kein Profil. Die Steuerung bleibt aus“ stand da, und die Maschine war bereit
+    // zu fahren (B-318).
+    const api = fakeApi([
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: true },
+    ]);
+    api.read.mockRejectedValue(new Error('Das Maschinenprofil wurde nicht gefunden.'));
+    api.readActivated.mockResolvedValue(profileToml.replace('Simulator', 'Von davor'));
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    expect(await screen.findByText('Datei fehlt')).toBeInTheDocument();
+    fireEvent.click(button(de.configuration.expert));
+    // Zurück kommt es als Entwurf, mit dem Wortlaut, mit dem es aktiviert ist.
+    const editor = () => screen.getByRole('textbox', { name: de.configuration.expert });
+    await waitFor(() => expect((editor() as HTMLTextAreaElement).value).toContain('Von davor'));
+    expect(screen.getByText(de.configuration.noDiff)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Unter seinem Namen ist nichts mehr zu öffnen, auch nicht zum Prüfen der Achsen.
+    for (const gone of [de.configuration.reuse, de.configuration.functionTests]) {
+      expect(screen.queryByRole('button', { name: gone })).not.toBeInTheDocument();
+    }
+    fireEvent.click(button(de.configuration.newDraft));
+    fireEvent.click(button(de.configuration.validate));
+    expect(await screen.findByText(/Seine Datei gibt es nicht mehr/)).toBeInTheDocument();
+    expect(screen.queryByText(/gilt noch kein Profil/)).not.toBeInTheDocument();
+    expect(api.save.mock.lastCall?.[0]).toBe('draft-sim');
+    expect(api.read).not.toHaveBeenCalled();
+
+    // Weiß auch das niemand mehr, behauptet die Seite nichts.
+    cleanup();
+    api.readActivated.mockResolvedValue(null);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    fireEvent.click(await screen.findByRole('button', { name: de.configuration.expert }));
+    await waitFor(() =>
+      expect(screen.getByRole('region', { name: de.configuration.diff })).toHaveTextContent(
+        de.configuration.unknownDiff,
+      ),
+    );
+    fireEvent.click(button(de.configuration.newDraft));
+    expect(await screen.findByRole('alert')).toHaveTextContent(de.configuration.unknownDiff);
   });
 
   it('fragt nur dann danach, wenn die Datei anders lautet', async () => {
@@ -1188,7 +1263,14 @@ ip = "10.0.0.5"
         (name) =>
           new Promise(
             (resolve) =>
-              (saved = () => resolve({ name, active: false, draft: true, changed_by_hand: false })),
+              (saved = () =>
+                resolve({
+                  name,
+                  active: false,
+                  draft: true,
+                  changed_by_hand: false,
+                  file_missing: false,
+                })),
           ),
       );
       fireEvent.click(apply());
@@ -1208,7 +1290,14 @@ ip = "10.0.0.5"
         (name) =>
           new Promise(
             (resolve) =>
-              (saved = () => resolve({ name, active: false, draft: true, changed_by_hand: false })),
+              (saved = () =>
+                resolve({
+                  name,
+                  active: false,
+                  draft: true,
+                  changed_by_hand: false,
+                  file_missing: false,
+                })),
           ),
       );
       fireEvent.click(apply());
@@ -1360,8 +1449,8 @@ ip = "10.0.0.5"
   describe('SAFETY: sagt neben der Taste, womit die Maschine arbeitet', () => {
     // Ob das Aktivieren ging, steht so auch da, wo er gerade hinsieht.
     const both = [
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'alt', active: false, draft: false, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'alt', active: false, draft: false, changed_by_hand: false, file_missing: false },
     ];
     const says = (text: string, name = 'sim') =>
       expect(screen.getByText(interpolate(text, { name }))).toBeInTheDocument();
@@ -1384,7 +1473,9 @@ ip = "10.0.0.5"
       fireEvent.click(button(de.configuration.expert));
       says(wasInForce);
       unmount();
-      const first = fakeApi([{ name: 'neu', active: false, draft: true, changed_by_hand: false }]);
+      const first = fakeApi([
+        { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
+      ]);
       render(<Page api={first} sendCommand={acceptedCommand} status={baseStatus} />);
       await listed('neu');
       fireEvent.click(button(de.configuration.expert));
@@ -1568,8 +1659,8 @@ ip = "10.0.0.5"
   it('zeigt die übrigen Profile auch, wenn sich das aktive nicht lesen lässt', async () => {
     // Nur mit einem anderen kommt die Maschine dann wieder in Gang.
     const api = fakeApi([
-      { name: 'kaputt', active: true, draft: false, changed_by_hand: false },
-      { name: 'neu', active: false, draft: true, changed_by_hand: false },
+      { name: 'kaputt', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'neu', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     const read = api.read.getMockImplementation();
     api.read.mockImplementation(async (name) => {
@@ -1618,7 +1709,7 @@ ip = "10.0.0.5"
 
       api.list.mockResolvedValue([
         ...before,
-        { name: 'sim-2', active: false, draft: true, changed_by_hand: false },
+        { name: 'sim-2', active: false, draft: true, changed_by_hand: false, file_missing: false },
       ]);
       api.read.mockResolvedValue(`${profileToml}# 640\n`);
       rerender(view('drei'));
@@ -1675,7 +1766,7 @@ ip = "10.0.0.5"
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(asked + 1));
     api.list.mockResolvedValue([
       ...before,
-      { name: 'sim-2', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim-2', active: false, draft: true, changed_by_hand: false, file_missing: false },
     ]);
     rerender(view('Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.'));
     await listed('sim-2');
@@ -1694,7 +1785,13 @@ ip = "10.0.0.5"
     const { rerender } = render(view(null));
     await listed('sim');
     let save: () => void = () => undefined;
-    const draft = { name: 'draft-sim', active: false, draft: true, changed_by_hand: false };
+    const draft = {
+      name: 'draft-sim',
+      active: false,
+      draft: true,
+      changed_by_hand: false,
+      file_missing: false,
+    };
     api.save.mockImplementationOnce(() => new Promise((resolve) => (save = () => resolve(draft))));
     fireEvent.click(button(de.configuration.saveDraft));
     await waitFor(() => expect(api.save).toHaveBeenCalled());
@@ -1760,8 +1857,14 @@ ip = "10.0.0.5"
 
   it('SAFETY: fragt bei einem anderen Profil nach jeder Warnung neu', async () => {
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'draft-xyz', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      {
+        name: 'draft-xyz',
+        active: false,
+        draft: true,
+        changed_by_hand: false,
+        file_missing: false,
+      },
     ]);
     const open = warning('normally_open');
     api.validate.mockImplementation(async (name) => ({ ...valid(name), warnings: [open] }));
@@ -1784,8 +1887,14 @@ ip = "10.0.0.5"
   it('SAFETY: führt zurück zum vorigen Profil, ohne es anzurühren', async () => {
     // Wer dessen Namen eintippte, überschrieb es beim Prüfen mit dem Versuch (B-218).
     const api = fakeApi([
-      { name: 'spindelprobe', active: true, draft: false, changed_by_hand: false },
-      { name: 'fraese', active: false, draft: false, changed_by_hand: false },
+      {
+        name: 'spindelprobe',
+        active: true,
+        draft: false,
+        changed_by_hand: false,
+        file_missing: false,
+      },
+      { name: 'fraese', active: false, draft: false, changed_by_hand: false, file_missing: false },
     ]);
     const right = `${profileToml}# die richtige\n`;
     api.read.mockImplementation(async (name) => (name === 'fraese' ? right : profileToml));
@@ -1814,8 +1923,8 @@ ip = "10.0.0.5"
 
   it('öffnet das vorige Profil im Assistenten gleich bei der Prüfung', async () => {
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'fraese', active: false, draft: false, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      { name: 'fraese', active: false, draft: false, changed_by_hand: false, file_missing: false },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await screen.findByText('fraese');
@@ -1832,8 +1941,20 @@ ip = "10.0.0.5"
   it('nimmt für einen neuen Entwurf nie den Namen eines anderen Profils', async () => {
     // Der erste Entwurf ist inzwischen aktiv gewesen und schreibgeschützt.
     const api = fakeApi([
-      { name: 'draft-sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'draft-sim-2', active: false, draft: false, changed_by_hand: false },
+      {
+        name: 'draft-sim',
+        active: true,
+        draft: false,
+        changed_by_hand: false,
+        file_missing: false,
+      },
+      {
+        name: 'draft-sim-2',
+        active: false,
+        draft: false,
+        changed_by_hand: false,
+        file_missing: false,
+      },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByLabelText(de.configuration.profileName)).toHaveValue('draft-sim-3');
@@ -1861,8 +1982,14 @@ ip = "10.0.0.5"
 
   it('bietet einen gespeicherten Entwurf zum Wiedereinstieg an', async () => {
     const api = fakeApi([
-      { name: 'sim', active: true, draft: false, changed_by_hand: false },
-      { name: 'draft-xyz', active: false, draft: true, changed_by_hand: false },
+      { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
+      {
+        name: 'draft-xyz',
+        active: false,
+        draft: true,
+        changed_by_hand: false,
+        file_missing: false,
+      },
     ]);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
 
@@ -1933,7 +2060,7 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function fakeApi(
   initial: ProfileDescriptor[] = [
-    { name: 'sim', active: true, draft: false, changed_by_hand: false },
+    { name: 'sim', active: true, draft: false, changed_by_hand: false, file_missing: false },
   ],
 ) {
   let profiles = [...initial];
@@ -1949,7 +2076,13 @@ function fakeApi(
     readActivated: vi.fn<ProfileApi['readActivated']>().mockResolvedValue(profileToml),
     save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content) => {
       toml.set(name, content);
-      const descriptor = { name, active: false, draft: true, changed_by_hand: false };
+      const descriptor = {
+        name,
+        active: false,
+        draft: true,
+        changed_by_hand: false,
+        file_missing: false,
+      };
       profiles = [...profiles.filter((profile) => profile.name !== name), descriptor];
       return descriptor;
     }),

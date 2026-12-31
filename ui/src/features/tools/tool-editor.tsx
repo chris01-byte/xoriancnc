@@ -13,12 +13,17 @@ import { NumberField } from '../../components/number-field';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMillimetres, parseNumber } from '../../i18n/format';
+import { useStandingStill } from '../../state/use-standing-still';
 import type { CommandSender } from '../setup/use-continuous-jog';
 import { referenceText } from './reference-text';
 
 interface ToolEditorProps {
+  /** Dort steht Z, in Maschinenkoordinaten. `undefined`, solange das nicht zu lesen ist. */
+  at: number | undefined;
   /** `null`, um ein neues anzulegen. */
   entry: ToolEntry | null;
+  /** Das letzte Speichern ist noch unterwegs. */
+  isSaving: boolean;
   onCancel: () => void;
   onSave: (entry: ToolEntry) => void;
   /** Warum das letzte Speichern nicht ging. */
@@ -37,7 +42,9 @@ type ToolDraft = Record<Exclude<keyof ToolEntry, 'type'>, string> & { type: Tool
 
 /** Ein Werkzeug anlegen oder ändern. */
 export function ToolEditor({
+  at,
   entry,
+  isSaving,
   onCancel,
   onSave,
   problem,
@@ -48,6 +55,9 @@ export function ToolEditor({
   const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
   const [invalid, setInvalid] = useState<string | null>(null);
   const [measured, setMeasured] = useState<Measured | null>(null);
+  /** Wie oft jemand speichern wollte. Jede Absage rollt neu ins Bild. */
+  const [attempts, setAttempts] = useState(0);
+  const { hasMoved } = useStandingStill(at);
   /**
    * SAFETY: The service calculates it, in machine coordinates. This page once took the position in
    * the chosen coordinate system, with whatever length was in force (B-41, B-118).
@@ -77,6 +87,7 @@ export function ToolEditor({
     const parsed = parseDraft(draft);
     const why = parsed === null ? de.tools.invalid : clash(parsed, taken);
     setInvalid(why);
+    setAttempts((count) => count + 1);
     if (parsed !== null && why === null) onSave(parsed);
   };
   const field = (key: Exclude<keyof ToolDraft, 'type' | 'comment'>, label: string) => (
@@ -88,6 +99,8 @@ export function ToolEditor({
       value={draft[key]}
     />
   );
+
+  const refusal = invalid ?? problem;
 
   return (
     <Dialog onCancel={onCancel} title={entry === null ? de.tools.createTitle : de.tools.editTitle}>
@@ -107,6 +120,11 @@ export function ToolEditor({
         <TouchButton disabled={touchOffProblem !== null} onClick={() => void measure()}>
           {de.tools.touchOff}
         </TouchButton>
+        {hasMoved && measured === null ? (
+          <p className="note" data-tone="caution" role="status">
+            {de.tools.heightMoved}
+          </p>
+        ) : null}
         <MeasuredNote measured={measured} why={touchOffProblem} />
         <label className="field field--wide">
           <span>{de.tools.comment}</span>
@@ -116,14 +134,22 @@ export function ToolEditor({
             value={draft.comment}
           />
         </label>
-        {invalid !== null || problem !== null ? (
-          <p className="note" data-tone="danger" role="alert">
-            {invalid ?? problem}
+        {refusal === null ? null : (
+          // SAFETY: It scrolls into view. On a low screen it stood below the keys, and „Werkzeug
+          // speichern“ seemed to do nothing (B-313).
+          <p
+            className="note"
+            data-tone="danger"
+            key={`${attempts} ${refusal}`}
+            ref={bringIntoView}
+            role="alert"
+          >
+            {refusal}
           </p>
-        ) : null}
+        )}
         <div className="dialog__actions">
           <TouchButton onClick={onCancel}>{de.common.cancel}</TouchButton>
-          <TouchButton tone="primary" type="submit">
+          <TouchButton disabled={isSaving} tone="primary" type="submit">
             {de.tools.save}
           </TouchButton>
         </div>

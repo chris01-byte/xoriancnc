@@ -47,7 +47,13 @@ describe('ProfileApi', () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
       jsonResponse({
         v: 1,
-        profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
+        profile: {
+          name: 'draft-sim',
+          draft: true,
+          active: false,
+          changed_by_hand: false,
+          file_missing: false,
+        },
       }),
     );
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });

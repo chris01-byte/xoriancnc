@@ -13,6 +13,8 @@ export interface ProfileDescriptor {
   active: boolean;
   /** Die Datei des aktiven Profils lautet anders als das, womit die Maschine arbeitet. */
   changed_by_hand: boolean;
+  /** Seine Datei gibt es nicht mehr. Die Maschine arbeitet weiter damit, bis sie neu startet. */
+  file_missing: boolean;
 }
 
 export interface ProfileValidationError {
@@ -273,7 +275,8 @@ function isProfile(value: unknown): value is ProfileDescriptor {
     typeof value.name === 'string' &&
     typeof value.draft === 'boolean' &&
     typeof value.active === 'boolean' &&
-    typeof value.changed_by_hand === 'boolean'
+    typeof value.changed_by_hand === 'boolean' &&
+    typeof value.file_missing === 'boolean'
   );
 }
 

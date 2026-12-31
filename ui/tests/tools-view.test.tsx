@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CommandResponse, StatusData, ToolEntry, ToolTable } from '../src/api/protocol';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
+import { pressGuard } from '../src/state/press-guard';
 import { useToolTable } from '../src/state/use-tool-table';
 import { ToolsView } from '../src/views/tools-view';
 import { acceptedResponse, baseStatus, rejectedResponse, withoutField } from './fixtures';
@@ -18,7 +19,12 @@ const mill: ToolEntry = {
 };
 const drill: ToolEntry = { ...mill, tool: 2, pocket: 4, type: 'drill', comment: 'Bohrer' };
 
-afterEach(cleanup);
+const { quietMs } = pressGuard;
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  pressGuard.quietMs = quietMs;
+});
 
 /** Ein Service, der die Tabelle führt. */
 function toolService(tools: ToolEntry[] = [mill, drill]) {
@@ -38,6 +44,14 @@ function toolService(tools: ToolEntry[] = [mill, drill]) {
         .filter(([action]) => action === 'tool.table.update')
         .map(([, params]) => params.tools as ToolEntry[]),
   };
+  return service;
+}
+
+/** Ein Programm hat T2 mit `G10 L1` vermessen. */
+function deviating(change = {}) {
+  const measured = { tool: 2, length_mm: 62, diameter_mm: 6, x_mm: 0, y_mm: 0 };
+  const service = toolService();
+  service.table = { ...service.table, deviations: [{ ...measured, ...change }] };
   return service;
 }
 
@@ -248,6 +262,71 @@ describe('Werkzeugtabelle', () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
+  it('SAFETY: rollt jede Absage beim Speichern ins Bild', async () => {
+    // Sie stand auf einem niedrigen Bildschirm unter den Knöpfen, und „Werkzeug speichern“ tat
+    // scheinbar nichts (B-313).
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const service = toolService();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    press('T1');
+    press(de.tools.edit);
+    type(de.tools.number, '2');
+    // Auch die zweite gleiche: Vielleicht hat er inzwischen wieder nach oben gerollt.
+    for (const times of [1, 2]) {
+      press(de.tools.save);
+      expect(seen).toHaveBeenCalledTimes(times);
+      expect(seen.mock.contexts.at(-1)).toHaveTextContent('T2 gibt es schon.');
+    }
+    type(de.tools.number, '1');
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'table_outdated'));
+    press(de.tools.save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(de.commandReasons.table_outdated);
+    expect(seen.mock.contexts.at(-1)).toHaveTextContent(de.commandReasons.table_outdated);
+    seen.mockRestore();
+  });
+
+  it('SAFETY: speichert auf einer langsamen Leitung nicht zweimal', async () => {
+    // Der zweite Druck kam zu spät und wurde abgelehnt. In Rot stand da, die Tabelle habe sich
+    // geändert, dabei war alles gespeichert (B-317).
+    const service = deviating();
+    render(<View sendCommand={service.sendCommand} />);
+    await loaded();
+    let answer: (response: CommandResponse) => void = () => undefined;
+    const slow = () =>
+      service.sendCommand.mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    const arrives = () =>
+      act(async () => answer({ ...acceptedResponse('x'), data: { ...service.table } }));
+
+    press(de.tools.compare);
+    slow();
+    press(de.tools.keepTable);
+    expect(button(de.tools.keepTable)).toBeDisabled();
+    expect(button(de.tools.takeOver)).toBeDisabled();
+    service.table = { ...service.table, checksum: 'c9', deviations: [] };
+    await arrives();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    press('T1');
+    press(de.tools.edit);
+    slow();
+    press(de.tools.save);
+    expect(button(de.tools.save)).toBeDisabled();
+    // Ein anderer Dialog hat damit nichts zu tun.
+    press(de.common.cancel);
+    press(de.tools.create);
+    expect(button(de.tools.save)).toBeEnabled();
+    press(de.common.cancel);
+    await arrives();
+    // Nach einer Absage geht es noch einmal.
+    press('T1');
+    press(de.tools.edit);
+    service.sendCommand.mockResolvedValueOnce(rejectedResponse('x', 'busy'));
+    press(de.tools.save);
+    await screen.findByRole('alert');
+    expect(button(de.tools.save)).toBeEnabled();
+  });
+
   it('sagt gleich, wenn es die Nummer oder die Tasche schon gibt', async () => {
     const service = toolService();
     render(<View sendCommand={service.sendCommand} />);
@@ -321,14 +400,6 @@ describe('Stand der Tabelle', () => {
 });
 
 describe('Womit LinuxCNC rechnet', () => {
-  const measured = { tool: 2, length_mm: 62, diameter_mm: 6, x_mm: 0, y_mm: 0 };
-  /** Ein Programm hat T2 mit `G10 L1` vermessen. */
-  const deviating = (change = {}) => {
-    const service = toolService();
-    service.table = { ...service.table, deviations: [{ ...measured, ...change }] };
-    return service;
-  };
-
   it('SAFETY: steht neben der Tabelle, wenn es etwas anderes ist', async () => {
     // Die Tabelle zeigte weiter 12,5 mm. Wer das nächste Werkzeug danach einstellte, lag 50 mm daneben.
     render(<View sendCommand={deviating().sendCommand} />);
@@ -346,6 +417,10 @@ describe('Womit LinuxCNC rechnet', () => {
     const [, row] = within(screen.getByRole('dialog')).getAllByRole('row');
     expect(row).toHaveTextContent('T2Länge 12,5, Durchmesser 6Länge 62, Durchmesser 6');
     expect(screen.queryByText(de.tools.sideDropped)).not.toBeInTheDocument();
+    // SAFETY: Mit den Maßen der Tabelle führe das nächste Programm um den Unterschied zu tief (B-311).
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Wer die der Tabelle nimmt, setzt Z danach neu.',
+    );
     press('Maße von LinuxCNC');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(service.updates()).toEqual([[mill, { ...drill, length_mm: 62 }]]);
@@ -669,6 +744,43 @@ describe('Werkzeuglänge', () => {
       );
       press(de.common.cancel);
     }
+  });
+
+  it('SAFETY: sagt, wenn Z inzwischen verfahren ist, und wartet damit kurz', async () => {
+    // Ein anderes Fenster fuhr Z 10 mm hoch, und jedes danach gemessene Werkzeug war 10 mm zu kurz
+    // (B-312).
+    const { sendCommand } = toolService();
+    const at = (z: number) => {
+      const position = { ...baseStatus.position, machine: { x: 10, y: 20, z } };
+      return <View sendCommand={sendCommand} status={{ ...baseStatus, position }} />;
+    };
+    const { rerender } = render(at(-60));
+    await loaded();
+    pressGuard.quietMs = 700;
+    vi.useFakeTimers();
+    press(de.tools.heightKey);
+    act(() => vi.advanceTimersByTime(800));
+    rerender(at(-60.01));
+    expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
+    expect(button(de.tools.rememberHeight)).toBeEnabled();
+    rerender(at(-50));
+    expect(screen.getByText(de.tools.heightMoved)).toBeInTheDocument();
+    expect(button(de.tools.rememberHeight)).toBeDisabled();
+    act(() => vi.advanceTimersByTime(800));
+    expect(button(de.tools.rememberHeight)).toBeEnabled();
+    press(de.common.cancel);
+
+    // Beim Messen gegen sie genauso, bis die Länge dasteht.
+    press('T1');
+    press(de.tools.edit);
+    expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
+    rerender(at(-40));
+    expect(screen.getByText(de.tools.heightMoved)).toBeInTheDocument();
+    sendCommand.mockResolvedValueOnce(answer(33.3));
+    act(() => vi.advanceTimersByTime(800));
+    press(de.tools.touchOff);
+    await act(async () => undefined);
+    expect(screen.queryByText(de.tools.heightMoved)).not.toBeInTheDocument();
   });
 
   it.each([

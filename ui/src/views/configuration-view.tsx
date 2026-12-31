@@ -338,15 +338,18 @@ export function ConfigurationView({
       descriptors = await api.list();
       if (isLatest()) setProfiles(descriptors);
       const active = descriptors.find((profile) => profile.active);
-      const file = active === undefined ? '' : await api.read(active.name);
       // SAFETY: Somebody has changed the file, and here it is decided whether it counts. Compared with
-      // itself, there was „no difference“ to what the machine works with (B-301).
-      const activated = active?.changed_by_hand ? await api.readActivated(active.name) : file;
+      // itself, there was „no difference“ to what the machine works with (B-301). Or it is gone.
+      const isFiled = active !== undefined && !active.file_missing;
+      const file = isFiled ? await api.read(active.name) : null;
+      const isAsFiled = isFiled && !active.changed_by_hand;
+      const activated =
+        active === undefined ? '' : isAsFiled ? file : await api.readActivated(active.name);
       if (isLatest()) {
         setInUse({ text: activated });
         setListError(null);
       }
-      return { active, activeText: file, descriptors };
+      return { active, activeText: file ?? activated, descriptors };
     } catch (cause) {
       if (isLatest()) {
         setProfiles(descriptors);
@@ -366,7 +369,7 @@ export function ConfigurationView({
       if (found !== null && first !== undefined && isUntouched.current) {
         const text = first.active ? found.activeText : await api.read(first.name);
         // SAFETY: Somebody may have opened another one meanwhile and checked it already.
-        if (edits.current === asked && !hasLeft.current) {
+        if (text !== null && edits.current === asked && !hasLeft.current) {
           const name = first.active ? nextDraftName(first.name, found.descriptors) : first.name;
           show({ from: first, name, step: 0 }, text);
         }
@@ -432,7 +435,7 @@ export function ConfigurationView({
       // Sonst wäre er weg, und niemand hätte gefragt.
       throw new Error(interpolate(de.configuration.isTaken, { name }));
     }
-    const present = known === undefined ? null : await api.read(name);
+    const present = known === undefined || known.file_missing ? null : await api.read(name);
     if (known?.draft === false) {
       // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
       // activated again.
@@ -487,7 +490,7 @@ export function ConfigurationView({
     edits.current += 1;
     const asked = edits.current;
     try {
-      const text = await api.read(opening.from.name);
+      const text = await readText(api, opening.from);
       if (edits.current !== asked || hasLeft.current) {
         return;
       }
@@ -541,6 +544,7 @@ export function ConfigurationView({
   const isHere = isRegistered && running === toProfileName(profileName);
   const inForce = describeInForce(isRunning ? running : registered?.name, {
     isChanged: isRegistered && registered?.changed_by_hand === true,
+    isMissing: isRegistered && registered?.file_missing === true,
     isRunning,
     sameText: isHere && activatedToml !== null ? toml === activatedToml : undefined,
   });
@@ -621,6 +625,7 @@ export function ConfigurationView({
                 <strong>{profile.name}</strong>
                 {profile.active ? <span>{de.configuration.active}</span> : null}
                 {profile.changed_by_hand ? <mark>{de.configuration.changedByHand}</mark> : null}
+                {profile.file_missing ? <mark>{de.configuration.fileMissing}</mark> : null}
                 {profile.draft ? <span>{de.configuration.draft}</span> : null}
               </div>
               {waysToOpen(profile, profiles, isRunning).map(([label, opening]) => (
@@ -728,22 +733,31 @@ function describeInForce(
   name: string | undefined,
   {
     isChanged,
+    isMissing,
     isRunning,
     sameText,
-  }: { isChanged: boolean; isRunning: boolean; sameText: boolean | undefined },
+  }: {
+    isChanged: boolean;
+    isMissing: boolean;
+    isRunning: boolean;
+    sameText: boolean | undefined;
+  },
 ): string {
-  const { inForce, inForceAsHere, inForceButOther, inForceChanged, noneInForce, wasInForce } =
+  const { inForce, inForceAsHere, inForceButOther, inForceChanged, inForceMissing } =
     de.configuration;
+  const { noneInForce, wasInForce } = de.configuration;
   if (name === undefined) return noneInForce;
   const text = !isRunning
     ? wasInForce
-    : isChanged
-      ? inForceChanged
-      : sameText === undefined
-        ? inForce
-        : sameText
-          ? inForceAsHere
-          : inForceButOther;
+    : isMissing
+      ? inForceMissing
+      : isChanged
+        ? inForceChanged
+        : sameText === undefined
+          ? inForce
+          : sameText
+            ? inForceAsHere
+            : inForceButOther;
   return interpolate(text, { name });
 }
 
@@ -759,8 +773,11 @@ function waysToOpen(
   const { name } = from;
   if (from.draft) return [[de.configuration.resume, { from, name, step: 0 }]];
   const last = wizardSteps.length - 1;
+  const asDraft = { from, name: nextDraftName(name, profiles), step: 0 };
+  // Unter seinem Namen ist nichts mehr zu lesen. Als Entwurf kommt zurück, womit es aktiviert ist.
+  if (from.file_missing) return [[de.configuration.newDraft, asDraft]];
   return [
-    [de.configuration.newDraft, { from, name: nextDraftName(name, profiles), step: 0 }],
+    [de.configuration.newDraft, asDraft],
     from.active && isRunning && !from.changed_by_hand
       ? [de.configuration.functionTests, { from, mode: 'wizard', name, step: axesStep }]
       : [de.configuration.reuse, { from, name, step: last }],
@@ -1283,6 +1300,13 @@ function toProfileName(value: string): string {
 }
 
 const spelledOut: Readonly<Record<string, string>> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' };
+
+/** Liest ein Profil. Gibt es seine Datei nicht mehr, gilt, womit es aktiviert ist. */
+async function readText(api: ProfileApi, { file_missing, name }: ProfileDescriptor) {
+  const text = await (file_missing ? api.readActivated(name) : api.read(name));
+  if (text === null) throw new Error(de.configuration.unknownDiff);
+  return text;
+}
 
 function nextDraftName(sourceName: string, descriptors: ProfileDescriptor[]): string {
   const base = toProfileName(`draft-${sourceName.replace(/^draft-(.+?)(?:-\d+)?$/, '$1')}`);

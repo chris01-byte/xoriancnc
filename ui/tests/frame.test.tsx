@@ -1,5 +1,4 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -9,13 +8,14 @@ import {
   type StatusFields,
 } from '../src/api/protocol';
 import { ModesPanel } from '../src/components/modes-panel';
-import { PositionPanel, type PositionMode } from '../src/components/position-panel';
+import { PositionPanel } from '../src/components/position-panel';
 import { ProgramBar } from '../src/components/program-bar';
 import { StateField } from '../src/components/state-field';
 import { TechnologyPanel } from '../src/components/technology-panel';
 import { de, interpolate } from '../src/i18n/de';
 import { describeMachine, type MachineKind, type Tone } from '../src/state/machine-view';
 import type { MachineStoreState } from '../src/state/machine-store';
+import { usePositionMode } from '../src/state/use-position-mode';
 import {
   acceptedResponse,
   baseStatus,
@@ -237,8 +237,13 @@ describe('Zustandsfeld', () => {
 
 /** Die Istwerte mit ihrer Wahl, wie die App sie zusammensetzt. */
 function Positions({ status }: { status: StatusData | null }) {
-  const [chosen, setChosen] = useState<PositionMode>('work');
-  return <PositionPanel chosen={chosen} onChoose={setChosen} status={status} />;
+  const { choose, measureFrom, mode } = usePositionMode(status?.position?.measured_from);
+  return (
+    <>
+      <PositionPanel mode={mode} onChoose={choose} status={status} />
+      <button onClick={() => measureFrom({ x: -40.5, y: 20, z: -4 })}>messen</button>
+    </>
+  );
 }
 
 describe('Istwerte', () => {
@@ -303,8 +308,9 @@ describe('Istwerte', () => {
     expect(screen.getByText('Strecke in mm')).toBeInTheDocument();
 
     // Ohne Referenz ist die gemerkte Stelle nirgends. Dann steht dort wieder das Werkstück, und dabei
-    // bleibt es, auch wenn danach das andere Gerät von woanders aus misst.
-    for (const later of [baseStatus, measuring(10)]) {
+    // bleibt es, auch wenn danach das andere Gerät misst, von woanders aus oder von derselben Stelle,
+    // etwa beide Male gleich nach der Referenzfahrt (B-315).
+    for (const later of [baseStatus, measuring(10), status]) {
       rerender(<Positions status={later} />);
       expect(value()).toHaveTextContent('1.000');
       expect(screen.queryByText('Strecke in mm')).not.toBeInTheDocument();
@@ -315,6 +321,26 @@ describe('Istwerte', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Strecke' }));
     expect(value()).toHaveTextContent('50.500');
+  });
+
+  it('SAFETY: zeigen die Strecke erst, wenn der Service sie von dort aus misst', () => {
+    // Die Antwort kommt oft vor dem Status, und dort steht noch die Strecke von vorhin.
+    const measured = { x: 7, y: 0, z: 0 };
+    const measuring = (x: number) => ({
+      ...baseStatus,
+      position: { ...baseStatus.position, measured, measured_from: { x, y: 20, z: -4 } },
+    });
+    const { rerender } = render(<Positions status={measuring(3)} />);
+    const value = () => screen.getByRole('status', { name: 'Istwert X' }).textContent;
+    fireEvent.click(screen.getByRole('button', { name: 'messen' }));
+    expect(value()).toBe('1.000');
+    rerender(<Positions status={measuring(-40.5)} />);
+    expect(value()).toBe('7.000');
+    // Ohne Verbindung ist nichts zu lesen, und danach gilt sie weiter.
+    rerender(<Positions status={null} />);
+    expect(value()).toBe(de.common.unknown);
+    rerender(<Positions status={measuring(-40.5)} />);
+    expect(value()).toBe('7.000');
   });
 
   it('SAFETY: zeigen nichts, wo nichts zu lesen ist, auch keine Referenz', () => {
@@ -588,7 +614,9 @@ describe('Tastenreihen', () => {
   it('heben auf, was jemand in ein Profil geschrieben hat', async () => {
     const list = {
       v: 1,
-      profiles: [{ name: 'sim', draft: false, active: true, changed_by_hand: false }],
+      profiles: [
+        { name: 'sim', draft: false, active: true, changed_by_hand: false, file_missing: false },
+      ],
     };
     const answer = (url: string) =>
       Promise.resolve(new Response(url.endsWith('/profiles') ? JSON.stringify(list) : ''));
@@ -609,7 +637,9 @@ describe('Tastenreihen', () => {
 
   it('SAFETY: zeigen in der offenen Liste das Profil, das eine Störung nennt', async () => {
     // Dort stand nur das alte, und wer es für seine berichtigte Datei hielt, aktivierte es (B-275).
-    const profiles = [{ name: 'sim', draft: false, active: true, changed_by_hand: false }];
+    const profiles = [
+      { name: 'sim', draft: false, active: true, changed_by_hand: false, file_missing: false },
+    ];
     const answer = async (url: string) =>
       new Response(url.endsWith('/profiles') ? JSON.stringify({ v: 1, profiles }) : '');
     vi.stubGlobal('fetch', vi.fn(answer));
@@ -618,7 +648,13 @@ describe('Tastenreihen', () => {
     fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
     await pass(1000);
     expect(screen.getByText('sim')).toBeInTheDocument();
-    profiles.push({ name: 'sim-2', draft: true, active: false, changed_by_hand: false });
+    profiles.push({
+      name: 'sim-2',
+      draft: true,
+      active: false,
+      changed_by_hand: false,
+      file_missing: false,
+    });
     const cause = 'Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.';
     const linuxcnc_failure = { cause, during: 'start' as const, output: [] };
     const link = { ...baseStatus.link, linuxcnc: 'failed' as const, linuxcnc_failure };
@@ -662,10 +698,24 @@ describe('Tastenreihen', () => {
     const openEditor = async (answers: Record<string, object | null>) => {
       const documents: Record<string, object | null> = {
         '/profiles': {
-          profiles: [{ name: 'sim', draft: false, active: true, changed_by_hand: false }],
+          profiles: [
+            {
+              name: 'sim',
+              draft: false,
+              active: true,
+              changed_by_hand: false,
+              file_missing: false,
+            },
+          ],
         },
         '/draft-sim': {
-          profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
+          profile: {
+            name: 'draft-sim',
+            draft: true,
+            active: false,
+            changed_by_hand: false,
+            file_missing: false,
+          },
         },
         '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [], machine: null },
         ...answers,
@@ -697,7 +747,13 @@ describe('Tastenreihen', () => {
 
     it('auch wenn danach etwas anderes nicht geht, bis der Service einen Auftrag annimmt', async () => {
       const saved = {
-        profile: { name: 'draft-sim', draft: true, active: false, changed_by_hand: false },
+        profile: {
+          name: 'draft-sim',
+          draft: true,
+          active: false,
+          changed_by_hand: false,
+          file_missing: false,
+        },
       };
       const { answered, documents } = await openEditor({
         '/draft-sim': null,

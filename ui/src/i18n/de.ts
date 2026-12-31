@@ -266,6 +266,7 @@ export const de = {
     zeroUnknown: 'Die Nullpunkte sind gerade nicht zu lesen.',
     zeroMoved: 'Achse {axis} ist inzwischen verfahren. „Hier“ meint, wo sie jetzt steht.',
     zeroNoNumber: 'Bitte eine Zahl eingeben, etwa -3 oder 0.',
+    zeroNotNow: 'Die Maschine muss eingeschaltet, referenziert und in Ruhe sein.',
     measure: 'Strecke messen',
     zeroConfirm: 'Nullpunkt setzen',
     probing: 'Antasten',
@@ -449,6 +450,7 @@ export const de = {
     active: 'aktiv',
     draft: 'Entwurf',
     changedByHand: 'von Hand geändert',
+    fileMissing: 'Datei fehlt',
     delete: 'Löschen',
     deleteTitle: 'Entwurf löschen',
     deleteText: 'Soll der Entwurf „{name}“ endgültig gelöscht werden?',
@@ -523,6 +525,8 @@ export const de = {
     inForceButOther: 'Zurzeit gilt das Profil „{name}“, aber mit anderen Werten als hier.',
     inForceChanged:
       'Zurzeit gilt das Profil „{name}“, so wie es zuletzt aktiviert wurde. Seither hat jemand die Datei von Hand geändert. Was jetzt darin steht, gilt erst nach dem Aktivieren.',
+    inForceMissing:
+      'Zurzeit gilt das Profil „{name}“, so wie es zuletzt aktiviert wurde. Seine Datei gibt es nicht mehr, und nach dem nächsten Start bleibt die Steuerung damit aus. Bitte einen Entwurf aus dem Profil erstellen und ihn aktivieren.',
     wasInForce: 'Zuletzt galt das Profil „{name}“. Die Steuerung läuft gerade nicht.',
     noneInForce: 'Zurzeit gilt noch kein Profil. Die Steuerung bleibt aus.',
     hasNewWarnings: 'Es gibt dazu Warnungen, die noch niemand bestätigt hat.',
@@ -641,6 +645,8 @@ export const de = {
     deviationsTitle: 'Welche Maße gelten?',
     deviationsText:
       'Ein Programm hat Werkzeuge vermessen, oder jemand hat G10 L1 eingegeben. Seither rechnet LinuxCNC anders als die Tabelle. Bis das entschieden ist, lässt sich an ihr nichts ändern.',
+    deviationsZero:
+      'Ist Z seither mit einem dieser Werkzeuge genullt, passt es zu den Maßen von LinuxCNC. Wer die der Tabelle nimmt, setzt Z danach neu.',
     inTable: 'Tabelle',
     inForce: 'LinuxCNC',
     notInTable: 'steht nicht darin',
@@ -669,7 +675,10 @@ export const de = {
     heightText:
       'Ein fester Punkt ist einer, den jedes Werkzeug berühren kann, etwa ein Endmaß auf dem Tisch. Berührt ihn danach ein anderes Werkzeug, rechnet die Steuerung dessen Länge aus.',
     heightNow: 'Bisher gemerkt: {reference}.',
-    noHeight: 'Noch ist keine Bezugshöhe gemerkt.',
+    noHeight:
+      'Zurzeit ist keine Bezugshöhe gemerkt. Sie verfällt, wenn jemand Z neu von Hand referenziert oder im Profil eine Achse ändert.',
+    heightMoved:
+      'Z ist verfahren, seit dieses Fenster offen ist. Bitte nachsehen, ob es den Punkt noch berührt.',
     withEmpty: '{moment}, mit der leeren Spindel',
     withTool: '{moment}, mit T{tool}',
     rememberHeight: 'Höhe merken',

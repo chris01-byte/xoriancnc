@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../../components/confirm-dialog';
 import { NumberField } from '../../components/number-field';
 import { de, interpolate } from '../../i18n/de';
 import { formatMillimetres, parseNumber } from '../../i18n/format';
+import { useStandingStill } from '../../state/use-standing-still';
 
 interface ZeroDialogProps {
   /** Dort steht die Achse, in Maschinenkoordinaten. `undefined`, solange das nicht zu lesen ist. */
@@ -21,8 +22,6 @@ interface ZeroDialogProps {
 
 /** Weiter weg ist an keiner Maschine etwas. Der Service nimmt auch nicht mehr an. */
 const farthest = 10_000;
-/** Weniger ist nur Zittern der Anzeige. */
-const movedMm = 0.02;
 
 /**
  * Setzt den Nullpunkt einer Achse auf die jetzige Stelle, oder so, dass sie dort eine Zahl hat.
@@ -32,13 +31,7 @@ const movedMm = 0.02;
  * and none of them is chosen beforehand.
  */
 export function ZeroDialog({ at, axis, canZero, onCancel, onConfirm, origins }: ZeroDialogProps) {
-  // SAFETY: „Hier“ is where the axis stands when the button is pressed. Another window can drive it
-  // away meanwhile, and nothing in this one said so.
-  const [here, setHere] = useState({ at, hasMoved: false });
-  if (at !== undefined && here.at === undefined) setHere({ at, hasMoved: false });
-  else if (at !== undefined && here.at !== undefined && Math.abs(at - here.at) > movedMm) {
-    setHere({ at, hasMoved: true });
-  }
+  const here = useStandingStill(at);
   const inUse = origins?.systems ?? [];
   // SAFETY: Whatever was there once stays there to be chosen. With an empty G55 chosen, another window
   // went back to G54, and the dialog did too: The next press moved the zero point of the other part.
@@ -87,17 +80,19 @@ export function ZeroDialog({ at, axis, canZero, onCancel, onConfirm, origins }: 
         value={text}
       />
       <p>
-        {!isNumber
-          ? de.setup.zeroNoNumber
-          : wcs === undefined
-            ? origins === undefined
-              ? de.setup.zeroUnknown
-              : de.setup.zeroChoose
-            : interpolate(de.setup.zeroText, {
-                axis: name,
-                value: formatMillimetres(position_mm),
-                wcs: wcs.toUpperCase(),
-              })}
+        {!canZero
+          ? de.setup.zeroNotNow
+          : !isNumber
+            ? de.setup.zeroNoNumber
+            : wcs === undefined
+              ? origins === undefined
+                ? de.setup.zeroUnknown
+                : de.setup.zeroChoose
+              : interpolate(de.setup.zeroText, {
+                  axis: name,
+                  value: formatMillimetres(position_mm),
+                  wcs: wcs.toUpperCase(),
+                })}
       </p>
       {here.hasMoved ? (
         <p className="note" data-tone="caution" role="status">

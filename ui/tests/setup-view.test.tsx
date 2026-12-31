@@ -938,7 +938,10 @@ describe('Einrichten', () => {
     rendered.rerender(view(available, withoutField('origins')));
     expect(screen.getByRole('dialog')).toHaveTextContent(de.setup.zeroUnknown);
     expect(button(de.setup.zeroConfirm)).toBeDisabled();
+    // Ein anderes Fenster schaltet aus. Grau ohne Grund hilft niemandem (B-319).
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('eingeschaltet, referenziert');
     rendered.rerender(view({ ...available, wcs: false }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('eingeschaltet, referenziert und in Ruhe');
     expect(button(de.setup.zeroConfirm)).toBeDisabled();
   });
 

@@ -51,6 +51,8 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
   const [problem, setProblem] = useState<string | null>(null);
   /** Zählt die Dialoge. Was erst nach einer Weile fertig wird, gilt nur für seinen eigenen. */
   const dialogs = useRef(0);
+  /** Von diesem Dialog ist eine Tabelle unterwegs. */
+  const [saving, setSaving] = useState<number | null>(null);
   // Fällt die Steuerung aus, ist beides hinfällig. Von selbst kommt der Dialog danach nicht wieder.
   if (status?.tool === undefined && (open?.kind === 'spindle' || open?.kind === 'height')) {
     setOpen(null);
@@ -81,9 +83,16 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
   const canChange = table !== null && isAllowed(status, 'tool.table.update');
   const whyNotMeasuring = measuringProblem(status);
 
-  /** Speichere die ganze Tabelle. Zurück kommt, ob dieser Dialog damit fertig ist. */
+  /**
+   * Speichere die ganze Tabelle. Zurück kommt, ob dieser Dialog damit fertig ist.
+   *
+   * SAFETY: Only once at a time. On a slow line the second press was refused, because the first had
+   * changed the table, and that stood there in red although everything was saved (B-317).
+   */
   const saveAll = async (dialog: Open, next: readonly ToolEntry[]): Promise<boolean> => {
+    setSaving(dialog.id);
     const why = dialog.table === null ? de.tools.updateError : await replace(next, dialog.table);
+    setSaving((now) => (now === dialog.id ? null : now));
     // SAFETY: On a slow line somebody was typing the length of T2 when T1 was saved, and lost it.
     if (dialog.id !== dialogs.current) return false;
     setProblem(why);
@@ -198,7 +207,9 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
 
       {open?.kind === 'create' || open?.kind === 'edit' ? (
         <ToolEditor
+          at={status?.position?.machine.z}
           entry={open.entry}
+          isSaving={saving === open.id}
           key={open.id}
           onCancel={() => close(open)}
           onSave={(entry) => void save(open, entry)}
@@ -210,6 +221,7 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       ) : null}
       {open?.kind === 'deviations' && open.table !== null ? (
         <DeviationsDialog
+          isSaving={saving === open.id}
           onCancel={() => close(open)}
           onSave={(next) => void saveAll(open, next)}
           problem={problem}
@@ -230,6 +242,7 @@ export function ToolsView({ messages, sendCommand, status, toolTable }: ToolsVie
       status?.tool !== undefined &&
       status.length_reference !== undefined ? (
         <LengthReferenceDialog
+          at={status.position?.machine.z}
           canSet={isAllowed(status, 'tool.length_reference.set')}
           key={open.id}
           onClose={() => close(open)}

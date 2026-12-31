@@ -12,7 +12,7 @@ import { MessageLine } from './components/message-line';
 import { MessageList } from './components/message-list';
 import { ModesPanel } from './components/modes-panel';
 import { Navigation, type ViewId } from './components/navigation';
-import { PositionPanel, type PositionMode } from './components/position-panel';
+import { PositionPanel } from './components/position-panel';
 import { ProgramBar } from './components/program-bar';
 import { SoftkeyBar } from './components/softkeys';
 import { StateField } from './components/state-field';
@@ -35,6 +35,7 @@ import { FrameContext, type Frame } from './state/frame';
 import { MachineStore } from './state/machine-store';
 import { describeMachine } from './state/machine-view';
 import { rejectionsOf, useReadUntil } from './state/messages';
+import { usePositionMode } from './state/use-position-mode';
 import { useMachineStore } from './state/use-machine-store';
 import { useToolTable } from './state/use-tool-table';
 import {
@@ -68,7 +69,6 @@ export function App() {
   const logApi = useMemo(() => createLogApi({ accessToken: () => client.accessToken }), [client]);
 
   const [activeView, setActiveView] = useState<ViewId>('setup');
-  const [positionMode, setPositionMode] = useState<PositionMode>('work');
   const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
   const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
   const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
@@ -86,6 +86,7 @@ export function App() {
   const visible = visibleStatus(state);
   // Alle Ansichten bekommen nur Werte einer bereiten Steuerung. Sonst zeigen sie keine.
   const machine = readyStatus(visible);
+  const shown = usePositionMode(machine?.position?.measured_from);
   const pendingChange = machine?.pending?.[0];
   const jogChoice = useJogChoice(machine);
   const setupAvailability = getSetupActionAvailability(state);
@@ -202,7 +203,7 @@ export function App() {
 
         <div className="frame__body" inert={isBlocked}>
           <aside aria-label={de.dro.title} className="frame__side">
-            <PositionPanel chosen={positionMode} onChoose={setPositionMode} status={machine} />
+            <PositionPanel mode={shown.mode} onChoose={shown.choose} status={machine} />
             <TechnologyPanel
               canOverride={setupAvailability.override}
               onOverride={sendOverride}
@@ -228,8 +229,8 @@ export function App() {
                 availability={setupAvailability}
                 choice={jogChoice}
                 messages={state.messages}
-                onMeasure={(from) => setPositionMode({ from })}
-                onZero={() => setPositionMode('work')}
+                onMeasure={shown.measureFrom}
+                onZero={() => shown.choose('work')}
                 sendCommand={sendCommand}
                 status={machine}
               />

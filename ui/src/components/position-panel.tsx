@@ -1,29 +1,24 @@
 import { axes, type Axis, type Position, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { formatPosition } from '../i18n/format';
+import type { PositionMode } from '../state/use-position-mode';
 import { Choice } from './choice';
 import { Pane } from './pane';
 import { ReferenceMark } from './symbols';
 
 const plainModes = ['work', 'machine'] as const;
 
-/** Was die Istwerte zählen: vom Nullpunkt aus, von der Maschine aus oder ab dieser Stelle. */
-export type PositionMode = 'work' | 'machine' | { from: Position };
-
 interface PositionPanelProps {
-  chosen: PositionMode;
+  mode: PositionMode;
   onChoose: (mode: PositionMode) => void;
   status: StatusData | null;
 }
 
 /** Istwerte in jeder Ansicht, mit dem Restweg darunter und dem Zeichen für „referenziert“. */
-export function PositionPanel({ chosen, onChoose, status }: PositionPanelProps) {
-  const from = status?.position?.measured_from ?? null;
-  // SAFETY: There is only one such place. After somebody else has begun anew the distance jumped to 0
-  // without a word, and one that ended with a stop came back by itself. Then the workpiece counts.
-  const mode =
-    typeof chosen === 'string' ? chosen : isSamePlace(chosen.from, from) ? 'measured' : 'work';
-  const modes = from === null ? plainModes : [...plainModes, 'measured' as const];
+export function PositionPanel({ mode, onChoose, status }: PositionPanelProps) {
+  const isMeasuring = status?.position?.measured_from != null;
+  const modes =
+    isMeasuring || mode === 'measured' ? [...plainModes, 'measured' as const] : plainModes;
   const position = status?.position?.[mode] ?? null;
   const rest = status?.position?.dtg ?? null;
   const wcs = status?.active_wcs?.toUpperCase() ?? de.common.unknown;
@@ -51,9 +46,7 @@ export function PositionPanel({ chosen, onChoose, status }: PositionPanelProps) 
     >
       <Choice
         label={de.dro.system}
-        onChoose={(name) =>
-          onChoose(name === 'measured' ? (from === null ? 'work' : { from }) : name)
-        }
+        onChoose={onChoose}
         options={modes.map((name) => [name, interpolate(de.dro.modes[name], { wcs })])}
         value={mode}
       />
@@ -71,10 +64,6 @@ export function PositionPanel({ chosen, onChoose, status }: PositionPanelProps) 
       ))}
     </Pane>
   );
-}
-
-function isSamePlace(one: Position, other: Position | null): boolean {
-  return other !== null && axes.every((axis) => one[axis] === other[axis]);
 }
 
 function HomedMark({ axis, homed }: { axis: Axis; homed: StatusData['homed'] }) {
