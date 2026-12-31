@@ -149,23 +149,23 @@ def test_the_template_names_every_open_value(repository_root: Path) -> None:
         path.unlink()
 
 
-def test_the_examples_for_a_probe_are_valid(repository_root: Path, tmp_path: Path) -> None:
-    """Wer sie aus der Vorlage oder aus dem Wiki übernimmt, bekommt weder Fehler noch Warnung."""
+def test_the_example_for_a_probe_in_the_template_is_valid(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Wer die Rauten davor löscht, bekommt weder Fehler noch Warnung."""
     template = (repository_root / "profiles" / "vorlage-mesa.toml").read_text(encoding="utf-8")
     template = template.replace("TODO", "")
-    _, begin, rest = template.partition("# [probe]\n")
-    commented, _, _ = (begin + rest).partition("\n[coolant]")
-    in_the_template = "\n".join(line.removeprefix("#").strip() for line in commented.split("\n"))
-    page = (repository_root / "docs" / "wiki" / "antasten.md").read_text(encoding="utf-8")
-    (in_the_wiki,) = re.findall(r"```toml\n(.*?)```", page, re.DOTALL)
-    without = tmp_path / "without.toml"
-    without.write_text(template, encoding="utf-8")
-    for example in (in_the_template, in_the_wiki):
-        path = tmp_path / "with.toml"
-        path.write_text(f"{template}\n{example}\n", encoding="utf-8")
-        profile = load_profile(path)
-        assert profile.probe is not None and profile.toolsetter is not None
-        assert profile.warnings == load_profile(without).warnings
+    before, begin, rest = template.partition("# [probe]\n")
+    example, end, after = rest.partition("\n[coolant]")
+    example = "\n".join(line.removeprefix("#").strip() for line in (begin + example).split("\n"))
+    profiles = []
+    for name, text in (("without", template), ("with", f"{before}{example}{end}{after}")):
+        path = tmp_path / f"{name}.toml"
+        path.write_text(text, encoding="utf-8")
+        profiles.append(load_profile(path))
+    without, complete = profiles
+    assert complete.probe is not None and complete.toolsetter is not None
+    assert complete.warnings == without.warnings
 
 
 def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:

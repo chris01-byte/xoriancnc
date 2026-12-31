@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,7 +21,9 @@ import pytest
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from config.profile import load_profile
 from core.state_machine import COMMAND_RULES
+from tests import mesa_profiles
 from tests.fakes import FakeService
 from tests.visitors import ACCESS_KEY, websocket_url
 
@@ -160,6 +163,18 @@ def test_every_page_can_be_found() -> None:
     from_index = set(re.findall(r"\]\(([\w./-]+\.md)\)", (ROOT / "llms.txt").read_text("utf-8")))
     assert pages - from_start == {"docs/wiki/README.md"}
     assert pages - from_index == set()
+
+
+def test_the_example_for_a_probe_is_valid(tmp_path: Path) -> None:
+    """Wer es in sein Profil abschreibt, bekommt weder Fehler noch Warnung."""
+    page = (WIKI / "antasten.md").read_text("utf-8")
+    (example,) = re.findall(r"```toml\n(.*?)```", page, re.DOTALL)
+    path = tmp_path / "card.toml"
+    machine = {**mesa_profiles.document(), **tomllib.loads(example)}
+    path.write_text(mesa_profiles.as_toml(machine), encoding="utf-8")
+    profile = load_profile(path)
+    assert profile.probe is not None and profile.toolsetter is not None
+    assert profile.warnings == ()
 
 
 def test_the_example_program_of_the_wiki_works(tmp_path: Path) -> None:
