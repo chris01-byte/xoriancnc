@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { Direction, ProbingKind } from '../../api/protocol';
+import type { Direction, LowestPoint, ProbingKind } from '../../api/protocol';
 
 /** Wohin der Taster sucht. Ohne Angabe zeigt die Skizze eine von mehreren Möglichkeiten. */
 export interface Sides {
@@ -8,6 +8,8 @@ export interface Sides {
   direction?: Direction;
   x_direction?: Direction;
   y_direction?: Direction;
+  /** Wo ein breites Werkzeug am tiefsten hängt. */
+  lowest_point?: LowestPoint;
   /** Dorthin zeigt die Schneide, an der ein breites Werkzeug gemessen wird. */
   tooth_direction?: Direction | undefined;
 }
@@ -128,10 +130,8 @@ const drawings: Record<ProbingKind, (sides: Sides) => ReactNode> = {
       <Probe />
     </>
   ),
-  tool_length: ({ tooth_direction }) => <OnTheToolsetter tooth={tooth_direction} />,
-  calibrate_toolsetter: ({ tooth_direction }) => (
-    <OnTheToolsetter isChosen tooth={tooth_direction} />
-  ),
+  tool_length: (sides) => <OnTheToolsetter {...sides} />,
+  calibrate_toolsetter: (sides) => <OnTheToolsetter isChosen {...sides} />,
 };
 
 /** Spiegle eine Zeichnung, die für die Suche nach X plus und Y plus gemacht ist. */
@@ -245,11 +245,10 @@ function Table() {
 /** Von der Seite: das Werkzeug fährt oben hinüber und auf den Messtaster hinunter. */
 function OnTheToolsetter({
   isChosen = false,
-  tooth,
-}: {
-  isChosen?: boolean;
-  tooth: Direction | undefined;
-}) {
+  lowest_point,
+  tooth_direction: tooth,
+}: Pick<Sides, 'lowest_point' | 'tooth_direction'> & { isChosen?: boolean }) {
+  if (lowest_point === 'center') return <PointedToolOnTheToolsetter isChosen={isChosen} />;
   if (tooth !== undefined) return <WideToolBesideTheToolsetter isChosen={isChosen} tooth={tooth} />;
   return (
     <>
@@ -270,6 +269,27 @@ function OnTheToolsetter({
         points={[
           [24, 12],
           [24, -14],
+        ]}
+      />
+    </>
+  );
+}
+
+/** Von der Seite: Ein breites Werkzeug mit einer Spitze steht genau über ihm. */
+function PointedToolOnTheToolsetter({ isChosen }: { isChosen: boolean }) {
+  return (
+    <>
+      <Table />
+      <path className="sketch__part" d="M-9 24h18v18h-18z" />
+      <path className={isChosen ? 'sketch__chosen' : 'sketch__plate'} d="M-12 18h24v6h-24z" />
+      <Spindle at={0} />
+      <path className="sketch__tool" d="M-26-38H26V-30L0-10L-26-30Z" />
+      {/* Die Spitze, auf die es ankommt. */}
+      <path className="sketch__probe" d="M-7-15.4H7L0-10Z" />
+      <Way
+        points={[
+          [0, 7],
+          [0, -15],
         ]}
       />
     </>

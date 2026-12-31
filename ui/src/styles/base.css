@@ -110,7 +110,8 @@ abbr {
   background: var(--color-line);
 }
 
-.touch-button:disabled {
+/* Nur was selbst gesperrt ist. Ein eben erschienener Schritt (`.step`) sieht gleich aus wie immer. */
+.touch-button[disabled] {
   background: var(--color-key-off);
   color: var(--color-key-off-text);
   cursor: default;
@@ -137,7 +138,7 @@ abbr {
   content: '';
 }
 
-.touch-button--primary:not(:disabled) {
+.touch-button--primary:not([disabled]) {
   border-color: var(--color-title);
   background: var(--color-title);
   color: var(--color-title-text);

@@ -88,6 +88,7 @@ export const baseStatus: StatusFields = {
   },
   probing: {
     running: null,
+    directions: {},
     jog_limit_mm_min: null,
     result: null,
     probe: { tool: 99, tripped: false, proven: true, max_search_distance_mm: 50 },

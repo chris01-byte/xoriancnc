@@ -59,6 +59,8 @@ export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
 export type ProbingKind = (typeof probingKinds)[number];
 export type Direction = 'plus' | 'minus';
+/** Wo ein Werkzeug am tiefsten hängt, das breiter ist als die Tastfläche. */
+export type LowestPoint = 'center' | 'edge';
 export type LinkState = 'connected' | 'disconnected' | 'error' | 'sim' | 'not_configured';
 export type AccessRole = 'observer' | 'operator';
 /** LinuxCNC samt Maschinenprozess. Der Service selbst läuft auch ohne sie. */
@@ -165,6 +167,8 @@ export interface ProbingResult {
 /** Alles zum Antasten (ADR-0031). `probe` und `toolsetter` sind `null`, wenn es sie nicht gibt. */
 export interface ProbingState {
   running: ProbingKind | null;
+  /** Dorthin sucht der laufende Ablauf, oder dorthin zeigt die Schneide, an der er misst. */
+  directions: { x?: Direction; y?: Direction };
   /** Schneller joggt gerade keine Achse, weil der Taster steckt oder stecken kann. */
   jog_limit_mm_min: number | null;
   result: ProbingResult | null;
@@ -909,6 +913,10 @@ function isProbing(value: unknown): value is ProbingState {
   return (
     isRecord(value) &&
     (value.running === null || isOneOf(value.running, probingKinds)) &&
+    isRecord(value.directions) &&
+    Object.entries(value.directions).every(
+      ([axis, direction]) => isOneOf(axis, ['x', 'y']) && isOneOf(direction, ['plus', 'minus']),
+    ) &&
     isNumberOrNull(value.jog_limit_mm_min) &&
     (value.result === null || isProbingResult(value.result)) &&
     (value.probe === null ||

@@ -1038,6 +1038,38 @@ describe('Einrichten', () => {
     expect(screen.queryByText(/Mit dem Taster/)).toBeNull();
   });
 
+  const { probe, toolsetter } = baseStatus.probing;
+  it.each([
+    ['der Taster', { probe: { ...probe, tripped: true } }, de.setup.touches.probe],
+    [
+      'etwas auf den Messtaster',
+      { toolsetter: { ...toolsetter, tripped: true } },
+      de.setup.touches.toolsetter,
+    ],
+  ])('SAFETY: sagt beim Joggen, dass %s gegen etwas drückt', (_who, change, says) => {
+    // Zwölf Schritte weiter gingen 12 mm in das Teil, und nichts auf dem Schirm verriet es (B-364).
+    const touching = {
+      ...baseStatus.probing,
+      ...change,
+      jog_limit_mm_min: 120,
+    } as StatusFields['probing'];
+    const seen = { ...baseStatus, probing: touching };
+    const { rerender } = render(view(available, seen));
+    expect(screen.getByText(says)).toBeVisible();
+    expect(screen.getByText('So lange höchstens 120 mm/min')).toBeVisible();
+    // Der Taster hängt ausgesteckt im Schrank, oder am Messtaster ist nur ein Kabel ab.
+    rerender(view(available, { ...seen, probing: { ...touching, jog_limit_mm_min: null } }));
+    expect(screen.queryByText(says)).toBeNull();
+    expect(screen.queryByText(/höchstens/)).toBeNull();
+  });
+
+  it('SAFETY: sagt, dass er nur kriecht, bis ihn jemand antippt', () => {
+    const untapped = { ...probe, proven: false } as StatusFields['probing']['probe'];
+    const probing = { ...baseStatus.probing, jog_limit_mm_min: 120, probe: untapped };
+    render(view(available, { ...baseStatus, probing }));
+    expect(screen.getByText('Bis jemand den Taster antippt, höchstens 120 mm/min')).toBeVisible();
+  });
+
   it('misst eine Strecke ab hier und lässt die Istwerte sie zeigen', async () => {
     const onMeasure = vi.fn();
     render(<View availability={available} onMeasure={onMeasure} status={baseStatus} />);

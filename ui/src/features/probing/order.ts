@@ -1,4 +1,10 @@
-import type { CommandParams, ProbingKind } from '../../api/protocol';
+import type {
+  CommandParams,
+  Direction,
+  LowestPoint,
+  ProbingKind,
+  ProbingState,
+} from '../../api/protocol';
 import { de } from '../../i18n/de';
 import { parseNumber } from '../../i18n/format';
 import type { Sides } from './sketch';
@@ -15,8 +21,27 @@ export const emptyForm: OrderForm = { distance: '10', ring: '', sides: {} };
 /** Die Angaben zu einem Kommando, oder was noch fehlt. */
 export type Order = { params: CommandParams } | { missing: string };
 
-/** Macht aus den Eingaben ein Kommando. Die Grenzen stehen im Vertrag. */
-export function orderOf(kind: ProbingKind, form: OrderForm, tool: number): Order {
+/** Was er zu einem Werkzeug sagt, das breiter ist als die Tastfläche. */
+export interface WideTool {
+  isToothThere: boolean;
+  lowestPoint: LowestPoint | undefined;
+  /** Dorthin muss die Schneide zeigen, an der gemessen wird. */
+  tooth: Direction;
+}
+
+/**
+ * Macht aus den Eingaben ein Kommando. Die Grenzen stehen im Vertrag. `wide` ist `null`, wenn der
+ * Messtaster das Werkzeug überall berührt.
+ *
+ * SAFETY: A face mill is hollow in the middle, a drill has its tip there. Measured in the wrong
+ * place either one comes out too short, and every program goes too deep by that much (B-366).
+ */
+export function orderOf(
+  kind: ProbingKind,
+  form: OrderForm,
+  tool: number,
+  wide: WideTool | null,
+): Order {
   const { why } = de.probing;
   const { axis, direction, x_direction, y_direction } = form.sides;
   switch (kind) {
@@ -26,7 +51,9 @@ export function orderOf(kind: ProbingKind, form: OrderForm, tool: number): Order
         : { params: { axis, direction } };
     case 'corner_inside':
     case 'corner_outside': {
-      if (x_direction === undefined || y_direction === undefined) return { missing: why.choose };
+      if (x_direction === undefined || y_direction === undefined) {
+        return { missing: why.chooseCorner[kind] };
+      }
       const corner = { x_direction, y_direction };
       if (kind === 'corner_inside') return { params: corner };
       const distance_mm = parseNumber(form.distance);
@@ -42,8 +69,32 @@ export function orderOf(kind: ProbingKind, form: OrderForm, tool: number): Order
     }
     case 'tool_length':
     case 'calibrate_toolsetter':
-      return { params: { tool } };
+      if (wide === null) return { params: { tool } };
+      if (wide.lowestPoint === undefined) return { missing: why.chooseLowest };
+      if (wide.lowestPoint === 'edge' && !wide.isToothThere) {
+        return { missing: why.turnTooth[wide.tooth] };
+      }
+      return { params: { tool, lowest_point: wide.lowestPoint } };
     default:
       return { params: {} };
+  }
+}
+
+/**
+ * Wohin der laufende Ablauf sucht, so wie der Status es nennt.
+ *
+ * SAFETY: `null` when it has a direction and nobody knows which. Then there is no sketch: Started in
+ * another window or before a reload, it always showed an arrow to the right.
+ */
+export function sidesWhile(kind: ProbingKind, { x, y }: ProbingState['directions']): Sides | null {
+  switch (kind) {
+    case 'edge':
+      if (x !== undefined) return { axis: 'x', direction: x };
+      return y === undefined ? null : { axis: 'y', direction: y };
+    case 'corner_inside':
+    case 'corner_outside':
+      return x === undefined || y === undefined ? null : { x_direction: x, y_direction: y };
+    default:
+      return { tooth_direction: x };
   }
 }

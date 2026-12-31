@@ -149,15 +149,27 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
   },
   'Ecke antasten': async (page) => {
     const service = await covers.Antasten!(page);
-    await button(page, 'Ecke außen').click();
+    await button(page, 'Außenecke').click();
     await button(page, 'vorn links').click();
     return service;
   },
   'Antasten, während die Achsen fahren': async (page) => {
     const service = await covers['Ecke antasten']!(page);
-    const probing = { ...probeStatus.probing, running: 'corner_outside' as const };
+    const probing = {
+      ...probeStatus.probing,
+      directions: { x: 'plus', y: 'plus' } as const,
+      running: 'corner_outside' as const,
+    };
     service.show({ activity: 'probing', probing });
     await expect(page.getByText('Die Achsen fahren.')).toBeVisible();
+    return service;
+  },
+  'gestoppte Suche, und der Taster liegt noch an': async (page) => {
+    const service = await covers['Antasten, während die Achsen fahren']!(page);
+    const { probing } = withResult({ failure: 'Der Ablauf wurde angehalten.', spot: null });
+    const probe = { ...probing.probe!, tripped: true };
+    service.show({ activity: 'idle', probing: { ...probing, jog_limit_mm_min: 120, probe } });
+    await expect(page.getByText('Der Taster berührt noch etwas.')).toBeVisible();
     return service;
   },
   'angetastete Ecke mit neun Nullpunkten': async (page) => {
@@ -166,6 +178,12 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     const spot = { x: 98.016, y: 78.016 };
     service.show({ probing: withResult({ kind: 'corner_outside', spot }).probing });
     await expect(page.getByText('In welchem Koordinatensystem?')).toBeVisible();
+    return service;
+  },
+  'angetastete Ecke, die nicht mehr gilt': async (page) => {
+    const service = await covers['angetastete Ecke mit neun Nullpunkten']!(page);
+    service.show({ probing: probeStatus.probing });
+    await expect(page.getByText('Dieses Ergebnis gilt nicht mehr.')).toBeVisible();
     return service;
   },
   'Länge eines breiten Werkzeugs': async (page) => {
@@ -178,7 +196,9 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await openView(page, 'Werkzeuge');
     await button(page, 'Werkzeug messen').click();
     await button(page, 'Werkzeuglänge').click();
-    await expect(page.getByText('T1 ist breiter als der Messtaster')).toBeVisible();
+    await expect(page.getByText('T1 ist breiter als die Tastfläche.')).toBeVisible();
+    await page.getByRole('button', { name: /^außen an den Schneiden/ }).click();
+    await expect(page.getByLabel('Eine Schneide zeigt dorthin')).toBeAttached();
     return service;
   },
   'keine Verbindung': async (page) => {
@@ -572,5 +592,51 @@ for (const [name, { height, width }] of Object.entries(screens)) {
       hasText: 'Die Achsen fahren gleich von selbst.',
     });
     await expect.poll(() => hiddenPartsOf(warning)).toEqual([]);
+    // Auf dem Bedienfeld gilt das auch für den Abstand. Dort stand sonst ungesehen eine 10.
+    if (height < 600 || width < 700) return;
+    const distance = page.getByLabel(/hinter der vorderen Kante/);
+    await expect.poll(() => hiddenPartsOf(distance)).toEqual([]);
+  });
+}
+
+for (const name of ['1280 × 800', '1024 × 600', '390 × 844'] as const) {
+  test(`SAFETY: Ein Doppelklick wählt auf ${name} nicht mit, wohin der Taster fährt`, async ({
+    page,
+  }) => {
+    // Unter dem zweiten Druck liegt schon die nächste Taste. So war „links“ gewählt (B-372).
+    await page.setViewportSize(screens[name]);
+    for (const kind of ['Kante', 'Außenecke', 'Innenecke']) {
+      const service = await covers.Antasten!(page);
+      const key = button(page, kind);
+      await expect(key).toBeEnabled();
+      await key.dblclick({ delay: 40 });
+      await expect(page.getByRole('dialog')).toContainText('Bitte wählen');
+      await page.waitForTimeout(900);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('button', { pressed: true })).toHaveCount(0);
+      await expect(button(page, 'Antasten starten')).toBeDisabled();
+      expect(service.sent.filter(({ action }) => action.startsWith('probe.'))).toEqual([]);
+    }
+  });
+
+  test(`SAFETY: Verfällt ein Ergebnis unter dem Finger, fährt auf ${name} nichts`, async ({
+    page,
+  }) => {
+    // Dort lag gleich danach „Antasten starten“ (B-370).
+    await page.setViewportSize(screens[name]);
+    const service = await FakeService.open(page, probeStatus);
+    await button(page, 'Antasten').click();
+    const { probing } = withResult({ kind: 'bore', spot: { x: 190, y: 130 }, diameter_mm: 30 });
+    service.show({ probing });
+    const apply = button(page, 'Nullpunkt setzen');
+    await expect(apply).toBeEnabled({ timeout: 5000 });
+    const { height, width, x, y } = (await apply.boundingBox())!;
+    service.show({ probing: probeStatus.probing });
+    await expect(page.getByText('Dieses Ergebnis gilt nicht mehr.')).toBeVisible();
+    for (let press = 0; press < 3; press += 1) {
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await page.waitForTimeout(900);
+    }
+    expect(service.sent.filter(({ action }) => action.startsWith('probe.'))).toEqual([]);
   });
 }

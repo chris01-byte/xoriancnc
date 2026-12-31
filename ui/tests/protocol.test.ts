@@ -113,6 +113,9 @@ describe('Vertrag', () => {
       ({ toolsetter }) => ({ toolsetter: { ...toolsetter, tooth_direction: 'links' } }),
     ],
     ['eine Grenze, die keine ist', () => ({ jog_limit_mm_min: '1860' })],
+    ['eine Richtung, die es nicht gibt', () => ({ directions: { x: 'left' } })],
+    ['eine Richtung in Z', () => ({ directions: { z: 'minus' } })],
+    ['gar keine Richtungen', () => ({ directions: null })],
   ])('SAFETY: glaubt beim Antasten nicht an %s', (_case, change) => {
     const { probing } = withResult();
     const broken = { ...probing, ...change(probing) };

@@ -272,7 +272,16 @@ export const de = {
     zeroNotNow: 'Die Maschine muss eingeschaltet, referenziert und in Ruhe sein.',
     measure: 'Strecke messen',
     zeroConfirm: 'Nullpunkt setzen',
-    withProbe: 'Mit dem Taster höchstens {limit} mm/min',
+    limited: {
+      slowly: 'So lange höchstens {limit} mm/min',
+      untilTapped: 'Bis jemand den Taster antippt, höchstens {limit} mm/min',
+      withProbe: 'Mit dem Taster höchstens {limit} mm/min',
+    },
+    /** In der Titelzeile. Dort ist wenig Platz. */
+    touches: {
+      probe: 'Taster berührt etwas, nur wegfahren',
+      toolsetter: 'Messtaster gedrückt, nur wegfahren',
+    },
   },
   origins: {
     title: 'Nullpunkte',
@@ -358,8 +367,8 @@ export const de = {
     kinds: {
       edge: 'Kante',
       surface: 'Oberfläche',
-      corner_outside: 'Ecke außen',
-      corner_inside: 'Ecke innen',
+      corner_outside: 'Außenecke',
+      corner_inside: 'Innenecke',
       bore: 'Bohrung',
       tool_length: 'Werkzeuglänge',
       calibrate_length: 'Länge des Tasters',
@@ -379,46 +388,67 @@ export const de = {
     },
     /** Wo der Taster stehen muss und was dann geschieht. */
     how: {
-      edge: 'Der Taster steht neben der Kante, seine Kugel tiefer als die Oberkante. Er fährt zu ihr hin, höchstens {furthest} mm weit.',
+      edge: 'Der Taster steht neben der Kante, seine Kugel um ihren ganzen Durchmesser tiefer als die Oberkante. Er fährt zu ihr hin, höchstens {furthest} mm weit.',
       surface:
         'Der Taster steht über der Fläche. Er fährt senkrecht nach unten, höchstens {furthest} mm weit.',
       corner_outside:
-        'Der Taster steht links oder rechts neben dem Teil, nahe der Ecke, seine Kugel tiefer als die Oberkante. Er sucht die Kante in X, fährt um die Ecke herum und sucht die in Y, jeweils höchstens {furthest} mm weit.',
+        'Der Taster steht links oder rechts neben dem Teil, nahe der Ecke, seine Kugel um ihren ganzen Durchmesser tiefer als die Oberkante. Er sucht die Kante in X, höchstens {furthest} mm weit, fährt um die Ecke herum und sucht die in Y.',
       corner_inside:
-        'Der Taster steht in der Tasche, nahe der Ecke, seine Kugel tiefer als die Oberkante. Er sucht die Kante in X und dann die in Y, jeweils höchstens {furthest} mm weit.',
-      bore: 'Der Taster steht in der Bohrung, ungefähr in der Mitte, seine Kugel tiefer als die Oberkante. Er fährt nach rechts, links, hinten und vorn, jeweils höchstens {furthest} mm weit. Eine rechteckige Tasche geht genauso.',
+        'Der Taster steht in der Tasche, nahe der Ecke, seine Kugel um ihren ganzen Durchmesser tiefer als die Oberkante. Er sucht die Kante in X und dann die in Y, jeweils höchstens {furthest} mm weit.',
+      bore: 'Der Taster steht in der Bohrung, ungefähr in der Mitte, seine Kugel um ihren ganzen Durchmesser tiefer als die Oberkante. Er fährt nach rechts, links, hinten und vorn, jeweils höchstens {furthest} mm weit. Eine rechteckige Tasche geht genauso.',
       tool_length:
-        'Z fährt ganz nach oben, dann über den Messtaster und dort langsam hinunter. Danach geht es wieder ganz nach oben.',
+        'Z fährt ganz nach oben, dann über den Messtaster, das letzte Stück langsam, und dort hinunter. Danach geht es wieder ganz nach oben.',
       calibrate_length:
         'Der Taster steht über der Fläche, an der die Bezugshöhe gemerkt ist. Er fährt senkrecht nach unten, höchstens {furthest} mm weit.',
       calibrate_tip:
-        'Der Taster steht ungefähr in der Mitte eines Rings, dessen Innendurchmesser genau bekannt ist, etwa in einem Kugellager. Der Ring liegt fest und eben.',
+        'Der Taster steht ungefähr in der Mitte eines Rings, dessen Innendurchmesser genau bekannt ist, etwa in einem Kugellager. Der Ring liegt fest und eben. Er fährt nach rechts, links, hinten und vorn, jeweils höchstens {furthest} mm weit.',
       calibrate_toolsetter:
-        'Z fährt ganz nach oben, dann über den Messtaster und dort langsam hinunter. Das braucht einmal ein Werkzeug, dessen Länge in der Tabelle stimmt. Danach misst der Messtaster alle anderen.',
+        'Z fährt ganz nach oben, dann über den Messtaster, das letzte Stück langsam, und dort hinunter. Das braucht einmal ein Werkzeug, dessen Länge in der Tabelle stimmt. Danach misst der Messtaster alle anderen.',
     },
     reference: 'Bezugshöhe: {reference}.',
-    knownLength: 'T{tool} steht mit {length} mm in der Tabelle. Stimmt das genau?',
+    knownLength:
+      'Eingerichtet wird mit T{tool} ({type}). Es steht mit {length} mm in der Tabelle. Stimmt das genau, und steckt es wirklich?',
+    measuredTool:
+      'Gemessen wird T{tool} ({type}), laut Tabelle {length} mm lang. Steckt es wirklich?',
     side: 'Wo liegt das Teil, vom Taster aus?',
     sides: { left: 'links', right: 'rechts', front: 'vorn', back: 'hinten' },
-    corner: 'Welche Ecke?',
+    corner: {
+      corner_outside: 'An welcher Ecke des Teils steht er?',
+      corner_inside: 'In welcher Ecke der Tasche steht er?',
+    },
     corners: {
       left: { back: 'hinten links', front: 'vorn links' },
       right: { back: 'hinten rechts', front: 'vorn rechts' },
     },
-    distance: 'So weit steht er höchstens neben der Ecke (mm)',
+    /** Zuerst sucht er in X. Wie weit es in Y bis zur Ecke ist, sieht nur der Bediener. */
+    distance: {
+      plus: 'So weit steht er höchstens hinter der vorderen Kante (mm)',
+      minus: 'So weit steht er höchstens vor der hinteren Kante (mm)',
+      unknown: 'So weit steht er in Y höchstens von der Ecke weg (mm)',
+    },
     ring: 'Innendurchmesser des Rings (mm)',
-    /** Ein breites Werkzeug ist in der Mitte vielleicht hohl. */
-    wideTool: {
-      plus: 'T{tool} ist breiter als der Messtaster und wird deshalb an einer Schneide gemessen. Bitte die Spindel von Hand drehen, bis eine Schneide genau nach rechts zeigt.',
-      minus:
-        'T{tool} ist breiter als der Messtaster und wird deshalb an einer Schneide gemessen. Bitte die Spindel von Hand drehen, bis eine Schneide genau nach links zeigt.',
+    /** Ein Planfräser ist in der Mitte hohl, ein Bohrer hat dort seine Spitze. */
+    lowest: {
+      question: 'T{tool} ist breiter als die Tastfläche. Wo ist es am tiefsten?',
+      center: 'in der Mitte, etwa Bohrer, Senker, Kugel- oder V-Nutfräser',
+      edge: 'außen an den Schneiden, etwa Planfräser oder Schaftfräser',
+    },
+    turnTooth: {
+      plus: 'Bitte die Spindel von Hand drehen, bis eine Schneide genau nach rechts zeigt.',
+      minus: 'Bitte die Spindel von Hand drehen, bis eine Schneide genau nach links zeigt.',
     },
     toothIsThere: 'Eine Schneide zeigt dorthin',
+    touches: {
+      probe: 'Der Taster berührt noch etwas. Nur von ihm weg fahren.',
+      toolsetter: 'Auf den Messtaster drückt noch etwas. Nur von ihm weg fahren.',
+    },
     warning: 'Die Achsen fahren gleich von selbst. Es darf nichts im Weg sein, auch keine Hand.',
     moved:
       'Die Achsen sind inzwischen verfahren. Bitte nachsehen, wo der Taster steht. Gleich fahren sie von selbst.',
     start: 'Antasten starten',
     startMeasuring: 'Messen starten',
+    measureTool: 'T{tool} messen',
+    setUpWith: 'Mit T{tool} einrichten',
     back: 'Zurück',
     running: 'Die Achsen fahren. Zum Anhalten „Stopp“ oben rechts drücken.',
     signal: { probe: 'Taster', toolsetter: 'Messtaster' },
@@ -430,6 +460,7 @@ export const de = {
     },
     why: {
       unknown: 'Was der Taster meldet, ist gerade nicht zu lesen.',
+      noPosition: 'Wo die Achsen stehen, ist gerade nicht zu lesen.',
       noProbe:
         'Im Profil dieser Maschine steht kein Taster. Wie man einen einträgt, steht im Wiki unter „Antasten“.',
       neither:
@@ -455,12 +486,22 @@ export const de = {
       noHeight:
         'Es ist keine Bezugshöhe gemerkt. Zuerst mit der leeren Spindel oder einem Werkzeug, dessen Länge stimmt, eine Fläche berühren und unter „Bezugshöhe“ merken.',
       choose: 'Bitte wählen, wo das Teil liegt.',
+      chooseCorner: {
+        corner_outside: 'Bitte wählen, an welcher Ecke des Teils er steht.',
+        corner_inside: 'Bitte wählen, in welcher Ecke der Tasche er steht.',
+      },
+      chooseLowest: 'Bitte wählen, wo das Werkzeug am tiefsten ist.',
+      turnTooth: {
+        plus: 'Zuerst eine Schneide nach rechts drehen und das bestätigen.',
+        minus: 'Zuerst eine Schneide nach links drehen und das bestätigen.',
+      },
       noDistance: 'Bitte einen Abstand von 2 bis 100 mm eingeben.',
       noRing: 'Bitte den Innendurchmesser eingeben, 5 bis 200 mm.',
     },
     /** Auf der Taste, wenn es ihn an dieser Maschine nicht gibt. */
     missing: 'nicht im Profil',
     last: 'Letztes Ergebnis: {kind}, {moment}',
+    inAxis: '{kind} in {axis}',
     failed: 'Nichts gemessen',
     again: 'Noch einmal',
     gone: 'Dieses Ergebnis gilt nicht mehr. Bitte noch einmal messen.',

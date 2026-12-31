@@ -29,10 +29,20 @@ export function whyNot(status: StatusData | null, kind: ProbingKind): string | n
   if (status.spindle.direction !== 'stopped') return why.spindleOn;
   if (status.spindle.at_rest === false) return why.spindleTurning;
   if (feeler.tripped === null) return why.unknown;
+  if (status.position === undefined) return why.noPosition;
   if (feeler.tripped) return why.tripped[name];
   if (kind === 'tool_length' && probing.toolsetter?.reference == null) return why.notSetUp;
   if (kind === 'calibrate_length' && status.length_reference == null) return why.noHeight;
   return null;
+}
+
+/** Nennt, wer gerade gegen etwas drückt, sodass nur noch langsam gejoggt wird. */
+export function touching(status: StatusData | null): Feeler | null {
+  const probing = status?.probing;
+  // Ohne diese Grenze hängt er im Schrank, oder am Messtaster ist nur ein Kabel ab.
+  if (probing === undefined || probing.jog_limit_mm_min === null) return null;
+  if (probing.probe?.tripped === true) return 'probe';
+  return probing.toolsetter?.tripped === true ? 'toolsetter' : null;
 }
 
 /** SAFETY: Every contact is calculated with the measures of the tool that is really in. */

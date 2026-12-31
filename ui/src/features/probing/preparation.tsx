@@ -1,6 +1,12 @@
 import { useState } from 'react';
 
-import type { Direction, ProbingKind, StatusData, ToolEntry } from '../../api/protocol';
+import type {
+  Direction,
+  LowestPoint,
+  ProbingKind,
+  StatusData,
+  ToolEntry,
+} from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { NumberField } from '../../components/number-field';
 import { Signal } from '../../components/signal';
@@ -11,7 +17,7 @@ import { useSettled } from '../../state/press-guard';
 import { useStandingStill } from '../../state/use-standing-still';
 import { referenceText } from '../tools/reference-text';
 import { feelerOf, whyNot, type Feeler } from './obstacle';
-import { orderOf, type Order, type OrderForm } from './order';
+import { orderOf, type Order, type OrderForm, type WideTool } from './order';
 import { Sketch, type Sides } from './sketch';
 
 interface PreparationProps {
@@ -45,52 +51,30 @@ export function Preparation({
   status,
   tools,
 }: PreparationProps) {
-  const [isToothThere, setToothThere] = useState(false);
   const feeler = feelerOf(kind);
   const number = status?.tool?.number ?? 0;
   const tool = tools.find((entry) => entry.tool === number);
-  const isWide =
-    feeler === 'toolsetter' &&
-    tool !== undefined &&
-    tool.diameter_mm > (status?.probing?.toolsetter?.plate_diameter_mm ?? Infinity);
-  const order = orderOf(kind, form, number);
+  const { onWide, wide } = useWideTool(status, feeler, tool);
+  const order = orderOf(kind, form, number, wide);
   const why = whyNot(status, kind);
   const isProven = status?.probing?.[feeler]?.proven === true;
   const place = usePlace(status, feeler);
-  const isSettled = useSettled(`${kind} ${JSON.stringify(form)} ${place.text} ${number}`);
-  const canStart =
-    why === null && isProven && 'params' in order && (!isWide || isToothThere) && !isUnderway;
+  const isSettled = useSettled(JSON.stringify([kind, form, wide, place.text, number]));
+  const canStart = why === null && isProven && 'params' in order && !isUnderway;
   return (
     <>
       <Description
         form={form}
-        isWide={isWide}
+        isWide={wide !== null}
         kind={kind}
         onForm={onForm}
         status={status}
         tool={tool}
       />
+      {wide === null ? null : (
+        <LowestPointChoice kind={kind} onWide={onWide} tool={number} wide={wide} />
+      )}
       <FeelerSignal name={feeler} status={status} />
-      {isWide ? (
-        // SAFETY: A face mill is hollow in the middle. Measured there it would come out too short,
-        // and every program would go too deep by that much.
-        <fieldset className="note" data-tone="danger">
-          <p>
-            {interpolate(
-              de.probing.wideTool[status?.probing?.toolsetter?.tooth_direction ?? 'plus'],
-              { tool: number },
-            )}
-          </p>
-          <label className="check">
-            <input
-              checked={isToothThere}
-              onChange={() => setToothThere((before) => !before)}
-              type="checkbox"
-            />
-            <span>{de.probing.toothIsThere}</span>
-          </label>
-        </fieldset>
-      ) : null}
       <div className="dialog__actions dialog__actions--told">
         <NextStep
           feeler={feeler}
@@ -107,9 +91,92 @@ export function Preparation({
           }}
           tone="primary"
         >
-          {feeler === 'probe' ? de.probing.start : de.probing.startMeasuring}
+          {startText(kind, number)}
         </TouchButton>
       </div>
+    </>
+  );
+}
+
+/** SAFETY: The key names the tool. Whoever has another one in his hand sees it there at last. */
+function startText(kind: ProbingKind, tool: number): string {
+  if (feelerOf(kind) === 'probe') return de.probing.start;
+  if (tool === 0) return de.probing.startMeasuring;
+  return interpolate(kind === 'tool_length' ? de.probing.measureTool : de.probing.setUpWith, {
+    tool,
+  });
+}
+
+/** Was er zu einem breiten Werkzeug schon gesagt hat. Für ein anderes gilt es nicht. */
+function useWideTool(status: StatusData | null, feeler: Feeler, tool: ToolEntry | undefined) {
+  const [said, setSaid] = useState<Pick<WideTool, 'isToothThere' | 'lowestPoint'> & { of: number }>(
+    { isToothThere: false, lowestPoint: undefined, of: 0 },
+  );
+  const setter = status?.probing?.toolsetter;
+  const isWide =
+    feeler === 'toolsetter' &&
+    tool !== undefined &&
+    setter != null &&
+    tool.diameter_mm > setter.plate_diameter_mm;
+  // SAFETY: Whoever puts in another cutter turns its spindle anew. The tick stayed and let T2 go.
+  const { isToothThere, lowestPoint } =
+    said.of === tool?.tool ? said : { isToothThere: false, lowestPoint: undefined };
+  return {
+    onWide: (next: Partial<WideTool>) =>
+      setSaid({ isToothThere, lowestPoint, ...next, of: tool?.tool ?? 0 }),
+    wide: isWide ? { isToothThere, lowestPoint, tooth: setter.tooth_direction } : null,
+  };
+}
+
+/**
+ * Fragt bei einem Werkzeug, das breiter ist als die Tastfläche, wo es am tiefsten hängt.
+ *
+ * SAFETY: Neither of the two is chosen beforehand. With the wrong one it comes out too short, and
+ * every program goes too deep by that much.
+ */
+function LowestPointChoice({
+  kind,
+  onWide,
+  tool,
+  wide,
+}: {
+  kind: ProbingKind;
+  onWide: (next: Partial<WideTool>) => void;
+  tool: number;
+  wide: WideTool;
+}) {
+  const options = {
+    center: { lowest_point: 'center' },
+    edge: { tooth_direction: wide.tooth },
+  } as const satisfies Record<LowestPoint, Sides>;
+  return (
+    <>
+      <Choice
+        className="choice--sketches"
+        label={interpolate(de.probing.lowest.question, { tool })}
+        onChoose={(lowestPoint: LowestPoint) => onWide({ isToothThere: false, lowestPoint })}
+        options={(['center', 'edge'] as const).map((point) => [
+          point,
+          <SketchKey key={point} kind={kind} sides={options[point]}>
+            {de.probing.lowest[point]}
+          </SketchKey>,
+        ])}
+        showsLabel
+        value={wide.lowestPoint}
+      />
+      {wide.lowestPoint === 'edge' ? (
+        <fieldset className="note" data-tone="danger">
+          <p>{de.probing.turnTooth[wide.tooth]}</p>
+          <label className="check">
+            <input
+              checked={wide.isToothThere}
+              onChange={() => onWide({ isToothThere: !wide.isToothThere })}
+              type="checkbox"
+            />
+            <span>{de.probing.toothIsThere}</span>
+          </label>
+        </fieldset>
+      ) : null}
     </>
   );
 }
@@ -140,17 +207,25 @@ function Description({
           furthest: formatMillimetres(probing?.probe?.max_search_distance_mm ?? 0),
         })}
       </p>
+      {tool === undefined || feelerOf(kind) === 'probe' ? null : (
+        // SAFETY: It measures what is in according to the control, not what is chosen in the table.
+        // He had put in T2 and not named it, and T1 got its length.
+        <p>
+          <strong>
+            {interpolate(
+              kind === 'tool_length' ? de.probing.measuredTool : de.probing.knownLength,
+              {
+                length: formatMillimetres(tool.length_mm),
+                tool: tool.tool,
+                type: de.tools.types[tool.type],
+              },
+            )}
+          </strong>
+        </p>
+      )}
       {reference == null ? null : (
         <p>{interpolate(de.probing.reference, { reference: referenceText(reference) })}</p>
       )}
-      {kind === 'calibrate_toolsetter' && tool !== undefined ? (
-        <p>
-          {interpolate(de.probing.knownLength, {
-            length: formatMillimetres(tool.length_mm),
-            tool: tool.tool,
-          })}
-        </p>
-      ) : null}
       {kind === 'calibrate_tip' ? (
         <NumberField
           label={de.probing.ring}
@@ -176,7 +251,7 @@ function Description({
         <CornerChoice kind={kind} onChoose={choose} sides={form.sides} />
         {kind === 'corner_outside' ? (
           <NumberField
-            label={de.probing.distance}
+            label={de.probing.distance[form.sides.y_direction ?? 'unknown']}
             onChange={(distance) => onForm({ ...form, distance })}
             value={form.distance}
           />
@@ -184,12 +259,12 @@ function Description({
       </>
     );
   }
-  return (
+  // Ein breites Werkzeug zeigen gleich darunter die Tasten.
+  return isWide ? (
+    text
+  ) : (
     <div className="probing__description">
-      <Sketch
-        kind={kind}
-        sides={isWide ? { tooth_direction: probing?.toolsetter?.tooth_direction } : {}}
-      />
+      <Sketch kind={kind} />
       {text}
     </div>
   );
@@ -257,7 +332,7 @@ function CornerChoice({
   return (
     <Choice
       className="choice--sketches"
-      label={de.probing.corner}
+      label={de.probing.corner[kind]}
       onChoose={(index: number) => {
         const corner = corners[index];
         if (corner !== undefined) onChoose(sidesOf(corner));

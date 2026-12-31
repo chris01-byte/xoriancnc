@@ -14,6 +14,7 @@ import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
+import { touching, type Feeler } from '../features/probing/obstacle';
 import { ProbingDialog } from '../features/probing/probing-dialog';
 import { HomingDialog } from '../features/setup/homing-dialog';
 import type { HomingTarget } from '../features/setup/homing-steps';
@@ -118,7 +119,7 @@ export function SetupView({
   return (
     <section aria-label={de.setup.title} className="setup-view">
       <Pane
-        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} />}
+        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} touches={touching(status)} />}
         className="jog"
         title={de.setup.jogging}
       >
@@ -149,7 +150,7 @@ export function SetupView({
             showsLabel
             value={speed}
           />
-          <SpeedFacts limit={jogLimit} velocity={velocity} />
+          <SpeedFacts limit={limitText(status)} velocity={velocity} />
         </div>
       </Pane>
 
@@ -294,7 +295,17 @@ export function SetupView({
  * SAFETY: In the title bar, where it moves no key when it comes or goes. It used to be a line below,
  * and on a phone „Maschine einschalten“ lay where „Mit Tasten fahren“ had just been.
  */
-function JogHint({ keys, needsHoming }: { keys: boolean; needsHoming: boolean }) {
+function JogHint({
+  keys,
+  needsHoming,
+  touches,
+}: {
+  keys: boolean;
+  needsHoming: boolean;
+  touches: Feeler | null;
+}) {
+  // SAFETY: Nobody saw that the probe still pressed against the part. Twelve steps went 12 mm into it.
+  if (touches !== null) return <mark>{de.setup.touches[touches]}</mark>;
   if (needsHoming) return <mark>{de.setup.homeFirst}</mark>;
   return keys ? <mark data-tone="action">{de.setup.keyJogHint}</mark> : null;
 }
@@ -308,13 +319,22 @@ const atThePart = [
   'surface',
 ] as const satisfies readonly ProbingKind[];
 
+/** Warum es gerade höchstens so schnell geht, `null`, wenn der Taster nichts begrenzt. */
+function limitText(status: StatusData | null): string | null {
+  const probing = status?.probing;
+  if (probing === undefined || probing.jog_limit_mm_min === null) return null;
+  const { slowly, untilTapped, withProbe } = de.setup.limited;
+  const isTouching = touching(status) !== null;
+  const text = isTouching ? slowly : probing.probe?.proven === false ? untilTapped : withProbe;
+  return interpolate(text, { limit: formatWhole(probing.jog_limit_mm_min) });
+}
+
 /** Wie schnell das je Achse ist. Die Grenzen im Profil können verschieden sein. */
 function SpeedFacts({
   limit,
   velocity,
 }: {
-  /** So schnell geht es höchstens, weil der Taster steckt. */
-  limit: number | null;
+  limit: string | null;
   velocity: (axis: Axis) => number | null;
 }) {
   return (
@@ -333,9 +353,7 @@ function SpeedFacts({
           <dd>{de.technology.feedUnit}</dd>
         </div>
       </dl>
-      {limit === null ? null : (
-        <p>{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}</p>
-      )}
+      {limit === null ? null : <p>{limit}</p>}
     </div>
   );
 }

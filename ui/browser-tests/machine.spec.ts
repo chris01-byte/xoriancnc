@@ -376,10 +376,10 @@ test('SAFETY: Eine Ecke antasten, und erst der Knopf macht daraus einen Nullpunk
   await goTo(page, 92, 88, -45.5);
   await openView(page, 'Einrichten');
   await button(page, 'Antasten').click();
-  await button(page, 'Ecke außen').click();
+  await button(page, 'Außenecke').click();
   await expect(button(page, 'Antasten starten')).toBeDisabled();
   await button(page, 'vorn links').click();
-  await page.getByLabel(/neben der Ecke/).fill('12');
+  await page.getByLabel(/hinter der vorderen Kante/).fill('12');
   await button(page, 'Antasten starten').click();
   await expect(state(page)).toContainText('Antasten');
   const result = page.getByRole('dialog', { name: 'Gemessen' });

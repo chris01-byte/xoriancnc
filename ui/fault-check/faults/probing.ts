@@ -57,6 +57,16 @@ export const probingFaults: readonly FaultyFile[] = [
         '',
       ],
       [
+        'Antasten lässt sich starten, ohne dass zu lesen ist, wo die Achsen stehen',
+        '  if (status.position === undefined) return why.noPosition;\n',
+        '',
+      ],
+      [
+        'Dass der Taster noch gegen etwas drückt, sagt niemand',
+        "  if (probing.probe?.tripped === true) return 'probe';\n",
+        '',
+      ],
+      [
         'Ein Signal, das niemand kennt, gilt als frei',
         '  if (feeler.tripped === null) return why.unknown;\n',
         '',
@@ -107,6 +117,32 @@ export const probingFaults: readonly FaultyFile[] = [
         'return { params: { tool } };',
         'return { params: { tool: 1 + tool } };',
       ],
+      [
+        'Skizze: Weiß niemand, wohin er fährt, zeigt sie nach rechts',
+        "return y === undefined ? null : { axis: 'y', direction: y };",
+        "return { axis: y === undefined ? 'x' : 'y', direction: y ?? 'plus' };",
+      ],
+      [
+        'Skizze: Die Suche in Y zeigt beim Fahren in X',
+        "return y === undefined ? null : { axis: 'y', direction: y };",
+        "return y === undefined ? null : { axis: 'x', direction: y };",
+      ],
+      ['Skizze: Beim Messen fehlt die Schneide', 'return { tooth_direction: x };', 'return {};'],
+      [
+        'Wo ein breites Werkzeug am tiefsten ist, fragt niemand',
+        'if (wide.lowestPoint === undefined) return { missing: why.chooseLowest };',
+        "if (wide.lowestPoint === undefined) return { params: { tool, lowest_point: 'edge' } };",
+      ],
+      [
+        'Ein breites Werkzeug lässt sich messen, ohne dass jemand die Schneide dreht',
+        "wide.lowestPoint === 'edge' && !wide.isToothThere",
+        "wide.lowestPoint === 'center' && !wide.isToothThere && wide.isToothThere",
+      ],
+      [
+        'Ein breiter Bohrer wird an der Schneide gemessen',
+        'lowest_point: wide.lowestPoint',
+        "lowest_point: 'edge'",
+      ],
     ],
   },
   {
@@ -139,24 +175,59 @@ export const probingFaults: readonly FaultyFile[] = [
         'why === null &&',
       ],
       [
-        'Ein breites Werkzeug lässt sich messen, ohne dass jemand die Schneide dreht',
-        '(!isWide || isToothThere) && ',
-        '',
-      ],
-      [
         'Ob ein Werkzeug breiter ist als der Messtaster, merkt niemand',
-        'tool.diameter_mm > (status?.probing?.toolsetter?.plate_diameter_mm ?? Infinity)',
+        'tool.diameter_mm > setter.plate_diameter_mm',
         'tool.diameter_mm > 1000',
       ],
       [
         'Die Schneide soll immer nach rechts zeigen',
-        "status?.probing?.toolsetter?.tooth_direction ?? 'plus'",
-        "'plus'",
+        'tooth: setter.tooth_direction',
+        "tooth: 'plus' as const",
+      ],
+      [
+        'Der Haken zur Schneide gilt auch für das nächste Werkzeug',
+        'said.of === tool?.tool ? said',
+        'said.of > 0 ? said',
+      ],
+      [
+        'Der Haken zur Schneide lässt sich nicht zurücknehmen',
+        'onWide({ isToothThere: !wide.isToothThere })',
+        'onWide({ isToothThere: true })',
+      ],
+      [
+        'Wer anders wählt, hat die Schneide schon bestätigt',
+        'onWide({ isToothThere: false, lowestPoint })',
+        'onWide({ isToothThere: true, lowestPoint })',
+      ],
+      [
+        'Auf der Taste für die Mitte ist die Schneide gezeichnet',
+        "center: { lowest_point: 'center' },",
+        'center: { tooth_direction: wide.tooth },',
+      ],
+      [
+        'Welches Werkzeug gemessen wird, steht nicht da',
+        "kind === 'tool_length' ? de.probing.measuredTool : de.probing.knownLength",
+        "'{length}'",
+      ],
+      [
+        'Auf der Taste steht nicht, welches Werkzeug gemessen wird',
+        '  if (tool === 0) return de.probing.startMeasuring;\n',
+        '  if (tool >= 0) return de.probing.startMeasuring;\n',
+      ],
+      [
+        'Als größter Suchweg steht immer 0 mm da',
+        'probing?.probe?.max_search_distance_mm ?? 0',
+        '0',
+      ],
+      [
+        'Der Abstand von der Ecke heißt immer gleich',
+        "de.probing.distance[form.sides.y_direction ?? 'unknown']",
+        'de.probing.distance.plus',
       ],
       [
         'Zweimal gedrückt startet er zweimal',
-        '(!isWide || isToothThere) && !isUnderway;',
-        '(!isWide || isToothThere);',
+        "'params' in order && !isUnderway;",
+        "'params' in order;",
       ],
       ['Antasten startet ungelesen', 'disabled={!canStart || !isSettled}', 'disabled={!canStart}'],
       [
@@ -190,7 +261,31 @@ export const probingFaults: readonly FaultyFile[] = [
         'latest !== null && kinds.includes(latest.kind) ? latest : null',
         'latest',
       ],
-      ['Ist ein Ergebnis verfallen, sagt es niemand', '    setProblem(de.probing.gone);\n', ''],
+      [
+        'Verfällt ein Ergebnis, liegt „Antasten starten“ unter dem Finger',
+        'const shown = fresh ?? seen;',
+        'const shown = fresh;',
+      ],
+      [
+        'Ein Doppelklick wählt die Richtung gleich mit',
+        '<fieldset className="step" disabled={!isSettled}>',
+        '<fieldset className="step">',
+      ],
+      [
+        'Beim Fahren zeigt die Skizze, was hier gewählt ist, und nicht, wohin es geht',
+        'sidesWhile(running, probing?.directions ?? {})',
+        'form.sides',
+      ],
+      [
+        'Die Richtung von vorhin ist beim nächsten Ablauf vorgewählt',
+        '                setKind(chosen);\n                setForm(emptyForm);\n',
+        '                setKind(chosen);\n',
+      ],
+      [
+        'Beim letzten Ergebnis steht nicht, in welcher Achse die Kante liegt',
+        "kind === 'edge' && axis !== undefined",
+        "kind === 'bore' && axis !== undefined",
+      ],
       [
         'Während er fährt, schließt Esc den Dialog',
         'onCancel={running === null ? onClose : undefined}',
@@ -225,7 +320,7 @@ export const probingFaults: readonly FaultyFile[] = [
       [
         'Ein gescheiterter Ablauf sieht aus wie ein Ergebnis',
         '  if (result.failure !== null) {\n',
-        '  if (false) {\n',
+        "  if (result.failure === '') {\n",
       ],
       [
         'Das Übernehmen nennt nicht, welches System gemeint ist',
@@ -239,13 +334,43 @@ export const probingFaults: readonly FaultyFile[] = [
       ],
       [
         'Übernehmen lässt sich, während etwas fährt',
-        'disabled={!canApply || !areNumbers',
-        'disabled={!areNumbers',
+        'canTake={canApply && areNumbers',
+        'canTake={areNumbers',
       ],
       [
         'Eine Zahl, die keine ist, lässt sich übernehmen',
-        '!canApply || !areNumbers || wcs',
-        '!canApply || wcs',
+        'canApply && areNumbers && wcs',
+        'canApply && wcs',
+      ],
+      [
+        'Ein verfallenes Ergebnis lässt sich noch übernehmen',
+        '        {isGone ? (\n',
+        '        {false ? (\n',
+      ],
+      [
+        'Ist ein Ergebnis verfallen, sagt es niemand',
+        '{isGone && problem === null ? (',
+        '{false ? (',
+      ],
+      [
+        'Während es übernommen wird, steht da, es gelte nicht mehr',
+        'const isGone = isExpired && !isUnderway;',
+        'const isGone = isExpired;',
+      ],
+      [
+        'Verfällt es unter dem Finger, liegt dort sofort eine andere Taste',
+        '<TouchButton disabled={!mayGoOn} onClick={onAgain}>',
+        '<TouchButton onClick={onAgain}>',
+      ],
+      [
+        'Nach „Stopp“ sagt niemand, dass der Taster noch am Teil anliegt',
+        '{touches === null ? null : (',
+        "{touches === null || result.kind !== 'surface' ? null : (",
+      ],
+      [
+        'Beim Ergebnis stehen X und Y vertauscht da',
+        '{spot[axis]}',
+        '{spot[measured[measured.length - 1 - measured.indexOf(axis)] ?? axis]}',
       ],
       [
         'Ein Ergebnis lässt sich nach 0,7 s übernehmen',
@@ -285,6 +410,32 @@ export const probingFaults: readonly FaultyFile[] = [
     ],
   },
   {
+    file: 'features/probing/sketch.tsx',
+    tests: ['probing-dialog'],
+    faults: [
+      [
+        'Skizze: Bei „vorn“ und „hinten“ zeigt der Pfeil in die falsche Richtung',
+        "axis === 'x' ? [sign * x, y] : [y, sign * x]",
+        "axis === 'x' ? [sign * x, y] : [y, -sign * x]",
+      ],
+      [
+        'Skizze: Bei jeder Ecke sind links und rechts vertauscht',
+        'return ([x, y]: Point): Point => [x_sign * x, y_sign * y];',
+        'return ([x, y]: Point): Point => [-x_sign * x, y_sign * y];',
+      ],
+      [
+        'Skizze: Die Schneide des breiten Werkzeugs zeigt zur anderen Seite',
+        'const sign = signOf(tooth);',
+        'const sign = -signOf(tooth);',
+      ],
+      [
+        'Skizze: Statt der Oberfläche ist der Messtaster gezeichnet',
+        '  surface: () => (\n    <>\n',
+        '  surface: () => (\n    <>\n      <OnTheToolsetter />\n',
+      ],
+    ],
+  },
+  {
     file: 'features/setup/jog-choices.ts',
     tests: ['setup-view'],
     faults: [
@@ -301,8 +452,18 @@ export const probingFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Dass der Taster das Joggen bremst, steht nicht da',
-        '{interpolate(de.setup.withProbe, { limit: formatWhole(limit) })}',
-        "{''}",
+        '{limit === null ? null : <p>{limit}</p>}',
+        '{null}',
+      ],
+      [
+        'Beim Joggen sagt niemand, dass der Taster gegen etwas drückt',
+        '  if (touches !== null) return <mark>{de.setup.touches[touches]}</mark>;\n',
+        '',
+      ],
+      [
+        'Warum es nur 120 mm/min sind, steht falsch da',
+        'probing.probe?.proven === false ? untilTapped : withProbe',
+        'withProbe',
       ],
     ],
   },
@@ -356,6 +517,11 @@ export const probingFaults: readonly FaultyFile[] = [
         'Eine gemessene Stelle ohne Zahl gilt',
         'isOneOf(axis, axes) && isNumber(at)',
         'isOneOf(axis, axes)',
+      ],
+      [
+        'Eine Richtung, die es nicht gibt, gilt',
+        "isOneOf(axis, ['x', 'y']) && isOneOf(direction, ['plus', 'minus'])",
+        "isOneOf(axis, ['x', 'y'])",
       ],
       [
         'Ein Taster, von dem niemand weiß, ob er geprüft ist, gilt',

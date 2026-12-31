@@ -1,20 +1,23 @@
 import { useState } from 'react';
 
-import type {
-  CommandParams,
-  ProbingKind,
-  ProbingResult,
-  ProbingState,
-  StatusData,
-  ToolEntry,
+import {
+  axes,
+  type CommandParams,
+  type ProbingKind,
+  type ProbingResult,
+  type ProbingState,
+  type StatusData,
+  type ToolEntry,
 } from '../../api/protocol';
 import { Dialog } from '../../components/dialog';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMoment } from '../../i18n/format';
 import { isAllowed } from '../../state/action-availability';
+import { useSettled } from '../../state/press-guard';
 import type { CommandSender } from '../setup/use-continuous-jog';
-import { emptyForm, type OrderForm } from './order';
+import { touching } from './obstacle';
+import { emptyForm, sidesWhile, type OrderForm } from './order';
 import { Outcome } from './outcome';
 import { Preparation, SketchKey } from './preparation';
 import { Sketch } from './sketch';
@@ -72,11 +75,8 @@ export function ProbingDialog({
     setKind(fresh.kind);
     setProblem(null);
   }
-  if (seen !== null && latest === null && running === null) {
-    // SAFETY: It lay there to be taken over, and now it no longer holds. Say so.
-    setSeen(null);
-    setProblem(de.probing.gone);
-  }
+  // SAFETY: It lay there to be taken over, and now it no longer holds. It stays and says so.
+  const shown = fresh ?? seen;
 
   const start = async (chosen: ProbingKind, params: CommandParams) => {
     setSeen(null);
@@ -102,11 +102,14 @@ export function ProbingDialog({
   const [heading, content] =
     running !== null
       ? [de.probing.titles[running], 'running']
-      : fresh !== null
-        ? [fresh.failure === null ? de.probing.measured : de.probing.failed, fresh.result_id]
+      : shown !== null
+        ? [shown.failure === null ? de.probing.measured : de.probing.failed, shown.result_id]
         : kind !== null
           ? [de.probing.titles[kind], kind]
           : [title, 'choice'];
+  // SAFETY: The second press of a double click hit a key of the next step. That chose where to go.
+  const isSettled = useSettled(content);
+  const sides = running === null ? null : sidesWhile(running, probing?.directions ?? {});
   return (
     <Dialog
       className="probing"
@@ -116,58 +119,73 @@ export function ProbingDialog({
     >
       {running !== null ? (
         <div className="probing__description" role="status">
-          <Sketch kind={running} sides={form.sides} />
+          {sides === null ? null : <Sketch kind={running} sides={sides} />}
           <p className="note" data-tone="action">
             {de.probing.running}
           </p>
         </div>
-      ) : fresh !== null ? (
-        <Outcome
-          canApply={isAllowed(status, 'probe.apply')}
-          key={fresh.result_id}
-          onAgain={again}
-          onClose={onClose}
-          onSave={onSave}
-          onZero={onZero}
-          origins={status?.origins}
-          result={fresh}
-          sendCommand={sendCommand}
-          tools={tools}
-        />
-      ) : kind !== null ? (
-        <Preparation
-          form={form}
-          isUnderway={waitsWith !== null && waitsWith === probing}
-          key={kind}
-          kind={kind}
-          onBack={() => {
-            setKind(null);
-            setProblem(null);
-          }}
-          onForm={(next) => {
-            setForm(next);
-            setProblem(null);
-          }}
-          onStart={({ params }) => void start(kind, params)}
-          problem={problem}
-          status={status}
-          tools={tools}
-        />
       ) : (
-        <KindChoice
-          kinds={kinds}
-          last={result}
-          onChoose={(chosen) => {
-            setKind(chosen);
-            setForm(emptyForm);
-          }}
-          onClose={onClose}
-          onLast={() => setSetAside(null)}
-          question={question}
-        />
+        <fieldset className="step" disabled={!isSettled}>
+          {shown !== null ? (
+            <Outcome
+              canApply={isAllowed(status, 'probe.apply')}
+              isExpired={fresh === null}
+              key={shown.result_id}
+              onAgain={again}
+              onClose={onClose}
+              onSave={onSave}
+              onZero={onZero}
+              origins={status?.origins}
+              result={shown}
+              sendCommand={sendCommand}
+              tools={tools}
+              touches={touching(status)}
+            />
+          ) : kind !== null ? (
+            <Preparation
+              form={form}
+              isUnderway={waitsWith !== null && waitsWith === probing}
+              key={kind}
+              kind={kind}
+              onBack={() => {
+                setKind(null);
+                setProblem(null);
+              }}
+              onForm={(next) => {
+                setForm(next);
+                setProblem(null);
+              }}
+              onStart={({ params }) => void start(kind, params)}
+              problem={problem}
+              status={status}
+              tools={tools}
+            />
+          ) : (
+            <KindChoice
+              kinds={kinds}
+              last={result}
+              onChoose={(chosen) => {
+                setKind(chosen);
+                setForm(emptyForm);
+              }}
+              onClose={onClose}
+              onLast={() => setSetAside(null)}
+              question={question}
+            />
+          )}
+        </fieldset>
       )}
     </Dialog>
   );
+}
+
+/** Nennt ein Ergebnis. Es gibt immer nur eines, und zwei Kanten hießen gleich. */
+function nameOf({ kind, spot }: ProbingResult): string {
+  const name = de.probing.kinds[kind];
+  const axis = axes.find((one) => spot?.[one] !== undefined);
+  return kind === 'edge' && axis !== undefined
+    ? interpolate(de.probing.inAxis, { axis: de.axis[axis], kind: name })
+    : name;
 }
 
 /** Fragt, was er sucht oder misst. */
@@ -200,7 +218,7 @@ function KindChoice({
       {last === null ? null : (
         <TouchButton onClick={onLast}>
           {interpolate(de.probing.last, {
-            kind: de.probing.kinds[last.kind],
+            kind: nameOf(last),
             moment: formatMoment(last.measured_at),
           })}
         </TouchButton>

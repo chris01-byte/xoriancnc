@@ -234,9 +234,14 @@
   width: min(760px, 100%);
 }
 
+/* Ein Schritt eines Dialogs. Gesperrt ist er nur, bis ein Druck ihm gelten kann. */
+.step {
+  display: contents;
+}
+
 .probing__kinds {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 6px;
 }
 
@@ -267,6 +272,29 @@
 
 .sketch-key .sketch {
   width: min(104px, 100%);
+}
+
+/* SAFETY: What somebody has to answer belongs above the lower edge. On a low screen the distance to
+   the corner and the tick for the tooth were hidden below it. */
+@media (max-height: 860px) and (min-width: 700px) {
+  .sketch-key .sketch {
+    width: min(80px, 100%);
+  }
+}
+
+@media (max-height: 700px) and (min-width: 700px) {
+  .sketch-key {
+    gap: 2px;
+    padding: 0;
+  }
+
+  .sketch-key .sketch {
+    width: min(68px, 100%);
+  }
+
+  .probing .dialog__body {
+    gap: 8px;
+  }
 }
 
 .sketch {
