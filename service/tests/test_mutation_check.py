@@ -76,6 +76,19 @@ def test_every_entry_still_fits_the_source(tool: ModuleType, repository_root: Pa
     assert useless == []
 
 
+def test_every_file_in_the_list_has_tests_of_its_own(
+    tool: ModuleType, repository_root: Path
+) -> None:
+    """Sonst sucht jeder seiner Fehler in allen Tests nach dem, der ihn bemerkt. Bei einer Datei mit
+    144 Einträgen lief der Auftrag auf GitHub so in seine Zeitgrenze."""
+    directory = repository_root / "service" / "tests"
+    entries = {entry.file: entry for entry in (*tool.FAULTS, *tool.CORRECTIONS)}
+    lost = {
+        name for name, entry in entries.items() if not tool._tests_in_order(directory, entry)[0]
+    }
+    assert lost == set()
+
+
 def test_a_red_test_without_any_fault_says_why(
     tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
