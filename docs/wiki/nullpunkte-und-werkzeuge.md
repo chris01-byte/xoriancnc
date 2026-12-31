@@ -78,6 +78,8 @@ Die Steuerung merkt sich, wo auf dem Tisch schon ein Programm gefräst oder jema
 war, auch über das Ausschalten hinaus. Führt der Weg des nächsten Programms tiefer daran vorbei, fragt der Startdialog
 und nennt das Programm, das dort war:
 
+![Der Startdialog fragt nach einem höheren Teil](bilder/startdialog-hohes-teil.png)
+
 - **Steht das Teil noch da:** abbrechen, Z **ganz** nach oben fahren, X und Y über das Teil stellen, das jetzt dran ist,
   und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei oder von einem festen Platz zum Werkzeugwechsel,
   steht das dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm oder im CAM eine größere Sicherheitshöhe. Das gilt auch
@@ -90,17 +92,20 @@ wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt
 gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil neben das erste spannt, darf auch das: Das
 erste bleibt bekannt.
 
-**Auf einem großen Tisch, auf dem jedes Stück woanders liegt,** fragt die Steuerung manchmal nach einem Teil, das längst
-weg ist. Sie vergisst es erst, wenn dort wieder jemand arbeitet. Programme, die mit `G53 G0 Z0` beginnen und dann über ihr
-Teil fahren, lösen die Frage selten aus.
+**Auf einem großen Tisch, auf dem jedes Stück woanders liegt,** fragt die Steuerung öfter nach einem Teil, das längst weg
+ist. Sie vergisst es erst, wenn dort wieder jemand arbeitet. Am seltensten fragt sie bei Programmen, die mit `G53 G0 Z0`
+beginnen und dann über ihr Teil fahren.
 
 **Die Längen der Fräser eintragen.** Ohne Länge in der Werkzeugtabelle merkt die Steuerung nicht, wenn unter derselben
 Nummer ein anderer Fräser steckt. Mit mehreren Teilen auf dem Tisch fragt sie dann nach jedem neuen Nullen in Z, ob auf
 dem Weg etwas steht.
 
-Was die Steuerung nicht sieht:
+Die Frage ist eine Hilfe und kein Schutz. Bleibt sie aus, heißt das nicht, dass der Weg frei ist. Was die Steuerung
+nicht sieht:
 
 - was man von Hand oder in MDI fräst, und Spannmittel;
+- wo der Rand eines Teils ist, an dem nur gebohrt oder genullt wurde. Neben einem höheren Teil mit einem breiten Fräser
+  zu arbeiten, prüft man besser selbst;
 - wie hoch ein Teil dort ist, wo es weder berührt noch gefräst wird, etwa eine Nabe neben dem Nullpunkt;
 - ob das Teil wirklich getauscht ist. Fräst ein Programm dort, wo zuletzt ein anderes gefräst hat, nimmt sie es an;
 - ein höheres Teil im selben Schraubstock, wenn man nicht neu nullt, etwa weil Z immer auf dem Tisch liegt;
