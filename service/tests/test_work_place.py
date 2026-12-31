@@ -910,11 +910,15 @@ def test_a_program_that_was_stopped_may_not_have_got_anywhere(bench: Bench) -> N
 
 
 def test_what_nobody_knows_is_asked_once(bench: Bench) -> None:
-    """Etwa nach einem Update, nach einem Stromausfall oder mit geänderten Achsen."""
+    """Etwa nach einem Update, nach einem Stromausfall oder mit geänderten Achsen.
+
+    # SAFETY: Auch schräg von ganz oben führt der Weg vielleicht durch etwas hindurch.
+    """
     bench.places = WorkPlaces()
-    for text, asks in ((DOWN_FIRST, True), (OVER_FIRST, False)):
+    slanted = f"G43\nG53 G0 Z0\nG0 X5 Y5 Z5\n{MILLS}"
+    for text, asks in ((DOWN_FIRST, True), (slanted, True), (OVER_FIRST, False)):
         look = bench.look(text, FLAT, "flat")
-        assert look.asks is asks
+        assert look.asks is asks, text
         assert all(meeting.place is None for meeting in look.work.meetings)
     bench.go_over(FLAT)
     assert not bench.look(DOWN_FIRST, FLAT, "flat").asks
