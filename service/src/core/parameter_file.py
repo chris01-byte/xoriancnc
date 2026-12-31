@@ -30,7 +30,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from core.machine.offsets import Offsets
 from core.machine_notes import MachineNotes, Notes
 from core.operation_log import LOGGER_NAME, FaultLog
 from core.state_machine import COORDINATE_SYSTEMS
+from core.work_place import WorkPlaces
 from core.zero_history import Record, ZeroHistory
 from core.zero_points import Doubt, Known, ZeroPointMemory, ZeroPoints
 
@@ -357,16 +358,22 @@ class ParameterFile:
         self._notes.saved = None if found is None else Notes.from_text(found)
         notes = self._notes.saved or Notes()
         self.notes.recall(notes)
-        self.notes.change(measured_with=self._measured_with)
+        self.notes.change(measured_with=self._measured_with, is_from_older=False)
+        if notes.is_from_older:
+            # SAFETY: He went back to the older version, chose G55 there and came back. The zero
+            # points of the day of the update were in force again, without a word (B-309).
+            self.notes.change(length_reference=None, places=WorkPlaces())
+            return "older"
         # Ohne Notizen stammt alles aus einer Fassung, in der jedes Profil seine eigenen Daten
         # hatte. Sie sind mit denselben Achsen gemessen.
         if found is not None and notes.measured_with != self._measured_with:
             # SAFETY: The fixed point lies at another height then, and every length measured against
-            # the old one would be off. And nobody knows any more above which part the tool stands.
-            self.notes.change(length_reference=None, places=None)
+            # the old one would be off. And nobody knows any more where the parts stand.
+            self.notes.change(length_reference=None, places=WorkPlaces())
             return "axes"
         if self._lost_power:
-            self.notes.change(places=None)  # Ob das auf der Platte das letzte ist, weiß niemand.
+            # Was in der letzten Sekunde dazukam, steht vielleicht nicht auf der Platte.
+            self.notes.change(places=replace(notes.places, is_complete=False))
             return "power"
         return None
 

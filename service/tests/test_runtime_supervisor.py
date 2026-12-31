@@ -32,7 +32,7 @@ from core.program_store import ProgramStore
 from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 from tests import mesa_profiles
-from tests.fakes import process_event, validate_snapshot
+from tests.fakes import process_event, validate_event, validate_snapshot
 from tests.hal import fake_linuxcnc
 from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY
@@ -135,11 +135,18 @@ def test_the_first_start_takes_over_what_lies_with_the_profile(
     renamed = replace(mill, machine_name="Neuer Name")
     for profile in (mill, renamed):
         assert _tools_of(_supervisor(profile, tmp_path, directory)) == []
-    # Es sei denn, die alte Fassung hat danach weitergearbeitet.
+    assert supervisor.drain_events() == []
+    # Es sei denn, die alte Fassung hat danach weitergearbeitet. Das erfährt der Bediener (B-309).
     another = {**_TOOL, "tool": 2, "pocket": 2}
     ToolTableStore(directory / mill.runtime_name).replace([_TOOL, another])
     assert supervisor.machines(mill)[0].tools == 2
-    assert _tools_of(_supervisor(mill, tmp_path, directory)) == [1, 2]
+    again = _supervisor(mill, tmp_path, directory)
+    assert _tools_of(again) == [1, 2]
+    (event,) = again.drain_events()
+    validate_event(event)
+    assert (event["name"], event["severity"]) == ("message", "warning")
+    assert "hat eine ältere Fassung der Steuerung gearbeitet" in str(event["message"])
+    assert ".before-1" in str(event["message"])
 
 
 def test_without_its_data_the_control_does_not_start(

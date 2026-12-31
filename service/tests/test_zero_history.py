@@ -52,10 +52,17 @@ def test_the_cause_belongs_to_what_holds_now() -> None:
     die von davor falsch."""
     history = _history()
     history.begins(PART)
-    zeroed = ZeroPoints({X: 12.0})
+    zeroed = ZeroPoints({X: 12.0, Z: -4.0})
     history.follow(zeroed)
-    assert history.causes(zeroed) == {"g54": PART}
-    assert history.causes(ZeroPoints({X: 12.5})) == {}
+    assert history.causes(zeroed) == {X: PART, Z: PART}
+    assert history.causes(ZeroPoints({X: 12.5, Z: -4.0})) == {Z: PART}
+    # Danach nullt jemand X. Z hat immer noch das Programm verstellt (B-308).
+    history.begins(Cause("button"))
+    again = ZeroPoints({X: 7.0, Z: -4.0})
+    history.follow(again)
+    assert history.causes(again) == {X: Cause("button"), Z: PART}
+    # Stand es vorher schon einmal so, war es trotzdem der letzte.
+    assert history.causes(zeroed) == {Z: PART}
 
 
 def test_only_zero_points_and_fixed_places_count() -> None:

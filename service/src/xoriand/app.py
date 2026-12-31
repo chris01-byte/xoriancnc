@@ -41,7 +41,14 @@ from core.commands import MachineCommandService, accepted_response, rejected_res
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError, plain_reason
 from core.events import new_event
-from core.machine_data import MachineFacts, facts_about, folder_of, older_data_for, take_over
+from core.machine_data import (
+    MachineFacts,
+    TakenOver,
+    facts_about,
+    folder_of,
+    older_data_for,
+    take_over,
+)
 from core.operation_log import FaultLog, OperationLog, Severity, default_log_directory, record
 from core.preview.service import PreviewService
 from core.profile_manager import (
@@ -477,13 +484,13 @@ class RuntimeSupervisor:
         self._configured_runtime_directory = runtime_directory
         self._program_store = program_store
         self._preview_service = preview_service
+        self._left_over: list[dict[str, object]] = []
+        """Ereignisse, die zu keiner laufenden Sitzung gehören."""
         self._session = self._new_session(profile)
         self._transition: asyncio.Task[None] | None = None
         self._activation: dict[str, object] | None = None
         self._observed: dict[str, str] = {}
         self._faults = FaultLog(_LOGGER)
-        self._left_over: list[dict[str, object]] = []
-        """Ereignisse einer beendeten Sitzung."""
         self._closing = False
 
     # ---- Vorgänge im Hintergrund -------------------------------------------------------------
@@ -779,12 +786,11 @@ class RuntimeSupervisor:
         data_directory = self._data_directory_for(profile)
         if profile.obstacle is None:
             try:
-                source = take_over(
+                taken = take_over(
                     data_directory, runtime_directory, self._configured_runtime_directory
                 )
-                if source is not None:
-                    text = f"Nullpunkte und Werkzeuge aus {source} übernommen."
-                    record("state", "info", text, source=str(source), target=str(data_directory))
+                if taken is not None:
+                    self._report_taken_over(taken, data_directory)
             except OSError as error:
                 # SAFETY: Only the control stays off. Without its zero points and tools the machine
                 # would look as if nobody had ever set one.
@@ -806,6 +812,21 @@ class RuntimeSupervisor:
             tool_table_store=tool_table_store,
         )
         return _RuntimeSession(profile=profile, runtime=runtime, commands=commands)
+
+    def _report_taken_over(self, taken: TakenOver, target: Path) -> None:
+        """Sage, woher die Nullpunkte und Werkzeuge kommen.
+
+        SAFETY: Replacing what was in force until yesterday is nothing for the log alone (B-309).
+        """
+        text = f"Nullpunkte und Werkzeuge aus {taken.source} übernommen."
+        record("state", "info", text, source=str(taken.source), target=str(target))
+        if taken.before is not None:
+            told = (
+                "Seit dem letzten Mal hat eine ältere Fassung der Steuerung gearbeitet. Jetzt "
+                "gelten ihre Nullpunkte und Werkzeuge, und der Startdialog fragt nach jedem. Die "
+                f"davor liegen in {taken.before}."
+            )
+            self._left_over.append(new_event("message", "warning", told))
 
     def _runtime_directory_for(self, profile: MachineProfile) -> Path:
         configured = self._configured_runtime_directory

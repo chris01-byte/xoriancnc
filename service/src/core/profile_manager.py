@@ -84,6 +84,8 @@ class ProfileDescriptor:
     active: bool
     changed_by_hand: bool = False
     """Die Datei des aktiven Profils lautet anders als das, womit die Maschine arbeitet."""
+    file_missing: bool = False
+    """Seine Datei gibt es nicht mehr. Die Maschine arbeitet weiter damit, bis sie neu startet."""
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``profile-management.schema.json``."""
@@ -92,6 +94,7 @@ class ProfileDescriptor:
             "draft": self.draft,
             "active": self.active,
             "changed_by_hand": self.changed_by_hand,
+            "file_missing": self.file_missing,
         }
 
 
@@ -565,7 +568,12 @@ class ProfileStore:
         return name
 
     def list(self) -> list[ProfileDescriptor]:
-        """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
+        """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen, und das aktive auch
+        ohne seine Datei.
+
+        SAFETY: Without it the page said that no profile was in force and the control stayed off,
+        while the machine stood ready to move (B-318).
+        """
         state = self._state()
         active = state["active"]
         drafts = set(state["drafts"])
@@ -574,6 +582,8 @@ class ProfileStore:
             ProfileDescriptor(name, name in drafts, name == active, name == active and is_changed)
             for name in self._names()
         ]
+        if active is not None and not any(one.active for one in descriptors):
+            descriptors.append(ProfileDescriptor(active, False, True, file_missing=True))
         return sorted(descriptors, key=lambda descriptor: (not descriptor.active, descriptor.name))
 
     def descriptor(self, name: str) -> ProfileDescriptor:
@@ -594,10 +604,10 @@ class ProfileStore:
         SAFETY: That is what the machine works with. Whoever compares his draft with the file that
         somebody has changed since sees no difference where there is one.
         """
-        self._require_existing(name)
         state = self._state()
         text = self._activated_text(state) if name == state["active"] else None
         if text is None:
+            self._require_existing(name)
             raise ProfileStoreError(
                 f"Mit welchem Wortlaut „{name}“ aktiviert wurde, ist nicht bekannt.",
                 reason="not_found",

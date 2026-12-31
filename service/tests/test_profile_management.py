@@ -390,6 +390,20 @@ def test_what_somebody_has_confirmed_is_kept_with_what_he_has_read(
     with pytest.raises(ProfileStoreError, match="ist nicht bekannt") as refused:
         manager.read_activated("sim")
     assert refused.value.reason == "not_found"
+    # Ohne die Datei gilt es weiter, und der Weg zurück führt über seinen Wortlaut (B-318).
+    path.unlink()
+    (mine, other) = [one.as_document() for one in manager.list()]
+    assert mine == {
+        "name": "mine",
+        "draft": False,
+        "active": True,
+        "changed_by_hand": False,
+        "file_missing": True,
+    }
+    assert (other["name"], other["active"], other["file_missing"]) == ("sim", False, False)
+    assert manager.read_activated("mine") == text
+    with pytest.raises(ProfileStoreError, match="wurde nicht gefunden"):
+        manager.read_activated("fraese")
 
 
 @pytest.mark.parametrize("damage", ['{"active": "si', "", "[]", '{"active": 3, "drafts": []}'])
@@ -546,7 +560,13 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             initial_document = await initial.json()
             assert initial.status == 200
             ApiSchemaValidator().validate_profile_list(initial_document)
-            sim = {"name": "sim", "draft": False, "active": True, "changed_by_hand": False}
+            sim = {
+                "name": "sim",
+                "draft": False,
+                "active": True,
+                "changed_by_hand": False,
+                "file_missing": False,
+            }
             assert initial_document["profiles"] == [sim]
             activated = await session.get(f"{base_url}/sim/activated")
             assert (activated.status, activated.content_type) == (200, "text/plain")
@@ -568,6 +588,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 "draft": True,
                 "active": False,
                 "changed_by_hand": False,
+                "file_missing": False,
             }
 
             validation = await session.post(f"{base_url}/draft-machine/validate")

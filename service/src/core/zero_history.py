@@ -240,13 +240,20 @@ class ZeroHistory:
         """Nenne die letzte Änderung an dieser Stelle."""
         return next((c for c in reversed(self._record.changes) if c.place == place), None)
 
-    def causes(self, now: ZeroPoints) -> Mapping[str, Cause]:
-        """Nenne zu jeder Stelle, wodurch wurde, was dort gilt."""
-        last = {place: self.last_at(place) for place in PLACES}
+    def causes(self, now: ZeroPoints) -> Mapping[int, Cause]:
+        """Nenne zu jedem Parameter, wodurch er zuletzt auf den Wert kam, der gilt.
+
+        Jede Achse für sich: Ein Programm verstellt Z, und danach nullt jemand X.
+        """
+        last = {
+            number: (new, change.cause)
+            for change in self._record.changes
+            for number, (_, new) in change.numbers.items()
+        }
         return {
-            place: change.cause
-            for place, change in last.items()
-            if change is not None and change.still_holds(now)
+            number: cause
+            for number, (new, cause) in last.items()
+            if abs(now[number] - new) <= _SAME
         }
 
     def find(self, change_id: int) -> Change | None:

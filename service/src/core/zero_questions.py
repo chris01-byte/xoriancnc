@@ -45,6 +45,10 @@ _HAPPENED: Final[Mapping[Doubt, str]] = {
         "Im Profil ist an einer Achse geändert, wovon Maschinenkoordinaten abhängen: Verfahrweg, "
         "Referenzfahrt oder Antrieb."
     ),
+    "older": (
+        "Seit dem letzten Mal hat eine ältere Fassung der Steuerung gearbeitet, und es gelten ihre "
+        "Nullpunkte."
+    ),
 }
 
 
@@ -109,21 +113,32 @@ class Scene:
     """Es gibt keine Vorschau, und niemand weiß es wirklich."""
     is_only_question: bool = True
     """Nach Nullpunkten fragt er sonst nichts."""
-    changed_by: Mapping[str, Cause] = field(default_factory=dict)
-    """Wodurch zuletzt wurde, was an diesen Stellen gilt, soweit es der Verlauf weiß."""
+    changed_by: Mapping[int, Cause] = field(default_factory=dict)
+    """Wodurch diese Parameter zuletzt auf ihren Wert kamen, soweit es der Verlauf weiß."""
 
-    def by_whom(self, place: str, code: str) -> str:
-        """Sage, wodurch es dort anders wurde. ``code`` ist der G-Code, mit dem das sonst geht."""
-        cause = self.changed_by.get(place)
-        if cause is not None and cause.kind == "taken_back":
-            return "Zuletzt geändert mit „Zurücknehmen“."
-        if cause is not None and cause.kind == "button":
-            return "Zuletzt geändert von Hand, unter „Einrichten“."
-        if cause is not None and cause.kind == "program" and cause.detail:
-            return f"Zuletzt geändert vom Programm „{cause.detail}“."
-        if cause is not None and cause.kind == "mdi" and cause.detail:
-            return f"Zuletzt geändert mit der Zeile „{cause.detail}“ in MDI."
-        return f"Das war ein Programm oder eine Zeile in MDI ({code})."
+    def by_whom(self, numbers: Iterable[int], code: str) -> str:
+        """Sage, wodurch sie anders wurden. ``code`` ist der G-Code, mit dem das sonst geht."""
+        causes = dict.fromkeys(_by_this(self.changed_by.get(number)) for number in numbers)
+        told = [words for words in causes if words is not None]
+        if not told:
+            return f"Das war ein Programm oder eine Zeile in MDI ({code})."
+        if None in causes:
+            told.append(f"von einem Programm oder einer Zeile in MDI ({code})")
+        *some, last = told
+        return f"Zuletzt geändert {', '.join(some)}{', und ' if some else ''}{last}."
+
+
+def _by_this(cause: Cause | None) -> str | None:
+    """Nenne, wer oder was es war. ``None``: Das weiß der Verlauf nicht."""
+    if cause is not None and cause.kind == "taken_back":
+        return "mit „Zurücknehmen“"
+    if cause is not None and cause.kind == "button":
+        return "von Hand, unter „Einrichten“"
+    if cause is not None and cause.kind == "program" and cause.detail:
+        return f"vom Programm „{cause.detail}“"
+    if cause is not None and cause.kind == "mdi" and cause.detail:
+        return f"mit der Zeile „{cause.detail}“ in MDI"
+    return None
 
 
 def explain(one: Leftover, scene: Scene) -> str:
@@ -306,7 +321,8 @@ def _moved_place(fixed: int, scene: Scene) -> str:
     """Sage, dass eine feste Stelle woanders liegt, als er sie kennt."""
     now, known = scene.now, scene.known
     places = FIXED_PLACES[fixed]
-    by = scene.by_whom(f"g{fixed}", f"G{fixed}.1")
+    moved = [number for number in places if not _is_nothing(now[number] - known.points[number])]
+    by = scene.by_whom(moved or places, f"G{fixed}.1")
     says = f"Ob die Stelle stimmt, an die G{fixed} fährt, ist unklar. {by}"
     if differences := _differences(_values(now, places), _values(known.points, places)):
         says = f"Die Stelle, an die G{fixed} fährt, ist verstellt: {differences}. {by}"
@@ -333,7 +349,10 @@ def _moved_origin(system: int, scene: Scene) -> str:
     texts = []
     if differences or by:
         moved = ", ".join(filter(None, (differences, by)))
-        by_whom = scene.by_whom(COORDINATE_SYSTEMS[system - 1], "G10")
+        off = [
+            n for n, there in zip(numbers, expected, strict=True) if not _is_nothing(now[n] - there)
+        ]
+        by_whom = scene.by_whom([*off, *([rotation] if by else [])], "G10")
         texts.append(f"Der Nullpunkt {name} ist verstellt: {moved}. {by_whom}")
     has_moved = {axis for axis in range(3) if not _is_nothing(now[numbers[axis]] - expected[axis])}
     if by or (now[rotation] and has_moved & {0, 1}):

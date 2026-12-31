@@ -22,6 +22,7 @@ from config.profile import (
 from core import machine_data
 from core.machine_data import (
     MachineFacts,
+    TakenOver,
     facts_about,
     folder_of,
     measured_with,
@@ -184,10 +185,16 @@ def _taken(folder: Path, name: str = ZERO_POINTS) -> bytes:
     return (folder / name).read_bytes()
 
 
-def _works_on(old: Path, text: str = "5221\t222.000000\n") -> None:
-    """Die alte Fassung setzt einen Nullpunkt, später als alles, was es schon gibt."""
+def _takes(folder: Path, old: Path, *others: Path, **options: Path) -> Path | None:
+    """Nenne den Ordner, aus dem etwas kam."""
+    taken = take_over(folder, old, *others, **options)
+    return None if taken is None else taken.source
+
+
+def _works_on(old: Path, text: str = "5221\t222.000000\n", *, minutes: int = 1) -> None:
+    """Die alte Fassung setzt einen Nullpunkt, laut Uhr so viel später."""
     (old / ZERO_POINTS).write_text(text, encoding="utf-8")
-    later = time.time_ns() + 60 * 10**9
+    later = time.time_ns() + minutes * 60 * 10**9
     os.utime(old / ZERO_POINTS, ns=(later, later))
 
 
@@ -197,7 +204,7 @@ def test_what_an_older_version_has_kept_comes_along(old: Path, tmp_path: Path) -
     assert older_data_for(folder, old, tmp_path / "runtime") == old
     before = {path.name: path.read_bytes() for path in old.iterdir() if path.is_file()}
     assert before.keys() == {ZERO_POINTS, KNOWN, TOOLS}
-    assert take_over(folder, old, tmp_path / "runtime") == old
+    assert _takes(folder, old, tmp_path / "runtime") == old
     assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
     assert {name: (old / name).read_bytes() for name in before} == before
     assert [path.name for path in folder.parent.iterdir()] == ["mill"]
@@ -208,12 +215,12 @@ def test_nothing_is_taken_over_twice(old: Path, tmp_path: Path) -> None:
     """# SAFETY: Beim zweiten Start wären sonst die Nullpunkte von damals wieder da, und wer seiner
     Maschine einen anderen Namen gibt, bekäme die vom Tag des Updates (B-298)."""
     folder = tmp_path / "machines" / "mill"
-    assert take_over(folder, old) == old
+    assert _takes(folder, old) == old
     (folder / ZERO_POINTS).write_text("5221\t33.000000\n", encoding="utf-8")
-    assert older_data_for(folder, old) is take_over(folder, old) is None
+    assert older_data_for(folder, old) is _takes(folder, old) is None
     assert _taken(folder) == b"5221\t33.000000\n"
     for renamed in (tmp_path / "machines" / "other", tmp_path / "machines" / "third"):
-        assert take_over(renamed, old) is None
+        assert _takes(renamed, old) is None
         assert not renamed.exists()
 
 
@@ -223,20 +230,36 @@ def test_what_the_older_version_does_after_the_update_counts_again(
     """# SAFETY: Geht ein Update schief, arbeitet sie weiter. Nach dem nächsten galten still die
     Nullpunkte vom ersten (B-298)."""
     folder = tmp_path / "machines" / "mill"
-    assert take_over(folder, old) == old
+    assert _takes(folder, old) == old
     (folder / "xoriancnc.notes").write_text("{}", encoding="utf-8")
     _works_on(old)
     assert older_data_for(folder, old) == old
-    assert take_over(folder, old) == old
+    assert _takes(folder, old) == old
     assert _taken(folder) == b"5221\t222.000000\n"
-    # Zu dem, was sie nicht kannte, passt das nicht mehr. Weg ist nichts.
-    assert not (folder / "xoriancnc.notes").exists()
+    # Zu dem, was sie nicht kannte, passt das nicht mehr. Weg ist nichts, und wo jeder Nullpunkt
+    # liegt, muss jemand bestätigen (B-309).
+    assert Notes.from_text((folder / "xoriancnc.notes").read_bytes()) == Notes(is_from_older=True)
     before = folder.with_name("mill.before-1")
     assert _taken(before) == b"5221\t12.000000\n" and (before / "xoriancnc.notes").exists()
-    assert take_over(folder, old) is None
+    assert _takes(folder, old) is None
     _works_on(old, "5221\t444.000000\n")
-    assert take_over(folder, old) == old
+    assert _takes(folder, old) == old
     assert _taken(folder.with_name("mill.before-2")) == b"5221\t222.000000\n"
+
+
+def test_the_clock_does_not_decide_who_worked_last(old: Path, tmp_path: Path) -> None:
+    """# SAFETY: Ohne Netz geht die Uhr vieler Rechner nach dem Einschalten falsch. Was die alte
+    Fassung danach getan hatte, sah älter aus und verfiel ohne ein Wort (B-309)."""
+    folder = tmp_path / "machines" / "mill"
+    assert _takes(folder, old) == old
+    _works_on(old, minutes=-60)
+    taken = take_over(folder, old)
+    assert taken == TakenOver(old, folder.with_name("mill.before-1"))
+    assert _taken(folder) == b"5221\t222.000000\n"
+    # Ohne eine Notiz im alten Ordner bleibt nur die Uhr.
+    (old / "xoriancnc.taken-over.json").unlink()
+    _works_on(old, "5221\t333.000000\n", minutes=-60)
+    assert take_over(folder, old) is None
 
 
 def test_an_older_profile_of_the_same_machine_replaces_nothing(old: Path, tmp_path: Path) -> None:
@@ -244,13 +267,13 @@ def test_an_older_profile_of_the_same_machine_replaces_nothing(old: Path, tmp_pa
     folder, copy = tmp_path / "machines" / "mill", old.with_name("mill-copy")
     copy.mkdir()
     (copy / ZERO_POINTS).write_text("5221\t7.000000\n", encoding="utf-8")
-    assert take_over(folder, old) == old
-    assert older_data_for(folder, copy) is take_over(folder, copy) is None
+    assert _takes(folder, old) == old
+    assert older_data_for(folder, copy) is _takes(folder, copy) is None
     # Dabei bleibt es, auch für eine andere Maschine.
-    assert take_over(tmp_path / "machines" / "other", copy) is None
+    assert _takes(tmp_path / "machines" / "other", copy) is None
     # Arbeitet die alte Fassung danach damit, zählt es.
     _works_on(copy)
-    assert take_over(folder, copy) == copy
+    assert _takes(folder, copy) == copy
 
 
 def test_what_was_not_saved_any_more_comes_along(old: Path, tmp_path: Path) -> None:
@@ -266,13 +289,13 @@ def test_what_was_not_saved_any_more_comes_along(old: Path, tmp_path: Path) -> N
 
     whole = "5221\t55.000000\n5390\t0.000000\n"
     copy = left_in_memory(old, whole)
-    assert take_over(folder, old, memory=memory) == old
+    assert _takes(folder, old, memory=memory) == old
     assert _taken(folder).decode() == whole
     # Eine halbe zählt nicht.
     (copy / f"{ZERO_POINTS}.valid").write_text("5221\t9.000000\n", encoding="utf-8")
     ours = left_in_memory(folder, whole)
     _works_on(old)
-    assert take_over(folder, old, memory=memory) == old
+    assert _takes(folder, old, memory=memory) == old
     assert _taken(folder) == b"5221\t222.000000\n"
     assert not ours.exists()
 
@@ -286,14 +309,14 @@ def test_nobody_knows_whose_zero_points_lie_one_level_up(old: Path, tmp_path: Pa
     for name in (ZERO_POINTS, KNOWN, TOOLS):
         (old / name).rename(runtime / name)
     folder = tmp_path / "machines" / "mill"
-    assert take_over(folder, old, shared=runtime) == runtime
+    assert _takes(folder, old, shared=runtime) == runtime
     assert {path.name for path in folder.iterdir()} == {ZERO_POINTS, TOOLS}
-    assert take_over(tmp_path / "machines" / "router", old, shared=runtime) is None
+    assert _takes(tmp_path / "machines" / "router", old, shared=runtime) is None
 
 
 def test_a_machine_without_anything_begins_empty(tmp_path: Path) -> None:
     folder = tmp_path / "machines" / "mill"
-    assert take_over(folder, tmp_path / "nowhere", shared=tmp_path) is None
+    assert _takes(folder, tmp_path / "nowhere", shared=tmp_path) is None
     assert list(tmp_path.iterdir()) == []
 
 
@@ -315,7 +338,7 @@ def test_a_half_taken_over_folder_is_none(
         take_over(folder, old)
     assert not folder.exists()
     monkeypatch.undo()
-    assert take_over(folder, old) == old
+    assert _takes(folder, old) == old
     assert _taken(folder) == (old / ZERO_POINTS).read_bytes()
 
 

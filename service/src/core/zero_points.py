@@ -53,10 +53,11 @@ _MAYBE_SHIFTED: Final = 260_000
 _DOUBTED: Final = 270_000
 _MAYBE_IN: Final = 280_000
 """Dahinter folgt je Nullpunktsystem eine Nummer."""
-Doubt = Literal["power", "axes"]
+Doubt = Literal["power", "axes", "older"]
 """Warum niemand mehr sicher sagen kann, ob ein Nullpunkt stimmt: Der Rechner ging aus, ohne dass
-die Steuerung beendet war, oder im Profil sind Achsen geändert (ADR-0030)."""
-_DOUBTS: Final[Mapping[Doubt, float]] = {"power": 2.0, "axes": 3.0}
+die Steuerung beendet war, im Profil sind Achsen geändert, oder zwischendurch lief eine ältere
+Fassung (ADR-0030)."""
+_DOUBTS: Final[Mapping[Doubt, float]] = {"power": 2.0, "axes": 3.0, "older": 4.0}
 """Das steht in der Notiz statt der 1. Eine ältere Fassung liest es genauso als „unklar“."""
 ELSEWHERE_MM: Final = 10_000.0
 """So weit weg liegt keine Null an einer Maschine."""

@@ -460,16 +460,46 @@ def test_a_zero_point_set_while_something_was_wrong_is_unclear() -> None:
 def test_the_dialog_says_what_has_moved_it(cause: Cause | None, says: str) -> None:
     """Wer eben selbst etwas zurückgenommen hatte, las „ein Programm oder eine Zeile in MDI“."""
     now, known = _with(origin_y=2.0), Known(_with())
-    causes = {"g55": Cause("mdi", "nicht hier"), **({} if cause is None else {"g54": cause})}
+    x, y, _ = numbers_of(1)[:3]
+    causes = {x: Cause("mdi", "nicht hier"), **({} if cause is None else {y: cause})}
     (one,) = _found(now, known)
     text = explain(one, Scene(now, known, IN_G54, changed_by=causes))
     assert text.startswith(f"Der Nullpunkt G54 ist verstellt: Y um 2 mm. {says} Stimmt er nicht")
 
 
+def test_the_dialog_names_whoever_has_moved_each_axis() -> None:
+    """Ein Programm verstellte Z, und danach hat er selbst X genullt. „Zuletzt geändert von Hand“
+    stand da, und er suchte den Fehler bei sich (B-308)."""
+    now, known = _with(origin_y=2.0, origin_z=-4.0), Known(_with())
+    x, y, z = numbers_of(1)[:3]
+    program, button = Cause("program", "part.ngc"), Cause("button")
+    (one,) = _found(now, known)
+    for causes, says in (
+        ({x: button, y: program, z: program}, "Zuletzt geändert vom Programm „part.ngc“."),
+        (
+            {y: button, z: program},
+            "Zuletzt geändert von Hand, unter „Einrichten“, und vom Programm „part.ngc“.",
+        ),
+        (
+            {y: button},
+            "Zuletzt geändert von Hand, unter „Einrichten“, und von einem Programm oder einer "
+            "Zeile in MDI (G10).",
+        ),
+    ):
+        text = explain(one, Scene(now, known, IN_G54, changed_by=causes))
+        assert f"Y um 2 mm, Z um -4 mm. {says} Stimmt er nicht" in text
+    # Ist es gedreht, zählt auch, wer das war.
+    now = _with(rotation=5.0)
+    (one,) = _found(now, known)
+    turned = {rotation_number(1): Cause("mdi", "G10 L2 P1 R5"), x: button}
+    text = explain(one, Scene(now, known, IN_G54, changed_by=turned))
+    assert "mit der Zeile „G10 L2 P1 R5“ in MDI" in text and "von Hand" not in text
+
+
 def test_the_dialog_says_what_has_moved_a_fixed_place() -> None:
     now, known = ZeroPoints({FIXED_PLACES[28][0]: 5.0}), Known(ZeroPoints())
     (one,) = _found(now, known)
-    typed = {"g28": Cause("mdi", "G28.1")}
+    typed = {FIXED_PLACES[28][0]: Cause("mdi", "G28.1")}
     assert "Zuletzt geändert mit der Zeile „G28.1“ in MDI." in explain(
         one, Scene(now, known, IN_G54, changed_by=typed)
     )

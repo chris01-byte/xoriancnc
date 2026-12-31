@@ -175,28 +175,42 @@ def older_data_for(folder: Path, old: Path, shared: Path | None = None) -> Path 
     SAFETY: Each of them only once. After the second update the zero points of the first one were
     in force again, and with another name for the machine those of the day of the update (B-298).
     But if the older version has worked on since then, it is the one that knows where the part is.
+    That shows in the files. The clock of a computer without a network may be hours behind (B-309),
+    and only where nobody has noted them down there is nothing better.
     """
     for source in (old, *(() if shared is None else (shared,))):
-        found = _older_files(source, shared)
-        if not found or _settled(source) == _digests(found):
+        found, settled = _older_files(source, shared), _settled(source)
+        if not found or settled == _digests(found):
             continue
-        if not folder.exists() or _last_change(found) > _last_change(_older_files(folder)):
+        has_worked_on = settled is not None
+        is_newer = _last_change(found) > _last_change(_older_files(folder))
+        if not folder.exists() or has_worked_on or is_newer:
             return source
     return None
 
 
+@dataclass(frozen=True)
+class TakenOver:
+    """Was von einer älteren Fassung kam."""
+
+    source: Path
+    before: Path | None = None
+    """Hier liegt jetzt, was die Maschine bis dahin hatte. ``None``: Sie hatte noch nichts."""
+
+
 def take_over(
     folder: Path, old: Path, shared: Path | None = None, memory: Path = MEMORY
-) -> Path | None:
+) -> TakenOver | None:
     """Übernimm für eine Maschine, was eine ältere Fassung zuletzt abgelegt hat, falls es zählt.
 
-    Zurück kommt der Ordner, aus dem etwas kam. Dort bleibt alles liegen: Geht das Update schief,
-    läuft die alte Fassung damit weiter. Hatte die Maschine schon Daten, liegen sie danach daneben.
+    Im alten Ordner bleibt alles liegen: Geht das Update schief, läuft die alte Fassung damit
+    weiter. Hatte die Maschine schon Daten, liegen sie danach daneben, und der nächste Start fragt
+    nach jedem Nullpunkt.
 
     SAFETY: All of it or nothing. With the tools and without the zero points the first program would
     start from 0.
     """
-    source = older_data_for(folder, old, shared)
+    source, before = older_data_for(folder, old, shared), None
     if source is not None:
         new = folder.with_name(f".{folder.name}.new")
         shutil.rmtree(new, ignore_errors=True)
@@ -205,13 +219,17 @@ def take_over(
             # Kam die alte Fassung nicht mehr zum Sichern, liegt ihr letzter Stand im Speicher.
             shutil.copyfile(newest_copy(file, memory), new / file.name)
             sync_file(new / file.name)
+        if folder.exists():
+            (new / NOTES_FILE_NAME).write_bytes(Notes(is_from_older=True).as_text())
+            sync_file(new / NOTES_FILE_NAME)
         with suppress(OSError):  # Nicht jedes Dateisystem kann das.
             sync_directory(new)
         if folder.exists():
             # SAFETY: What is left of it in the memory would win over what comes in now.
             left = folder_in_memory(folder / PARAMETER_FILE_NAME, memory)
             shutil.rmtree(left, ignore_errors=True)
-            folder.rename(_free_name(folder))
+            before = _free_name(folder)
+            folder.rename(before)
         new.rename(folder)
         with suppress(OSError):
             sync_directory(folder.parent)
@@ -220,7 +238,7 @@ def take_over(
         found = _older_files(each, shared)
         if found and _settled(each) != _digests(found):
             _settle(each, _digests(found))
-    return source
+    return None if source is None else TakenOver(source, before)
 
 
 def _older_files(folder: Path, shared: Path | None = None) -> list[Path]:

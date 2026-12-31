@@ -690,6 +690,30 @@ def test_with_other_axes_every_zero_point_is_asked_about(
     assert _known_after_a_start(stored, memory, link, "others") == known
 
 
+def test_after_an_older_version_every_zero_point_is_asked_about(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """# SAFETY: Er ging zur alten Fassung zurück, wählte dort nur G55 und kam wieder. Danach galten
+    still die Nullpunkte vom Tag des Updates (B-309)."""
+    reference = LengthReference(-60.0, 0, "2026-12-30T10:00:00.000Z")
+    left = Notes(length_reference=reference, places=_TABLE, is_from_older=True)
+    stored.with_suffix(".notes").write_bytes(left.as_text())
+    # Kommt die Steuerung nicht hoch, hat noch niemand davon gehört.
+    _fails_to_start(stored, memory, link, "these axes")
+    file = ParameterFile(stored, memory, measured_with="these axes")
+    _start(file, link)
+    known = file.zero_points.look(ZeroPoints.read(file.read()))
+    assert (known.unclear, known.doubted) == (_EVERY_ORIGIN, _EVERY_PLACE)
+    assert set(known.why.values()) == {"older"}
+    notes = file.notes.now
+    assert (notes.length_reference, notes.places) == (None, WorkPlaces())
+    file.close()
+    # Danach ist es nichts Neues mehr. Wer noch nichts bestätigt hat, bleibt im Zweifel.
+    kept = Notes.from_text(stored.with_suffix(".notes").read_bytes())
+    assert kept is not None and not kept.is_from_older
+    assert _known_after_a_start(stored, memory, link) == known
+
+
 def test_nobody_is_asked_at_a_new_machine(memory: Path, tmp_path: Path, link: Path) -> None:
     """Dort hat noch niemand etwas gesetzt."""
     known = _known_after_a_start(tmp_path / "new" / NAME, memory, link)
