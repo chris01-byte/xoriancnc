@@ -472,7 +472,10 @@ class Trace:
                 air_mm = place.air_for(leg, is_from_here=is_from_here)
                 deeper_mm = 0.0
                 if not is_gone:
-                    is_own = is_replaced and shown_mm < math.inf
+                    # SAFETY: From the same zero point it may not come lower than its top, even if
+                    # it goes on like that afterwards: Then it has forgotten the length of its tool.
+                    is_known = is_from_here and place.top_mm is not None
+                    is_own = is_replaced and shown_mm < math.inf and not is_known
                     deeper_mm = _deeper_over(place, leg, ground, air_mm, home=home, is_own=is_own)
                 # SAFETY: What it does not mill itself still stands there, even its own part beside
                 # its cuts.
@@ -605,7 +608,7 @@ class Trace:
                 if known.system != site.system or not is_same_zero(known.zero, site.zero):
                     continue
                 place = site.as_place(self._level_mm)
-                edge_mm, free_mm = known.edge_mm, place.free_above_mm
+                edge_mm, free_mm = known.flank_mm, place.free_above_mm
                 if edge_mm is None or free_mm is None or known.tool != place.tool:
                     continue
                 first = min((one for at, one in own if at is site), key=lambda one: one.since)
@@ -727,9 +730,14 @@ def _deeper_than_later(
 
     SAFETY: The way to the first one does not excuse itself, only what it did before.
     """
-    worst: tuple[float, _Site | None] = (0.0, None)
+    found: list[tuple[float, _Site | None]] = [(0.0, None)]
+    falls = leg.end[2] < leg.begin[2] - _SAME_MM
+    comes_down = falls and nth == first.came_with and first.came_named_mm < math.inf
     alike = []
     for site, patch in own:
+        if patch is first and comes_down and patch.tool == leg.tool:
+            found.append((_deeper_on_its_way_down(leg, site, patch), site))
+            continue
         passed_mm = patch.passed_mm
         if patch is first:
             came_mm = patch.came_named_mm if nth < patch.came_with else math.inf
@@ -744,7 +752,7 @@ def _deeper_than_later(
     for site, area, passed_mm in alike:
         part = leg.within(area.wider(BEYOND_MM + leg.radius_mm))
         if part is not None:
-            worst = max(worst, (passed_mm - part.lowest_mm, site), key=lambda one: one[0])
+            found.append((passed_mm - part.lowest_mm, site))
     for at in (leg.begin, leg.end):
         here = [
             (passed_mm - at[2], site)
@@ -752,8 +760,20 @@ def _deeper_than_later(
             if site.ground_around(area).wider(AROUND_MM).has(at)
         ]
         if here:
-            worst = max(worst, min(here, key=lambda one: one[0]), key=lambda one: one[0])
-    return worst
+            found.append(min(here, key=lambda one: one[0]))
+    return max(found, key=lambda one: one[0])
+
+
+def _deeper_on_its_way_down(leg: Leg, site: _Site, first: _Patch) -> float:
+    """Nenne, wie viel tiefer als seine Oberseite es schräg über das hinabfährt, was es gleich
+    fräst.
+
+    Daneben darf es so tief sein, wie es will, denn dort beginnt der Schnitt. SAFETY: From above the
+    part or from its other side the very same line leads through it.
+    """
+    top_mm = _top_of(site.zero, [first])
+    part = leg.without_its_end(AROUND_MM).within(first.area)
+    return 0.0 if top_mm is None or part is None else top_mm - part.lowest_mm
 
 
 def _has_zeroed(place: WorkPlace, site: _Site, patch: _Patch) -> bool:

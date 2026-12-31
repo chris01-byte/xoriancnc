@@ -139,19 +139,28 @@ Kopie in einem Nest zählt einzeln. Was darüber hinausgeht, vergisst er, und da
   Schnitt beginnt darunter. Ein Schnitt allein zeigt sie nicht, der erste geht vielleicht gleich 5 mm tief. Eine Rampe
   oder Wendel beginnt in der Luft und zählt nur mit ihrem Ende (B-326).
 
-Drei Mal gilt eine Höhe nicht, die jemand beim Nullen gezeigt hat: wenn die Spitze an einer Kante desselben Teils höher
-stand, etwa weil Z daneben auf dem Tisch gesetzt ist (B-328), wenn er das Nullen zurücknimmt, denn dann stand sie wohl
+Drei Mal gilt eine Höhe nicht, die jemand beim Nullen gezeigt hat: wenn die Spitze für X oder Y höher stand als für Z,
+denn vielleicht ist Z daneben auf dem Tisch gesetzt (B-328), wenn er das Nullen zurücknimmt, denn dann stand sie wohl
 nicht auf dem Teil (B-329), und wenn das Werkzeug keine Länge hat und mit ihm seither ein anderer Nullpunkt in Z gesetzt
-ist. Vielleicht steckt unter derselben Nummer jetzt ein längerer Fräser (B-331).
+ist. Vielleicht steckt unter derselben Nummer jetzt ein längerer Fräser (B-331). Nur wer zwei Teile gleich nacheinander
+nullt, ohne dass dazwischen etwas läuft, hat ihn wohl nicht gewechselt.
 
 Von einem Nullpunkt aus lassen sich auch zwei Teile fräsen. Deshalb zählt jede Stelle für sich: Wer danach nur im rechten
 Schraubstock fräst oder nullt, sagt nichts über das Teil im linken. Und wer immer nur G54 benutzt und es für ein zweites
 Teil neu nullt, nimmt das erste damit nicht vom Tisch (B-327). Weg ist davon nur, was dort lag, wo das neue berührt oder
 gefräst ist, samt dem Stück dazwischen. So fragt der Dialog bei Einzelstücken im selben Schraubstock nicht nach den
 Bohrungen des letzten (B-332). Dass eine Bahn weit über ihr Teil hinausgeht, etwa die eines Messerkopfs, zählt dabei
-nicht als Teil. Zwei Versehen fallen dabei auf (B-336): Ist nur Z neu gesetzt, und das weit weg von dort, wo das Programm
-fräst, hat jemand X und Y vergessen, und dort steht noch das alte. Und stand die Spitze beim Nullen von X oder Y höher,
-als das Programm zwischen seinen Schnitten fährt, hat er am höheren Teil Z vergessen.
+nicht als Teil.
+
+Welche Berührungen zu einem Teil gehören: Bis Z gesetzt ist, richtet jemand es noch ein, und jede zählt dazu. Danach nur
+noch die an derselben Ecke und dort, wo an ihr schon gefräst oder berührt ist. Liegt sie weiter weg, ist es ein anderes
+Teil, auch wenn X oder Y zufällig gleich sind: Wer es sich anders überlegt und G54 am Nachbarn nullt, hat das erste
+nicht vom Tisch genommen (B-337).
+
+Zwei Versehen fallen dabei auf (B-336): Ist nur Z neu gesetzt, und das weit weg von dort, wo das Programm fräst, hat
+jemand X und Y vergessen, und dort steht noch das alte. Und berührte die Spitze eine Kante höher, als das Programm
+zwischen seinen Schnitten fährt, hat er am höheren Teil Z vergessen. Eine Kante berührt, wer „X ist hier −3“ sagt. Bei 0
+steht das Werkzeug darüber, nach Augenmaß oder mit einem Laserkreuz angepeilt, und das sagt über die Höhe nichts.
 
 Die Startprüfung geht jede Fahrt des Programms durch, von dort aus, wo die Maschine wirklich steht, bis zu seinem Ende.
 Führt eine tiefer an einem Arbeitsplatz vorbei, als dort Luft war, fragt der Startdialog. 0,5 mm zählen nicht, denn zwei
@@ -159,8 +168,10 @@ Schraubstöcke sind nie genau gleich hoch. Nicht im Weg ist ein Arbeitsplatz nur
 
 1. Das Programm fräst dort selbst. Dann steht dort jetzt sein Teil. Wie hoch das ist, zeigt es selbst: Vor dem ersten
    Schnitt darf es nicht tiefer darüber fahren als später zwischen den Schnitten. Zeigt es das nicht, zählt der letzte
-   Lauf an diesem Nullpunkt oder der Nullpunkt selbst. Hat dort vorher nur jemand genullt, steht das Teil auch danach noch
-   da, außer wo das Programm wirklich fräst. Benutzt es mehrere Nullpunkte, beginnt mit jedem ein neuer Weg zu einem
+   Lauf an diesem Nullpunkt oder der Nullpunkt selbst. Unter die bekannte Oberseite am selben Nullpunkt darf es davor nie,
+   auch wenn es immer so tief fährt: Dann fehlt ihm eher `G43`. Fährt es X, Y und Z in einem Satz schräg neben das Teil
+   hinab, zählt nur, ob es dabei über das führt, was es gleich fräst. Hat dort vorher nur jemand genullt, steht das Teil
+   auch danach noch da, außer wo das Programm wirklich fräst. Benutzt es mehrere Nullpunkte, beginnt mit jedem ein neuer Weg zu einem
    Teil: Welche Höhe es am vorigen genannt hat, sagt am nächsten nichts. Und was es am vorigen gefräst hat, steht noch
    da. Hängt jemand zwei Programme aneinander und geht es nach `G55` mit `G0 Z5` weiter, ist das 5 mm über dem flachen
    Teil und 35 mm tief im hohen, das es eben gefräst hat (B-325). Lagen, die sich nur in Z unterscheiden, sind ein Teil.
@@ -215,7 +226,8 @@ Was sie nicht sieht:
   Rahmen oder neben einem schräg gespannten Teil steht, hält er deshalb für weg;
 - ein höheres Teil, das zwischen den eigenen Schnitten und dem eigenen Nullpunkt hereinragt, bis zu 50 mm weit, oder eines,
   das so nah neben dem neuen steht, dass er die Kante des einen für die des anderen hält;
-- dass eine Werkzeuglänge falsch war, als er die Höhe eines Teils damit lernte.
+- dass eine Werkzeuglänge falsch war, als er die Höhe eines Teils damit lernte, und einen Fräser ohne Länge in der
+  Tabelle, den jemand zwischen zwei Teilen wechselt, die er gleich nacheinander nullt.
 
 Sicher ist nur, was das Wiki rät: Jedes Programm fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab.
 

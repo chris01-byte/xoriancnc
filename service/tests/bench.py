@@ -21,7 +21,14 @@ from core.preview.interpreter import interpret
 from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState
 from core.preview.whereabouts import Trace
 from core.tool_data import ToolData
-from core.work_place import Point, Program, Whereabouts, WorkPlaces, zero_in
+from core.work_place import (
+    Point,
+    Program,
+    Whereabouts,
+    WorkPlaces,
+    is_beside_an_edge,
+    zero_in,
+)
 from tests.preview_double import doubles
 
 SHORT, LONG = ToolData(5, 50.0, 6.0), ToolData(7, 70.0, 8.0)
@@ -184,7 +191,8 @@ class Bench:
         self.axes = x, y, z + self.tool.length_mm
 
     def zero(self, offsets: Offsets, axis: str = "z", number: float = 0.0) -> Offsets:
-        """Drücke den Knopf: Die Achse ist hier ``number``."""
+        """Drücke den Knopf: Die Achse ist hier ``number``. Mit 0 steht die Spitze über der Kante,
+        sonst berührt sie sie mit ihrer Seite."""
         origin = list(offsets.origin)
         at = "xyz".index(axis)
         origin[at] = self.tip[at] - number
@@ -195,6 +203,7 @@ class Bench:
                 zero_in(new),
                 self.tip,
                 is_top=axis == "z",
+                is_edge=axis != "z" and is_beside_an_edge(number),
                 radius_mm=self.tool.diameter_mm / 2,
                 tool=None if self.tool.length_mm else self.tool.number,
             )
@@ -206,9 +215,10 @@ class Bench:
         self._now_knows(self.places.with_zero_taken_back(offsets.system))
 
     def _now_knows(self, places: WorkPlaces) -> None:
-        """Schreibe es auf die Platte und lies es wieder. Nichts davon darf verloren gehen."""
-        self.places = WorkPlaces.from_document(json.loads(json.dumps(asdict(places))))
-        assert self.places == places
+        """Schreibe es auf die Platte und lies es wieder. Nichts davon darf verloren gehen, was
+        nach einem Neustart noch gilt."""
+        assert WorkPlaces.from_document(json.loads(json.dumps(asdict(places)))) == places
+        self.places = places
 
 
 def _that_writes_down(way: list[Drive]) -> Callable[..., Trace]:

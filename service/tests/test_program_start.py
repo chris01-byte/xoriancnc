@@ -285,7 +285,11 @@ def _runs(workplace: Workplace, text: str) -> None:
 
 
 def _deepest_over(
-    observer: Observer, part: tuple[float, float, float], length_mm: float = 50.0
+    observer: Observer,
+    part: tuple[float, float, float],
+    length_mm: float = 50.0,
+    *,
+    since: float = 0.0,
 ) -> float:
     """Nenne, wie tief die Spitze über diesem Teil wirklich war."""
     time.sleep(0.05)
@@ -293,7 +297,9 @@ def _deepest_over(
     return min(
         sample.pins[POSITIONS[2]] - length_mm
         for sample in observer.samples()
-        if x <= sample.pins[POSITIONS[0]] <= x + 60.0 and y <= sample.pins[POSITIONS[1]] <= y + 50.0
+        if sample.time >= since
+        and x <= sample.pins[POSITIONS[0]] <= x + 60.0
+        and y <= sample.pins[POSITIONS[1]] <= y + 50.0
     )
 
 
@@ -387,18 +393,21 @@ def test_without_a_length_the_next_cutter_may_be_longer(
     workplace: Workplace, observer: Observer
 ) -> None:
     """# SAFETY: T9 steht ohne Länge in der Tabelle. Das hohe Teil ist mit einem 30 mm langen Fräser
-    genullt, das 10 mm flachere danach mit einem 50 mm langen unter derselben Nummer. Der fuhr 5 mm
-    tief ins hohe (B-331)."""
+    genullt und gefräst. Für das 10 mm flachere daneben steckt unter derselben Nummer ein 50 mm
+    langer. Der fuhr 5 mm tief ins hohe (B-331)."""
     workplace.accept("tool.set_in_spindle", tool=9)
     lower = (FLAT[0], FLAT[1], -70.0)
     _zero_on(workplace, "g54", HIGH, length_mm=30.0)
+    _runs(workplace, _mills("G54", tool=9))
     _zero_on(workplace, "g55", lower, length_mm=50.0)
     workplace.rig.move("G53 G0 X0 Y120")
-    assert len(_asks_what_stands_there(workplace, _mills("G55", tool=9))) == 1
+    flat = _mills("G55", tool=9)
+    assert len(_asks_what_stands_there(workplace, flat)) == 1
 
-    _runs(workplace, _mills("G55", tool=9))
+    begin = time.monotonic()
+    _runs(workplace, flat)
 
-    assert _deepest_over(observer, HIGH) == pytest.approx(-65.0, abs=0.05)
+    assert _deepest_over(observer, HIGH, since=begin) == pytest.approx(-65.0, abs=0.05)
 
 
 def test_nothing_starts_with_a_shift_left_over_from_a_stop(workplace: Workplace) -> None:

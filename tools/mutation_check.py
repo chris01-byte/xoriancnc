@@ -1334,18 +1334,6 @@ FAULTS: tuple[Mutation, ...] = (
         "            >= -_SAME_MM\n",
     ),
     Mutation(
-        "Wer Z für G55 am hohen Teil setzt, nimmt es damit vom Tisch",
-        WORK_PLACE,
-        "near = _touched_with(new, place, radius_mm) if place.system == system else ()",
-        "near = _touched_with(new, place, radius_mm)",
-    ),
-    Mutation(
-        "Wer X, Y und Z nacheinander nullt, hinterlässt ein Teil, das es nie gab",
-        WORK_PLACE,
-        "is_this = _is_near(place, new) or place.free_above_mm is None",
-        "is_this = _is_near(place, new)",
-    ),
-    Mutation(
         "Um eine berührte Stelle herum hat der Fräser keine Breite",
         WORK_PLACE,
         "area.wider(wider_mm if area.size_mm else radius_mm)",
@@ -1812,7 +1800,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Lief ein Programm ohne Vorschau, gilt der Tisch weiter als bekannt",
         WORK_PLACE,
-        "        if work is None:\n            return replace(self, is_complete=False)\n",
+        "        if work is None:\n"
+        "            return replace(self, is_complete=False, in_one_go=())\n",
         "        if work is None:\n            return self\n",
     ),
     Mutation(
@@ -2146,12 +2135,6 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
-        "Eine Kante zählt auch, wenn sie mit einem anderen Werkzeug ohne Länge berührt ist",
-        WORK_PLACE,
-        "if one.edge_mm is not None and one.tool == new.tool]",
-        "if one.edge_mm is not None]",
-    ),
-    Mutation(
         "Mit welchem Werkzeug die Kante berührt ist, spielt keine Rolle",
         WORK_PLACE,
         "        if not is_top and tool == new.tool:\n",
@@ -2208,12 +2191,6 @@ FAULTS: tuple[Mutation, ...] = (
         "",
     ),
     Mutation(
-        "Wer daneben nullt, nimmt mit, was nahe dabei gefräst ist",
-        WORK_PLACE,
-        "        if not (_is_near(place, new) and whole.has(at)):\n",
-        "        if False:\n",
-    ),
-    Mutation(
         "Zwei Stellen gehören nur zum selben Grund, wenn sie sich berühren",
         WORK_PLACE,
         "            (near if one.apart_from(area) <= BEYOND_MM else far).append(one)\n",
@@ -2255,6 +2232,165 @@ FAULTS: tuple[Mutation, ...] = (
         "    if place.program is None and place.free_above_mm is None and first.deeper_mm is not "
         "None:\n",
         "    if False:\n",
+    ),
+    Mutation(
+        "Unter der Oberseite am selben Nullpunkt entschuldigt sich ein Programm damit, dass es "
+        "immer so tief fährt",
+        WHEREABOUTS,
+        "                    is_known = is_from_here and place.top_mm is not None\n",
+        "                    is_known = False\n",
+    ),
+    Mutation(
+        "Schräg von außen neben das eigene Teil hinab ist eine Frage",
+        WHEREABOUTS,
+        "        if patch is first and comes_down and patch.tool == leg.tool:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Schräg quer durch das eigene Teil hinab ist keine Frage",
+        WHEREABOUTS,
+        "    return 0.0 if top_mm is None or part is None else top_mm - part.lowest_mm\n",
+        "    return 0.0\n",
+    ),
+    Mutation(
+        "Auch das Ende einer schrägen Fahrt zählt als Teil",
+        WHEREABOUTS,
+        "    part = leg.without_its_end(AROUND_MM).within(first.area)\n",
+        "    part = leg.within(first.area)\n",
+    ),
+    Mutation(
+        "Wer X und Y von oben anpeilt, hat angeblich eine Kante berührt",
+        WORK_PLACE,
+        "            flanks.append(tip[2] if is_edge else None)\n",
+        "            flanks.append(tip[2])\n",
+    ),
+    Mutation(
+        "Ein Laserkreuz neben der Spindel gilt als Kante",
+        WORK_PLACE,
+        "    return 0.0 < abs(number_mm) <= _BESIDE_AN_EDGE_MM\n",
+        "    return 0.0 < abs(number_mm)\n",
+    ),
+    Mutation(
+        "Bei 0 berührt das Werkzeug angeblich eine Kante",
+        WORK_PLACE,
+        "    return 0.0 < abs(number_mm) <= _BESIDE_AN_EDGE_MM\n",
+        "    return abs(number_mm) <= _BESIDE_AN_EDGE_MM\n",
+    ),
+    Mutation(
+        "Stand die Spitze für X und Y nur angepeilt höher als für Z, gilt Z als Oberseite",
+        WORK_PLACE,
+        "            edges.append(tip[2])\n",
+        "            edges.append(tip[2] if is_edge else None)\n",
+    ),
+    Mutation(
+        "Eine Kante zählt auch, wenn sie mit einem anderen Werkzeug ohne Länge berührt ist",
+        WORK_PLACE,
+        "        same = [one for one in here if one.tool == new.tool]\n",
+        "        same = here\n",
+    ),
+    Mutation(
+        "Zwischen zwei Teilen hat er angeblich immer den Fräser gewechselt",
+        WORK_PLACE,
+        "                if place.tool == tool and (place.program or place.system not in before)\n",
+        "                if place.tool == tool\n",
+    ),
+    Mutation(
+        "Auch nach einem Lauf steckt angeblich noch derselbe Fräser",
+        WORK_PLACE,
+        "            return replace(self, is_complete=False, in_one_go=())\n",
+        "            return replace(self, is_complete=False)\n",
+    ),
+    Mutation(
+        "Ein fertiges Teil gilt als mit demselben Fräser gemessen",
+        WORK_PLACE,
+        "                if place.tool == tool and (place.program or place.system not in before)\n",
+        "                if place.tool == tool and place.system not in before\n",
+    ),
+    Mutation(
+        "Wer am selben Teil noch einmal nullt, hat angeblich noch denselben Fräser",
+        WORK_PLACE,
+        "        before = () if system in self.in_one_go else self.in_one_go\n",
+        "        before = self.in_one_go\n",
+    ),
+    Mutation(
+        "Wer ein Nullen zurücknimmt, hat danach angeblich einen anderen Fräser",
+        WORK_PLACE,
+        "            in_one_go=tuple(one for one in self.in_one_go if one != system),\n",
+        "",
+    ),
+    Mutation(
+        "Schon an einer Kante beginnt eine neue Reihe",
+        WORK_PLACE,
+        "            in_one_go=(*before, system) if is_top else self.in_one_go,\n",
+        "            in_one_go=(*before, system),\n",
+    ),
+    Mutation(
+        "Dass eine Kante berührt ist, erfährt die Regel nicht",
+        PROGRAM_RUNNER,
+        '            is_edge=axis != "z" and is_beside_an_edge(number_mm),\n',
+        "",
+    ),
+    Mutation(
+        "Welche Zahl er beim Nullen nennt, erfährt die Regel nicht",
+        COMMANDS,
+        '                    float(cast(float, params["position_mm"])),\n',
+        "                    0.0,\n",
+    ),
+    Mutation(
+        "Fährt es zu tief über sein eigenes Teil, liest er, er habe Z vergessen",
+        PROGRAM_CHECK,
+        "    if first.is_own:\n",
+        "    if first.is_own and place.free_above_mm is not None:\n",
+    ),
+    Mutation(
+        "Wer Z für G55 am hohen Teil setzt, nimmt es damit vom Tisch",
+        WORK_PLACE,
+        "            if place.system == system:\n"
+        "                extent = _extent_of(place, self.known)\n",
+        "            if True:\n                extent = _extent_of(place, self.known)\n",
+    ),
+    Mutation(
+        "Wer X, Y und Z nacheinander nullt, hinterlässt ein Teil, das es nie gab",
+        WORK_PLACE,
+        "    if not place.is_outlined and not place.is_z_set:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Wer daneben nullt, nimmt mit, was nahe dabei gefräst ist",
+        WORK_PLACE,
+        "    if not _is_near(place, new) or not extent.wider(AROUND_MM + "
+        "radius_mm).has(tip.corners[0]):\n",
+        "    if not _is_near(place, new):\n",
+    ),
+    Mutation(
+        "Auch nach Z gehört jede weitere Berührung noch zum selben Teil",
+        WORK_PLACE,
+        "            is_z_set=is_top or any(place.is_z_set for place in (*here, *first)),\n",
+        "            is_z_set=False,\n",
+    ),
+    Mutation(
+        "Eine Kante nach Z beginnt ein neues Einrichten",
+        WORK_PLACE,
+        "            is_z_set=is_top or any(place.is_z_set for place in (*here, *first)),\n",
+        "            is_z_set=is_top or any(place.is_z_set for place in here),\n",
+    ),
+    Mutation(
+        "Nach Z allein reicht das neue Teil bis zur Ecke des vorigen",
+        WORK_PLACE,
+        "        for area in (*one.places_in_it, *(one.corner if one.is_outlined else ()))\n",
+        "        for area in (*one.places_in_it, *one.corner)\n",
+    ),
+    Mutation(
+        "Zu einem Teil gehört auch, was an derselben Ecke auf einer anderen Höhe steht",
+        WORK_PLACE,
+        "    same = [one for one in known if _is_near(one, place) and _is_level(one, place)]\n",
+        "    same = [one for one in known if _is_near(one, place)]\n",
+    ),
+    Mutation(
+        "Nach X gehört zur nächsten Kante nur, was nahe bei der ersten gefräst ist",
+        WORK_PLACE,
+        "    same = [one for one in known if _is_near(one, place) and _is_level(one, place)]\n",
+        "    same = [place]\n",
     ),
     Mutation(
         "Nach dreißig Stellen an einem Teil fallen die nächsten weg",

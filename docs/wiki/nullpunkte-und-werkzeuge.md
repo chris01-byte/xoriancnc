@@ -89,6 +89,10 @@ wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt
 gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil neben das erste spannt, darf auch das: Das
 erste bleibt bekannt.
 
+**Die Längen der Fräser eintragen.** Ohne Länge in der Werkzeugtabelle merkt die Steuerung nicht, wenn unter derselben
+Nummer ein anderer Fräser steckt. Mit mehreren Teilen auf dem Tisch fragt sie dann nach jedem neuen Nullen in Z, ob auf
+dem Weg etwas steht.
+
 Was die Steuerung nicht sieht:
 
 - was man von Hand oder in MDI fräst, und Spannmittel;

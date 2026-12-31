@@ -793,13 +793,6 @@ def _what_it_meets(meetings: Sequence[Meeting]) -> str:
         else f"Es kommt {decimal_text(round(first.deeper_mm, 1))} mm tiefer, als dort Luft war."
     )
     wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
-    if place.program is None and place.free_above_mm is None and first.deeper_mm is not None:
-        return (
-            f"An einer Kante dieses Teils stand die Spitze beim Nullen ({wcs}) höher, als dieses "
-            f"Programm darüber fährt, um {decimal_text(round(first.deeper_mm, 1))} mm. Vielleicht "
-            f"gilt in Z noch der Nullpunkt vom vorigen Teil, und es fährt hinein. Dann abbrechen, "
-            f"Z an diesem Teil neu nullen und neu prüfen."
-        )
     if first.is_done:
         return (
             f"Hier fährt es über ein Teil, an dem es davor selbst gefräst hat ({wcs}). {deeper} "
@@ -809,6 +802,13 @@ def _what_it_meets(meetings: Sequence[Meeting]) -> str:
         return (
             f"Hier fährt es über sein eigenes Teil, bevor es daran fräst. {deeper} Steht es schon "
             f"auf dem Tisch, fährt es vielleicht hinein. {advice}"
+        )
+    if place.program is None and place.free_above_mm is None and first.deeper_mm is not None:
+        return (
+            f"An einer Kante dieses Teils stand die Spitze beim Nullen ({wcs}) höher, als dieses "
+            f"Programm darüber fährt, um {decimal_text(round(first.deeper_mm, 1))} mm. Vielleicht "
+            f"gilt in Z noch der Nullpunkt vom vorigen Teil, und es fährt hinein. Dann abbrechen, "
+            f"Z an diesem Teil neu nullen und neu prüfen."
         )
     if place.program is None:
         where = f"Hier hat zuletzt jemand mit dem Werkzeug genullt ({wcs})"

@@ -481,6 +481,11 @@ _MILLED = replace(_PLACE, program=Program("high.ngc"))
             ("zuletzt",),
         ),
         (
+            Meeting(_LEG, replace(_PLACE, program=None, free_above_mm=None), 12.0, is_own=True),
+            ("Hier fährt es über sein eigenes Teil, bevor es daran fräst.", "12 mm tiefer"),
+            ("zuletzt", "Kante"),
+        ),
+        (
             Meeting(_LEG, replace(_PLACE, free_above_mm=None, edge_mm=-35.0), 7.04),
             (
                 "An einer Kante dieses Teils stand die Spitze beim Nullen (G54) höher",

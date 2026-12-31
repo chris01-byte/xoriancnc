@@ -353,7 +353,11 @@ class MachineCommandService:
             memory.done()
             if setting.name == "wcs.zero_axis":
                 params = setting.params
-                self.programs.touches(str(params["wcs"]), cast(AxisName, params["axis"]))
+                self.programs.touches(
+                    str(params["wcs"]),
+                    cast(AxisName, params["axis"]),
+                    float(cast(float, params["position_mm"])),
+                )
             if setting.takes_back is not None:
                 self.programs.touched_by_mistake(setting.takes_back)
 

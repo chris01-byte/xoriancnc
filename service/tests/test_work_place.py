@@ -7,11 +7,12 @@ ein flaches bis -130 und in G56 dahinter noch ein flaches. Alle Höhen sind die 
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -827,6 +828,35 @@ def test_one_program_for_a_flat_and_a_high_part(bench: Bench) -> None:
         assert not look.asks and not look.hits
 
 
+def test_from_the_same_zero_point_nobody_comes_below_its_top(bench: Bench) -> None:
+    """# SAFETY: Das erste Programm hat gezeigt, dass der Nullpunkt oben auf dem Teil liegt. Das
+    nächste fährt am selben Nullpunkt schon unter Null zu seinem ersten Schnitt, etwa weil ihm
+    ``G43`` fehlt. Dass es später auch so tief fährt, macht das Teil nicht flacher."""
+    _ran(bench)
+    low = "G43\nG53 G0 Z0\nG0 Z-2\nG0 X5 Y5\nG1 Z-4 F600\nG1 X40\nG1 Y30\nG0 Z-2\nG53 G0 Z0\n"
+    look = bench.look(low, HIGH, "high")
+    assert look.asks and look.hits == {"high": pytest.approx(2.0)}
+
+
+@pytest.mark.parametrize(
+    ("start", "hits"),
+    [((0.0, 0.0, 0.0), False), ((90.0, 85.0, -30.0), True), ((200.0, 150.0, 0.0), True)],
+)
+def test_a_slanted_way_down_beside_its_own_part(
+    bench: Bench, start: tuple[float, float, float], hits: bool
+) -> None:
+    """Von Hand geschrieben fährt manches Programm X, Y und Z in einem Satz, gleich auf Tiefe neben
+    das Teil. Von außen ist das gut so. # SAFETY: Steht das Werkzeug noch vom Nullen über dem Teil
+    oder auf der anderen Seite, führt derselbe Satz hinein."""
+    around = "G1 Y54 F600\nG1 X64\nG1 Y-4\nG1 X-4\nG53 G0 Z0\n"
+    bench.axes = start
+    look = bench.look(f"G43\nG0 X-4 Y-4 Z-3\n{around}", HIGH, "high")
+    assert (look.asks, bool(look.hits)) == (hits, hits)
+    assert all(meeting.is_own for meeting in look.work.meetings)
+    # Auf eine einzelne Stelle zu führt derselbe Satz über nichts, was es fräst.
+    assert not bench.look("G43\nG0 X30 Y25 Z-1\nG1 Z-9 F600\nG53 G0 Z0\n", HIGH, "high").asks
+
+
 def test_a_free_way_over_its_own_part_stays_free_in_a_series(bench: Bench) -> None:
     """Das zweite Stück ist bestätigt. Beim dritten und vierten kommt es von derselben Stelle."""
     text = f"{DOWN_FIRST}G52 X-140 Z40\nG0 Z5\nG0 X5 Y5\n{MILLS}G52 X0 Z0\n"
@@ -1306,8 +1336,8 @@ def test_at_an_edge_nobody_learns_how_high_it_is(bench: Bench) -> None:
     bench.zero(HIGH)
     bench.touch(80.0, 57.0, -100.0)
     bench.zero(HIGH, "y", -3.0)
-    (place,) = bench.places.known
-    assert (place.free_above_mm, len(place.areas)) == (-89.0, 3)
+    assert {place.free_above_mm for place in bench.places.known} == {-89.0}
+    assert sum(len(place.areas) for place in bench.places.known) == 3
     # Auf einer Stufe 20 mm unter dem Nullpunkt reicht das Teil wohl bis zu ihm.
     bench.touch(80.0, 80.0, -110.0)
     assert bench.zero(HIGH, "z", -20.0) == HIGH
@@ -1487,6 +1517,47 @@ def test_what_he_has_just_touched_counts_more_than_the_last_program(
     assert bench.places.known[-1].top_mm == pytest.approx(-130.0)
 
 
+@pytest.mark.parametrize("order", ["xyz", "yxz", "zxy", "zyx"])
+@pytest.mark.parametrize("gap_mm", [12.0, 30.0, 140.0])
+@pytest.mark.parametrize(
+    ("is_finished", "before"), [(False, "xyz"), (False, "xzy"), (True, "xyz"), (True, "zyx")]
+)
+def test_who_changes_his_mind_leaves_the_first_part_there(
+    bench: Bench, order: str, gap_mm: float, is_finished: bool, before: str
+) -> None:
+    """# SAFETY: Er benutzt nur G54. Das hohe ist schon genullt, vielleicht nach dem letzten Lauf
+    noch einmal, da nimmt er zuerst das flache daneben. Vorn stehen beide an derselben Leiste. Galt
+    das hohe damit als dasselbe Teil, war es vergessen."""
+    offsets = _set_up(bench, Offsets(1), bench.blocks["high"], before)
+    if is_finished:
+        bench.run(CONTOUR, offsets, "high", name="high.ngc")
+        offsets = _set_up(bench, offsets, bench.blocks["high"], "z")
+    bench.blocks["flat"] = Block((120.0 + gap_mm, 180.0 + gap_mm), (60.0, 110.0), -130.0)
+    offsets = _set_up(bench, offsets, bench.blocks["flat"], order)
+    bench.go(0.0, 80.0, 0.0)
+    look = bench.look(DOWN_FIRST, offsets, "flat")
+    assert look.asks and look.hits == {"high": pytest.approx(35.0)}
+    # Von seinem eigenen Platz aus fragt nichts.
+    bench.go(*(offsets.origin[at] + 20.0 for at in (0, 1)), 0.0)
+    assert not bench.run(DOWN_FIRST, offsets, "flat", name="flat.ngc").asks
+    bench.go(0.0, 80.0, 0.0)
+    assert bench.look(DOWN_FIRST, offsets, "flat").asks
+
+
+def test_z_at_the_wrong_part_tells_of_that_one_too(bench: Bench) -> None:
+    """# SAFETY: Das flache ist in G54 genullt. Er setzt Z noch einmal, aber versehentlich auf dem
+    hohen, merkt es und setzt es auf dem flachen richtig. Wie hoch das hohe ist, hat er gezeigt."""
+    offsets = _set_up(bench, Offsets(1), bench.blocks["flat"])
+    offsets = _set_up(bench, offsets, bench.blocks["high"], "z")
+    bench.touch(205.0, 65.0, -130.0)
+    offsets = bench.zero(offsets)
+    assert offsets.origin == pytest.approx(FLAT.origin)
+    assert {place.free_above_mm for place in bench.places.known} == {-89.0, -129.0}
+    bench.go(0.0, 80.0, 0.0)
+    look = bench.look(DOWN_FIRST, offsets, "flat")
+    assert look.asks and look.hits == {"high": pytest.approx(35.0)}
+
+
 @pytest.mark.parametrize("order", ["xyz", "zxy"])
 @pytest.mark.parametrize(("gap_mm", "wide_mm"), [(12.0, 60.0), (20.0, 60.0), (20.0, 22.0)])
 def test_a_face_mill_goes_far_beyond_its_part(
@@ -1530,6 +1601,31 @@ def test_who_zeroes_on_the_table_has_not_touched_the_top(bench: Bench, order: st
     assert look.work.meetings[0].deeper_mm is None
     # Für sein eigenes Programm ist das keine Frage.
     assert not bench.look(_raised(DOWN_FIRST, 60.0), table, "high").asks
+
+
+@pytest.mark.parametrize("order", ["xyz", "zxy"])
+@pytest.mark.parametrize("number", [0.0, -45.0])
+def test_who_sights_x_and_y_from_above_has_touched_no_edge(
+    bench: Bench, order: str, number: float
+) -> None:
+    """Mit einem Laserkreuz oder nach Augenmaß steht die Spitze 60 mm über der Ecke. So hoch ist das
+    Teil deshalb nicht, und sein Programm fährt 5 mm darüber."""
+    offsets, corner = Offsets(1), HIGH.origin
+    for axis in order:
+        bench.go(z=0.0)
+        at = {
+            "x": (corner[0] + number, corner[1], -30.0),
+            "y": (corner[0], corner[1] + number, -30),
+        }
+        bench.touch(*at.get(axis, (80.0, 80.0, corner[2])))
+        offsets = bench.zero(offsets, axis, 0.0 if axis == "z" else number)
+    assert offsets.origin == pytest.approx(corner)
+    assert not bench.look(DOWN_FIRST, offsets, "high").asks
+    # SAFETY: Vielleicht hat er Z auf dem Tisch genullt. Bis dort ein Programm fräst, weiß niemand,
+    # wie hoch das Teil ist.
+    bench.go(90.0, 80.0, 0.0)
+    look = bench.look(DOWN_FIRST, FLAT, "flat")
+    assert look.asks and look.hits.keys() == {"high"}
 
 
 def test_whoever_takes_a_zero_point_back_has_touched_something_else(bench: Bench) -> None:
@@ -1611,6 +1707,62 @@ def test_without_a_length_the_next_cutter_may_be_longer(bench: Bench) -> None:
     bench.touch(203.0, 63.0, -130.0)
     bench.zero(FLAT)
     assert bench.places.known[0].free_above_mm == -85.0
+
+
+def test_two_parts_zeroed_in_one_go_are_zeroed_with_one_cutter(bench: Bench) -> None:
+    """Zwei Schraubstöcke, und kein Werkzeug hat eine Länge. Er nullt beide gleich nacheinander, vor
+    jedem Paar. Dazwischen wechselt niemand den Fräser."""
+    bench.tool = ToolData(8, 0.0, 6.0)
+    bench.blocks["flat"] = replace(bench.blocks["flat"], top_mm=-90.0)
+    without = DOWN_FIRST.replace("G43\n", "")
+    first, second = Offsets(1), Offsets(2)
+    for _ in range(3):
+        first = _set_up(bench, first, bench.blocks["high"])
+        second = _set_up(bench, second, bench.blocks["flat"])
+        bench.go(90.0, 80.0, 0.0)
+        assert not bench.run(without, second, "flat", name="second.ngc").asks
+        bench.go(z=0.0)
+        assert not bench.run(without, first, "high", name="first.ngc").asks
+    # SAFETY: Nach einem Lauf vielleicht schon, und auch, wenn er am selben noch einmal nullt.
+    for again in ("a program", "one without a preview", "zeroing", "a restart"):
+        bench.places = WorkPlaces(is_complete=True)
+        first = _set_up(bench, first, bench.blocks["high"])
+        if again == "a program":
+            bench.run(f"G53 G0 Z0\n{without}", replace(BEHIND, system=4), "behind")
+        elif again == "one without a preview":
+            bench.places = bench.places.with_begun(None, Program("blind"))
+        elif again == "zeroing":
+            _set_up(bench, second, bench.blocks["flat"])
+        else:
+            bench.places = WorkPlaces.from_document(json.loads(json.dumps(asdict(bench.places))))
+        second = _set_up(bench, second, bench.blocks["flat"])
+        (place,) = [one for one in bench.places.known if one.system == 1]
+        assert place.free_above_mm is None, again
+    # Ein fertiges Teil ist davor gemessen, auch wenn er in seinem System eben neu genullt hat, und
+    # auch, wenn er das mit einem anderen Werkzeug tat.
+    for tool in (bench.tool, ToolData(5, 50.0, 6.0)):
+        bench.places, eight = WorkPlaces(is_complete=True), bench.tool
+        first = _set_up(bench, first, bench.blocks["high"])
+        bench.run(without, first, "high", name="done.ngc")
+        bench.tool = tool
+        first = _set_up(bench, first, bench.blocks["behind"])
+        bench.tool = eight
+        _set_up(bench, second, bench.blocks["flat"])
+        heights = {place.program and place.system: place for place in bench.places.known}
+        assert heights[1].free_above_mm is None, tool
+        assert len(bench.places.known) == 3
+    bench.places = WorkPlaces(is_complete=True)
+    first = _set_up(bench, first, bench.blocks["high"])
+    first = _set_up(bench, first, bench.blocks["flat"])
+    assert [place.free_above_mm for place in bench.places.known] == [None, pytest.approx(-89.0)]
+    # Wer sich vertippt, es zurücknimmt und neu nullt, hat noch denselben.
+    bench.places = WorkPlaces(is_complete=True)
+    first = _set_up(bench, first, bench.blocks["high"])
+    _set_up(bench, second, bench.blocks["flat"], "z")
+    bench.take_back(second)
+    _set_up(bench, second, bench.blocks["flat"], "z")
+    (place,) = [one for one in bench.places.known if one.system == 1]
+    assert place.free_above_mm == pytest.approx(-89.0)
 
 
 @pytest.mark.parametrize("order", ["xyz", "z", "zxy"])

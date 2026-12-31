@@ -55,7 +55,7 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.work_place import Program, Whereabouts, zero_in
+from core.work_place import Program, Whereabouts, is_beside_an_edge, zero_in
 from core.zero_history import Cause, Change, ZeroHistory
 from core.zero_points import (
     Confirmed,
@@ -529,9 +529,9 @@ class ProgramRunner:
         )
         self._running = True
 
-    def touches(self, wcs: str, axis: AxisName) -> None:
-        """Jemand hat eben mit dem Werkzeug genullt. Es steht also an diesem Teil, und seine Länge
-        steckt im Nullpunkt von Z."""
+    def touches(self, wcs: str, axis: AxisName, number_mm: float) -> None:
+        """Jemand hat eben mit dem Werkzeug genullt: Die Achse ist hier ``number_mm``. Es steht also
+        an diesem Teil, und seine Länge steckt im Nullpunkt von Z."""
         basis, notes = self._machine.basis(), self._machine.notes
         x, y, z = basis.start.position_mm
         tool = basis.start.spindle or ToolData(basis.start.tool, 0.0, 0.0)
@@ -541,6 +541,7 @@ class ProgramRunner:
             zero_in(basis.zero.offsets(system)),
             (x, y, z - tool.length_mm),
             is_top=axis == "z",
+            is_edge=axis != "z" and is_beside_an_edge(number_mm),
             radius_mm=tool.diameter_mm / 2,
             tool=None if tool.length_mm else tool.number,
         )

@@ -1623,6 +1623,25 @@ def test_who_zeroes_stands_at_the_part_it_is_about(shop: Shop) -> None:
     assert (other.system, other.tool, other.free_above_mm) == (2, 2, HIGH[2] + 31.0)
 
 
+@pytest.mark.parametrize(
+    ("number", "is_edge"), [(-3.0, True), (15.0, True), (None, False), (0.0, False), (-45.0, False)]
+)
+def test_only_beside_an_edge_the_part_reaches_up_to_the_tip(
+    shop: Shop, number: float | None, is_edge: bool
+) -> None:
+    """„X ist hier -3“ sagt man an einer Kante. Bei 0 steht das Werkzeug über ihr, und bei -45
+    leuchtet dort ein Laserkreuz."""
+    shop.load()
+    control = shop.control
+    control.tools, control.tool_number = ToolsInUse((ToolData(1, 30.0, 6.0),)), 1
+    control.positions["z"] = -10.0
+    said = {} if number is None else {"position_mm": number}
+    params = {"axis": "x", "wcs": "g54", **said}
+    assert shop.run("wcs.zero_axis", params)["status"] == "accepted"
+    (place,) = control.notes.now.places.known
+    assert (place.edge_mm, place.flank_mm) == (-40.0, -40.0 if is_edge else None)
+
+
 def test_who_takes_z_back_has_not_stood_on_top_of_it(shop: Shop) -> None:
     """# SAFETY: An der Kante des hohen drückt er Z statt X. Danach hielt der Service sie für dessen
     Oberseite, auch als er es gleich zurücknahm (B-329)."""
@@ -1630,6 +1649,7 @@ def test_who_takes_z_back_has_not_stood_on_top_of_it(shop: Shop) -> None:
     control = shop.control
     control.origin.update(x=HIGH[0], y=HIGH[1], z=HIGH[2])
     control.tools, control.tool_number = ToolsInUse((ToolData(1, 30.0, 6.0),)), 1
+    control.follows_the_button = True
     control.basis()  # So sieht der Service die Nullpunkte vorher.
 
     def takes_back(kind: str = "button") -> None:
@@ -1641,8 +1661,8 @@ def test_who_takes_z_back_has_not_stood_on_top_of_it(shop: Shop) -> None:
     def zeroes(axis: str, at_mm: float) -> None:
         control.positions[axis] = at_mm + (30.0 if axis == "z" else 0.0)
         assert shop.run("wcs.zero_axis", {"axis": axis, "wcs": "g54"})["status"] == "accepted"
-        control.origin[axis] = at_mm
         control.basis()
+        assert control.origin[axis] == at_mm
 
     zeroes("z", HIGH[2] - 20.0)
     (place,) = control.notes.now.places.known
@@ -1650,18 +1670,18 @@ def test_who_takes_z_back_has_not_stood_on_top_of_it(shop: Shop) -> None:
     # X an der falschen Stelle sagt über die Höhe nichts.
     zeroes("x", HIGH[0] + 2.0)
     takes_back()
-    (place,) = control.notes.now.places.known
-    assert place.free_above_mm is not None
+    before = control.notes.now.places.known
+    assert all(place.free_above_mm is not None for place in before)
     # Und was er getippt hat, hat er nicht berührt.
     assert shop.run("mdi.execute", {"line": "G10 L2 P1 Z-7"})["status"] == "accepted"
     control.origin["z"] = -7.0
     control.basis()
     takes_back("mdi")
-    assert control.notes.now.places.known == (place,)
+    assert control.notes.now.places.known == before
     zeroes("z", HIGH[2] - 21.0)
     takes_back()
-    (place,) = control.notes.now.places.known
-    assert (place.free_above_mm, place.top_mm) == (None, None)
+    for place in control.notes.now.places.known:
+        assert (place.free_above_mm, place.top_mm) == (None, None)
 
 
 def test_a_length_that_was_shortened_after_zeroing_is_asked_about(shop: Shop) -> None:

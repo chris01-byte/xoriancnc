@@ -95,6 +95,9 @@ class FakeMachineControl:
         }
         self.revision = 0
         self.origin = {"x": 10.0, "y": 20.0, "z": -60.0}
+        self.follows_the_button = False
+        """``True``: Beim Nullen verschiebt sich die Null sofort dorthin wie bei LinuxCNC. Sonst
+        sagt der Test danach über ``origin``, wohin."""
         self.tool_number = 0
         self.tool_told = True
         self.tool_length_mm = self.tool_side_mm = 0.0
@@ -442,8 +445,12 @@ class FakeMachineControl:
         elif name == "tool.table.update":
             self.tools = ToolsInUse(tools_from(cast(list[dict[str, Any]], params["tools"])))
         elif name in {"wcs.set_active", "wcs.zero_axis"}:
-            # Wohin sich die Null dabei verschiebt, sagt der Test über ``origin``.
             self.active_wcs = str(params["wcs"])
+            if name == "wcs.zero_axis" and self.follows_the_button:
+                axis, number_mm = str(params["axis"]), cast(float, params["position_mm"])
+                spindle = self.basis().start.spindle
+                length_mm = spindle.length_mm if spindle is not None and axis == "z" else 0.0
+                self.origin[axis] = self.positions[axis] - length_mm - number_mm
         elif name == "tool.set_in_spindle":
             self.tool_number, self.tool_told = cast(int, params["tool"]), True
             self.tool_length_mm = cast(float, params["length_mm"])
