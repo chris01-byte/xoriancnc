@@ -80,14 +80,25 @@ und nennt das Programm, das dort war:
 
 - **Steht das Teil noch da:** abbrechen, Z **ganz** nach oben fahren, X und Y über das Teil stellen, das jetzt dran ist,
   und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei, steht das dabei. Dann gehört davor ein
-  `G53 G0 Z0` ins Programm.
+  `G53 G0 Z0` ins Programm. Das gilt auch für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz nach oben.
 - **Ist es weg, oder ist dort sicher Platz:** bestätigen. Auf demselben Weg fragt der Dialog danach nicht mehr, bis dort
   wieder jemand fräst oder nullt.
 
-Was die Steuerung nicht sieht: was man von Hand oder in MDI fräst, wie weit ein Teil über das Gefräste hinausreicht, und
-Spannmittel. Fräst ein Programm dort, wo zuletzt ein anderes gefräst hat, nimmt sie an, dass das Teil getauscht ist. Ob
-das stimmt, weiß nur, wer davorsteht. Wer nach dem Bestätigen ein hohes Teil wieder aufspannt, nullt es am besten gleich,
-dann kennt sie es.
+**Jedes neue Teil mit den Knöpfen nullen, in X, Y und Z.** Daran erkennt die Steuerung, dass dort ein anderes steht und
+wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt, wird dann fast nie nach dem vorigen
+gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil neben das erste spannt, darf auch das: Das
+erste bleibt bekannt.
+
+Was die Steuerung nicht sieht:
+
+- was man von Hand oder in MDI fräst, und Spannmittel;
+- wie hoch ein Teil dort ist, wo es weder berührt noch gefräst wird, etwa eine Nabe neben dem Nullpunkt;
+- ob das Teil wirklich getauscht ist. Fräst ein Programm dort, wo zuletzt ein anderes gefräst hat, nimmt sie es an;
+- ein höheres Teil im selben Schraubstock, wenn man nicht neu nullt, etwa weil Z immer auf dem Tisch liegt;
+- was in der freien Ecke eines L-förmigen oder schräg gespannten Teils steht;
+- zwei verschieden hohe Teile in einem Programm, das nur einen einzigen Nullpunkt benutzt.
+
+Wer nach dem Bestätigen ein hohes Teil wieder aufspannt, nullt es am besten gleich, dann kennt sie es.
 
 **Nach jedem Programm gilt wieder G54.** Wer in G55 weiterarbeitet, wählt es neu.
 

@@ -35,7 +35,8 @@ LOWER_MM: Final = 0.5
 """So viel tiefer darf es sein. Zwei Schraubstöcke sind nie genau gleich hoch."""
 MOST_AREAS: Final = 30
 """So viele Rechtecke je Arbeitsplatz. Danach wachsen die nächsten zusammen."""
-MOST_PLACES: Final = 20
+MOST_PLACES: Final = 60
+"""So viele Teile. Jede Kopie in einem Nest zählt einzeln."""
 MOST_WAYS: Final = 60
 _SAME_MM: Final = 0.01
 _EVERYWHERE: Final = (-math.inf, math.inf)
@@ -95,11 +96,20 @@ class Area:
         (x_min, x_max), (y_min, y_max) = self.x, self.y
         return Area((x_min - width_mm, x_max + width_mm), (y_min - width_mm, y_max + width_mm))
 
+    def narrower(self, width_mm: float) -> Area:
+        """Nenne dasselbe, an jeder Seite um so viel schmaler, höchstens bis zur Mitte."""
+        x, y = (
+            (min(low + width_mm, (low + high) / 2), max(high - width_mm, (low + high) / 2))
+            for low, high in (self.x, self.y)
+        )
+        return Area(x, y)
+
     def has(self, place: Sequence[float]) -> bool:
         """Melde, ob eine Stelle darin liegt."""
-        return all(
-            low - _SAME_MM <= at <= high + _SAME_MM
-            for (low, high), at in zip((self.x, self.y), place[:2], strict=True)
+        (x_min, x_max), (y_min, y_max) = self.x, self.y
+        return (
+            x_min - _SAME_MM <= place[0] <= x_max + _SAME_MM
+            and y_min - _SAME_MM <= place[1] <= y_max + _SAME_MM
         )
 
     def is_same_spot(self, other: Area) -> bool:
@@ -121,6 +131,17 @@ class Area:
             min(one[1], two[1]) - max(one[0], two[0]) >= (two[1] - two[0]) / 2 - _SAME_MM
             for one, two in ((self.x, other.x), (self.y, other.y))
         )
+
+
+def grounds_of(areas: Iterable[Area]) -> list[Area]:
+    """Fasse zusammen, was so nah beieinander liegt, dass dazwischen kein anderes Teil steht."""
+    found: list[Area] = []
+    for area in areas:
+        near, far = [area], []
+        for one in found:
+            (near if one.apart_from(area) <= BEYOND_MM else far).append(one)
+        found = [*far, Area.around_all(near)]
+    return found
 
 
 def gathered(areas: Iterable[Area]) -> tuple[Area, ...]:
@@ -270,6 +291,11 @@ class WorkPlace:
     """``False``: Am Nullpunkt steht ein anderes. Von dort aus ist es nur auch gefräst."""
     radius_mm: float = 0.0
     """So breit war zu jeder Seite das schmalste Werkzeug, das hier gefräst hat."""
+    widest_mm: float = 0.0
+    """Und so breit das breiteste. Dessen Bahn reicht vielleicht so weit über das Teil hinaus."""
+    edge_mm: float | None = None
+    """So hoch stand die Spitze, als jemand hier zuletzt an einer Kante nullte. Bis dorthin reicht
+    das Teil also. ``None``: Das war noch nicht, oder inzwischen hat hier ein Programm gefräst."""
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> WorkPlace:
@@ -287,6 +313,8 @@ class WorkPlace:
             bool(document["is_outlined"]),
             bool(document["reaches_zero"]),
             float(document["radius_mm"]),
+            float(document.get("widest_mm", document["radius_mm"])),
+            _height_from(document.get("edge_mm")),
         )
 
     def reach(self, radius_mm: float = 0.0) -> Area:
@@ -304,6 +332,12 @@ class WorkPlace:
     def corner(self) -> tuple[Area, ...]:
         """Nenne seinen Nullpunkt, falls es bis dorthin reicht."""
         return (Area.around(self.zero),) if self.reaches_zero else ()
+
+    @property
+    def places_in_it(self) -> list[Area]:
+        """Nenne, wo sicher dieses Teil steht. Wer außen herum oder mit einem Messerkopf fräst,
+        fährt weit daneben."""
+        return [area.narrower(self.widest_mm) for area in self.areas]
 
     def solid(self, radius_mm: float) -> list[Area]:
         """Nenne, wo die Mitte eines Werkzeugs das trifft, was hier gefräst oder berührt ist.
@@ -327,6 +361,13 @@ class WorkPlace:
             return self.free_above_mm if top_mm is None else top_mm
         return min(self.free_above_mm, top_mm)
 
+    def is_at(self, system: int, zero: Zero) -> bool:
+        """Melde, ob dieses Teil an diesem Nullpunkt steht. Hat nur jemand genullt, vielleicht Z
+        zuerst, lagen X und Y dabei noch woanders."""
+        is_for_it = self.program is None and self.system == system
+        x, y = zero[:2] if is_for_it else self.zero[:2]
+        return is_same_zero((x, y, *self.zero[2:]), zero)
+
     def is_missed_by(self, leg: Leg, within: Area | None = None) -> bool:
         """Melde, ob ein Stück Weg daran vorbeiführt oder darüber hinweg."""
         part = leg.within(self.reach(leg.radius_mm) if within is None else within)
@@ -336,11 +377,14 @@ class WorkPlace:
         return air_mm is not None and part.lowest_mm >= air_mm - LOWER_MM
 
     def is_below(self, leg: Leg) -> bool:
-        """Melde, ob ein Stück Weg höher liegt als jeder Schnitt an diesem Teil und als sein
-        Nullpunkt. Das Teil selbst reicht dann wohl nicht bis dorthin, höchstens was es hält."""
-        if self.solid_until_mm is None or self.tool != leg.tool:
+        """Melde, ob ein Stück Weg höher liegt als dieses Teil. Dort ist dann höchstens etwas, was
+        es hält.
+
+        SAFETY: A cut does not show how high it is. The first contour may go 40 mm deep at once.
+        """
+        if self.solid_until_mm is None or self.top_mm is None or self.tool != leg.tool:
             return False
-        return leg.lowest_mm >= max(self.solid_until_mm, self.zero[2] + CLEARANCE_MM)
+        return leg.lowest_mm >= max(self.solid_until_mm, self.top_mm + CLEARANCE_MM)
 
     def without(self, milled: Area) -> WorkPlace | None:
         """Nenne, was davon noch dasteht, wenn hier ein anderes gefräst ist. ``None``: Nichts mehr.
@@ -354,6 +398,35 @@ class WorkPlace:
         # Woran jemand nur genullt hat, ist ein Teil, auch wenn er es an drei Kanten berührt hat.
         return self.only(left) if left and self.is_outlined else None
 
+    def before(self, other: WorkPlace) -> WorkPlace | None:
+        """Nenne, was davon noch dasteht, seit am selben Nullpunktsystem das andere genullt oder
+        gefräst ist. ``None``: Nichts mehr.
+
+        Whoever has zeroed anew has another part in front of him, and that one stands where he has
+        touched and milled it. SAFETY: The one before may still stand beside it. And after the
+        first touch at the new one, X and Y still count from the corner of the one before.
+        """
+        if self.system != other.system or is_same_zero(self.zero, other.zero):
+            return self
+        corner = () if other.program is None else other.corner
+        return self.clear_of(grounds_of((*other.areas, *corner)))
+
+    def clear_of(self, grounds: Iterable[Area]) -> WorkPlace | None:
+        """Nenne, was davon nicht auf diesem Grund steht. ``None``: Nichts."""
+        there = list(grounds)
+        left = tuple(
+            area
+            for area, inside in zip(self.areas, self.places_in_it, strict=True)
+            if not any(ground.is_same_spot(inside) for ground in there)
+        )
+        if any(area.has(self.zero) for area in there) and self.reaches_zero:
+            rest = replace(self, reaches_zero=False)
+        else:
+            rest = self
+        if left == self.areas:
+            return rest
+        return rest.only(left) if left and self.is_outlined else None
+
     def only(self, areas: tuple[Area, ...], beside: tuple[Area, ...] = ()) -> WorkPlace:
         """Nenne davon nur diese Stellen. Die anderen und ``beside`` gehören zu einem anderen Teil.
         Am Nullpunkt steht das, was ihm am nächsten liegt."""
@@ -364,12 +437,16 @@ class WorkPlace:
     def takes_over(self, other: WorkPlace) -> bool:
         """Melde, ob hier jetzt dieses Teil steht und nicht mehr das andere, oder ob beide eines
         sind."""
-        if other.program is None and _is_near(self, other) and self.is_touched_by(other):
+        if other.program is None and self.is_set_up_with(other) and self.is_touched_by(other):
             return True
         is_one_part = other.program is not None and is_same_zero(self.zero, other.zero)
         if is_one_part and self.apart_from(other) <= BEYOND_MM:
             return True
         return all(any(one.is_same_spot(area) for one in self.areas) for area in other.areas)
+
+    def is_set_up_with(self, touched: WorkPlace) -> bool:
+        """Melde, ob diese Berührung beim Einrichten dieses Teils dazugehört."""
+        return _is_near(self, touched) or touched.is_at(self.system, self.zero)
 
     def apart_from(self, other: WorkPlace) -> float:
         """Nenne, wie nah eine Stelle davon einer vom anderen kommt."""
@@ -394,13 +471,17 @@ class WorkPlace:
         SAFETY: From there a program may mill at another part only. How high this one is still says
         nobody but who has touched it.
         """
-        here = [] if self.is_outlined else [one for one in others if _is_near(self, one)]
+        here = [] if self.is_outlined else [one for one in others if one.is_set_up_with(self)]
         near = [one for one in here if one.is_touched_by(self)]
         if not near:
             return replace(self, is_outlined=True) if here and is_finished else self
-        areas = gathered((*self.areas, *(area for one in near for area in one.areas)))
-        radius_mm = min(one.radius_mm for one in near)
-        return replace(self, areas=areas, is_outlined=True, radius_mm=radius_mm)
+        return replace(
+            self,
+            areas=gathered((*self.areas, *(area for one in near for area in one.areas))),
+            is_outlined=True,
+            radius_mm=min(one.radius_mm for one in near),
+            widest_mm=max(one.widest_mm for one in near),
+        )
 
     def _top_like(self, touched: WorkPlace) -> float | None:
         """Nenne die Oberseite, an der jemand genullt hat, falls sie auch hier gilt.
@@ -419,8 +500,12 @@ class WorkPlace:
         gefräst, zählt das vorsichtigere: Vielleicht fuhr es wegen einer Spannpratze so hoch.
         """
         radius_mm = min(self.radius_mm, other.radius_mm) if other.is_outlined else self.radius_mm
-        areas = gathered((*self.areas, *other.areas))
-        new = replace(self, areas=areas, radius_mm=radius_mm)
+        new = replace(
+            self,
+            areas=gathered((*self.areas, *other.areas)),
+            radius_mm=radius_mm,
+            widest_mm=max(self.widest_mm, other.widest_mm),
+        )
         if other.program == self.program or not is_same_zero(self.zero, other.zero):
             return new
         if self.tool != other.tool:
@@ -449,6 +534,8 @@ class Meeting:
     """Es ist sein eigenes Teil, und später fährt es dort höher."""
     is_early: bool = True
     """Es ist noch auf dem Weg zu seinem Teil. Danach hilft es nicht mehr, woanders zu beginnen."""
+    is_done: bool = False
+    """Es ist sein eigenes Teil, und es hat daran gefräst. Jetzt zählt ein anderer Nullpunkt."""
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> Meeting:
@@ -460,6 +547,7 @@ class Meeting:
             None if deeper_mm is None else float(deeper_mm),
             bool(document["is_own"]),
             bool(document["is_early"]),
+            bool(document["is_done"]),
         )
 
 
@@ -527,11 +615,12 @@ class WorkPlaces:
             return replace(self, is_complete=False)
         own = _done_by(program, work)
         places = self._places_with(own, lambda place: place.program == program)
+        is_complete = self.is_complete or any(meeting.place is None for meeting in work.meetings)
         return WorkPlaces(
             tuple(place.outlined_by(own, is_finished=False) for place in places),
             self._ways_past(own, program),
-            self.is_complete or any(meeting.place is None for meeting in work.meetings),
-        )
+            is_complete,
+        ).kept()
 
     def with_finished(self, work: Whereabouts, program: Program) -> WorkPlaces:
         """Nenne, was gilt, wenn es bis zu seinem Ende gelaufen ist.
@@ -547,7 +636,32 @@ class WorkPlaces:
             tuple(place.outlined_by(own, is_finished=True) for place in places),
             (*before, *driven)[-MOST_WAYS:],
             self.is_complete,
+        ).kept()
+
+    def with_zero_taken_back(self, system: int) -> WorkPlaces:
+        """Nenne, was gilt, wenn jemand ein Nullen in diesem Nullpunktsystem zurücknimmt.
+
+        SAFETY: Beside the high part he has pressed Z instead of X. Where the tip stood is not its
+        top then. And how high it was known to be before, that zeroing has replaced (B-329).
+        """
+        return replace(
+            self,
+            known=tuple(
+                replace(place, **_NO_HEIGHTS)
+                if place.system == system and place.program is None
+                else place
+                for place in self.known
+            ),
         )
+
+    def kept(self) -> WorkPlaces:
+        """Nenne davon so viele, wie er sich merkt.
+
+        SAFETY: What it has to forget still stands on the table (B-333).
+        """
+        if len(self.known) <= MOST_PLACES:
+            return self
+        return replace(self, known=self.known[-MOST_PLACES:], is_complete=False)
 
     def with_touch(
         self,
@@ -578,12 +692,15 @@ class WorkPlaces:
                 here.append(place.only(near))
             if far:
                 others.append(place.only(far, new.areas) if place.system == system else place)
+        # Wer Z zuerst nullt, hat schon gezeigt, wie hoch das Teil ist, auch wenn X und Y da noch
+        # von woanders zählten. Genauer als jedes Programm davor.
+        first = [one for one in others if one.program is None and one.is_at(system, zero)]
+        shown = sorted((*reversed(here), *reversed(first)), key=lambda one: one.program is not None)
         if is_top:
             # Stand er dabei tiefer als Z0, etwa auf einer Stufe, ist das Teil wohl so hoch wie Z0.
             top_mm = max(tip[2], zero[2])
             new = replace(new, free_above_mm=top_mm + CLEARANCE_MM, top_mm=top_mm)
-        elif here:
-            known = next((one for one in reversed(here) if one.free_above_mm is not None), here[-1])
+        elif known := next((one for one in shown if one.free_above_mm is not None), None):
             new = replace(
                 new,
                 free_above_mm=known.free_above_mm,
@@ -591,18 +708,36 @@ class WorkPlaces:
                 top_mm=known.top_mm,
                 tool=known.tool,
             )
+        edges = [one.edge_mm for one in here if one.edge_mm is not None and one.tool == new.tool]
+        if not is_top and tool == new.tool:
+            edges.append(tip[2])
+        edge_mm = max(edges, default=None)
+        # SAFETY: He has set Z on the table beside it, and at the edges the tip stood higher. How
+        # high the part is, nobody knows then (B-328).
+        free_mm = new.free_above_mm
+        if edge_mm is not None and free_mm is not None and edge_mm > free_mm:
+            new = replace(new, **_NO_HEIGHTS)
         outlined = [place for place in here if place.is_outlined]
         new = replace(
             new,
             areas=gathered((*(area for place in here for area in place.areas), *new.areas)),
             is_outlined=bool(outlined),
             radius_mm=min((place.radius_mm for place in outlined), default=0.0),
+            widest_mm=max((place.widest_mm for place in outlined), default=0.0),
+            edge_mm=edge_mm,
         )
+        ways = self._ways_past((new,), None)
+        if is_top and tool is not None:
+            # SAFETY: Without a length nobody sees that another cutter is in it. What was measured
+            # with the one before may lie as much deeper as this one is longer (B-331).
+            others = [
+                replace(place, **_NO_HEIGHTS) if place.tool == tool else place for place in others
+            ]
+            ways = tuple(way for way in ways if way.leg.tool != tool)
+        left = (place.before(new) for place in others)
         return replace(
-            self,
-            known=(*others, new)[-MOST_PLACES:],
-            free_ways=self._ways_past((new,), None),
-        )
+            self, known=(*(place for place in left if place is not None), new), free_ways=ways
+        ).kept()
 
     def _places_with(
         self, own: Iterable[WorkPlace], may_go: Callable[[WorkPlace], bool]
@@ -614,10 +749,11 @@ class WorkPlaces:
             if not may_go(place):
                 others.append(place)
             elif at is None:
-                others.append(_rest_of(place, new))
+                rest = _rest_of(place, new)
+                others += [] if rest is None else [rest]
             else:
                 new[at] = new[at].joined_with(place)
-        return (*others, *new)[-MOST_PLACES:]
+        return (*others, *new)
 
     def _ways_past(
         self, new: Sequence[WorkPlace], program: Program | None
@@ -659,9 +795,13 @@ def _done_by(program: Program, work: Whereabouts) -> tuple[WorkPlace, ...]:
     return tuple(replace(place, program=program) for place in work.places)
 
 
-def _rest_of(place: WorkPlace, new: Iterable[WorkPlace]) -> WorkPlace:
-    """Nenne, was von einem Teil neben diesen noch dasteht."""
+def _rest_of(place: WorkPlace, new: Iterable[WorkPlace]) -> WorkPlace | None:
+    """Nenne, was von einem Teil neben diesen noch dasteht. ``None``: Nichts mehr."""
     for one in new:
+        left = place.before(one)
+        if left is None:
+            return None
+        place = left
         for area in one.areas:
             place = place.without(area) or place
     return place
@@ -670,8 +810,16 @@ def _rest_of(place: WorkPlace, new: Iterable[WorkPlace]) -> WorkPlace:
 def _touched_with(new: WorkPlace, place: WorkPlace, radius_mm: float) -> tuple[Area, ...]:
     """Nenne, was von diesem Teil dort liegt, wo eben jemand genullt hat."""
     (tip, *_) = new.areas
+    if place.is_outlined and place.program is None and _is_near(place, new):
+        return place.areas  # Eben hat er hier schon X oder Y genullt.
     if place.is_outlined:
-        # Daneben steht vielleicht schon das nächste. Berührt ist, was hier oder am nächsten liegt.
+        # At the corner of the last part and on its place he touches the same one or its successor,
+        # and the nearest cut belongs to it. SAFETY: Everywhere else the next one may stand right
+        # beside it, where the cutter for the last one has already been.
+        at, inside = tip.corners[0], place.places_in_it
+        whole = Area.around_all((*inside, *place.corner)).wider(AROUND_MM + radius_mm)
+        if not (_is_near(place, new) and whole.has(at)):
+            return ()
         nearest_mm = min(area.apart_from(tip) for area in place.areas)
         wide_mm = max(AROUND_MM + radius_mm, min(nearest_mm, BEYOND_MM + radius_mm)) + _SAME_MM
         return tuple(area for area in place.areas if area.apart_from(tip) <= wide_mm)

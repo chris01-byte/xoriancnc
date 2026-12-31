@@ -1623,6 +1623,47 @@ def test_who_zeroes_stands_at_the_part_it_is_about(shop: Shop) -> None:
     assert (other.system, other.tool, other.free_above_mm) == (2, 2, HIGH[2] + 31.0)
 
 
+def test_who_takes_z_back_has_not_stood_on_top_of_it(shop: Shop) -> None:
+    """# SAFETY: An der Kante des hohen drückt er Z statt X. Danach hielt der Service sie für dessen
+    Oberseite, auch als er es gleich zurücknahm (B-329)."""
+    shop.load()
+    control = shop.control
+    control.origin.update(x=HIGH[0], y=HIGH[1], z=HIGH[2])
+    control.tools, control.tool_number = ToolsInUse((ToolData(1, 30.0, 6.0),)), 1
+    control.basis()  # So sieht der Service die Nullpunkte vorher.
+
+    def takes_back(kind: str = "button") -> None:
+        (change, *_) = control.zero_history.record.changes[::-1]
+        assert change.cause.kind == kind
+        answer = shop.run("wcs.take_back", {"change": change.id})
+        assert answer["status"] == "accepted", answer
+
+    def zeroes(axis: str, at_mm: float) -> None:
+        control.positions[axis] = at_mm + (30.0 if axis == "z" else 0.0)
+        assert shop.run("wcs.zero_axis", {"axis": axis, "wcs": "g54"})["status"] == "accepted"
+        control.origin[axis] = at_mm
+        control.basis()
+
+    zeroes("z", HIGH[2] - 20.0)
+    (place,) = control.notes.now.places.known
+    assert place.free_above_mm is not None
+    # X an der falschen Stelle sagt über die Höhe nichts.
+    zeroes("x", HIGH[0] + 2.0)
+    takes_back()
+    (place,) = control.notes.now.places.known
+    assert place.free_above_mm is not None
+    # Und was er getippt hat, hat er nicht berührt.
+    assert shop.run("mdi.execute", {"line": "G10 L2 P1 Z-7"})["status"] == "accepted"
+    control.origin["z"] = -7.0
+    control.basis()
+    takes_back("mdi")
+    assert control.notes.now.places.known == (place,)
+    zeroes("z", HIGH[2] - 21.0)
+    takes_back()
+    (place,) = control.notes.now.places.known
+    assert (place.free_above_mm, place.top_mm) == (None, None)
+
+
 def test_a_length_that_was_shortened_after_zeroing_is_asked_about(shop: Shop) -> None:
     """# SAFETY: Ein Programm hat T2 mit 36,25 mm vermessen, und Z ist damit genullt. Dann wählt
     jemand die 30 mm aus der Tabelle, und das nächste fuhr 6,25 mm zu tief (B-311)."""

@@ -208,9 +208,9 @@ _LIFT_IN_THE_PROGRAM: Final = (
     "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren."
 )
 _NOBODY_KNOWS_THE_TABLE: Final = (
-    "Der Service weiß nicht, was auf dem Tisch steht, etwa nach einem Update oder einem "
-    "Stromausfall. Dieses Programm fährt nicht zuerst ganz oben über sein eigenes Teil. Steht auf "
-    "dem Weg dorthin etwas Höheres, fährt es hinein."
+    "Der Service weiß nicht, was auf dem Tisch steht, etwa nach einem Update, einem Stromausfall "
+    "oder sehr vielen Teilen. Dieses Programm fährt nicht zuerst ganz oben über sein eigenes Teil. "
+    "Steht auf dem Weg dorthin etwas Höheres, fährt es hinein."
 )
 _AFTER_THIS_HE_KNOWS: Final = (
     "Er fragt das nur einmal. Danach kennt er nur, woran seither gefräst oder genullt wird."
@@ -792,12 +792,24 @@ def _what_it_meets(meetings: Sequence[Meeting]) -> str:
         if first.deeper_mm is None
         else f"Es kommt {decimal_text(round(first.deeper_mm, 1))} mm tiefer, als dort Luft war."
     )
+    wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
+    if place.program is None and place.free_above_mm is None and first.deeper_mm is not None:
+        return (
+            f"An einer Kante dieses Teils stand die Spitze beim Nullen ({wcs}) höher, als dieses "
+            f"Programm darüber fährt, um {decimal_text(round(first.deeper_mm, 1))} mm. Vielleicht "
+            f"gilt in Z noch der Nullpunkt vom vorigen Teil, und es fährt hinein. Dann abbrechen, "
+            f"Z an diesem Teil neu nullen und neu prüfen."
+        )
+    if first.is_done:
+        return (
+            f"Hier fährt es über ein Teil, an dem es davor selbst gefräst hat ({wcs}). {deeper} "
+            f"Dort steht noch dieses Teil, und es fährt vielleicht hinein. {advice}"
+        )
     if first.is_own:
         return (
             f"Hier fährt es über sein eigenes Teil, bevor es daran fräst. {deeper} Steht es schon "
             f"auf dem Tisch, fährt es vielleicht hinein. {advice}"
         )
-    wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
     if place.program is None:
         where = f"Hier hat zuletzt jemand mit dem Werkzeug genullt ({wcs})"
         what = "noch dieses Teil oder ein Endmaß"

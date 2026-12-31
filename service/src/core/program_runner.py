@@ -56,7 +56,7 @@ from core.state_machine import (
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
 from core.work_place import Program, Whereabouts, zero_in
-from core.zero_history import Cause, ZeroHistory
+from core.zero_history import Cause, Change, ZeroHistory
 from core.zero_points import (
     Confirmed,
     Known,
@@ -550,6 +550,16 @@ class ProgramRunner:
             length_mm = basis.start.offsets.tool[2]
             new = ZeroedWith(system, origin_mm, basis.start.tool, length_mm)
             notes.change(zeroed_with=with_new(notes.now.zeroed_with, new))
+
+    def touched_by_mistake(self, change: Change) -> None:
+        """Jemand hat diese Änderung zurückgenommen. Hat er damit Z genullt, stand die Spitze
+        vielleicht gar nicht auf seinem Teil."""
+        notes = self._machine.notes
+        if change.cause.kind != "button" or change.place not in COORDINATE_SYSTEMS:
+            return
+        system = COORDINATE_SYSTEMS.index(change.place) + 1
+        if origin_number(system, 2) in change.numbers:
+            notes.change(places=notes.now.places.with_zero_taken_back(system))
 
     def source_changed(self, name: str) -> None:
         """Eine gespeicherte Datei ist neu, geändert oder gelöscht."""

@@ -74,7 +74,8 @@ class Look:
     """Es fährt zur Seite und will erst danach höher sein. Auch dann fragt der Startdialog."""
     way: tuple[Drive, ...]
     hits: Mapping[str, float]
-    """So tief fährt es in andere Klötze und in seine eigenen, bevor es an ihnen fräst."""
+    """So tief fährt es in andere Klötze, und in seine eigenen, bevor es an ihnen fräst oder tiefer,
+    als es dort je gefräst hat."""
 
     @property
     def asks(self) -> bool:
@@ -130,7 +131,7 @@ class Bench:
 
     def _hits(self, way: Sequence[Drive], own: Sequence[str]) -> dict[str, float]:
         found: dict[str, float] = {}
-        reached: set[str] = set()
+        milled: dict[str, float] = {}  # So tief hat es in diesem Klotz schon gefräst.
         for drive in way:
             radius_mm = drive.tool.diameter_mm / 2 - 0.1
             for here, there in zip((drive.begin, *drive.points), drive.points, strict=False):
@@ -138,11 +139,9 @@ class Bench:
                     continue  # Gerade heraus.
                 for name, block in self.blocks.items():
                     depth = block.depth(here, there, radius_mm)
-                    if depth < 0.01 or name in reached:
-                        continue
                     if name in own and drive.is_feed:
-                        reached.add(name)  # Ab jetzt fräst es hier.
-                    else:
+                        milled[name] = max(depth, milled.get(name, 0.0))
+                    elif depth > milled.get(name, 0.0) + 0.01:
                         found[name] = max(depth, found.get(name, 0.0))
         return found
 
@@ -201,6 +200,10 @@ class Bench:
             )
         )
         return new
+
+    def take_back(self, offsets: Offsets) -> None:
+        """Nimm das letzte Nullen in diesem Nullpunktsystem zurück."""
+        self._now_knows(self.places.with_zero_taken_back(offsets.system))
 
     def _now_knows(self, places: WorkPlaces) -> None:
         """Schreibe es auf die Platte und lies es wieder. Nichts davon darf verloren gehen."""

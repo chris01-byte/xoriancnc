@@ -61,7 +61,7 @@ from core.tool_table import (
     ToolTableStore,
 )
 from core.typed_line import act_of, obstacle_to
-from core.zero_history import PLACES, Cause, by_axis
+from core.zero_history import PLACES, Cause, Change, by_axis
 from core.zero_points import Act, ZeroPoints, origin_number
 
 _LOGGER = logging.getLogger("xoriand.commands")
@@ -354,6 +354,8 @@ class MachineCommandService:
             if setting.name == "wcs.zero_axis":
                 params = setting.params
                 self.programs.touches(str(params["wcs"]), cast(AxisName, params["axis"]))
+            if setting.takes_back is not None:
+                self.programs.touched_by_mistake(setting.takes_back)
 
     def _taking_back(self, params: Mapping[str, object], now: ZeroPoints) -> _Setting:
         """Er nimmt eine Änderung aus dem Verlauf zurück.
@@ -380,7 +382,7 @@ class MachineCommandService:
         nothing = Act(now.system)
         values = by_axis(change.taken_back(now))
         order = {"place": change.place, "values": values}
-        return _Setting("wcs.take_back", order, nothing, Cause("taken_back"))
+        return _Setting("wcs.take_back", order, nothing, Cause("taken_back"), change)
 
     @asynccontextmanager
     async def _alone(self) -> AsyncIterator[None]:
@@ -969,6 +971,7 @@ class _Setting:
     params: Mapping[str, object]
     act: Act
     cause: Cause = field(default_factory=lambda: Cause("button"))
+    takes_back: Change | None = None
 
 
 def _choosing(params: Mapping[str, object], _: ZeroPoints) -> _Setting:
