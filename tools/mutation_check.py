@@ -90,10 +90,6 @@ RECORDER = "core/preview/recorder.py"
 WHEREABOUTS = "core/preview/whereabouts.py"
 WORK_PLACE = "core/work_place.py"
 ZEROED_WITH = "core/zeroed_with.py"
-ZEROED_WITH = "core/zeroed_with.py"
-ZEROED_WITH = "core/zeroed_with.py"
-ZEROED_WITH = "core/zeroed_with.py"
-ZEROED_WITH = "core/zeroed_with.py"
 SPINDLE_WATCH = "core/preview/spindle_watch.py"
 JOB = "core/preview/job.py"
 ARCS = "core/preview/arcs.py"
@@ -104,6 +100,9 @@ PREVIEWS = "core/preview/service.py"
 UNSAFE_CODE = "core/unsafe_code.py"
 ROUTE = "core/route.py"
 RUN_COPY = "core/run_copy.py"
+PROBE_CYCLES = "core/probe_cycles.py"
+PROBE_SIGNAL = "core/machine/probe_signal.py"
+PROBING = "core/machine/probing.py"
 PROGRAM_CHECK = "core/program_check.py"
 PROGRAM_RUNNER = "core/program_runner.py"
 RELEASE_CHAIN = "core/machine/release_chain.py"
@@ -540,8 +539,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer G55 nennt, hat es für den Service nicht gewählt",
         COMMANDS,
-        "chooses_system=system != now.system, places",
-        "places",
+        "chooses_system=system != now.system, places=frozenset({place}))",
+        "places=frozenset({place}))",
     ),
     Mutation(
         "Die Oberfläche erfährt nicht, dass jemand auch G55 benutzt",
@@ -707,9 +706,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Mit berichtigter Länge gilt die falsche Bezugshöhe weiter",
-        COMMANDS,
-        "        if measured_with is not None and not any(\n",
-        "        if False and not any(\n",
+        MACHINE_NOTES,
+        "        if now is None or not self.fits_mm:\n",
+        "        if True:\n",
     ),
     Mutation(
         "Ein neuer Fräser unter der alten Nummer macht die Bezugshöhe unbrauchbar",
@@ -1258,8 +1257,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "LinuxCNC startet mit den Längen aus der Tabelle statt mit den zuletzt gültigen",
         SIMULATOR,
-        "            self._parameters.stored_notes().tool_deviations,\n",
-        "",
+        "            notes.tool_deviations,\n",
+        "            (),\n",
     ),
     Mutation(
         "Nach einem Neustart nennt der Startdialog nicht, was zuletzt steckte",
@@ -2217,7 +2216,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch wer etwas Getipptes zurücknimmt, hat nichts berührt",
         PROGRAM_RUNNER,
-        '        if change.cause.kind != "button" or change.place not in COORDINATE_SYSTEMS:\n',
+        "        if not by_hand or change.place not in COORDINATE_SYSTEMS:\n",
         "        if change.place not in COORDINATE_SYSTEMS:\n",
     ),
     Mutation(
@@ -3274,8 +3273,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Beim Nullen zählt die Höhe der Spindel statt der Spitze",
         PROGRAM_RUNNER,
-        "            (x, y, z - tool.length_mm),\n",
-        "            (x, y, z),\n",
+        "            (x, y, z - tool.length_mm),\n            is_top",
+        "            (x, y, z),\n            is_top",
     ),
     Mutation(
         "Neben der Sperre wegen einer Verschiebung steht noch die Frage nach der Höhe",
@@ -3304,16 +3303,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit einer anderen Z-Achse gilt die alte Bezugshöhe weiter",
         PARAMETERS,
-        "            self.notes.change(length_reference=None, places=WorkPlaces())\n"
-        '            return "axes"\n',
-        '            self.notes.change(places=WorkPlaces())\n            return "axes"\n',
+        '    "length_reference": None,\n',
+        "",
     ),
     Mutation(
         "Mit anderen Achsen gilt noch, was auf dem Tisch stand",
         PARAMETERS,
-        "            self.notes.change(length_reference=None, places=WorkPlaces())\n"
-        '            return "axes"\n',
-        '            self.notes.change(length_reference=None)\n            return "axes"\n',
+        '    "places": WorkPlaces(),\n',
+        "",
     ),
     Mutation(
         "Nach einem Stromausfall gilt der Tisch als bekannt",
@@ -3324,8 +3321,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Welche Höhe beim Nullen von Z die Spitze hatte, zählt auch beim Nullen von X",
         PROGRAM_RUNNER,
-        'is_top=axis == "z",',
-        "is_top=True,",
+        'is_top=axis == "z",\n            is_edge=axis != "z" and',
+        'is_top=True,\n            is_edge=axis != "z" and',
     ),
     Mutation(
         "Ein bestätigter Fräser fragt vor jedem Start wieder",
@@ -3474,9 +3471,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Wer beim Bezugswerkzeug nur nachsieht, macht die Bezugshöhe ungültig",
-        COMMANDS,
-        "dict.fromkeys((reference.fits_mm[0], *stored, length_mm))",
-        "dict.fromkeys((reference.fits_mm[0], length_mm))",
+        MACHINE_NOTES,
+        "*(() if stored is None else (stored.length_mm,)), length_mm)",
+        "length_mm)",
     ),
     Mutation(
         "Eine leere oder unlesbare Profildatei gilt als lesbar",
@@ -7012,14 +7009,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Probelauf ist nicht mehr gesperrt",
         STATE_MACHINE,
-        '= ("dry_run", "probe")\n',
-        '= ("probe",)\n',
-    ),
-    Mutation(
-        "Antasten ist nicht mehr gesperrt",
-        STATE_MACHINE,
-        '= ("dry_run", "probe")\n',
         '= ("dry_run",)\n',
+        "= ()\n",
     ),
     Mutation(
         "Ein früherer Not-Aus beendet das nächste Einschalten",
@@ -7079,7 +7070,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jogs bremst die Freigabekette nicht",
         RELEASE_CHAIN,
-        '"motion.feed-hold", "motion.jog-stop")',
+        '"motion.feed-hold", JOG_STOP_PIN)',
         '"motion.feed-hold")',
     ),
     Mutation(
@@ -7613,13 +7604,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jog 60-mal zu schnell",
         OPERATIONS,
-        'params["velocity_mm_min"] / 60.0)\n',
+        'self._jog_speed(params["velocity_mm_min"]))\n',
         'params["velocity_mm_min"])\n',
     ),
     Mutation(
         "Schritt 60-mal zu schnell",
         OPERATIONS,
-        "_signed(direction, velocity_mm_min / 60.0)",
+        "_signed(direction, self._jog_speed(velocity_mm_min))",
         "_signed(direction, velocity_mm_min)",
     ),
     Mutation(
@@ -11520,12 +11511,6 @@ FAULTS: tuple[Mutation, ...] = (
         "if False:",
     ),
     Mutation(
-        "Beim Umsetzen eines alten Profils wird aus dem Öffner des Tasters ein Schließer",
-        PROFILE,
-        '"normally_closed" if probe["input"].get("invert") else "normally_open"',
-        '"normally_open"',
-    ),
-    Mutation(
         "Achsen mit Referenz von Hand kommen vor allen anderen",
         PROFILE,
         "default=-1) + 1",
@@ -11576,8 +11561,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Not-Aus und Endschalter dürfen sich einen Eingang teilen",
         PROFILE_CHECK,
-        '    if kinds <= {"limit"} or kinds <= _FAULTS:\n',
-        '    if kinds <= {"limit", "estop"} or kinds <= _FAULTS:\n',
+        '    if kinds <= {"limit"} or kinds <= _FAULTS or kinds == _FEELERS:\n',
+        '    if kinds <= {"limit", "estop"} or kinds <= _FAULTS or kinds == _FEELERS:\n',
     ),
     Mutation(
         "Referenzschalter und Endschalter am falschen Ende dürfen sich einen Eingang teilen",
@@ -11981,8 +11966,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein fehlender Taster sieht aus wie ein freier",
         SIMULATOR,
-        'return inputs.get("probe", False if is_imagined else None)',
-        'return inputs.get("probe", False)',
+        '{"tripped": inputs.get(name), ',
+        '{"tripped": inputs.get(name, False), ',
     ),
     Mutation(
         "Auch bei eingeschalteter Maschine fährt eine Achse vom Endschalter weg",
@@ -12534,8 +12519,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die MDI-Zeile erfährt nicht, welche Drehzahl gerade gilt",
         COMMANDS,
-        "                self._control.basis().rpm_word,\n",
-        "                1.0,\n",
+        "                basis.rpm_word,\n                b",
+        "                1.0,\n                b",
     ),
     Mutation(
         "M53 P0 in einem Programm sperrt den Start nicht",
@@ -13820,12 +13805,6 @@ FAULTS: tuple[Mutation, ...] = (
         '"172.0.0.0/8"',
     ),
     Mutation(
-        "Ein altes Simulatorprofil mit hoher Tasternummer lädt nicht mehr",
-        PROFILE,
-        '{**probe, "input": {"input": 0, "contact": contact}}',
-        '{**probe, "input": {"input": probe["input"].get("gpio"), "contact": contact}}',
-    ),
-    Mutation(
         "Die Pinliste der Karte verdrängt den Grund des Fehlstarts",
         CONTROL,
         "            if says_nothing(text):\n",
@@ -13922,6 +13901,669 @@ FAULTS: tuple[Mutation, ...] = (
         "Ebenso beim Warten auf eine Umdrehung der Spindel",
         DRIVER,
         '    "Was waiting for index on motion id",\n',
+        "",
+    ),
+    Mutation(
+        "Ein Taster darf so schnell suchen, dass er bricht",
+        PROFILE_CHECK,
+        "    if way > feeler.overtravel_mm:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Bremsweg nach einer Berührung ist nur halb so lang gerechnet",
+        PROFILE,
+        "return speed**2 / accel_mm_s2 + speed",
+        "return speed**2 / (2 * accel_mm_s2) + speed",
+    ),
+    Mutation(
+        "Wie spät das Signal kommt, zählt beim Bremsweg nicht",
+        PROFILE,
+        " + speed * _SIGNAL_TAKES_SECONDS\n",
+        "\n",
+    ),
+    Mutation(
+        "Gerechnet wird mit der schnellsten statt der langsamsten Achse",
+        PROFILE_CHECK,
+        "slowest = min(axis.max_accel_mm_s2 for axis in axes)",
+        "slowest = max(axis.max_accel_mm_s2 for axis in axes)",
+    ),
+    Mutation(
+        "Die genaue Suche darf schneller sein als die erste",
+        PROFILE_CHECK,
+        "    if feeler.fine_feed_mm_min > feeler.fast_feed_mm_min:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Messtaster darf außerhalb des Verfahrwegs stehen",
+        PROFILE_CHECK,
+        '    for name, value in (("x", toolsetter.x_mm), ("y", toolsetter.y_mm)):\n',
+        "    for name, value in ():\n",
+    ),
+    Mutation(
+        "Der Taster darf mit einem Endschalter an einem Eingang hängen",
+        PROFILE_CHECK,
+        "kinds == _FEELERS:\n",
+        "kinds & _FEELERS:\n",
+    ),
+    Mutation(
+        "Ein Taster als Schließer warnt nicht",
+        PROFILE_CHECK,
+        "            if use.kind in _FEELERS and not use.signal.is_normally_closed:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Ein altes Simulatorprofil mit Taster lädt nicht mehr",
+        PROFILE,
+        "    if not is_simulated or not isinstance(probe, dict)",
+        "    if True or not isinstance(probe, dict)",
+    ),
+    Mutation(
+        "Auch an einer Karte rät der Service die Werte des Tasters",
+        PROFILE,
+        "    if not is_simulated or not isinstance(probe, dict)",
+        "    if not isinstance(probe, dict)",
+    ),
+    Mutation(
+        "Ein breites Werkzeug steht neben dem Messtaster am Ende des Verfahrwegs",
+        PROFILE,
+        'away = -radius_mm if self.tooth_direction == "plus" else radius_mm',
+        'away = radius_mm if self.tooth_direction == "plus" else -radius_mm',
+    ),
+    Mutation(
+        "Mit dem Taster darin dreht die Spindel",
+        PROBE_SIGNAL,
+        "return [SPINDLE_CONDITION] if self._probe is not None else []",
+        "return []",
+    ),
+    Mutation(
+        "Ein ausgesteckter Taster macht jede Messung am Messtaster unmöglich",
+        PROBE_SIGNAL,
+        "self._is_told_apart = probe is not None and probe != toolsetter",
+        "self._is_told_apart = False",
+    ),
+    Mutation(
+        "Das Prellen des Tasters kommt bei LinuxCNC an",
+        PROBE_SIGNAL,
+        "RELEASED_AFTER_SECONDS: Final = 0.05",
+        "RELEASED_AFTER_SECONDS: Final = 0.0",
+    ),
+    Mutation(
+        "Eine Berührung kommt 50 ms zu spät an",
+        PROBE_SIGNAL,
+        '"setp xorian-touch.on-delay 0",',
+        '"setp xorian-touch.on-delay 0.05",',
+    ),
+    Mutation(
+        "Eine Berührung beim Joggen hält die Achse nicht an",
+        PROBE_SIGNAL,
+        '"net xorian-touched xorian-touched.out => xorian-jog-stop.in-01",',
+        '"net xorian-touched xorian-touched.out",',
+    ),
+    Mutation(
+        "Solange der Taster etwas berührt, joggt niemand mehr weg",
+        PROBE_SIGNAL,
+        '"net xorian-touched xorian-touched.out => xorian-jog-stop.in-01",',
+        '"net xorian-touch => xorian-jog-stop.in-01",',
+    ),
+    Mutation(
+        "Beim Joggen bremst LinuxCNC selbst, ohne Rampe",
+        CONFIGURATION,
+        '"NO_PROBE_JOG_ERROR = 1",',
+        '"NO_PROBE_JOG_ERROR = 0",',
+    ),
+    Mutation(
+        "Hängt etwas zwischen Kette und Bremse, bremst die Freigabekette keinen Jog",
+        RELEASE_CHAIN,
+        "{' '.join([*BRAKE_PINS[:-1], jog_stop])}",
+        "{' '.join(BRAKE_PINS[:-1])}",
+    ),
+    Mutation(
+        "Dem Echtzeitteil sagt niemand, dass der Taster steckt",
+        PINS,
+        'self._component["probe-is-in"] = is_in',
+        'self._component["probe-is-in"] = False',
+    ),
+    Mutation(
+        "Dem Echtzeitteil sagt niemand, dass der Taster stecken kann",
+        PINS,
+        'self._component["probe-may-be-in"] = may_be_in',
+        'self._component["probe-may-be-in"] = is_in',
+    ),
+    Mutation(
+        "Der Maschinenprozess erfährt nicht, was vor dem Neustart steckte",
+        CONFIGURATION,
+        '*([] if last_tool is None else [f"LAST_TOOL = {last_tool}"]),',
+        "",
+    ),
+    Mutation(
+        "Der Service sagt dem Generator nicht, was vor dem Neustart steckte",
+        SIMULATOR,
+        "            notes.tool_in_spindle,\n",
+        "            None,\n",
+    ),
+    Mutation(
+        "Mit dem Taster in der Spindel ist das Joggen nicht begrenzt",
+        CONFIGURATION,
+        'f"PROBE_JOG = {fastest}",',
+        '"PROBE_JOG = 100000",',
+    ),
+    Mutation(
+        "Mit dem Taster joggt die Achse so schnell wie ohne",
+        OPERATIONS,
+        "return min(wanted_mm_min, self._probing.jog_limit_mm_min) / 60.0",
+        "return wanted_mm_min / 60.0",
+    ),
+    Mutation(
+        "Mit ausgelöstem Taster joggt die Achse schnell weiter",
+        PROBING,
+        "return _JOGS_WITH_A_CONTACT_MM_MIN if touches else self._setup.jog_mm_min",
+        "return self._setup.jog_mm_min",
+    ),
+    Mutation(
+        "Kann der Taster nur stecken, joggt die Achse so schnell wie ohne",
+        PROBING,
+        "        if not self.may_hold_the_probe:\n            return math.inf\n",
+        "        if not self.holds_the_probe:\n            return math.inf\n",
+    ),
+    Mutation(
+        "Ein Programm wartet ohne ein Wort auf die Spindel, weil der Taster steckt",
+        OPERATIONS,
+        "        if shall_turn and is_in and not self._probe_would_turn:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem abgebrochenen Wechsel auf den Taster dreht die Spindel",
+        TOOL_DATA,
+        "wanted = () if aborted is None else aborted.wanted\n    return tool",
+        "wanted = ()\n    return tool",
+    ),
+    Mutation(
+        "Nach einem Neustart dreht die Spindel mit dem Taster",
+        TOOL_DATA,
+        "tool in {in_spindle, last_tool, *wanted}",
+        "tool in {in_spindle, *wanted}",
+    ),
+    Mutation(
+        "Angetastet wird auch, wenn niemand weiß, was in der Spindel steckt",
+        OPERATIONS,
+        "        if not self._tool_change.is_told or self._tool_change.aborted is not None:\n"
+        "            # SAFETY: Every contact",
+        "        if False:\n            # SAFETY: Every contact",
+    ),
+    Mutation(
+        "Angetastet wird auch mit einem Fräser",
+        PROBING,
+        '        if name == "probe" and not self.holds_the_probe:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Taster fährt auf den Messtaster",
+        PROBING,
+        '        if name == "toolsetter" and self.holds_the_probe:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Angetastet wird bei laufender Spindel",
+        PROBING,
+        "        if readings.spindle_is_switched_on(self._driver.stat):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein ausgelöster Taster beginnt zu suchen",
+        PROBING,
+        "        if inputs[name]:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein ausgesteckter Taster beginnt zu suchen",
+        PROBING,
+        "        if name not in self.proven:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Taster, der immer ausgelöst war, gilt als geprüft",
+        PROBING,
+        "                self._has_shown[name] = False\n",
+        "                self._has_shown[name] = True\n",
+    ),
+    Mutation(
+        "Nach dem Wiedereinsetzen des Tasters prüft niemand sein Kabel",
+        PROBING,
+        'is_away = name == "probe" and not self.holds_the_probe',
+        "is_away = False",
+    ),
+    Mutation(
+        "Nach dem Einschalten prüft niemand das Kabel des Tasters",
+        PROBING,
+        "            if is_away or not self._driver.powered:\n",
+        "            if is_away:\n",
+    ),
+    Mutation(
+        "Löst der andere Taster aus, misst der eine trotzdem",
+        PROBING,
+        "        if self._is_tripped:\n            other = ",
+        "        if False:\n            other = ",
+    ),
+    Mutation(
+        "Es zählt die erste, schnelle Berührung",
+        PROBING,
+        "self._cycle.contacts.append(Contact(axis, sign, second))\n        return second[index]",
+        "self._cycle.contacts.append(Contact(axis, sign, first))\n        return first[index]",
+    ),
+    Mutation(
+        "Die zweite Suche ist so schnell wie die erste",
+        PROBING,
+        "second = yield from self._search(axis, further, motion.fine_mm_min)",
+        "second = yield from self._search(axis, further, motion.fast_mm_min)",
+    ),
+    Mutation(
+        "Zwei Berührungen an verschiedenen Stellen zählen als eine",
+        PROBING,
+        "_AGREE_WITHIN_MM: Final = 0.3",
+        "_AGREE_WITHIN_MM: Final = 30.0",
+    ),
+    Mutation(
+        "Der Taster hebt nach der Messung nicht ab",
+        PROBING,
+        "        yield from self._back_off(axis, second[index] - sign * motion.retract_mm, "
+        "begins_at)\n",
+        "",
+    ),
+    Mutation(
+        "In einer engen Nut hebt der Taster in die andere Wand ab",
+        PROBING,
+        "yield from self._traverse({axis: min(wanted, begins_at, key=lambda to: abs(to - here))})",
+        "yield from self._traverse({axis: wanted})",
+    ),
+    Mutation(
+        "Ein klemmender Taster fällt nach dem Abheben nicht auf",
+        PROBING,
+        "        yield from self._driver.wait_at_most(lambda: not self._is_tripped, "
+        "_FREE_WITHIN_SECONDS)\n"
+        "        if self._is_tripped:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Taster fährt über das Ende des Verfahrwegs hinaus",
+        PROBING,
+        'return max(lowest, min(place, limits["max_position_limit"] - _INSIDE_THE_LIMIT_MM))',
+        "return place",
+    ),
+    Mutation(
+        "Auf dem Weg um die Ecke zählt eine Berührung nicht",
+        PROBING,
+        "        if obstacle is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Um die Ecke fährt der Taster ohne Rücksicht auf seine Kugel",
+        PROBING,
+        "beside = y - y_sign * (distance + radius + motion.retract_mm)",
+        "beside = y - y_sign * distance",
+    ),
+    Mutation(
+        "An der Außenecke misst er die Kante in Y neben dem Teil",
+        PROBING,
+        "edge + x_sign * (radius + distance)",
+        "edge - x_sign * (radius + distance)",
+    ),
+    Mutation(
+        "An der Außenecke sucht er weiter, als die Kante liegen kann",
+        PROBING,
+        'yield from self._touch("y", y_sign, motion, until=y)',
+        'yield from self._touch("y", y_sign, motion)',
+    ),
+    Mutation(
+        "Beim Suchen gilt der Regler für den Vorschub",
+        PROBING,
+        '        yield from self._enter("M50 P0")\n',
+        "",
+    ),
+    Mutation(
+        "Zum Messtaster fährt Z nicht zuerst ganz nach oben",
+        PROBING,
+        '        yield from self._traverse({"z": 0.0})\n'
+        '        yield from self._traverse({"x": at["x"], "y": at["y"]})\n',
+        '        yield from self._traverse({"x": at["x"], "y": at["y"]})\n',
+    ),
+    Mutation(
+        "Nach dem Messen der Länge bleibt Z unten",
+        PROBING,
+        "        yield from self._with_fixed_feed(self._down_to(lowest, motion))\n"
+        '        yield from self._traverse({"z": 0.0})\n',
+        "        yield from self._with_fixed_feed(self._down_to(lowest, motion))\n",
+    ),
+    Mutation(
+        "Ohne Werkzeug drückt die Spannmutter den Messtaster zusammen",
+        PROBING,
+        'yield from self._touch("z", -1, motion, until=lowest)',
+        'yield from self._touch("z", -1, motion)',
+    ),
+    Mutation(
+        "Findet die Suche nichts, zählt ihr Ende als Berührung",
+        PROBING,
+        "        if not stat.probe_tripped:\n            return None\n",
+        "",
+    ),
+    Mutation(
+        "Eine Berührung neben dem Weg zählt",
+        PROBING,
+        "        if not low - _ARRIVED_WITHIN_MM <= contact[index] <= high + _ARRIVED_WITHIN_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ist der Taster schon ausgelöst, zählt die Stelle, an der die Achse steht",
+        PROBING,
+        "        if self._is_tripped:\n            # SAFETY: LinuxCNC would report",
+        "        if False:\n            # SAFETY: LinuxCNC would report",
+    ),
+    Mutation(
+        "Bei gedrehtem Nullpunkt sucht der Taster schräg",
+        PROBING,
+        'words = " ".join(f"{name}{value:.9f}" for name, value in zip("XYZ", place, '
+        "strict=True))\n"
+        '        yield from self._travel(f"G38.3 {words} F{feed_mm_min:.9f}")',
+        'words = f"{axis.upper()}{place[index]:.9f}"\n'
+        '        yield from self._travel(f"G38.3 {words} F{feed_mm_min:.9f}")',
+    ),
+    Mutation(
+        "Nach dem Antasten gelten nicht mehr die Befehle des Bedieners",
+        OPERATIONS,
+        "        self._typed_modes = modes_of(self._driver.stat)\n"
+        "        self._to_restore, self._aligned = self._offsets, False\n"
+        "        yield from self._enter(PROGRAM_START_CODES)\n"
+        "        yield from self._probing",
+        "        yield from self._enter(PROGRAM_START_CODES)\n        yield from self._probing",
+    ),
+    Mutation(
+        "Das Angetastete liegt um eine alte Verschiebung daneben",
+        OPERATIONS,
+        "        if shifted:\n            # SAFETY: As in zeroing",
+        "        if False:\n            # SAFETY: As in zeroing",
+    ),
+    Mutation(
+        "Ein gedrehtes System nimmt eine angetastete Stelle an",
+        OPERATIONS,
+        "        if self._offsets.rotation_deg:\n"
+        "            raise OperationError(\n"
+        '                f"{wcs.upper()} ist gedreht. Angetastete',
+        "        if False:\n"
+        "            raise OperationError(\n"
+        '                f"{wcs.upper()} ist gedreht. Angetastete',
+    ),
+    Mutation(
+        "Übernommen wird in dem System, das gerade gilt",
+        OPERATIONS,
+        "        if self._offsets.wcs != wcs:\n"
+        "            yield from self._select_wcs(wcs)\n"
+        "        if self._offsets.rotation_deg:\n"
+        "            raise OperationError(\n"
+        '                f"{wcs.upper()} ist gedreht. Angetastete',
+        "        if self._offsets.rotation_deg:\n"
+        "            raise OperationError(\n"
+        '                f"{wcs.upper()} ist gedreht. Angetastete',
+    ),
+    Mutation(
+        "Die Kante liegt um den Durchmesser der Kugel daneben",
+        PROBE_CYCLES,
+        "return contact.place - offset + contact.sign * tool.diameter_mm / 2.0",
+        "return contact.place - offset - contact.sign * tool.diameter_mm / 2.0",
+    ),
+    Mutation(
+        "Der seitliche Versatz des Tasters zählt nicht",
+        PROBE_CYCLES,
+        "return contact.place - offset + contact.sign",
+        "return contact.place + contact.sign",
+    ),
+    Mutation(
+        "Die Oberfläche liegt um den Radius der Kugel zu tief",
+        PROBE_CYCLES,
+        'Measured({"z": round(contacts[0].at[2] - tool.length_mm, _ACCURATE_TO_DIGITS)})',
+        'Measured({"z": round(contacts[0].at[2] - tool.length_mm - tool.diameter_mm / 2.0, '
+        "_ACCURATE_TO_DIGITS)})",
+    ),
+    Mutation(
+        "Die Oberfläche kommt ohne die Länge des Tasters heraus",
+        PROBE_CYCLES,
+        "round(contacts[0].at[2] - tool.length_mm, _ACCURATE_TO_DIGITS)",
+        "round(contacts[0].at[2], _ACCURATE_TO_DIGITS)",
+    ),
+    Mutation(
+        "Die gemessene Länge hat das falsche Vorzeichen",
+        PROBE_CYCLES,
+        "round(contacts[0].at[2] - order.reference.height_mm, _ACCURATE_TO_DIGITS)",
+        "round(order.reference.height_mm - contacts[0].at[2], _ACCURATE_TO_DIGITS)",
+    ),
+    Mutation(
+        "Eine unmögliche Länge zählt als gemessen",
+        PROBE_CYCLES,
+        "        if not 0.0 < length_mm <= _LONGEST_TOOL_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein schief liegender Ring fällt nicht auf",
+        PROBE_CYCLES,
+        "    if abs(in_x - in_y) > _ROUND_WITHIN_MM:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein falscher Durchmesser des Rings fällt nicht auf",
+        PROBE_CYCLES,
+        "    if abs(diameter - order.tool.diameter_mm) > _TIP_DIFFERS_AT_MOST_MM:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Beim Kalibrieren zählt eine Sehne statt des Durchmessers",
+        PROBE_CYCLES,
+        "y_upper, y_lower, x_upper, x_lower = (contact.place for contact in contacts[2:])",
+        "x_upper, x_lower, y_upper, y_lower = (contact.place for contact in contacts[:4])",
+    ),
+    Mutation(
+        "Ein Ergebnis gilt für immer",
+        PROBE_CYCLES,
+        "        if machine is None or self._clock() >= result.ends_at:\n",
+        "        if machine is None:\n",
+    ),
+    Mutation(
+        "Ein Ergebnis gilt auch nach dem Verlust der Referenz",
+        PROBE_CYCLES,
+        "        if not all(homed[axis] for axis in AXES) or now is None",
+        "        if now is None",
+    ),
+    Mutation(
+        "Ein Ergebnis gilt auch mit einem anderen Werkzeug",
+        PROBE_CYCLES,
+        "now is None or number != tool.number:\n",
+        "now is None:\n",
+    ),
+    Mutation(
+        "Ein Ergebnis gilt auch, wenn jemand die Maße des Tasters geändert hat",
+        PROBE_CYCLES,
+        "        if now.differs_from(tool):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Ergebnis gilt auch, nachdem jemand einen Nullpunkt gesetzt hat",
+        PROBE_CYCLES,
+        "return not zero.changed_from(result.zero) - {SYSTEM}",
+        "return True",
+    ),
+    Mutation(
+        "Wer nur ein anderes System wählt, verliert das Ergebnis",
+        PROBE_CYCLES,
+        "return not zero.changed_from(result.zero) - {SYSTEM}",
+        "return not zero.changed_from(result.zero)",
+    ),
+    Mutation(
+        "Eine alte Kennung übernimmt das neue Ergebnis",
+        PROBE_CYCLES,
+        "            or result.id != result_id\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem nächsten Ablauf gilt das alte Ergebnis noch",
+        PROBE_CYCLES,
+        "        self._order, self._result = order, None\n",
+        "        self._order = order\n",
+    ),
+    Mutation(
+        "Angetastet wird mit einem Fräser, der unter der Nummer des Tasters steht",
+        PROBE_CYCLES,
+        "        if tool is None or not is_a_probe or tool.diameter_mm <= 0:\n",
+        "        if tool is None or tool.diameter_mm <= 0:\n",
+    ),
+    Mutation(
+        "Ein Taster ohne Länge misst Oberflächen",
+        PROBE_CYCLES,
+        '        if kind == "surface" and tool.length_mm <= 0:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Planfräser wird in der hohlen Mitte gemessen",
+        PROBE_CYCLES,
+        "        if tool.diameter_mm > setter.plate_diameter_mm:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Messtaster wird mit einem Werkzeug ohne Länge eingerichtet",
+        PROBE_CYCLES,
+        "        elif tool.length_mm <= 0:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Ohne Werkzeug sucht Z bis auf den Messtaster hinunter",
+        PROBE_CYCLES,
+        "lowest = reference.height_mm + _STAYS_ABOVE_MM",
+        "lowest = reference.height_mm - 50.0",
+    ),
+    Mutation(
+        "Gemessen wird ein anderes Werkzeug, als der Bediener glaubt",
+        PROBE_CYCLES,
+        "        if named is not None and named != number:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Steht der Messtaster woanders, gilt seine alte Höhe weiter",
+        PROBE_CYCLES,
+        "        if reference.at_mm != (setter.x_mm, setter.y_mm):\n            raise",
+        "        if False:\n            raise",
+    ),
+    Mutation(
+        "Mit berichtigter Länge gilt die Höhe des Messtasters weiter",
+        PROBE_CYCLES,
+        "        why = reference.why_outdated(basis.tools)\n"
+        "        if why is not None:\n"
+        '            raise _not_available(f"{why} Bitte den Messtaster neu einrichten.")\n',
+        "",
+    ),
+    Mutation(
+        "Die Oberfläche hält einen versetzten Messtaster für eingerichtet",
+        PROBE_CYCLES,
+        "            if reference is not None and reference.at_mm != (setter.x_mm, setter.y_mm):\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine Außenspindel, die noch ausläuft, reißt den Taster ab",
+        COMMANDS,
+        '            if spindle is None or spindle["at_rest"] is False:\n'
+        '                text = "Die Spindel steht noch nicht.',
+        '            if False:\n                text = "Die Spindel steht noch nicht.',
+    ),
+    Mutation(
+        "Die Zahl beim Übernehmen hat das falsche Vorzeichen",
+        COMMANDS,
+        "zero = {axis: at - positions.get(axis, 0.0) for axis, at in spot.items()}",
+        "zero = {axis: at + positions.get(axis, 0.0) for axis, at in spot.items()}",
+    ),
+    Mutation(
+        "Der Service nimmt eine angetastete Stelle auch in einem gedrehten System an",
+        COMMANDS,
+        "        if now.offsets(system).rotation_deg:\n"
+        '            text = f"{wcs.upper()} ist gedreht. Angetastete',
+        '        if False:\n            text = f"{wcs.upper()} ist gedreht. Angetastete',
+    ),
+    Mutation(
+        "Eine Zahl für eine Achse, die niemand angetastet hat, fällt nicht auf",
+        COMMANDS,
+        "        if not positions.keys() <= spot.keys():\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach dem Übernehmen weiß der Service nicht, dass dort ein Teil steht",
+        COMMANDS,
+        "            if setting.applies is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Referenziert Z von Hand neu, gilt die alte Höhe des Messtasters weiter",
+        COMMANDS,
+        "self._control.notes.change(length_reference=None, toolsetter_reference=None)",
+        "self._control.notes.change(length_reference=None)",
+    ),
+    Mutation(
+        "Mit anderen Achswerten gilt die alte Höhe des Messtasters weiter",
+        PARAMETERS,
+        '    "toolsetter_reference": None,\n',
+        "",
+    ),
+    Mutation(
+        "In MDI schaltet jemand die Spindel mit dem Taster darin ein",
+        TYPED_LINE,
+        "        if turns and (puts_it_in if is_new else holds_the_probe):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "„T99 M6 M3“ in MDI dreht den Taster",
+        TYPED_LINE,
+        "(puts_it_in if is_new else holds_the_probe)",
+        "(not is_new and holds_the_probe)",
+    ),
+    Mutation(
+        "Ein Programm, das den Taster dreht, darf starten",
+        PROGRAM_CHECK,
+        "        findings.extend(_with_the_probe(preview.turning_tools, situation))\n",
+        "",
+    ),
+    Mutation(
+        "Ein Programm darf starten, obwohl vielleicht noch der Taster steckt",
+        PROGRAM_CHECK,
+        "        elif tool.number == situation.in_spindle and may_be_in(\n",
+        "        elif False and may_be_in(\n",
+    ),
+    Mutation(
+        "Die Startprüfung erfährt nicht, welches Werkzeug der Taster ist",
+        PROGRAM_RUNNER,
+        "probe_tool=None if self._profile.probe is None else self._profile.probe.tool,",
+        "probe_tool=None,",
+    ),
+    Mutation(
+        "Die Vorschau meldet nicht, womit sich die Spindel dreht",
+        RECORDER,
+        "        self._turning.setdefault(number, UsedTool(number, self.line))\n",
+        "",
+    ),
+    Mutation(
+        "Dreht die Spindel erst nach dem Wechsel in derselben Zeile, zählt das alte Werkzeug",
+        RECORDER,
+        '            if not block.has("m", 6.0):\n                self._note_turning()\n',
+        "            self._note_turning()\n",
+    ),
+    Mutation(
+        "Wer Angetastetes zurücknimmt, dessen Teil steht für den Service noch auf dem Tisch",
+        PROGRAM_RUNNER,
+        'by_hand = change.cause.kind in {"button", "probe"}',
+        'by_hand = change.cause.kind == "button"',
+    ),
+    Mutation(
+        "Wie hoch das angetastete Teil ist, merkt sich niemand",
+        PROGRAM_RUNNER,
+        '                is_top=axis == "z",\n                is_edge=axis != "z",\n',
+        '                is_top=False,\n                is_edge=axis != "z",\n',
+    ),
+    Mutation(
+        "Im Protokoll fehlt der Name für das Antasten",
+        APP,
+        '    "probing": "Antasten",\n',
         "",
     ),
 )
