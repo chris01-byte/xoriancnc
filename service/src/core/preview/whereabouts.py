@@ -79,6 +79,8 @@ class Trace:
         Maschine aus, etwa dem zum Wechseln."""
         self._is_placed = (False, False)
         """X und Y stehen an einer solchen."""
+        self._begins_at_zero = False
+        """Es beginnt genau dort, wo sein Nullpunkt liegt, und fräst noch nicht."""
         self._has_cut = False
         self._has_arrived = False
         self._arrived_at: float = math.inf
@@ -123,7 +125,7 @@ class Trace:
         if kind == "probe":
             self._first.forget_since(self._descent.since)  # Dorthin wollte es, und es tastet nur.
         if zero is not self._zero:
-            self._work_from(system, zero)
+            self._work_from(system, zero, begin)
         if tool is not self._tool:
             self._take(tool)
         lowest_mm = end[2] if len(points) == 1 else min(point[2] for point in points)
@@ -143,10 +145,11 @@ class Trace:
             self._has_arrived = False
         if not self._has_arrived:
             is_on_top = begins_on_top, ends_on_top
+            was_here = all(self._is_placed)
             self._come_closer(line, begin, points, names(), goes, is_sideways, is_on_top)
             if self._has_arrived:
                 self._arrive(begin[2] if stays_down else math.inf)
-                if is_sideways and kind == "feed":
+                if is_sideways and kind == "feed" and not was_here:
                     kind = "rapid"  # So kommt es erst hierher, auch wenn es das im Vorschub tut.
         had_chosen_height = self._chose_height
         self._chose_height = had_chosen_height or names_height()
@@ -243,7 +246,17 @@ class Trace:
         if self._patch is not None and self._patch.is_only_a_way_to(height_mm):
             self._air_mm, self._patch = max(self._air_mm, self._patch.air_mm), None
 
-    def _work_from(self, system: int, zero: Zero) -> None:
+    def _work_from(self, system: int, zero: Zero, begin: Point) -> None:
+        """Ab jetzt zählt dieser Nullpunkt.
+
+        Wer X, Y und Z genullt hat, beginnt oft gleich dort mit dem Vorschub. Das Programm nennt X
+        und Y dann nicht. SAFETY: That holds for this zero point only. Whoever goes on to another
+        one has yet to get there.
+        """
+        begins_here = self._nth == 1 and math.dist(begin[:2], zero[:2]) <= _SAME_MM
+        if begins_here or (self._begins_at_zero and not self._has_cut):
+            self._begins_at_zero = begins_here
+            self._is_placed, self._has_arrived = (begins_here, begins_here), False
         self._close_patch()
         self._zero, self._air_mm = zero, _NONE_YET
         if zero not in self._sites and len(self._sites) < _MOST_SITES:
@@ -332,7 +345,10 @@ class Trace:
                     leg = self._leg(line, here, there)
                     is_known = is_seen or (is_its_own and is_cut)
                     if not is_known and other.meets(leg, is_cut=is_cut):
-                        cut = leads_to if is_its_own else None
+                        # SAFETY: It may go down as fast and deep as it likes to where it mills,
+                        # but not onto the very spot where the tip has just stood.
+                        lands = isinstance(leads_to, _Descent) and other.is_touched_at(there)
+                        cut = leads_to if is_its_own and not lands else None
                         other.legs.add(self._nth, leg, is_from_here=is_from_here, cut=cut)
                         other.seen_in, is_seen = leads_to, is_its_own and is_unclear
                 here = there
@@ -618,6 +634,12 @@ class _Other:
         self._look_at(self._beside)
         air_mm = self.place.free_above_mm if self.place.tool == unmeasured else None
         self.alert_mm = math.inf if air_mm is None else air_mm - LOWER_MM
+
+    def is_touched_at(self, at: Point) -> bool:
+        """Melde, ob genau hier eben jemand genullt hat, ohne dass schon ein Programm dort war."""
+        return not self.place.is_outlined and any(
+            area.wider(CLEARANCE_MM).has(at) for area in self.place.areas
+        )
 
     def is_milled_at(self, at: Point) -> None:
         """Hier fräst es selbst, und vielleicht hat dort schon jemand gefräst oder genullt."""

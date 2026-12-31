@@ -1701,8 +1701,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die erste Anfahrt im Vorschub gilt als Schnitt",
         WHEREABOUTS,
-        '                if is_sideways and kind == "feed":\n',
-        "                if False:\n",
+        'if is_sideways and kind == "feed" and not was_here:',
+        "if False:",
     ),
     Mutation(
         "Ganz oben im Vorschub zur Seite gilt als gefräst",
@@ -2286,10 +2286,34 @@ FAULTS: tuple[Mutation, ...] = (
         "dict.fromkeys((reference.fits_mm[0], length_mm))",
     ),
     Mutation(
+        "Eine leere oder unlesbare Profildatei gilt als lesbar",
+        PROFILE_MANAGER,
+        "is_missing = is_active and not self._is_readable(name)",
+        "is_missing = is_active and not self._path_for(name).exists()",
+    ),
+    Mutation(
+        "Eine leere Profildatei gilt als lesbar",
+        PROFILE_MANAGER,
+        "return bool(self.read(name).strip())",
+        "return bool(self.read(name)) or True",
+    ),
+    Mutation(
+        "Eine unlesbare Profildatei heißt auch noch „von Hand geändert“",
+        PROFILE_MANAGER,
+        "is_changed = is_active and not is_missing and self._is_changed_by_hand(state)",
+        "is_changed = is_active and self._is_changed_by_hand(state)",
+    ),
+    Mutation(
+        "Fehlt die Datei des aktiven Profils, lautet jede vom Start angeblich anders",
+        PROFILE_MANAGER,
+        "return None if text is None else text.encode()",
+        "return None",
+    ),
+    Mutation(
         "Ohne seine Datei fehlt das aktive Profil in der Liste",
         PROFILE_MANAGER,
-        "        if active is not None and not any(one.active for one in descriptors):\n",
-        "        if False:\n",
+        "names = {*self._names(), *([] if active is None else [active])}",
+        "names = {*self._names()}",
     ),
     Mutation(
         "Ohne seine Datei ist auch der aktivierte Wortlaut nicht mehr zu bekommen",
@@ -2303,6 +2327,42 @@ FAULTS: tuple[Mutation, ...] = (
         WORK_PLACE,
         "(one + other for one, other in zip(offsets.origin, offsets.g92, strict=True))",
         "(one for one, _ in zip(offsets.origin, offsets.g92, strict=True))",
+    ),
+    Mutation(
+        "Wer dort beginnt, wo er eben genullt hat, wird ohne Grund gefragt",
+        WHEREABOUTS,
+        "begins_here = self._nth == 1 and math.dist(begin[:2], zero[:2]) <= _SAME_MM",
+        "begins_here = False",
+    ),
+    Mutation(
+        "Vom eigenen Nullpunkt aus gilt auch der andere Schraubstock als erreicht",
+        WHEREABOUTS,
+        "if begins_here or (self._begins_at_zero and not self._has_cut):",
+        "if begins_here:",
+    ),
+    Mutation(
+        "Beginnt es gleich am Nullpunkt mit dem Vorschub, gilt das als Weg dorthin",
+        WHEREABOUTS,
+        'if is_sideways and kind == "feed" and not was_here:',
+        'if is_sideways and kind == "feed":',
+    ),
+    Mutation(
+        "Im Eilgang hinab auf die eben angetastete Stelle fragt niemand",
+        WHEREABOUTS,
+        "cut = leads_to if is_its_own and not lands else None",
+        "cut = leads_to if is_its_own else None",
+    ),
+    Mutation(
+        "Auch neben der angetasteten Stelle hinab fragt der Dialog",
+        WHEREABOUTS,
+        "area.wider(CLEARANCE_MM).has(at) for area in self.place.areas",
+        "area.wider(BEYOND_MM).has(at) for area in self.place.areas",
+    ),
+    Mutation(
+        "Nullt er für das nächste Stück neu, fragt der Dialog nach demselben Eilgang wieder",
+        WHEREABOUTS,
+        "return not self.place.is_outlined and any(",
+        "return any(",
     ),
     Mutation(
         "Schräg hinab über das eigene Teil gilt als sicher",
@@ -3779,14 +3839,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Liste verschweigt, dass jemand das aktive Profil geändert hat",
         PROFILE_MANAGER,
-        "name == active and is_changed)",
-        "False)",
+        "is_active, is_changed, is_missing)",
+        "is_active, False, is_missing)",
     ),
     Mutation(
         "Jedes Profil der Liste heißt von Hand geändert",
         PROFILE_MANAGER,
-        "name == active and is_changed)",
-        "is_changed)",
+        "is_changed = is_active and not is_missing and self._is_changed_by_hand(state)",
+        "is_changed = not is_missing and self._is_changed_by_hand(state)",
     ),
     Mutation(
         "Ein Profil, das schon einmal galt, lässt sich löschen",

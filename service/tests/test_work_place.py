@@ -838,7 +838,7 @@ def test_the_program_itself_shows_the_height_of_its_part(bench: Bench) -> None:
 )
 def test_where_it_begins_to_mill_it_goes_down_as_it_likes(bench: Bench, text: str) -> None:
     """Wo es gleich fräst, hat es sich selbst ausgesucht. Sonst käme die Frage vor jedem Stück."""
-    for stands_at in ((150.0, 30.0, 0.0), (200.0, 60.0, -75.0)):
+    for stands_at in ((150.0, 30.0, 0.0), (200.0, 60.0, -75.0), (203.0, 63.0, -75.0)):
         bench.places = WorkPlaces(is_complete=True)
         bench.go(*stands_at)
         assert bench.look(text, FLAT, "flat").lines == []
@@ -986,6 +986,61 @@ def test_who_zeroes_tells_of_a_part(bench: Bench) -> None:
     bench.drive(bench.look(DOWN_FIRST, HIGH, "high"), "high.ngc", stops_after=2)
     bench.go(300.0, 200.0, 0.0)
     assert not bench.look(DOWN_FIRST, FLAT, "flat").asks
+
+
+@pytest.mark.parametrize("lift_mm", [0.0, 20.0, math.inf])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "G2 X0 Y0 Z-1 I6 J0 F600\nG0 Z5\n",
+        "G1 Z-1 F600\nG1 X40\nG1 Y30\nG0 Z5\n",
+        "G1 Z-1 F600\nG1 X40\nG0 Z5\n",
+        "G0 Z5\nG1 Z-1 F600\nG1 X40\nG1 Y30\nG0 Z5\n",
+        "G1 X20 Z-1 F600\nG1 X40\nG0 Z5\n",
+    ],
+)
+def test_who_begins_where_he_has_zeroed_is_not_asked(
+    bench: Bench, text: str, lift_mm: float
+) -> None:
+    """Hinfahren, X, Y und Z nullen, Start. Das Programm nennt X und Y vorher nicht, denn dort steht
+    es schon."""
+    for is_complete in (True, False):
+        bench.places = WorkPlaces(is_complete=is_complete)
+        bench.touch(*FLAT.origin[:2], -130.0)
+        for axis in "xyz":
+            assert bench.zero(FLAT, axis) == FLAT
+        bench.go(z=min(0.0, bench.axes[2] + lift_mm))
+        look = bench.look(f"G43\n{text}", FLAT, "flat")
+        assert not look.asks and not look.hits
+        assert not bench.run(f"G43\n{text}", FLAT, "flat").asks
+
+
+def test_beginning_at_the_zero_point_does_not_excuse_everything(bench: Bench) -> None:
+    """# SAFETY: Von dort im Eilgang hinab geht es ins Teil. Und wer von dort zum anderen
+    Schraubstock fährt, ist da noch lange nicht."""
+    for is_complete in (True, False):
+        bench.places = WorkPlaces(is_complete=is_complete)
+        bench.touch(*HIGH.origin[:2], -90.0)
+        for axis in "xyz":
+            bench.zero(HIGH, axis)
+        for beside_mm, asks in ((0.0, True), (0.9, True), (-3.5, False)):
+            bench.go(HIGH.origin[0] + beside_mm, HIGH.origin[1])
+            for begins in ("", "G0 X0 Y0\n") if beside_mm == 0.0 else (f"G0 X{beside_mm} Y0\n",):
+                text = f"G43\nG0 Z5\n{begins}G0 Z-15\nG1 X40 F600\nG0 Z5\n"
+                look = bench.look(text, HIGH, "high")
+                assert (look.asks, bool(look.hits)) == (asks, asks), (text, look.work.meetings)
+    # Am Nullpunkt des hohen, und was sonst noch auf dem Tisch steht, weiß niemand.
+    bench.places = WorkPlaces()
+    bench.go(*HIGH.origin[:2], -90.0 + 50.0 + 5.0)
+    to_the_flat = f"G43\nG0 Z6\nG52 X140 Z-40\nG0 Z45\nG0 X5 Y5\nG0 Z5\n{MILLS}G52 X0 Z0\n"
+    assert bench.look(to_the_flat, HIGH, "flat").lines == [4, 5]
+    # Einmal bestätigt, fragt es auch dann nicht, wenn er für das nächste Stück neu nullt.
+    bench.places = WorkPlaces(is_complete=True)
+    for asks in (True, False, False):
+        bench.touch(*HIGH.origin[:2], -90.0)
+        bench.zero(HIGH)
+        text = "G43\nG0 Z5\nG0 X0 Y0\nG0 Z-15\nG1 X40 F600\nG0 Z5\n"
+        assert bench.run(text, HIGH, "high").asks is asks
 
 
 def test_zeroing_on_a_neighbour_leaves_it_on_the_table(bench: Bench) -> None:

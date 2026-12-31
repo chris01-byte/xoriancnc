@@ -155,16 +155,19 @@ Schraubstöcke sind nie genau gleich hoch. Nicht im Weg ist ein Arbeitsplatz nur
    zwei Teile dürfen dicht nebeneinander stehen. So rät es auch der Dialog: Z ganz nach oben, dann über das eigene Teil.
    Zwischen zwei eigenen Stellen gilt das nur, wenn sie höchstens 50 mm auseinander sind und dort kein bekanntes Teil
    steht, und im Umkreis von 50 mm um eine Stelle, an der eben jemand genullt hat, gar nicht: Vielleicht ist das schon das
-   neue Teil. Wo es gleich zum ersten Mal fräst, darf ein Programm am eigenen Teil so tief hinab, wie es will.
+   neue Teil. Wo es gleich zum ersten Mal fräst, darf ein Programm am eigenen Teil so tief hinab, wie es will. Nur im
+   Eilgang genau auf die Stelle, an der eben jemand genullt hat, darf es das nicht: Dort stand die Spitze gerade auf dem
+   Teil (B-324).
 4. Auf demselben Weg ist nach einer Bestätigung schon ein Programm bis zu seinem Ende gekommen. Das gilt, bis dort ein
    anderes fräst oder jemand nullt, und auch danach, wenn der Weg über jedem Schnitt an diesem Teil liegt. Sonst fragte
    der Dialog in einer Serie bei jedem Stück, und wer immer dasselbe bestätigt, liest nicht mehr. Ein Programm erkennt
    der Service dabei am Inhalt, nicht am Namen: Mancher speichert jedes Teil als „job.ngc“.
 
 Manches CAM schreibt jede Fahrt mit `G1`, auch die zum Teil. Als Schnitt gilt deshalb nur, was tiefer liegt als die Höhe,
-in der es kurz davor fuhr, und nie die erste Fahrt zu seinem Teil. Nennt ein Programm keine Höhe, zählt eine Fahrt nicht,
-von der aus es gleich noch tiefer geht. Hielte der Service sie für einen Schnitt, hätte das Programm überall gefräst, wo
-es entlangfuhr, und dort stünde angeblich nichts anderes mehr.
+in der es kurz davor fuhr, und nie die erste Fahrt zu seinem Teil. Steht das Werkzeug beim Start schon genau am
+Nullpunkt, ist es dort angekommen: Viele nullen X, Y und Z und beginnen gleich mit `G1 Z-1` (B-323). Nennt ein Programm
+keine Höhe, zählt eine Fahrt nicht, von der aus es gleich noch tiefer geht. Hielte der Service sie für einen Schnitt,
+hätte das Programm überall gefräst, wo es entlangfuhr, und dort stünde angeblich nichts anderes mehr.
 
 Nach einem Update, einem Stromausfall oder mit geänderten Achsen kennt der Service vielleicht nicht alles. Dann fragt er
 einmal auch ohne bekanntes Teil, wenn ein Programm nicht zuerst ganz oben über sein eigenes fährt, und sagt dazu, dass er
