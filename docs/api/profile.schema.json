@@ -309,9 +309,9 @@
         "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Unter dieser Nummer steht er in der Werkzeugtabelle, etwa 99. Mit ihm in der Spindel lässt sie sich nicht einschalten." },
         "input": { "$ref": "#/$defs/input_signal", "description": "Eingang, an dem er hängt. Im Simulator ohne Bedeutung." },
         "overtravel_mm": { "$ref": "#/$defs/overtravel" },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Vorschub der ersten Suche und auf dem Weg um eine Ecke. Danach muss die Achse innerhalb von overtravel_mm stehen." },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Vorschub der zweiten, genauen Suche. Bei 60 mm/min misst sie auf etwa 0,002 mm genau." },
-        "max_search_distance_mm": { "type": "number", "minimum": 5, "maximum": 500, "description": "Weiter sucht er nicht." },
+        "fast_feed_mm_min": { "type": "number", "minimum": 5, "description": "Vorschub der ersten Suche und auf dem Weg um eine Ecke. Danach muss die Achse innerhalb von overtravel_mm stehen." },
+        "fine_feed_mm_min": { "type": "number", "minimum": 5, "description": "Vorschub der zweiten, genauen Suche. Bei 60 mm/min misst sie auf etwa 0,002 mm genau." },
+        "max_search_distance_mm": { "type": "number", "minimum": 5, "maximum": 500, "description": "Weiter sucht er in keiner Richtung. Nur um eine Außenecke herum fährt er so weit, wie der Bediener es dort angibt." },
         "retract_distance_mm": { "type": "number", "minimum": 0.5, "maximum": 50, "description": "So weit hebt er nach jeder Berührung ab." }
       },
       "required": ["tool", "input", "overtravel_mm", "fast_feed_mm_min", "fine_feed_mm_min", "max_search_distance_mm", "retract_distance_mm"],
@@ -323,11 +323,11 @@
       "properties": {
         "x_mm": { "type": "number", "description": "Mitte seiner Tastfläche in Maschinenkoordinaten." },
         "y_mm": { "type": "number", "description": "Mitte seiner Tastfläche in Maschinenkoordinaten." },
-        "plate_diameter_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide statt in der Mitte." },
+        "plate_diameter_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "So breit ist seine Tastfläche. Bei breiteren Werkzeugen kommt es darauf an, wo ihre tiefste Stelle liegt: in der Mitte oder außen an den Schneiden. Danach fragt die Bedienoberfläche." },
         "input": { "$ref": "#/$defs/input_signal", "description": "Eingang, an dem er hängt. Hängt er mit dem Taster an einem, steht hier derselbe." },
         "overtravel_mm": { "$ref": "#/$defs/overtravel" },
-        "fast_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Vorschub der ersten Suche. Danach muss Z innerhalb von overtravel_mm stehen." },
-        "fine_feed_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Vorschub der zweiten, genauen Suche." },
+        "fast_feed_mm_min": { "type": "number", "minimum": 5, "description": "Vorschub der ersten Suche und auf dem letzten Stück zu ihm hin. Danach muss die Achse innerhalb von overtravel_mm stehen." },
+        "fine_feed_mm_min": { "type": "number", "minimum": 5, "description": "Vorschub der zweiten, genauen Suche." },
         "retract_distance_mm": { "type": "number", "minimum": 0.5, "maximum": 50, "description": "So weit hebt Z nach der ersten Berührung ab." }
       },
       "required": ["x_mm", "y_mm", "plate_diameter_mm", "input", "overtravel_mm", "fast_feed_mm_min", "fine_feed_mm_min", "retract_distance_mm"],

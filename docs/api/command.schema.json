@@ -438,7 +438,7 @@
     },
     "params.tool.table.update": {
       "type": "object",
-      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht. Rechnet LinuxCNC ein Werkzeug mit anderen Maßen, und es geht nebenbei so mit, wie es in der Tabelle steht, lehnt der Service mit confirmation_required ab: Zuerst entscheidet jemand, welche gelten.",
+      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht. Hat das Werkzeug in der Spindel danach eine andere Länge, und galt bisher seine alte, gilt sofort die neue. Nur wenn Z im geltenden Nullpunktsystem mit ihm und dieser alten Länge genullt ist, bleibt sie, bis jemand das Werkzeug neu nennt: Beide gehören zusammen. Eine Meldung sagt, was gilt. Rechnet LinuxCNC ein Werkzeug mit anderen Maßen, und es geht nebenbei so mit, wie es in der Tabelle steht, lehnt der Service mit confirmation_required ab: Zuerst entscheidet jemand, welche gelten.",
       "properties": {
         "tools": { "$ref": "tool.schema.json#/$defs/tools" },
         "based_on": {
@@ -518,8 +518,11 @@
     },
     "params.probe.tool_length": {
       "type": "object",
-      "description": "Vermisst dieses Werkzeug am Messtaster. Z fährt zuerst ganz nach oben und dann darüber. Bei probe.calibrate_toolsetter muss seine Länge in der Werkzeugtabelle stimmen: Aus ihr folgt die Bezugshöhe.",
-      "properties": { "tool": { "$ref": "probe.schema.json#/$defs/tool" } },
+      "description": "Vermisst dieses Werkzeug am Messtaster. Z fährt zuerst ganz nach oben und dann darüber, das letzte Stück im Suchgang. Bei probe.calibrate_toolsetter muss seine Länge in der Werkzeugtabelle stimmen: Aus ihr folgt die Bezugshöhe. Hängt das Werkzeug laut Tabelle auch ganz oben noch tiefer als der Messtaster hoch ist, lehnt der Service mit not_available ab.",
+      "properties": {
+        "tool": { "$ref": "probe.schema.json#/$defs/tool" },
+        "lowest_point": { "$ref": "probe.schema.json#/$defs/lowest_point" }
+      },
       "required": ["tool"],
       "additionalProperties": false
     },

@@ -118,7 +118,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
 | `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
-| `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft | Die Achse fährt |
+| `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft. In die Richtung, in der gerade etwas gegen Taster oder Messtaster drückt, lehnt er mit `not_available` ab, ebenso bei `jog.increment` (ADR-0031) | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
 | `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available` | LinuxCNC hat die Zeile angenommen |
@@ -133,17 +133,17 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
 | `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
 | `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
-| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet | LinuxCNC rechnet mit ihr |
+| `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet. Hat das Werkzeug in der Spindel danach eine andere Länge, gilt sie sofort, außer Z ist mit ihm und seiner alten genullt | LinuxCNC rechnet mit ihr |
 | `tool.set_in_spindle` | LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr | Beides gilt |
 | `position.measure_from_here` | Die jetzige Stelle merken. Danach nennt `position.measured` den Weg von dort. Ohne Referenz einer Achse ist sie vergessen | Sie ist gemerkt |
 | `tool.length_reference.set` | Die jetzige Höhe merken. Dagegen rechnet der Service Werkzeuglängen (ADR-0030). Mit `wrong_tool` lehnt er ab, solange nicht feststeht, was in der Spindel steckt, oder der Bediener etwas anderes nennt | Sie ist gemerkt |
 | `tool.length_from_position` | Die Länge des Werkzeugs nennen, das jetzt denselben Punkt berührt. An der Tabelle ändert das nichts. Steckt das Werkzeug, mit dem die Bezugshöhe gemerkt ist, merkt sich der Service, dass auch diese Länge zu ihr passt. Mit `not_available` lehnt er ab, solange es keine Bezugshöhe gibt, die Länge ihres Werkzeugs berichtigt ist oder die Länge keine sein kann | Die Antwort nennt sie |
-| `probe.edge` | Eine Kante in der genannten Richtung suchen (ADR-0031), so wie jeder Antastablauf: schnell suchen, abheben, langsam suchen, abheben | Er fährt |
+| `probe.edge` | Eine Kante in der genannten Richtung suchen (ADR-0031), so wie jeder Antastablauf: schnell suchen, abheben, langsam suchen, abheben. Die Regler für Vorschub und Eilgang wirken dabei nicht | Er fährt |
 | `probe.surface` | Eine Oberfläche suchen, senkrecht nach unten. Hat der Taster in der Werkzeugtabelle keine Länge, lehnt er mit `not_available` ab | Er fährt |
 | `probe.corner_outside` | Zuerst die Kante in X suchen, dann um die Ecke herum und die Kante in Y suchen. Reicht der Platz für den Bogen nicht, lehnt er mit `limit_violation` ab | Er fährt |
 | `probe.corner_inside` | Von innen zuerst die Kante in X suchen, dann die in Y | Er fährt |
 | `probe.bore` | In einer Bohrung oder Tasche nach rechts, links, hinten und vorn suchen. Danach steht der Taster in ihrer Mitte | Er fährt |
-| `probe.tool_length` | Z ganz nach oben, über den Messtaster, ihn nach unten suchen und wieder ganz nach oben. Gesucht wird nur bis 5 mm über seine Bezugshöhe. Ist er nicht eingerichtet, lehnt er mit `not_available` ab | Er fährt |
+| `probe.tool_length` | Z ganz nach oben, bis kurz vor den Messtaster, im Suchgang darüber, ihn nach unten suchen und wieder ganz nach oben. Gesucht wird nur bis 5 mm über seine Bezugshöhe. Ist er nicht eingerichtet, ist das Werkzeug laut Tabelle zu lang, um darüberzufahren, oder ist es breiter als die Tastfläche und niemand sagt, wo es am tiefsten ist, lehnt er mit `not_available` ab | Er fährt |
 | `probe.calibrate_length` | Die Länge des Tasters messen: Er sucht nach unten, über der Fläche, an der die Bezugshöhe gemerkt ist. Gibt es keine, lehnt er mit `not_available` ab | Er fährt |
 | `probe.calibrate_tip` | In einem Ring von bekanntem Durchmesser messen, wie groß die Kugel wirkt | Er fährt |
 | `probe.calibrate_toolsetter` | Wie `probe.tool_length`, mit einem Werkzeug von bekannter Länge. Heraus kommt die Bezugshöhe des Messtasters, und sie gilt sofort | Er fährt |
@@ -154,7 +154,8 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 Alle Antastabläufe lehnt er ab
 
 - mit `wrong_tool`, solange nicht sicher das richtige Werkzeug steckt: am Teil der Taster, am Messtaster jedes andere;
-- mit `busy`, solange die Spindel eingeschaltet ist;
+- mit `busy`, solange die Spindel eingeschaltet ist oder noch ausläuft. Misst niemand ihre Drehzahl, zählt dafür nach dem Ausschalten
+  die Zeit `spindle.spinup_s` aus dem Profil;
 - mit `not_available`, solange der Taster ausgelöst ist, sein Signal sich seit dem Einschalten noch nicht gezeigt hat
   oder er nicht im Profil steht.
 

@@ -243,16 +243,20 @@
       "type": "object",
       "description": "Z fährt ganz nach oben, dann über diese Stelle, sucht nach unten bis höchstens lowest_mm und fährt wieder ganz nach oben. search_mm zählt hier nicht.",
       "properties": {
-        "at": {
-          "type": "object",
-          "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
-          "required": ["x", "y"],
-          "additionalProperties": false
-        },
+        "at": { "$ref": "#/$defs/place", "description": "Hier sucht Z." },
+        "center": { "$ref": "#/$defs/place", "description": "Mitte des Messtasters." },
+        "clear_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So weit von seiner Mitte weg kann ihn das Werkzeug sicher nicht berühren. Näher heran geht es im Suchgang: Ein zu langes Werkzeug stößt dort seitlich an." },
         "lowest_mm": { "type": "number" },
         "motion": { "$ref": "probe.schema.json#/$defs/motion" }
       },
-      "required": ["at", "lowest_mm", "motion"],
+      "required": ["at", "center", "clear_mm", "lowest_mm", "motion"],
+      "additionalProperties": false
+    },
+    "place": {
+      "type": "object",
+      "description": "Eine Stelle auf dem Tisch in Maschinenkoordinaten.",
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+      "required": ["x", "y"],
       "additionalProperties": false
     },
     "params.probe.apply": {
@@ -289,9 +293,10 @@
       "type": "object",
       "description": "Was in der neuen Datei steht. Daran erkennt der Maschinenprozess, ob LinuxCNC sie übernommen hat.",
       "properties": {
-        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } }
+        "tools": { "type": "array", "items": { "$ref": "#/$defs/tool_data" } },
+        "length_counts": { "type": "boolean", "description": "Hat das Werkzeug in der Spindel damit eine andere Länge, und galt bisher seine alte, gilt gleich die neue." }
       },
-      "required": ["tools"],
+      "required": ["tools", "length_counts"],
       "additionalProperties": false
     },
     "tool_data": {

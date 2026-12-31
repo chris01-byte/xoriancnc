@@ -46,7 +46,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unsafe_code` | das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau |
 | `spindle_unable` | so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0 |
-| `probe_in_spindle` | die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann |
+| `probe_in_spindle` | die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann, oder das Programm fährt mit ihm im Vorschub und tastet nirgends mit ihm an |
 | `tool_length_zero` | LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an |
 | `tool_length_mismatch` | ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite |
 | `tool_length_unused` | das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt |

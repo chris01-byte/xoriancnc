@@ -104,10 +104,14 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Taster                   | `probe`             | Messgerät mit Kugel, das wie ein Werkzeug in der Spindel steckt (ADR-0031). |
 | Nachgeben                | `overtravel_mm`     | So weit weicht ein Taster nach der Berührung aus, ohne Schaden zu nehmen. |
 | Antastergebnis           | `probe_result`      | Was ein Ablauf gemessen hat. Zum Nullpunkt wird es erst, wenn der Bediener es übernimmt. |
-| Kalibrieren              | `calibrate`         | Messen, wie groß die Tastkugel wirkt, oder wie hoch der Messtaster steht. |
-| Signalprobe              | `proven`            | Der Bediener tippt den Taster einmal an, und die Steuerung sieht das Signal kommen und gehen. Vorher sucht sie nicht. |
+| Messtaster einrichten    | `calibrate_toolsetter` | Einmal mit einem Werkzeug bekannter Länge messen, wie hoch er steht. Danach misst er alle anderen. |
+| Kugel des Tasters        | `tip`, `calibrate_tip` | Kugel am Ende des Tasters. Ihr Durchmesser steht in der Werkzeugtabelle. In einem Ring lässt sich messen, wie groß sie wirkt. |
+| Länge des Tasters        | `calibrate_length`  | Gemessen an der Fläche, an der die Bezugshöhe gemerkt ist, nie am Messtaster. |
+| Antippen                 | `proven`            | Der Bediener tippt den Taster einmal an, und die Steuerung sieht das Signal kommen und gehen. Vorher sucht sie nicht. |
 | Suchweg                  | `max_search_distance_mm` | So weit sucht der Taster höchstens, bis er etwas berührt. |
-| Tastkugel                | `tip`               | Kugel am Ende des Tasters. Ihr Durchmesser steht in der Werkzeugtabelle. |
+| Tastfläche               | `plate_diameter_mm` | Obere Fläche des Messtasters, auf die ein Werkzeug drückt. |
+| Tiefste Stelle           | `lowest_point`      | Wo ein breites Werkzeug zuerst ankommt: in der Mitte oder außen an den Schneiden. |
+| Außenecke, Innenecke     | `corner_outside`, `corner_inside` | Ecke des Teils von außen, oder Ecke einer Tasche von innen. |
 | Tastenreihe              | `softkeys`          | Acht feste Plätze rechts am Rand für das, was sich in einer Ansicht tun lässt. Oben hält an, unten setzt in Gang (ADR-0035). |
 | Strecke                  | `measured`          | Weg je Achse, seit jemand „Strecke messen“ gedrückt hat. Nullpunkte ändert das nicht (ADR-0030). |
 | Verlauf der Nullpunkte   | `zero_history`      | Die letzten 50 Änderungen: wann, wodurch, davor und danach (ADR-0030). |

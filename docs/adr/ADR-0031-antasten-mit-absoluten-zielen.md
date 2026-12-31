@@ -34,11 +34,24 @@ Daraus folgt der ganze Schutz:
   leicht: Viele Programme für ein einziges Werkzeug enthalten kein `M6`. Die Startprüfung sperrt solche Programme, MDI
   lehnt `M3` und `M4` ab, und wo beides nichts sieht, etwa in einem Unterprogramm, hält der Echtzeitteil die Spindel
   zurück, und der Maschinenprozess bricht mit einer Meldung ab.
-- Das gilt auch, solange er nur stecken kann: nach einem abgebrochenen Wechsel auf ihn, und nach einem Neustart, wenn er
-  vorher steckte. LinuxCNC beginnt dann mit einer leeren Spindel, was auch wirklich darin ist.
-- Mit dem Taster in der Spindel joggt die Maschine nur so schnell, dass sie nach einer Berührung innerhalb seines
-  Nachgebens steht. Solange er etwas berührt, geht es nur mit 120 mm/min: Niemand außer dem Bediener weiß, in welcher
-  Richtung es frei ist.
+- SAFETY: Die Startprüfung sperrt auch ein Programm, das mit ihm im Vorschub fährt und nirgends mit ihm antastet. An
+  einer Spindel mit eigenem Schalter steht kein `M3` darin, und es drückte den Taster wie einen Fräser in das Teil
+  (B-363).
+- Das alles gilt auch, solange er nur stecken kann: während LinuxCNC auf ihn wartet, nach einem abgebrochenen Wechsel
+  und nach einem Neustart. LinuxCNC beginnt dann mit einer leeren Spindel, was auch wirklich darin ist. Der Service
+  schreibt deshalb auf, was stecken kann, das alte und das neue Werkzeug, bis jemand nachgesehen hat (B-361).
+
+### Joggen mit dem Taster
+
+SAFETY: Beim Vorfahren von Hand geht ein Taster am leichtesten kaputt. Deshalb gilt, solange er steckt oder stecken kann:
+
+- Die Achsen joggen nur so schnell, dass sie nach einer Berührung innerhalb seines Nachgebens stehen.
+- Mit höchstens 120 mm/min geht es, solange einer der beiden ausgelöst ist, und bis sich sein Signal gezeigt hat: Ohne
+  Stecker hielte nichts die Achse an (B-369). Joggt gerade eine zweite Achse schneller, hält sie an (B-362).
+- In die Richtung, in der die Berührung kam, joggt keine Achse weiter, bis er wieder frei ist. Nach einem „Stopp“
+  drückt er vielleicht noch gegen das Teil, und zwölf Schritte zu 1 mm fuhren ihn 12 mm hinein (B-364). Alle anderen
+  Richtungen bleiben frei, denn welche hinausführt, sieht nur der Bediener. Ist die Achse 20 mm zurück und er noch
+  immer ausgelöst, klemmt er, und die Sperre endet.
 
 Der **Messtaster** ist etwas anderes: ein fester Schalter auf dem Tisch, der Werkzeuge vermisst. Eine Maschine kann
 einen von beiden haben, beide oder keinen. Im Profil sind es deshalb zwei Abschnitte, `[probe]` und `[toolsetter]`.
@@ -55,8 +68,14 @@ einen von beiden haben, beide oder keinen. Im Profil sind es deshalb zwei Abschn
   andere Wand.
 - Auch auf dem Weg um eine Ecke oder quer durch eine Bohrung fährt der Taster im Suchgang, immer nur eine Achse. Löst er
   dabei aus, ist etwas im Weg, und der Ablauf endet dort.
+- Ebenso das letzte Stück zum Messtaster. SAFETY: Ein Werkzeug, das ganz oben noch tiefer hängt, als der Messtaster hoch
+  ist, stieß dort im Eilgang seitlich an (B-365). Ist es laut Tabelle so lang, beginnt der Ablauf gar nicht erst.
+- Die Spindel muss stehen. Misst niemand ihre Drehzahl, wartet der Service nach dem Ausschalten so lange, wie sie laut
+  Profil zum Hochlaufen braucht (B-367).
 - Vor jeder Suche muss er frei sein, und nach jedem Abheben wieder. Das Ziel liegt immer im Verfahrweg.
-- Die Regler für den Vorschub wirken nicht (`M50 P0`). Danach stellt der Abgleich aus ADR-0025 alles wieder her.
+- Die Regler für Vorschub und Eilgang wirken dabei nicht, auch nicht beim Abheben (`M50 P0`). Nur ganz nach oben und bis
+  kurz vor den Messtaster fährt die Maschine so schnell, wie der Regler für den Eilgang steht. Danach stellt der
+  Abgleich aus ADR-0025 alles wieder her.
 - Endet ein Ablauf vorzeitig, fährt nichts mehr von selbst. Wohin es frei ist, sieht nur der Bediener.
 - Angehalten wird mit „Stopp“, wie alles andere. Ein eigenes Kommando `probe.abort` gibt es nicht mehr.
 
@@ -79,6 +98,9 @@ Beide Generatoren benutzen denselben Baustein:
   einen Eingang, geht das nicht, und die Bedingung entfällt.
 - Eine Berührung kommt sofort durch, ein Loslassen erst nach 50 ms. So sieht LinuxCNC kein Prellen, und die Genauigkeit
   leidet nicht.
+- SAFETY: LinuxCNC bricht eine Fahrt nur dort ab, wo eine Berührung beginnt. War der Messtaster dauernd ausgelöst, etwa
+  mit einem gebrochenen Kabel, fuhr der Taster 36 mm in das Teil, ohne dass etwas anhielt. Jeder der beiden hat deshalb
+  seine eigene Flanke, und kommt eine zweite Berührung dazu, fällt das gemeinsame Signal für einen Takt ab (B-371).
 - Beim Joggen hält nicht mehr LinuxCNC die Achse an, sondern `motion.jog-stop`, mit Rampe (B-359). Dafür steht
   `NO_PROBE_JOG_ERROR` in der INI. Bei Programmen und Referenzfahrt bleibt es bei der Reaktion von LinuxCNC.
 
@@ -96,6 +118,9 @@ Beide Generatoren benutzen denselben Baustein:
 | Kugel kalibrieren | in einem Ring bekannter Größe | wirksamer Durchmesser der Kugel |
 | Messtaster einrichten | wie Werkzeuglänge, mit einem Werkzeug bekannter Länge | seine Bezugshöhe |
 
+SAFETY: An der Außenecke zählt nur, was die Kugel mit ihrer Seite berührt. Stand der Taster schon neben der Ecke, streift
+sie sie bloß, und die Kante läge bis 1,4 mm daneben. Dann endet der Ablauf ohne Ergebnis (B-368).
+
 Zum Kalibrieren genügt der Innenring eines Kugellagers, der auf wenige Tausendstel stimmt. Dass die Kugel rund läuft,
 prüft es nicht: Das stellt man am Taster mit einer Messuhr ein.
 
@@ -103,7 +128,9 @@ prüft es nicht: Das stellt man am Taster mit einer Messuhr ein.
 
 Messen ändert keinen Nullpunkt. Das Ergebnis steht im Status, und erst `probe.apply` macht daraus einen, in dem
 Nullpunktsystem, das der Bediener nennt, und mit einer Zahl je Achse. Es gibt immer nur ein Ergebnis. Es verfällt nach
-zehn Minuten, mit der Referenz, mit jeder Änderung an Nullpunkten und mit jedem anderen Werkzeug (B-56).
+zehn Minuten, mit der Referenz, mit jeder Änderung an Nullpunkten und mit jedem anderen Werkzeug (B-56). Hat es dann noch
+jemand vor sich, bleibt es dort stehen, nur nicht mehr zum Übernehmen: Unter dem Finger läge sonst plötzlich die Taste,
+mit der die Achsen losfahren (B-370).
 
 Übernommen wird mit `G10 L2` auf die gemessene Stelle, gleich wo die Achsen inzwischen stehen. Im Verlauf steht
 „angetastet“, und zurücknehmen lässt es sich wie jede andere Änderung. Für die Startprüfung zählt es wie Nullen mit dem
@@ -121,11 +148,17 @@ Bezugshöhe gemerkt ist. So passt sie zu den Längen aller anderen Werkzeuge.
 
 - Kennt der Service sie, sucht Z nur bis 5 mm darüber. SAFETY: Ohne Werkzeug drückte sonst die Spannmutter den
   Messtaster zusammen.
-- SAFETY: Ein Werkzeug, das breiter ist als die Tastfläche, misst er an der Schneide statt in der Mitte. Ein Planfräser
-  ist dort hohl, seine Länge käme Millimeter zu kurz heraus, und jedes Programm führe um so viel zu tief. Dafür dreht
-  der Bediener vorher eine Schneide nach links oder rechts. Auf welche Seite, nennt der Dialog: auf die, neben der im
-  Verfahrweg mehr Platz ist.
+- SAFETY: Bei einem Werkzeug, das breiter ist als die Tastfläche, kommt es darauf an, wo seine tiefste Stelle liegt. Ein
+  Planfräser ist in der Mitte hohl, ein Bohrer oder Senker hat dort seine Spitze. An der falschen Stelle gemessen, käme
+  beides Millimeter zu kurz heraus, und jedes Programm führe um so viel zu tief (B-366). Der Dialog fragt deshalb,
+  „in der Mitte“ oder „außen an den Schneiden“, und ohne Antwort lehnt der Service ab. Außen dreht der Bediener vorher
+  eine Schneide nach links oder rechts. Auf welche Seite, nennt der Dialog: auf die, neben der im Verfahrweg mehr Platz
+  ist.
 - Speichern geht wie bisher über die Werkzeugtabelle, mit dem Stand, von dem sie ausgeht (B-95).
+- SAFETY: Steckt das Werkzeug, gilt seine neue Länge sofort (`G43 H…`). Vorher rechnete LinuxCNC mit der alten weiter, bis
+  jemand das Werkzeug neu nannte: Auf dem Bildschirm stand Z 15, und die Spitze stand 18 mm im Teil (B-360). Nur wenn Z
+  im geltenden System mit eben diesem Werkzeug und seiner alten Länge genullt ist, bleibt die alte in Kraft, und eine
+  Warnung sagt es. Beide gehören zusammen, und mit einer kürzeren führe die nächste getippte Zeile zu tief.
 
 ### Grenzen im Profil
 
@@ -142,6 +175,8 @@ aus seiner Nummer, sonst gäbe es nichts zu messen. Maße und Längen stehen im 
 
 ## Verworfen
 
+- **Aus der Art des Werkzeugs schließen, wo es am tiefsten ist.** Ein großer Bohrer hat die Spitze in der Mitte, einer mit
+  Wendeplatten nicht, und in der Tabelle steht bei vielen Werkzeugen die Vorgabe.
 - **Der Kugeldurchmesser im Profil.** Er ändert sich mit jeder neuen Tastspitze, und das Profil ist schreibgeschützt.
 - **Nach einem Abbruch von selbst abheben** (ADR-0019). Wer „Stopp“ drückt, will, dass nichts mehr fährt.
 - **Prellen im Service herausrechnen.** LinuxCNC hat die Fahrt dann schon abgebrochen.

@@ -224,7 +224,7 @@ zu 25 s dauern und trägt in `data` das Dokument
 | `unsafe_code` | `block` | Das Programm schreibt Dateien oder führt Befehle des Rechners aus |
 | `unsupported_code` | `block` | Ein Befehl, den es hier nicht gibt, der eine Schutzfunktion abschaltet (`M53 P0`) oder der die Bahn unprüfbar macht: `M61`, `M99` im Hauptprogramm, `M98` mit `L`, `M100` bis `M199`, `M6` ohne `T`, `G10 L0`, Splines, mehrere Umdrehungen in einem Bogen bei `G64 P`, ein voller Kreis nach bestimmten Halbkreisen, ein voller Kreis, den LinuxCNC bei `G41` oder `G42` auslässt, ein Vorschub im selben Satz wie `M6` oder `M66`, Drehzyklen (`G70` bis `G72`), die in LinuxCNC unfertigen Bohrzyklen `G87` und `G88`, ein berechneter Befehl wie `M#1`, kein Programmende, `%` bei eingeschalteter Radiuskorrektur |
 | `spindle_unable` | `block` | Das kann die Spindel laut Profil nicht: `M4`, `G74` und `G84` ohne Ausgang für die Drehrichtung, `G33`, `G33.1`, `G76` und `G95` an jeder Karte, denn einen Drehgeber an der Spindel kennt das Profil noch nicht. `M19` und `G96` gibt es an keiner. Oder ein Vorschub käme, während sie mit der Drehzahl 0 laufen soll, weil das Programm `S0` nennt, auch wenn jemand sie vorher von Hand eingeschaltet hat, oder gar kein `S` und zurzeit keines gilt |
-| `probe_in_spindle` | `block` | Das Programm schaltet die Spindel ein, während der Taster darin steckt oder noch stecken kann, etwa weil es vorher kein Werkzeug wechselt (ADR-0031) |
+| `probe_in_spindle` | `block` | Das Programm schaltet die Spindel ein, während der Taster darin steckt oder noch stecken kann, etwa weil es vorher kein Werkzeug wechselt. Oder es fährt mit ihm im Vorschub und tastet nirgends mit ihm an (ADR-0031) |
 | `tool_length_zero` | `confirm` | Ein Werkzeug hat die Länge 0, und es kommt auf sie an: Das Programm benutzt `G43`, oder es arbeitet nicht nur mit diesem einen. Das zählt auch, wenn beim Start ein anderes steckt oder laut Steuerung keines |
 | `tool_length_mismatch` | `confirm` | Ein Werkzeug arbeitet mit der Länge eines anderen: Nach dem Wechsel fehlt ein `G43`, oder das `H` ist falsch. Setzt das Programm seinen Nullpunkt selbst, zählt jede andere Länge als die, mit der es das tat. Auch eine Korrektur, die X oder Y verschiebt (`G43.1 X…`), gehört hierher, außer das Werkzeug selbst hat diesen Versatz |
 | `tool_length_unused` | `confirm` | Das Programm fährt ohne Längenkorrektur auf eine Höhe über dem Werkstück, auch im Eilgang, obwohl das Werkzeug laut Tabelle eine Länge hat. Oder laut Steuerung steckt gar keines, und in der Tabelle gibt es Längen. Das stimmt nur, wenn Z mit genau diesem Werkzeug und ohne Korrektur gesetzt ist |
@@ -495,25 +495,32 @@ Grundlage ist ADR-0031. Alles dazu steht im Statusfeld `probing`, siehe `probe.s
 | `probe.corner_outside` | neben der Kante in X, höchstens `distance_mm` von der Ecke | `spot.x`, `spot.y` |
 | `probe.corner_inside` | in der Ecke | `spot.x`, `spot.y` |
 | `probe.bore` | in der Bohrung, ungefähr in der Mitte | `spot.x`, `spot.y`, `diameter_mm` |
-| `probe.tool_length` | Werkzeug in der Spindel, Messtaster eingerichtet | `length_mm` |
+| `probe.tool_length` | Werkzeug in der Spindel, Messtaster eingerichtet. Ist es breiter als die Tastfläche: `lowest_point` | `length_mm` |
 | `probe.calibrate_length` | Taster über der Fläche, an der die Bezugshöhe gemerkt ist | `length_mm` |
 | `probe.calibrate_tip` | Taster in einem Ring bekannter Größe | `diameter_mm` |
 | `probe.calibrate_toolsetter` | Werkzeug in der Spindel, dessen Länge in der Tabelle stimmt | Bezugshöhe, gilt sofort |
 | `probe.apply` | ein Ergebnis mit `spot` | Nullpunkt in `wcs` |
 
 Die Antwort auf einen Ablauf kommt, sobald er losfährt. Danach steht er in `probing.running`, die Tätigkeit ist
-`probing`, und am Ende steht `probing.result` da, auch wenn er gescheitert ist (`failure`). Messen ändert keinen
-Nullpunkt und keine Werkzeugtabelle. `probe.apply` nennt das Ergebnis, das der Bediener vor sich hatte. Eine gemessene
-Länge und den Durchmesser der Kugel speichert die UI mit `tool.table.update`, also mit `based_on`.
+`probing`, und am Ende steht `probing.result` da, auch wenn er gescheitert ist (`failure`). Wohin er gerade sucht, steht
+in `probing.directions`. Messen ändert keinen Nullpunkt und keine Werkzeugtabelle. `probe.apply` nennt das Ergebnis, das
+der Bediener vor sich hatte. Eine gemessene Länge und den Durchmesser der Kugel speichert die UI mit
+`tool.table.update`, also mit `based_on`. Steckt das Werkzeug, gilt seine neue Länge sofort, außer Z ist mit ihm und
+seiner alten genullt. Dann bleibt die alte, und eine Meldung sagt es.
 
 Anhalten lässt sich ein Ablauf mit `program.stop`, wie alles andere. Danach fährt nichts von selbst.
 
 SAFETY: Der Service lehnt einen Ablauf ab, solange
 
 - nicht sicher das verlangte Werkzeug steckt (`wrong_tool`), beim Antasten also der Taster,
-- die Spindel eingeschaltet ist oder noch ausläuft (`busy`),
+- die Spindel eingeschaltet ist oder noch ausläuft (`busy`). Misst niemand ihre Drehzahl, zählt dafür die Zeit seit dem
+  Ausschalten, so lange wie `spindle.spinup_s` im Profil,
 - der Taster ausgelöst ist, sein Signal sich noch nicht gezeigt hat oder etwas fehlt, ohne das kein Maß stimmt, etwa die
   Länge des Tasters (`not_available`, `message` nennt den Grund).
+
+SAFETY: Solange der Taster steckt oder stecken kann, joggt keine Achse schneller als `probing.jog_limit_mm_min`, was auch
+immer verlangt ist. Berührt er etwas, während eine Achse joggt oder sucht, joggt sie in dieselbe Richtung nicht weiter, bis
+er wieder frei ist (`not_available`). Alle anderen Richtungen gehen, mit höchstens 120 mm/min.
 
 ## Meilenstein 11: Probelauf und Restzeit
 

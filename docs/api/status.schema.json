@@ -110,7 +110,7 @@
               "type": "array",
               "items": { "type": "integer", "minimum": 0 },
               "uniqueItems": true,
-              "description": "Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt."
+              "description": "Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Endete die Steuerung, bevor jemand einen Wechsel bestätigt hat, stehen hier danach das neue und das vorige. Leer, wenn nichts dagegen spricht, dass number stimmt."
             },
             "confirmed": {
               "type": "boolean",

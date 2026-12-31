@@ -201,9 +201,9 @@ Pflicht: nein. Der Taster, der wie ein Werkzeug in der Spindel steckt (ADR-0031)
 | `tool` | ganze Zahl von 1 bis 9999 | ja | Unter dieser Nummer steht er in der Werkzeugtabelle, etwa 99. Mit ihm in der Spindel lässt sie sich nicht einschalten. |
 | `input` | [Eingang](#eingang) | ja | Eingang, an dem er hängt. Im Simulator ohne Bedeutung. |
 | `overtravel_mm` | Zahl von 0.5 bis 50 | ja | So weit gibt er nach der Berührung nach, ohne Schaden zu nehmen. Steht im Datenblatt, bei verschiedenen Werten zählt der kleinste. |
-| `fast_feed_mm_min` | Zahl über 0 | ja | Vorschub der ersten Suche und auf dem Weg um eine Ecke. Danach muss die Achse innerhalb von overtravel_mm stehen. |
-| `fine_feed_mm_min` | Zahl über 0 | ja | Vorschub der zweiten, genauen Suche. Bei 60 mm/min misst sie auf etwa 0,002 mm genau. |
-| `max_search_distance_mm` | Zahl von 5 bis 500 | ja | Weiter sucht er nicht. |
+| `fast_feed_mm_min` | Zahl ab 5 | ja | Vorschub der ersten Suche und auf dem Weg um eine Ecke. Danach muss die Achse innerhalb von overtravel_mm stehen. |
+| `fine_feed_mm_min` | Zahl ab 5 | ja | Vorschub der zweiten, genauen Suche. Bei 60 mm/min misst sie auf etwa 0,002 mm genau. |
+| `max_search_distance_mm` | Zahl von 5 bis 500 | ja | Weiter sucht er in keiner Richtung. Nur um eine Außenecke herum fährt er so weit, wie der Bediener es dort angibt. |
 | `retract_distance_mm` | Zahl von 0.5 bis 50 | ja | So weit hebt er nach jeder Berührung ab. |
 
 ## `[toolsetter]`
@@ -214,11 +214,11 @@ Pflicht: nein. Der Messtaster: ein fester Schalter auf dem Tisch, der Werkzeugl�
 |---|---|---|---|
 | `x_mm` | Zahl | ja | Mitte seiner Tastfläche in Maschinenkoordinaten. |
 | `y_mm` | Zahl | ja | Mitte seiner Tastfläche in Maschinenkoordinaten. |
-| `plate_diameter_mm` | Zahl von 2 bis 200 | ja | So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide statt in der Mitte. |
+| `plate_diameter_mm` | Zahl von 2 bis 200 | ja | So breit ist seine Tastfläche. Bei breiteren Werkzeugen kommt es darauf an, wo ihre tiefste Stelle liegt: in der Mitte oder außen an den Schneiden. Danach fragt die Bedienoberfläche. |
 | `input` | [Eingang](#eingang) | ja | Eingang, an dem er hängt. Hängt er mit dem Taster an einem, steht hier derselbe. |
 | `overtravel_mm` | Zahl von 0.5 bis 50 | ja | So weit gibt er nach der Berührung nach, ohne Schaden zu nehmen. Steht im Datenblatt, bei verschiedenen Werten zählt der kleinste. |
-| `fast_feed_mm_min` | Zahl über 0 | ja | Vorschub der ersten Suche. Danach muss Z innerhalb von overtravel_mm stehen. |
-| `fine_feed_mm_min` | Zahl über 0 | ja | Vorschub der zweiten, genauen Suche. |
+| `fast_feed_mm_min` | Zahl ab 5 | ja | Vorschub der ersten Suche und auf dem letzten Stück zu ihm hin. Danach muss die Achse innerhalb von overtravel_mm stehen. |
+| `fine_feed_mm_min` | Zahl ab 5 | ja | Vorschub der zweiten, genauen Suche. |
 | `retract_distance_mm` | Zahl von 0.5 bis 50 | ja | So weit hebt Z nach der ersten Berührung ab. |
 
 ## Bausteine

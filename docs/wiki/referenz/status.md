@@ -88,7 +88,7 @@ Was LinuxCNC über das Werkzeug in der Spindel weiß.
 | `tool.number` | ganze Zahl ab 0 | Nummer des Werkzeugs, 0 = keines. |
 | `tool.length_offset_active` | `true`, `false` | true, wenn eine Längenkorrektur gilt (G43). |
 | `tool.length_offset_mm` | Zahl | Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur. |
-| `tool.doubtful_numbers` | Liste aus: ganze Zahl ab 0 | Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Leer, wenn nichts dagegen spricht, dass number stimmt. |
+| `tool.doubtful_numbers` | Liste aus: ganze Zahl ab 0 | Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Endete die Steuerung, bevor jemand einen Wechsel bestätigt hat, stehen hier danach das neue und das vorige. Leer, wenn nichts dagegen spricht, dass number stimmt. |
 | `tool.confirmed` | `true`, `false` | false, solange seit dem Start der Steuerung niemand gesagt hat, was steckt. LinuxCNC beginnt immer mit einer leeren Spindel. true nach einem Werkzeugwechsel, tool.set_in_spindle oder M61. |
 | `tool.last_number` | ganze Zahl ab 0 oder `null` | Solange confirmed false ist: Dieses Werkzeug steckte zuletzt, 0 = keines. null, wenn es niemand weiß oder jemand es schon bestätigt hat. |
 
@@ -188,7 +188,10 @@ Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031).
 | Feld | Werte | Bedeutung |
 |---|---|---|
 | `probing.running` | `"edge"`, `"surface"`, `"corner_outside"`, `"corner_inside"`, `"bore"`, `"tool_length"`, `"calibrate_length"`, `"calibrate_tip"`, `"calibrate_toolsetter"` oder `null` | Dieser Ablauf läuft gerade. null, wenn keiner läuft. |
-| `probing.jog_limit_mm_min` | Zahl über 0 oder `null` | Schneller joggt gerade keine Achse, was auch immer verlangt ist, denn der Taster steckt oder kann stecken. null: Es gibt keine eigene Grenze. |
+| `probing.directions` | Abschnitt | Dorthin sucht der laufende Ablauf, bei einer Ecke in beiden Achsen. Misst er ein breites Werkzeug an einer Schneide, zeigt sie dorthin. Leer, wenn keiner läuft oder er in alle Richtungen oder nach unten sucht. |
+| `probing.directions.x` | `"plus"`, `"minus"` | In diese Richtung sucht der Taster, also zum Teil hin. |
+| `probing.directions.y` | `"plus"`, `"minus"` | In diese Richtung sucht der Taster, also zum Teil hin. |
+| `probing.jog_limit_mm_min` | Zahl über 0 oder `null` | Schneller joggt gerade keine Achse, was auch immer verlangt ist: Der Taster steckt oder kann stecken, oder etwas drückt auf den Messtaster. Solange einer ausgelöst ist und bis sich das Signal des Tasters gezeigt hat, sind es 120 mm/min. null: Es gibt keine eigene Grenze. |
 | `probing.result` | Abschnitt oder `null` | Das letzte Ergebnis, solange es gilt. Es gibt immer nur eines. |
 | `probing.result.result_id` | Text bis 64 Zeichen |  |
 | `probing.result.kind` | `"edge"`, `"surface"`, `"corner_outside"`, `"corner_inside"`, `"bore"`, `"tool_length"`, `"calibrate_length"`, `"calibrate_tip"`, `"calibrate_toolsetter"` | edge: Kante in X oder Y. surface: Oberfläche in Z. corner_outside, corner_inside: Außen- und Innenecke. bore: Mitte einer Bohrung. tool_length: Werkzeuglänge am Messtaster. calibrate_length: Länge des Tasters an der Fläche, an der die Bezugshöhe gemerkt ist. calibrate_tip: wirksamer Durchmesser der Tastkugel in einem Ring. calibrate_toolsetter: Bezugshöhe des Messtasters. |
@@ -209,8 +212,8 @@ Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031).
 | `probing.toolsetter` | Abschnitt oder `null` | Der Messtaster. null, wenn im Profil keiner steht. |
 | `probing.toolsetter.tripped` | `true`, `false` oder `null` | Er ist gerade ausgelöst. null, solange es niemand weiß. |
 | `probing.toolsetter.proven` | `true`, `false` | Sein Signal ist seit dem Einschalten einmal gekommen und wieder gegangen, beim Taster auch seit dem Einsetzen. Vorher startet keine Suche: Ein nicht gestecktes Kabel sieht sonst aus wie ein freier Taster. Im Simulator immer true. |
-| `probing.toolsetter.plate_diameter_mm` | Zahl über 0 | So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide. |
-| `probing.toolsetter.tooth_direction` | `"plus"`, `"minus"` | Bei einem breiteren Werkzeug muss vorher eine Schneide in diese Richtung in X zeigen. Dann steht sie über seiner Mitte. |
+| `probing.toolsetter.plate_diameter_mm` | Zahl über 0 | So breit ist seine Tastfläche. Bei einem breiteren Werkzeug kommt es darauf an, wo seine tiefste Stelle liegt (lowest_point). |
+| `probing.toolsetter.tooth_direction` | `"plus"`, `"minus"` | Wird ein breiteres Werkzeug an einer Schneide gemessen (edge), muss sie vorher in diese Richtung in X zeigen. Dann steht sie über seiner Mitte. |
 | `probing.toolsetter.reference` | Abschnitt oder `null` | Womit seine Bezugshöhe gemerkt ist. null, solange er nicht eingerichtet ist. |
 | `probing.toolsetter.reference.tool` | ganze Zahl ab 0 | Damit ist sie gesetzt, 0 = mit der leeren Spindel. |
 | `probing.toolsetter.reference.set_at` | Text |  |

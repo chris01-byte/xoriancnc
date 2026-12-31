@@ -11,6 +11,10 @@
     "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster, also zum Teil hin." },
     "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer des Werkzeugs in der Spindel. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab." },
     "side_axis": { "enum": ["x", "y"] },
+    "lowest_point": {
+      "enum": ["center", "edge"],
+      "description": "Wo die tiefste Stelle eines Werkzeugs liegt, das breiter ist als die Tastfläche. center: in der Mitte, etwa bei Bohrer, Senker und V-Nutfräser, dann steht es genau über dem Messtaster. edge: außen an den Schneiden, etwa bei einem Planfräser, der in der Mitte hohl ist. Dann steht es daneben, und eine Schneide muss in tooth_direction zeigen. Ohne diese Angabe lehnt der Service bei einem breiten Werkzeug mit not_available ab: An der falschen Stelle gemessen, käme es zu kurz heraus. Bei einem schmaleren ist sie ohne Bedeutung."
+    },
     "state": {
       "type": "object",
       "description": "Alles, was die Oberfläche zum Antasten braucht.",
@@ -18,6 +22,12 @@
         "running": {
           "anyOf": [{ "$ref": "#/$defs/kind" }, { "type": "null" }],
           "description": "Dieser Ablauf läuft gerade. null, wenn keiner läuft."
+        },
+        "directions": {
+          "type": "object",
+          "description": "Dorthin sucht der laufende Ablauf, bei einer Ecke in beiden Achsen. Misst er ein breites Werkzeug an einer Schneide, zeigt sie dorthin. Leer, wenn keiner läuft oder er in alle Richtungen oder nach unten sucht.",
+          "properties": { "x": { "$ref": "#/$defs/direction" }, "y": { "$ref": "#/$defs/direction" } },
+          "additionalProperties": false
         },
         "jog_limit_mm_min": { "$ref": "#/$defs/jog_limit" },
         "result": {
@@ -49,8 +59,8 @@
               "properties": {
                 "tripped": { "$ref": "#/$defs/tripped" },
                 "proven": { "$ref": "#/$defs/proven" },
-                "plate_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So breit ist seine Tastfläche. Breitere Werkzeuge misst er an der Schneide." },
-                "tooth_direction": { "$ref": "#/$defs/direction", "description": "Bei einem breiteren Werkzeug muss vorher eine Schneide in diese Richtung in X zeigen. Dann steht sie über seiner Mitte." },
+                "plate_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So breit ist seine Tastfläche. Bei einem breiteren Werkzeug kommt es darauf an, wo seine tiefste Stelle liegt (lowest_point)." },
+                "tooth_direction": { "$ref": "#/$defs/direction", "description": "Wird ein breiteres Werkzeug an einer Schneide gemessen (edge), muss sie vorher in diese Richtung in X zeigen. Dann steht sie über seiner Mitte." },
                 "reference": {
                   "anyOf": [{ "$ref": "tool.schema.json#/$defs/length_reference" }, { "type": "null" }],
                   "description": "Womit seine Bezugshöhe gemerkt ist. null, solange er nicht eingerichtet ist."
@@ -63,13 +73,13 @@
           ]
         }
       },
-      "required": ["running", "jog_limit_mm_min", "result", "probe", "toolsetter"],
+      "required": ["running", "directions", "jog_limit_mm_min", "result", "probe", "toolsetter"],
       "additionalProperties": false
     },
     "jog_limit": {
       "type": ["number", "null"],
       "exclusiveMinimum": 0,
-      "description": "Schneller joggt gerade keine Achse, was auch immer verlangt ist, denn der Taster steckt oder kann stecken. null: Es gibt keine eigene Grenze."
+      "description": "Schneller joggt gerade keine Achse, was auch immer verlangt ist: Der Taster steckt oder kann stecken, oder etwas drückt auf den Messtaster. Solange einer ausgelöst ist und bis sich das Signal des Tasters gezeigt hat, sind es 120 mm/min. null: Es gibt keine eigene Grenze."
     },
     "tripped": { "type": ["boolean", "null"], "description": "Er ist gerade ausgelöst. null, solange es niemand weiß." },
     "proven": {
