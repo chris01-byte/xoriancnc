@@ -311,8 +311,9 @@ von 100 Starts. Beginnen sie mit `G0 Z5`, waren es im Mittel 39 und im ungünsti
 Tisch und dem Start aus der Referenzlage. Ein Knopf „Tisch ist leer“ nähme diese Fragen weg (vorgemerkt für LP-13 oder
 LP-14). Wer auf einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob es noch daliegt, weiß niemand.
 
-**Die Frage ist also eine Hilfe und kein Schutz.** Sicher ist nur, was das Wiki rät: Jedes Programm fährt zuerst Z ganz
-nach oben, dann über das Teil, dann hinab.
+**Die Frage ist also eine Hilfe und kein Schutz.** Sicher ist der Weg zum Teil nur, wie das Wiki ihn rät: Jedes Programm
+fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab. Ob daneben genug Platz für einen breiten Fräser ist, muss
+der Bediener selbst sehen.
 
 ## Verworfen
 
