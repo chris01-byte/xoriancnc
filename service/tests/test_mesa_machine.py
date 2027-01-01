@@ -681,6 +681,9 @@ def test_a_probe_shows_its_signal_before_it_searches(tmp_path: Path) -> None:
     def state() -> dict[str, object]:
         return mill.runtime.snapshot()["probing"]["probe"]  # type: ignore[index,return-value]
 
+    def is_free() -> bool:
+        return mill.runtime.snapshot()["probing"]["touching"] is None  # type: ignore[index]
+
     with mill:
         mill.make_ready()
         mill.accept("tool.set_in_spindle", tool=99, length_mm=80.0)
@@ -694,6 +697,8 @@ def test_a_probe_shows_its_signal_before_it_searches(tmp_path: Path) -> None:
         mill.wait(lambda: state()["tripped"] is True, "angetippt")
         mill.tear_wire(20, torn=False)
         mill.wait(lambda: state()["proven"] is True, "geprüft")
+        # Kontakte prellen. Erst 50 ms nach dem Loslassen gilt er als frei, und vorher fährt nichts.
+        mill.wait(is_free, "wieder frei")
 
         mill.move("G53 G0 Z-3")
         mill.accept("probe.surface", motion=motion)
