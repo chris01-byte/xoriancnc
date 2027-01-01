@@ -189,7 +189,7 @@ oder löschen.
 Die Regler links ändern Vorschub, Eilgang und Drehzahl in Prozent. Sie folgen nur, wenn man ihren Griff zieht.
 Antippen und Wischen verstellen nichts. Der für die Spindel endet bei 50 %, denn bei 0 bliebe sie im Schnitt stehen, und
 der Vorschub liefe weiter. Schaltet ein Programm mit `M49` oder `M50 P0` einen Regler ab, wirkt er bis zum Ende des
-Programms nicht. **„Pause“** und **„Stopp“** gehen immer.
+Programms nicht. **„Pause“** und **„Stopp“** gehen immer, auch schon, während die Maschine erst zum Programm hinfährt.
 
 > [!IMPORTANT]
 > Die Prüfung kennt den Verfahrweg und die Werkzeugtabelle. **Schraubstock, Spannpratzen und Rohteil kennt sie nicht.**

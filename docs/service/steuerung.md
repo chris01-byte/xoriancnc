@@ -191,11 +191,13 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
 | Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter. Welche Nullpunkte es benutzt, weiß dann niemand. Deshalb fragt der Dialog bei jedem Start nach allen, die verstellt oder verschoben sind |
-| „Sicher anfahren" oder ein Probelauf geht hier nicht: Das Programm zählt von dort aus, wo das Werkzeug beim Start steht | Es beginnt mit `G91`, `G92` oder `G10 L20`. Von woanders fräste es woanders, und im Probelauf läge sein Nullpunkt danach ganz oben. Das Werkzeug von Hand dorthin fahren, wo es beginnen soll, und normal starten |
+| „Sicher anfahren" oder ein Probelauf geht hier nicht: Das Programm zählt von dort aus, wo das Werkzeug beim Start steht | Meist beginnt es mit `G91`, `G92` oder `G10 L20`. Oder es merkt sich die Stelle mit `#5420` oder `G28.1` für später. Von woanders fräste es woanders, und im Probelauf läge sein Nullpunkt danach ganz oben. Das Werkzeug von Hand dorthin fahren, wo es beginnen soll, und normal starten |
 | „Sicher anfahren" geht hier nicht: Das Programm schneidet nirgends, oder: Ohne Vorschau steht nicht fest, wo es zum ersten Mal schneidet | Von Hand hinfahren und normal starten |
-| In der Spindel steckt T99, der Taster, und im Probelauf wechselt niemand | **Start gesperrt.** Ein anderes Werkzeug einsetzen und unter „Werkzeuge", „Was steckt?" nennen |
+| In der Spindel steckt T99, der Taster, und im Probelauf oder bei „Sicher anfahren" führe er über den Tisch | **Start gesperrt.** Ein anderes Werkzeug einsetzen und unter „Werkzeuge", „Was steckt?" nennen |
+| In der Spindel steckt T…, und das steht nicht in der Werkzeugtabelle | Nach einem Probelauf könnte die Steuerung LinuxCNC nicht mehr sagen, was steckt. Das Werkzeug dort eintragen oder unter „Was steckt?" das richtige nennen |
+| Hier, oder: auf dem Weg zum ersten Schnitt, fährt das Werkzeug ganz oben über eine Stelle, an der zuletzt … | Höher geht es nicht, und trotzdem reicht die Spitze tiefer, als dort Luft war. Steht das Teil noch da, fährt sie vielleicht hinein. Es wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren. Steht es nicht mehr da, bestätigen |
 | Hier fährt die Achse im Takt der Spindel, und im Probelauf steht sie | `G33`, `G33.1`, `G76` und `G95` gehen im Probelauf nicht. Die Achse wartete ohne Ende |
-| Im Probelauf berührt der Taster nichts | Mit `G38.2` und `G38.4` endet der Probelauf dort. Was danach kommt, lässt sich so nicht ansehen |
+| Ein Probelauf geht hier nicht: Das Programm tastet an | Z steht dabei oben, und der Taster berührt nichts. Alles, was das Programm daraus rechnet, wäre falsch, auch ein Nullpunkt |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 
 **Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
@@ -210,7 +212,8 @@ Protokoll sichern und den Fehler melden.
 LinuxCNC will, bei 3000 mm/min um 1,5 mm, und die Vorschau zeigt das nicht.
 
 Fortschritt und Restzeit kommen aus der Vorschau. Im Simulator war die Zeit meist 5 bis 20 %
-zu kurz, bei Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit.
+zu kurz, bei Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit, und der Weg zum Anfang des
+Programms bei Probelauf und „Sicher anfahren" auch nicht.
 Ein endloses Programm hat keinen Fortschritt.
 
 ### Sicher anfahren
@@ -220,7 +223,9 @@ dem vorigen Teil, und ist das höher, fährt es hinein. Mit „Sicher anfahren�
 selbst: Z ganz nach oben, dann X und Y über den ersten Schnitt. Erst dort beginnt das Programm
 ([ADR-0032](../adr/ADR-0032-probelauf-mit-z-sperre-sicher-anfahren.md)). Es ist dasselbe, was man von Hand täte.
 
-- Die Prüfung rechnet dann von dort. Was sie danach noch fragt, liegt mitten im Programm.
+- Die Prüfung rechnet dann von dort. Was sie danach noch fragt, liegt mitten im Programm. Eine Ausnahme: Ist das
+  Werkzeug so lang, dass es selbst ganz oben noch in ein bekanntes Teil reicht, fragt sie auch nach dem Weg dorthin.
+- „Pause" hält auch diesen Weg an, „Fortsetzen" führt ihn weiter.
 - Wohin es fährt, steht im Dialog, in den Koordinaten des Programms.
 - Nach oben muss das Werkzeug frei sein. Einen T-Nutenfräser erst von Hand aus seiner Nut fahren.
 
@@ -231,7 +236,9 @@ wirklich, Spindel und Kühlmittel bleiben aus. Gesperrt ist Z im Echtzeitteil, n
 
 | Was man sieht | Was es heißt |
 |---|---|
-| „Probelauf" oben links und neben dem Programm | Z ist gerade gesperrt. Steht es nicht da, fährt Z wirklich, auch auf dem Weg nach oben davor |
+| „Probelauf" neben dem Programm | Z ist gerade gesperrt. Steht es nicht da, fährt Z wirklich, auch auf dem Weg nach oben davor |
+| „Probelauf" oben links | Ebenso. Nur in der Pause steht dort „Pause" und darunter „Z gesperrt" |
+| „Z wird entsperrt" | Das Programm ist zu Ende, und es steht alles. LinuxCNC holt noch die Achse zurück, die es sich in der Tiefe vorstellt. Das dauert so lange, wie Z im Eilgang für diesen Weg braucht |
 | „Z nur gerechnet", und darunter „gesperrt bei Maschine …" | Groß steht, was das Programm verlangt, klein, wo Z wirklich ist |
 | „Programm: T7, Länge …" unter dem Werkzeug | So rechnet das Programm. Gewechselt wird nicht, darüber steht, was steckt |
 | „Nur geprobt" | Der Probelauf ist zu Ende. Gefräst ist nichts |
@@ -241,7 +248,7 @@ wirklich, Spindel und Kühlmittel bleiben aus. Gesperrt ist Z im Echtzeitteil, n
   längeres darüber hinwegkommt, zeigt er nur, wenn es in der Spindel steckt.
 - Nach Werkzeuglängen, Drehzahlen und Höhe fragt sein Dialog nicht. Das kommt beim echten Start, auch wenn der Probelauf
   davor gut ging.
-- Pause, Einzelsatz, Regler und „Stopp" wirken wie immer.
+- Pause, Einzelsatz, Regler und „Stopp" wirken wie immer, „Pause" auch schon, während Z nach oben fährt.
 - Setzt das Programm selbst einen Nullpunkt, gilt er danach, wie nach einem echten Lauf. Im
   [Verlauf](../wiki/nullpunkte-und-werkzeuge.md#verlauf-ansehen-und-zurücknehmen) lässt er sich zurücknehmen.
 

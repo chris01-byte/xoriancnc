@@ -654,8 +654,8 @@ Sprung. Auch an der Kartenattrappe wurde kein Z-Schritt ausgegeben.
 
 **Grenzen.** Man sieht nicht, wie tief das Werkzeug fahren würde, das zeigt die
 Vorschau. X und Y fahren wirklich: Spannmittel, die bis zur obersten Z-Stellung
-reichen, werden getroffen. Suchfahrten im Programm finden keinen Kontakt, darauf
-weist die Startprüfung hin.
+reichen, werden getroffen. Suchfahrten im Programm finden keinen Kontakt, und so ein
+Programm bekommt keinen Probelauf.
 
 **Was bei der Umsetzung dazukam**
 
@@ -666,10 +666,15 @@ weist die Startprüfung hin.
 - **Die Startprüfung rechnet von dort, wo der Probelauf beginnt**, und sperrt Programme, die ihre Höhe von dort aus
   zählen, wo das Werkzeug beim Start steht. Der Nullpunkt läge danach ganz oben.
 - **Aus einem Probelauf lernt der Service nichts.** Kein Teil gilt danach als gefräst und kein Nullpunkt als gesehen.
-- **Mit dem Taster in der Spindel** gibt es keinen.
+- **Mit dem Taster in der Spindel** gibt es weder Probelauf noch „Sicher anfahren“.
+- **„Stopp“ ist bestätigt, sobald alles steht.** Die gedachte Achse kommt danach zurück, und für sie zählt kein Regler.
+- **„Pause“ hält auch den Weg zum Programm an.** LinuxCNC hält eine getippte Zeile an, führt die nächste aber trotzdem aus.
+  Deshalb wartet der Maschinenprozess mit ihr.
 - **„Sicher anfahren“ (E14)** ist die dritte Laufart: Z ganz nach oben, dann X und Y über den ersten Schnitt, und erst dort
   beginnt das Programm. Die Vorschau sagt, wo das ist. Der Service rechnet das Programm von beiden Anfängen aus und lehnt
-  ab, wenn es nicht beide Male an derselben Stelle fräst.
+  ab, wenn nicht jeder Schnitt beide Male an derselben Stelle liegt.
+- **Ganz oben ist nicht überall Platz.** Ein langes Werkzeug reicht auch dort in ein hohes Teil. Kennt der Service das Teil,
+  fragt er danach, im Probelauf, bei „Sicher anfahren“ und wenn das Programm selbst ganz oben fährt.
 
 ### K. Mesa-Karte, Antriebe, Schalter, Referenzfahrt
 
@@ -1178,7 +1183,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118, B-176 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56, B-359 bis B-380 |
-| LP-12 Probelauf mit Z-Sperre, „Sicher anfahren“ | mittel | B-01, baut die in LP-3 entfernte Funktion neu |
+| LP-12 Probelauf mit Z-Sperre, „Sicher anfahren“ | mittel | B-01, B-18, B-22, baut die in LP-3 entfernte Funktion neu, B-381 bis B-395 |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
 | LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
@@ -2328,15 +2333,30 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-378 | S2 | Stand der Taster beim Einschalten neben dem Teil, endete die erste Referenzfahrt von X an ihm, und die zweite schob ihn 45 mm daran entlang | I | LP-11 | `test_probing_live.py`, `setup-view.test.tsx` | behoben (sie fragt, und der Dialog rät, zuerst Z nach oben zu fahren) |
 | B-379 | S3 | Hatte der Taster im Profil inzwischen eine andere Nummer, oder wusste die Steuerung nach einem Neustart noch gar nichts, hielt sie ihn nicht für möglich, und `M3` ging durch | G | LP-11 | `test_machine_notes.py` | behoben (er kann stecken, bis jemand nachsieht) |
 | B-380 | S3 | Waren beide ausgelöst, nannte der Bildschirm den falschen. Und nach einem Neustart bat er, den Taster anzutippen, obwohl das erst zählt, wenn jemand gesagt hat, dass er steckt | L | LP-11 | `setup-view.test.tsx`, `protocol.test.ts` | behoben |
+| B-381 | S2 | Nach „Stopp“ im Probelauf standen X und Y nach 0,07 s, aber der Service wartete mit der Antwort, bis LinuxCNC die gedachte Achse nach oben geholt hatte. Mit 10 % Eilgang hieß es so lange „Stopp nicht bestätigt, Not-Aus benutzen!“, und bei null endete es nie | J | LP-12 | `test_dry_run.py`, `test_dry_run_live.py`, `machine.spec.ts` | behoben (bestätigt ist, sobald alles steht, und für die gedachte Achse zählt kein Regler) |
+| B-382 | S2 | „Pause“ war auf dem Weg zum Programm bedienbar und wurde abgelehnt. X und Y fuhren weiter, und 3 s später drehte die Spindel | J | LP-12 | `test_dry_run.py`, `test_dry_run_live.py`, `machine.spec.ts` | behoben (sie hält in jeder Laufart an, was wegen „Start“ fährt) |
+| B-383 | S3 | Nach „Stopp“ im Probelauf stand die zuletzt gelesene Zeile da, nicht die, in der er hielt, und es gab keinen Fortschritt | J | LP-12 | `test_dry_run.py` | behoben |
+| B-384 | S3 | Auf dem Telefon und auf hochkant gehaltenen Tablets stand nach einem Probelauf nur „12 / 12“ da, nichts von „Nur geprobt“ | L | LP-12 | `frame.spec.ts` | behoben (ohne Restzeit steht dort, wie es um das Programm steht) |
+| B-385 | S3 | Bei einem Programm mit `G91` riet der normale Start zu „Sicher anfahren“, und dort riet der Dialog zum normalen Start | J | LP-12 | `test_run_mode.py` | behoben (er rät nur, was auch geht) |
+| B-386 | S3 | Auf einem schmalen Bildschirm war von der Meldung zum Werkzeug nur „Hier verlangt das Programm T1…“ zu lesen | L | LP-12 | `test_dry_run.py` | behoben („Nicht wechseln“ steht vorn) |
+| B-387 | S3 | Auf einem quer gehaltenen Telefon lag „Nach oben muss das Werkzeug jetzt frei sein“ halb unter einem Streifen, und starten ließ es sich trotzdem | L | LP-12 | `frame.spec.ts` | behoben |
+| B-388 | S3 | Gleich nach „Probelauf starten“ stand 0,3 s lang „Programm läuft“ da. Und fiel die Steuerung im Probelauf aus, hieß es, das Teil sei nicht fertig | L | LP-12 | `dry-run.test.tsx`, `test_run_mode.py` | behoben |
+| B-389 | S2 | Wer nach einem abgebrochenen Probelauf bei ausgeschalteter Maschine eine neue Werkzeuglänge eintrug, las „so rechnet die Steuerung ab sofort“. Mit der Referenzfahrt galt wieder die alte, und die Spitze stand 15 mm zu tief | J | LP-12 | `test_dry_run.py`, `test_dry_run_live.py` | behoben (die Länge von vorher gilt genau einmal wieder) |
+| B-390 | S2 | Mit dem Taster in der Spindel ging „Sicher anfahren“. X fuhr 255 mm mit ihm, schneller als er joggen darf, bevor das Programm den Fräser verlangte | J | LP-12 | `test_run_mode.py`, `test_dry_run_live.py` | behoben (gesperrt wie der Probelauf) |
+| B-391 | S2 | Verglichen war nur der erste Schnitt. Merkte sich ein Programm mit `#5420` oder `G28.1` die Stelle vom Start, lag nach „Sicher anfahren“ ein späterer Schnitt 90 mm daneben | J | LP-12 | `test_cuts.py`, `test_first_cut.py`, `test_dry_run_live.py` | behoben (verglichen wird jede Fahrt im Vorschub) |
+| B-392 | S2 | Ein langes Werkzeug reicht auch ganz oben noch in ein hohes Teil. Der Service kannte das Teil und seine Höhe, riet zu „Sicher anfahren“, und die Spitze fuhr 20 mm unter der Oberkante hindurch | J | LP-12 | `test_first_cut.py`, `test_dry_run_live.py` | behoben (danach fragt der Dialog in jeder Laufart, und er rät dann außen herum) |
+| B-393 | S2 | `G38.3` endet im Probelauf ohne Berührung und ohne Fehler. Mit `G10 L20` machte ein Programm daraus einen Nullpunkt, und die nächste Zeile fuhr 15 mm in das Teil | J | LP-12 | `test_run_mode.py`, `test_dry_run_live.py` | behoben (ein Programm, das antastet, bekommt keinen Probelauf) |
+| B-394 | S3 | Stand das Werkzeug in der Spindel nicht in der Tabelle, ging nach einem Probelauf nichts mehr, weder MDI noch Nullen noch „Was steckt?“ | J | LP-12 | `test_dry_run.py`, `test_dry_run_live.py` | behoben (vorher gesperrt, danach gilt die Spindel als leer) |
+| B-395 | S3 | Stand Z schon ganz oben, war ein Programm mit `G53 G0 Z0` und `G92 Z100` als Probelauf gesperrt, von weiter unten aus nicht | J | LP-12 | `test_first_cut.py` | behoben |
 
-B-66 bis B-380 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-11 auf, B-67 bis
-B-70, B-78 bis B-91, B-93 bis B-185, B-190 bis B-290, B-296 bis B-358 und B-360 bis B-380 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
+B-66 bis B-395 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-12 auf, B-67 bis
+B-70, B-78 bis B-91, B-93 bis B-185, B-190 bis B-290, B-296 bis B-358 und B-360 bis B-395 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154, B-157 bis B-185, B-241 bis B-243, B-247 bis B-249, B-260, B-262, B-269, B-271, B-284 und B-287 bis B-290 sind Lücken in
 Rückfragen, die es auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
-auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-198
+auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-381 bis B-395 mit LP-12, B-198
 steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-222 und B-230 seit LP-8 in der Profilablage. Auf
 `main` lief gar keine Karte (B-26).
 

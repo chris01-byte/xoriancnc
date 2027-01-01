@@ -213,7 +213,8 @@ Am häufigsten kommen diese:
 | Hier fährt es über ein Teil, an dem es davor selbst gefräst hat | Das Programm hat zwei verschieden hohe Teile, und nach dem ersten fährt es gleich auf die Höhe des zweiten. So passiert es leicht, wenn man zwei Programme hintereinander kopiert. Im Programm vor `G55` ein `G53 G0 Z0` einfügen und neu laden |
 | Der Service weiß nicht, was auf dem Tisch steht | So ist es beim allerersten Programm, nach einem Update, einem Stromausfall oder wenn mehr als 60 Teile dazugekommen sind. Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Er fragt das nur einmal |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
-| „Sicher anfahren“ oder ein Probelauf geht hier nicht | Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, oder es schneidet nirgends. [Warum das nicht geht](#sicher-anfahren) |
+| „Sicher anfahren“ oder ein Probelauf geht hier nicht | Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, es tastet an, oder es schneidet nirgends. [Warum das nicht geht](#sicher-anfahren) |
+| Hier fährt das Werkzeug ganz oben über eine Stelle, an der zuletzt „…“ gefräst hat | Höher geht es nicht, und trotzdem reicht das Werkzeug dort in das Teil. Das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren. Ist es schon weg, bestätigen |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt. Ist er aus Versehen in G55 gelandet, stimmt auch G55 nicht mehr. Dann beide neu setzen |
@@ -267,16 +268,21 @@ Im Startdialog lässt sich deshalb wählen, wie die Maschine zum Programm kommt:
 | **„Sicher anfahren“** | Zuerst fährt Z ganz nach oben. Dann fahren X und Y über die Stelle, an der das Programm zum ersten Mal schneidet. Erst dort beginnt es |
 
 Der Dialog nennt die Stelle und prüft noch einmal, jetzt von dort aus. Gut die Hälfte der Fragen nach anderen Teilen
-fällt damit weg. Was er dann noch fragt, liegt mitten im Programm. **„Anfahren und starten“** fährt los.
+fällt damit weg. Was er dann noch fragt, liegt meist mitten im Programm. **„Anfahren und starten“** fährt los.
+**„Pause“** hält auch diesen Weg an, und **„Fortsetzen“** führt ihn weiter.
 
 > [!CAUTION]
 > **Nach oben muss das Werkzeug frei sein.** Z fährt gerade hinauf, gleich was über dem Fräser ist. Steckt etwa ein
 > T-Nutenfräser in seiner Nut, zuerst von Hand herausfahren.
 
-**Nicht bei jedem Programm geht das:**
+**Ganz oben ist nicht immer hoch genug.** Ein langes Werkzeug reicht vielleicht selbst dort noch in ein hohes Teil. Kennt
+der Service das Teil, fragt der Dialog danach. Spannmittel kennt er nicht: Da hilft nur hinsehen.
 
-- Zählt es von dort aus, wo das Werkzeug beim Start steht, fräste es von woanders an einer anderen Stelle. Das sind
-  Programme mit `G91`, `G92` oder `G10 L20` am Anfang. Der Dialog sagt es, und man fährt von Hand dorthin.
+**Nicht immer geht es:**
+
+- Zählt das Programm von dort aus, wo das Werkzeug beim Start steht, fräste es von woanders an einer anderen Stelle.
+  Meist sind das Programme mit `G91`, `G92` oder `G10 L20` am Anfang. Der Dialog sagt es, und man fährt von Hand dorthin.
+- Steckt der Taster in der Spindel, führe er im Eilgang über den Tisch. Erst einen Fräser einsetzen.
 - Schneidet es nirgends oder lässt es sich nicht vorausberechnen, gibt es die Wahl gar nicht.
 
 ## Probelauf
@@ -289,9 +295,10 @@ Stelle arbeitet.
 
 1. Nullpunkt setzen und das Programm laden, so wie sonst auch.
 2. In der Ansicht **„Ausführen“** die Taste **„Probelauf“** drücken. Der Dialog prüft das Programm.
-3. **„Probelauf starten“** drücken. Zuerst fährt Z nach oben. Steht oben links **„Probelauf“**, ist Z gesperrt, und X und
-   Y fahren los.
-4. Am Ende steht beim Programm **„Nur geprobt“**. Gefräst ist nichts. Der echte Lauf beginnt wie immer mit **„Start“**.
+3. **„Probelauf starten“** drücken. Zuerst fährt nur Z, ganz nach oben. Dann ist es gesperrt, oben links steht
+   **„Probelauf“**, und X und Y fahren los.
+4. Am Ende steht kurz „Z wird entsperrt“ da. Es fährt nichts mehr, LinuxCNC rechnet sich nur wieder nach oben. Dann
+   heißt das Programm **„Nur geprobt“**: Gefräst ist nichts. Der echte Lauf beginnt wie immer mit **„Start“**.
 
 ![Der Dialog vor einem Probelauf](bilder/probelauf-dialog.png)
 
@@ -309,10 +316,11 @@ Was dabei anders ist als im echten Lauf:
 
 - **Die Istwerte:** In Z steht groß, was das Programm verlangt. Darunter steht gelb, wo die Achse wirklich ist, und oben
   **„Z nur gerechnet“**.
-- **Werkzeuge wechselt niemand.** Das Programm läuft weiter, und eine Meldung nennt jedes, das jetzt dran wäre. Am
+- **Werkzeuge wechselt niemand.** Das Programm läuft weiter, und eine Meldung sagt, welches jetzt dran wäre. Am
   Bildschirm bleibt stehen, was wirklich steckt.
-- **Pause, Einzelsatz, Regler und „Stopp“** wirken wie immer. Auch nach einem Not-Aus mitten im Probelauf bleibt Z, wo es
-  ist.
+- **Pause, Einzelsatz, Regler und „Stopp“** wirken wie immer, die Pause auch schon auf dem Weg nach oben. Dann steht oben
+  links **„Pause“** und darunter „Z gesperrt“, sobald es gesperrt ist. Auch nach einem Not-Aus mitten im Probelauf
+  bleibt Z, wo es ist.
 
 Was er nicht beantwortet: Nach Längen, Drehzahlen und Nachbarteilen fragt der echte Start danach genauso wie sonst.
 Und setzt ein Programm selbst einen Nullpunkt, gilt er auch nach einem Probelauf.
@@ -320,16 +328,18 @@ Und setzt ein Programm selbst einen Nullpunkt, gilt er auch nach einem Probelauf
 **Kein Probelauf geht,**
 
 - solange der Taster in der Spindel steckt oder stecken kann. Er führe sonst mit vollem Tempo an allem vorbei;
+- wenn das Programm antastet (`G38.2` bis `G38.5`). Ganz oben berührt der Taster nichts, und was das Programm daraus
+  rechnet, wäre falsch;
+- wenn das Werkzeug in der Spindel nicht in der Werkzeugtabelle steht. Danach wüsste die Steuerung nicht mehr, was steckt;
 - wenn das Programm seine Höhe von dort aus zählt, wo das Werkzeug beim Start steht (`G91`, `G92 Z…`, `G10 L20 Z…`);
 - mit Gewinden im Takt der Spindel (`G33`, `G33.1`, `G76`, `G95`), denn sie steht.
-
-Tastet ein Programm mit `G38.2` an, endet der Probelauf dort: Ganz oben berührt der Taster nichts.
 
 ## Im Lauf
 
 - **Gefahren wird die Kopie vom Laden.** Wer das Original ändert, muss neu laden.
 - **Die Restzeit** ist geschätzt. Im Simulator war sie meist 5 bis 20 % zu kurz, bei Gewinden mit `G33` viel
-  zu lang. Werkzeugwechsel zählen nicht mit.
+  zu lang. Werkzeugwechsel zählen nicht mit, und der Weg zum Anfang bei **„Sicher anfahren“** und **„Probelauf“** auch
+  nicht.
 - **Verlässt eine Achse den geprüften Bereich,** hält die Maschine an. Das darf nie vorkommen. Protokoll
   speichern und melden.
 

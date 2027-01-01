@@ -183,7 +183,7 @@ jobs:
           - name: Probelauf und sicheres Anfahren
             platform-tests: false
             selection: tests/test_dry_run_live.py
-            minimum: 21
+            minimum: 45
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

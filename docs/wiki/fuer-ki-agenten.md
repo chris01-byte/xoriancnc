@@ -145,6 +145,7 @@ weißt.
 | Ein geändertes Programm wirkt sofort | Gefahren wird die Laufkopie. Neu laden |
 | Taster und Messtaster sind dasselbe | Der Taster (`probe`) steckt in der Spindel und findet das Teil. Der Messtaster (`toolsetter`) steht auf dem Tisch und misst Werkzeuge |
 | `program.state` ist `finished`, also ist das Teil fertig | Nur wenn `program.mode` nicht `z_locked` ist. Das war ein Probelauf |
+| Nach `program.stop` im Probelauf geht gleich das nächste Kommando | Angenommen heißt: Es steht alles. Bis sich die Sperre löst, ist `activity` noch `moving`, und alles andere heißt `busy` |
 | Im Probelauf zeigt `position`, wo Z steht | Es nennt, was das Programm verlangt. Wo Z wirklich steht, sagt `z_lock.machine_mm`, und ob es gesperrt ist, sagt nur `z_lock` |
 | Nach dem Antasten stimmt der Nullpunkt | Messen ändert nichts. Erst `probe.apply` setzt ihn, im genannten Koordinatensystem |
 | Nach `tool.table.update` rechnet LinuxCNC noch mit der alten Länge | Steckt das Werkzeug, gilt eine längere sofort. Eine kürzere wartet auf `tool.set_in_spindle`, wenn Z mit der alten genullt ist oder niemand weiß, womit. Eine Warnung sagt es. Passt danach beides nicht zusammen, steht es in `position.z_doubt` |

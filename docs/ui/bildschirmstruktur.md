@@ -42,10 +42,13 @@ der Hinweis darauf in ihr, nicht über ihr: Auf kleinen Bildschirmen rollt dann 
 ausläuft oder gemessen steht. Dreht sie, während die Maschine aus ist, steht die Warnung davor vor allem anderen.
 An der Stelle eines fehlenden Werts steht „—".
 
-**Im Probelauf** steht „Probelauf" im Zustandsfeld und neben dem Programm, genau so lange, wie der Echtzeitteil Z festhält
-(ADR-0032). Die Istwerte nennen in Z groß, was das Programm verlangt, und darunter, wo die Achse wirklich steht. Unter dem
-Werkzeug, das steckt, steht das, womit das Programm rechnet, und bei der Spindel „gesperrt". Danach heißt das Programm
-„Nur geprobt" und nicht „Fertig".
+**Im Probelauf** steht „Probelauf" neben dem Programm, genau so lange, wie der Echtzeitteil Z festhält (ADR-0032). Im
+Zustandsfeld steht es ebenso lange, nur in der Pause heißt es dort „Pause" und darunter „Z gesperrt". Ist das Programm
+zu Ende, steht da „Z wird entsperrt", bis LinuxCNC die gedachte Achse zurückgeholt hat. Die Istwerte nennen in Z groß,
+was das Programm verlangt, und darunter, wo die Achse wirklich steht. Unter dem Werkzeug, das steckt, steht das, womit
+das Programm rechnet, und bei der Spindel „gesperrt". Danach heißt das Programm „Nur geprobt" und nicht „Fertig". Auf
+dem Telefon ist daneben nur für zwei Angaben Platz: Gibt es keine Restzeit, steht dort statt ihr, wie es um das Programm
+steht.
 
 **Die Meldungszeile** zeigt die neueste ungelesene Störung, dann die neueste ungelesene Warnung, sonst die neueste
 Meldung. Ein abgelehntes Kommando verdeckt nie eine ungelesene Störung. Ein Druck öffnet die ganze Liste

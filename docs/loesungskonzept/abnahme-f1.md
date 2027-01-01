@@ -14,7 +14,7 @@ nicht dazu, das ist F2 und F3.
 | Voraussetzung | Beleg |
 |---|---|
 | LP-1 bis LP-12 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 708 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| Alle Integrationstests grün | 732 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6, LP-7 und LP-9 in mehreren Runden, für die Oberfläche mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
@@ -69,10 +69,13 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
 - [ ] Zuerst fährt nur Z nach oben. Dann steht oben links „Probelauf", und X und Y fahren los. Unter dem Istwert von Z
       steht gelb „gesperrt bei Maschine 0.000", auch während darüber −12 steht, und bei der Spindel „gesperrt".
 - [ ] Am Ende steht „Nur geprobt" da, nicht „Fertig". „Bereit" erscheint erst, wenn „Probelauf" verschwunden ist.
-- [ ] Noch einmal als Probelauf starten und „Stopp" drücken. Danach fährt `G53 G0 Z-5` in MDI ganz normal.
+- [ ] Noch einmal als Probelauf starten und „Stopp" drücken, während der Regler für den Eilgang auf 10 % steht. „Stopp" ist
+      nach etwa einer Sekunde bestätigt, und nach „Z wird entsperrt" steht „Bereit" da. Den Regler wieder auf 100 %
+      stellen. Danach fährt `G53 G0 Z-5` in MDI ganz normal.
 - [ ] Wieder `G53 G0 X200 Y150` und `G53 G0 Z-60`. „Start" drücken und „Sicher anfahren" wählen. Der Dialog nennt die
       Stelle, X 20 und Y 20, und prüft noch einmal. „Anfahren und starten" drücken: Erst fährt Z ganz nach oben, dann X und Y
-      über diese Stelle, und erst dort beginnt das Programm.
+      über diese Stelle. Unterwegs „Pause" drücken: Alles hält an. Nach „Fortsetzen" geht es weiter, und erst dort beginnt
+      das Programm.
 
 **Zweites Programm mit Werkzeugwechseln**
 

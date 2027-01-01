@@ -205,11 +205,13 @@ Bisher nur im Simulator und mit einer nachgebildeten Karte geprüft. **Vor dem e
 ohne Spannmittel, mit einem kurzen Werkzeug, die Hand am Not-Aus. Eine Messuhr an der Z-Achse zeigt, ob sie wirklich steht.
 
 1. Ein Programm laden, das `M3` und `M8` enthält und mehrere Zentimeter tief geht. Z in MDI auf halbe Höhe fahren und
-   „Probelauf" starten. Zuerst fährt nur Z, ganz nach oben. X und Y dürfen erst losfahren, wenn oben links „Probelauf"
-   steht. Dann die Messuhr ansetzen: **Sie darf sich bis zum Ende nicht rühren.** Spindel und Pumpe bleiben aus.
+   „Probelauf" starten. Zuerst fährt nur Z, ganz nach oben. Erst wenn es steht, fahren X und Y, und fast zugleich
+   erscheint oben links „Probelauf". Dann die Messuhr ansetzen: **Sie darf sich bis zum Ende nicht rühren.** Spindel und
+   Pumpe bleiben aus.
 2. Am Ende verschwindet „Probelauf", und „Bereit" steht da. Dabei darf Z nicht zucken. Danach in MDI `G53 G0 Z-5`: Z muss
    genau 5 mm fahren.
-3. Denselben Probelauf mit „Stopp" abbrechen, während der Bildschirm für Z eine große Tiefe nennt. Danach wieder
+3. Denselben Probelauf mit „Stopp" abbrechen, während der Bildschirm für Z eine große Tiefe nennt und der Regler für den
+   Eilgang auf 10 % steht. X und Y halten an, und der Bildschirm bestätigt es nach etwa einer Sekunde. Danach wieder
    `G53 G0 Z-5`.
 4. Dasselbe mit dem Not-Aus. Nach dem Entriegeln und Einschalten darf Z nicht zucken. Neu referenzieren und die Höhe
    nachmessen.
@@ -224,6 +226,8 @@ ohne Spannmittel, mit einem kurzen Werkzeug, die Hand am Not-Aus. Eine Messuhr a
 9. „Sicher anfahren": Z auf halbe Höhe, X und Y weit weg vom Teil. Im Startdialog „Start", dann „Sicher anfahren" wählen
    und die Stelle mit dem Programm vergleichen. Zuerst muss Z **ganz** oben sein, erst dann dürfen X und Y fahren, und die
    Spitze muss über dem ersten Schnitt ankommen. Erst dort beginnt das Programm.
+10. Dasselbe noch einmal und „Pause" drücken, während Z nach oben fährt, dann „Fortsetzen", und noch einmal „Pause",
+    während X und Y fahren. Jedes Mal müssen alle Achsen stehen bleiben, und die Spindel darf nicht anlaufen.
 
 ## Nullpunkte, Werkzeuge und Profilwechsel
 

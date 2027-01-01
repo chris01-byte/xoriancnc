@@ -200,7 +200,7 @@ Eine Prüfung gilt nur für die Laufart, für die jemand sie verlangt hat. Mit e
 | `mode` | Was der Maschinenprozess davor tut | Und danach |
 |---|---|---|
 | `normal` | nichts | nichts |
-| `z_locked` (Probelauf) | fährt Z ganz nach oben, sieht nach, ob es dort steht, verlangt die Z-Sperre und wartet, bis sie hält | holt die gedachte Achse nach oben, nennt LinuxCNC das Werkzeug, das wirklich steckt, gibt Z frei und wartet, bis es frei ist |
+| `z_locked` (Probelauf) | fährt Z ganz nach oben, sieht nach, ob es dort steht, verlangt die Z-Sperre und wartet, bis sie hält | nennt LinuxCNC das Werkzeug, das wirklich steckt, beendet den Lauf, holt die gedachte Achse nach oben, gibt Z frei und wartet, bis es frei ist |
 | `safe_approach` („Sicher anfahren“) | fährt Z ganz nach oben, dann X und Y über den ersten Schnitt, und sieht beide Male nach | nichts |
 
 Im Probelauf bestätigt er jeden Werkzeugwechsel selbst und sagt es mit dem Ereignis `tool_change_passed`. Der Status
@@ -212,7 +212,8 @@ nennt weiter das Werkzeug, das steckt.
 | Die Sperre hält nicht innerhalb von 0,5 s | ebenso |
 | Die Sperre fällt weg, oder Z bewegt sich um mehr als 0,05 mm | Die Maschine geht aus |
 | Die Sperre löst sich danach nicht innerhalb von 0,5 s | Die Maschine geht aus. `machine.enable` lehnt ab, solange sie noch hält |
-| „Stopp“, auch auf dem Weg nach oben | Alles hält an, Z wird frei, Ergebnis `aborted` |
+| „Stopp“, auch auf dem Weg nach oben | Alles hält an, Ergebnis `aborted`. Danach wird Z frei |
+| „Pause“ auf dem Weg zum Programm | Die Achsen halten an, und `activity` ist `program_paused`. Das Programm beginnt erst nach `program.resume` |
 | Not-Aus oder Ausschalten | LinuxCNC übernimmt die wirkliche Lage von Z, und die Sperre löst sich von selbst |
 
 ## Referenz
