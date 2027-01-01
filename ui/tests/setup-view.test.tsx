@@ -26,6 +26,9 @@ const available: SetupActionAvailability = {
   disable: true,
   home: true,
   leaveLimit: false,
+  enterSetup: true,
+  setupStep: true,
+  park: true,
   jog: true,
   step: true,
   jogStop: true,
@@ -855,9 +858,213 @@ describe('Vom Endschalter wegfahren', () => {
     fireEvent.click(button(de.dialog.close));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('SAFETY: warnt bei einer Achse, von der niemand weiß, wohin sie fährt', () => {
+    // Läuft ihr Antrieb verkehrt herum, drückt „weg davon“ weiter auf den Schalter.
+    const status = tripped({ x: at(true, false), y: at(true, false) });
+    render(
+      view(off, {
+        ...status,
+        commissioning: { ...cardStatus.commissioning, directions_unproven: ['y', 'z'] },
+      }),
+    );
+    open();
+    const dialog = screen.getByRole('dialog');
+    const text = (axis: string) => de.leaveLimit.unproven.replaceAll('{axis}', axis);
+    expect(dialog).toHaveTextContent(text('Y'));
+    expect(dialog).not.toHaveTextContent(text('X'));
+    expect(dialog).not.toHaveTextContent(text('Z'));
+  });
+});
+
+describe('Einrichtbetrieb', () => {
+  const unhomed: StatusData = { ...baseStatus, homed: { x: true, y: false, z: true } };
+  const moved = { x: 0.1, y: -2.5, z: 0 };
+  const inside = (moving: Axis | null = null): StatusData => ({
+    ...unhomed,
+    activity: 'setup',
+    setup: { moving, moved_mm: moved },
+  });
+  const key = () => button(de.setup.setupMode);
+
+  it('SAFETY: beginnt erst nach einer Rückfrage, die sagt, was dann nicht mehr schützt', () => {
+    render(view(available, unhomed));
+    fireEvent.click(key());
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.setup.setupText);
+    choose(de.common.cancel);
+    expect(sendCommand).not.toHaveBeenCalled();
+    fireEvent.click(key());
+    choose(de.setup.setupConfirm);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('setup.enter', {});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: ist nur ohne Referenz zu haben, und nur, wenn er geht', () => {
+    const rendered = render(view({ ...available, enterSetup: false }, unhomed));
+    expect(key()).toBeDisabled();
+    rendered.rerender(view(available, baseStatus));
+    expect(screen.queryByRole('button', { name: de.setup.setupMode })).not.toBeInTheDocument();
+    // Fehlt die Angabe, fährt niemand auf gut Glück mit Grenzen, die es vielleicht nicht gibt.
+    rendered.rerender(view(available, withoutField('homed')));
+    expect(key()).toBeEnabled();
+  });
+
+  it('SAFETY: fährt je Druck einen Schritt, auch wenn jemand die Taste hält', () => {
+    vi.useFakeTimers();
+    render(view(available, inside()));
+    const plus = button('Y plus, 0,1 mm');
+    pointer('pointerDown', { button: 0 }, plus);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(sendCommand).not.toHaveBeenCalled();
+    pointer('pointerUp', { button: 0 }, plus);
+    fireEvent.click(plus);
+    expect(sendCommand.mock.calls).toEqual([
+      ['setup.step', { axis: 'y', direction: 'plus', distance_mm: 0.1 }],
+    ]);
+  });
+
+  it('SAFETY: bietet höchstens 1 mm an und beginnt mit 0,1', () => {
+    render(view(available, inside()));
+    const sizes = within(screen.getByRole('group', { name: de.setup.step }));
+    expect(sizes.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
+      '0,01 mm',
+      '0,1 mm',
+      '1 mm',
+    ]);
+    expect(sizes.getByRole('button', { pressed: true })).toHaveTextContent('0,1 mm');
+    fireEvent.click(sizes.getByRole('button', { name: '1 mm' }));
+    choose('X minus, 1 mm');
+    expect(sendCommand).toHaveBeenLastCalledWith('setup.step', {
+      axis: 'x',
+      direction: 'minus',
+      distance_mm: 1,
+    });
+  });
+
+  it('SAFETY: sperrt jede Taste, solange eine Achse unterwegs ist', () => {
+    const rendered = render(view(available, inside('z')));
+    for (const axis of ['X', 'Y', 'Z']) expect(button(`${axis} plus, 0,1 mm`)).toBeDisabled();
+    rendered.rerender(view(available, inside()));
+    expect(button('Z plus, 0,1 mm')).toBeEnabled();
+    rendered.rerender(view({ ...available, setupStep: false }, inside()));
+    expect(button('Z plus, 0,1 mm')).toBeDisabled();
+  });
+
+  it('zeigt, wie weit jede Achse gefahren ist, und geht auf einen Druck wieder aus', () => {
+    render(view({ ...available, enterSetup: false }, inside()));
+    expect(screen.getByLabelText(de.setup.moved)).toHaveTextContent('X0.100Y-2.500Z0.000');
+    expect(key()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(key());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('setup.leave', {});
+  });
+
+  it('SAFETY: geht aus, sobald jemand die Ansicht verlässt', () => {
+    // Sonst ließe sich eine Achse ohne Referenz noch bewegen, wenn sich niemand mehr daran erinnert.
+    const rendered = render(view(available, inside()));
+    rendered.unmount();
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('setup.leave', {});
+    sendCommand.mockClear();
+    render(view(available, unhomed)).unmount();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('Parken und ausschalten', () => {
+  const place = { x_mm: 380, y_mm: 20, z_mm: -95.5, max_tool_mm: 30 };
+  const parked = (changes: Partial<typeof place> | null): StatusData => ({
+    ...baseStatus,
+    parking: changes === null ? null : { ...place, ...changes },
+  });
+  const open = () => fireEvent.click(button(de.parking.title));
+  const steps = () =>
+    [...screen.getByRole('dialog').querySelectorAll('li')].map(({ textContent }) => textContent);
+  const hold = (milliseconds: number) => {
+    const key = within(screen.getByRole('dialog')).getByRole('button', {
+      name: new RegExp(`^${de.parking.title}`),
+    });
+    pointer('pointerDown', { button: 0 }, key);
+    act(() => vi.advanceTimersByTime(milliseconds));
+    pointer('pointerUp', { button: 0 }, key);
+    return key;
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+
+  it('SAFETY: sagt jeden Weg vorher und fährt erst, wenn jemand hält', () => {
+    render(view(available, parked({})));
+    open();
+    expect(steps()).toEqual([
+      'Z fährt ganz nach oben.',
+      'X fährt auf 380 und Y auf 20, in Maschinenkoordinaten.',
+      'Z fährt langsam auf -95,5.',
+      'Erst dort geht die Maschine aus.',
+    ]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('höchstens 30 mm lang');
+    hold(300);
+    expect(sendCommand).not.toHaveBeenCalled();
+    hold(1200);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('machine.park_and_disable', {});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('lässt X und Y weg, wo sie bleiben, und sagt, wenn kein Werkzeug stecken darf', () => {
+    render(
+      view(available, {
+        ...baseStatus,
+        parking: { x_mm: null, y_mm: null, z_mm: -95, max_tool_mm: 0 },
+      }),
+    );
+    open();
+    expect(steps()).toHaveLength(3);
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.parking.emptyOnly);
+  });
+
+  it('SAFETY: gibt es nur mit Parkstelle im Profil und mit Referenz', () => {
+    const rendered = render(view(available, parked(null)));
+    const key = () => screen.queryByRole('button', { name: de.parking.title });
+    expect(key()).not.toBeInTheDocument();
+    rendered.rerender(view({ ...available, park: false }, parked({})));
+    expect(key()).toBeDisabled();
+    rendered.rerender(view(available, { ...parked({}), homed: { x: true, y: true, z: false } }));
+    expect(key()).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: fährt nicht an eine Stelle, die inzwischen niemand mehr lesen kann', () => {
+    const rendered = render(view(available, parked({})));
+    open();
+    rendered.rerender(view(available, { ...withoutField('parking') }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.parking.unknown);
+    expect(hold(1200)).toBeDisabled();
+    rendered.rerender(view({ ...available, park: false }, parked({})));
+    expect(hold(1200)).toBeDisabled();
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
 });
 
 describe('Einrichten', () => {
+  it('SAFETY: schaltet nicht ein, solange Karte, Not-Aus oder ein Schalter nicht nachgewiesen ist', () => {
+    // Abgelehnt hätte es der Service ohnehin. So steht gleich da, woran es liegt.
+    const open = (page: 'estop' | 'drives', required = true): StatusData => ({
+      ...baseStatus,
+      activity: 'off',
+      machine_state: 'off',
+      commissioning: {
+        ...baseStatus.commissioning,
+        pages: { ...baseStatus.commissioning.pages, [page]: 'open' },
+        required,
+      },
+    });
+    const key = () => button(new RegExp(`^${de.setup.enable}`));
+    const rendered = render(view(available, open('estop')));
+    expect(key()).toBeDisabled();
+    expect(key()).toHaveTextContent(de.setup.needsProofs);
+    for (const status of [open('drives'), open('estop', false)]) {
+      rendered.rerender(view(available, status));
+      expect(key()).toBeEnabled();
+      expect(key()).not.toHaveTextContent(de.setup.needsProofs);
+    }
+  });
+
   it('SAFETY: jede Taste tut, was darauf steht', () => {
     // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
     render(view());

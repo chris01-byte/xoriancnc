@@ -25,6 +25,7 @@ export const activities = [
   'homing',
   'probing',
   'jogging',
+  'setup',
   'program_paused',
   'program',
   'moving',
@@ -70,6 +71,100 @@ export type AccessRole = 'observer' | 'operator';
 export type ControlState = 'starting' | 'connected' | 'failed';
 export type ProfileActivationState = 'starting' | 'ready' | 'rolled_back' | 'failed';
 
+/** Die Seiten der Inbetriebnahme, in ihrer Reihenfolge (ADR-0042). */
+export const commissioningPages = [
+  'card',
+  'estop',
+  'switches',
+  'drives',
+  'direction',
+  'scale',
+  'homing',
+  'spindle',
+  'probes',
+] as const;
+export type CommissioningPage = (typeof commissioningPages)[number];
+
+/** Worauf der Service bei einem Nachweis gerade wartet. */
+export const commissioningSteps = [
+  'unplug',
+  'trip',
+  'clear',
+  'pull_wire',
+  'reconnect',
+  'pull_wires',
+  'compare',
+  'switch_on',
+  'switch_off',
+  'drive',
+  'home',
+  'stop_it',
+  'run',
+  'answer',
+  'measure',
+] as const;
+export type CommissioningStep = (typeof commissioningSteps)[number];
+
+/** Was der Service gerade beobachtet. */
+export interface RunningProof {
+  page: CommissioningPage;
+  /** `null`, wenn er auf alle Drähte zugleich achtet. */
+  proof: string | null;
+  by: string;
+  step: CommissioningStep;
+  /** Ob sich der verlangte Eingang gerade meldet, `null`, wenn es um keinen geht. */
+  tripped: boolean | null;
+  /** Gemeldet hat sich statt des verlangten dieser Eingang. */
+  other_terminal: number | null;
+  /** So weit ist die Achse seit dem Beginn gefahren, `null`, wenn es um keine geht. */
+  moved_mm: number | null;
+  /** Was im Weg steht. */
+  hint: string | null;
+}
+
+/** Stand der Inbetriebnahme. Die Nachweise selbst liefert `commissioning.get`. */
+export interface CommissioningStatus {
+  /** Steigt mit jeder Änderung an den Nachweisen. */
+  revision: number;
+  /** `absent`: Dort gibt es an dieser Maschine nichts zu prüfen. */
+  pages: Record<CommissioningPage, 'open' | 'done' | 'absent'>;
+  /** Die erste offene, `null`, wenn alles nachgewiesen ist. */
+  next: CommissioningPage | null;
+  running: RunningProof | null;
+  /** `false` im Simulator: Dort ist es zum Üben, und nichts hängt daran. */
+  required: boolean;
+  /** Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. */
+  directions_unproven: Axis[];
+}
+
+/** Eine Eingangsklemme der Karte. */
+export interface TerminalState {
+  /** Ob gerade Strom fließt. */
+  current: boolean;
+  /** Was laut Profil daran hängt, etwa `x-min`. */
+  uses: string[];
+  /** Öffner oder Schließer, `null`, wenn nichts daran hängt. */
+  normally_closed: boolean | null;
+}
+
+/** Der Einrichtbetrieb (ADR-0041): eine Achse, ein Schritt, auch ohne Referenz. */
+export interface SetupModeState {
+  /** Diese Achse fährt gerade ihren Schritt. */
+  moving: Axis | null;
+  /** So weit ist jede Achse gefahren, seit er eingeschaltet ist. */
+  moved_mm: Position;
+}
+
+/** Wohin „Parken und ausschalten“ fährt (ADR-0043), in Maschinenkoordinaten. */
+export interface ParkingPlace {
+  /** `null` zusammen mit `y_mm`: X und Y bleiben, wo sie sind. */
+  x_mm: number | null;
+  y_mm: number | null;
+  z_mm: number;
+  /** So lang darf ein Werkzeug dabei sein. */
+  max_tool_mm: number;
+}
+
 /** Was das aktive Profil über eine Achse festlegt. */
 export interface AxisSetup {
   travel_min_mm: number;
@@ -83,6 +178,8 @@ export interface AxisSetup {
     /** `null` bei `manual`, denn dabei bewegt sich nichts. */
     direction: 'plus' | 'minus' | null;
   };
+  /** Nur bei Z: ob sie ohne Strom stehen bleibt, `null`, wenn das niemand weiß. */
+  holds_without_power: boolean | null;
 }
 
 /** Ursache in einem Satz und die letzten Zeilen, die LinuxCNC ausgegeben hat. */
@@ -354,6 +451,8 @@ export interface StatusFields {
     estop_feedback: boolean;
     spindle_enable: boolean;
     warnings: string[];
+    /** Jede Eingangsklemme der Karte, auch die freien. `null` im Simulator. */
+    terminals: TerminalState[] | null;
   };
   probing: ProbingState;
   /** Ändert sich nur mit dem Profil. Ob ein Weg oder eine Geschwindigkeit geht, prüft der Service. */
@@ -377,6 +476,11 @@ export interface StatusFields {
   /** `null`, solange sich niemand eine Höhe gemerkt hat. */
   length_reference: LengthReference | null;
   profile_activation: ProfileActivationStatus | null;
+  /** `null`, solange niemand im Einrichtbetrieb ist. */
+  setup: SetupModeState | null;
+  /** `null`, wenn im Profil keine Parkstelle steht. */
+  parking: ParkingPlace | null;
+  commissioning: CommissioningStatus;
   access: {
     role: AccessRole;
     /** Ob andere Geräte zusehen können und unter welcher Adresse. Zu lesen mit `readNetwork`. */
@@ -414,6 +518,7 @@ export interface StatusMessage {
 export type CommandAction =
   | 'machine.enable'
   | 'machine.disable'
+  | 'machine.park_and_disable'
   | 'control.restart'
   | 'axis.home'
   | 'axis.leave_limit'
@@ -421,6 +526,11 @@ export type CommandAction =
   | 'jog.renew'
   | 'jog.stop'
   | 'jog.increment'
+  | 'setup.enter'
+  | 'setup.step'
+  | 'setup.leave'
+  | 'spindle.try'
+  | `commissioning.${'get' | 'begin' | 'answer' | 'skip' | 'discard' | 'end'}`
   | 'wcs.set_active'
   | 'wcs.zero_axis'
   | 'wcs.history.get'
@@ -725,6 +835,9 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   tool_table_checksum: isTextOrNull,
   length_reference: (value) => value === null || isLengthReference(value),
   profile_activation: (value) => value === null || isActivation(value),
+  setup: (value) => value === null || isSetupMode(value),
+  parking: (value) => value === null || isParkingPlace(value),
+  commissioning: isCommissioning,
   access: isAccess,
 };
 
@@ -947,7 +1060,65 @@ function isIo(value: unknown): value is StatusFields['io'] {
     isBooleanOrNull(value.spindle_at_speed) &&
     typeof value.estop_feedback === 'boolean' &&
     typeof value.spindle_enable === 'boolean' &&
-    isStringArray(value.warnings)
+    isStringArray(value.warnings) &&
+    (value.terminals === null ||
+      (Array.isArray(value.terminals) && value.terminals.every(isTerminal)))
+  );
+}
+
+function isTerminal(value: unknown): value is TerminalState {
+  return (
+    isRecord(value) &&
+    typeof value.current === 'boolean' &&
+    isStringArray(value.uses) &&
+    isBooleanOrNull(value.normally_closed)
+  );
+}
+
+function isSetupMode(value: unknown): value is SetupModeState {
+  return (
+    isRecord(value) &&
+    (value.moving === null || isOneOf(value.moving, axes)) &&
+    isPosition(value.moved_mm)
+  );
+}
+
+function isParkingPlace(value: unknown): value is ParkingPlace {
+  return (
+    isRecord(value) &&
+    isNumberOrNull(value.x_mm) &&
+    isNumberOrNull(value.y_mm) &&
+    isNumber(value.z_mm) &&
+    isNumber(value.max_tool_mm)
+  );
+}
+
+function isCommissioning(value: unknown): value is CommissioningStatus {
+  return (
+    isRecord(value) &&
+    isCount(value.revision) &&
+    isRecord(value.pages) &&
+    Object.values(value.pages).every((state) => isOneOf(state, ['open', 'done', 'absent'])) &&
+    commissioningPages.every((page) => page in (value.pages as object)) &&
+    (value.next === null || isOneOf(value.next, commissioningPages)) &&
+    (value.running === null || isRunningProof(value.running)) &&
+    typeof value.required === 'boolean' &&
+    Array.isArray(value.directions_unproven) &&
+    value.directions_unproven.every((axis) => isOneOf(axis, axes))
+  );
+}
+
+function isRunningProof(value: unknown): value is RunningProof {
+  return (
+    isRecord(value) &&
+    isOneOf(value.page, commissioningPages) &&
+    isTextOrNull(value.proof) &&
+    typeof value.by === 'string' &&
+    isOneOf(value.step, commissioningSteps) &&
+    isBooleanOrNull(value.tripped) &&
+    (value.other_terminal === null || isCount(value.other_terminal)) &&
+    isNumberOrNull(value.moved_mm) &&
+    isTextOrNull(value.hint)
   );
 }
 
@@ -1038,7 +1209,8 @@ function isAxisSetup(value: unknown): value is AxisSetup {
     isCount(value.homing.sequence) &&
     (value.homing.method === 'manual'
       ? value.homing.direction === null
-      : value.homing.method === 'switch' && isOneOf(value.homing.direction, ['plus', 'minus']))
+      : value.homing.method === 'switch' && isOneOf(value.homing.direction, ['plus', 'minus'])) &&
+    isBooleanOrNull(value.holds_without_power)
   );
 }
 

@@ -36,6 +36,7 @@ const switchedOn: readonly Activity[] = [
   'homing',
   'probing',
   'jogging',
+  'setup',
   'program_paused',
   'program',
   'moving',
@@ -52,10 +53,15 @@ const rules = {
   'machine.disable': { during: always },
   'program.stop': { during: always },
   'jog.stop': { during: always },
-  'axis.home': { during: idle },
+  'machine.park_and_disable': { during: idle, needsReference: true },
+  'axis.home': { during: ['idle', 'setup'] },
   'axis.leave_limit': { during: ['off', 'estop'] },
   'jog.start': { during: ['idle', 'jogging'], needsReference: true },
   'jog.increment': { during: idle, needsReference: true },
+  'setup.enter': { during: idle },
+  'setup.step': { during: ['setup'] },
+  'setup.leave': { during: always },
+  'spindle.try': { during: idle, needsReference: true },
   'wcs.set_active': { during: idle, needsReference: true },
   'wcs.zero_axis': { during: idle, needsReference: true },
   'wcs.take_back': { during: idle, needsReference: true },
@@ -101,6 +107,9 @@ export interface SetupActionAvailability {
   disable: boolean;
   home: boolean;
   leaveLimit: boolean;
+  enterSetup: boolean;
+  setupStep: boolean;
+  park: boolean;
   jog: boolean;
   step: boolean;
   jogStop: boolean;
@@ -131,6 +140,9 @@ export function getSetupActionAvailability(state: MachineStoreState): SetupActio
     disable: true,
     home: isAllowed(status, 'axis.home'),
     leaveLimit: isAllowed(status, 'axis.leave_limit'),
+    enterSetup: isAllowed(status, 'setup.enter'),
+    setupStep: isAllowed(status, 'setup.step'),
+    park: isAllowed(status, 'machine.park_and_disable') && status?.parking != null,
     jog: isAllowed(status, 'jog.start'),
     step: isAllowed(status, 'jog.increment'),
     jogStop: true,

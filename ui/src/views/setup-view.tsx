@@ -11,6 +11,7 @@ import {
   type StatusData,
 } from '../api/protocol';
 import { Choice } from '../components/choice';
+import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
@@ -21,6 +22,8 @@ import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jo
 import { JogPad } from '../features/setup/jog-pad';
 import { LeaveLimitDialog } from '../features/setup/leave-limit-dialog';
 import { OriginsDialog } from '../features/setup/origins-dialog';
+import { ParkingDialog } from '../features/setup/parking-dialog';
+import { SetupPad } from '../features/setup/setup-pad';
 import {
   useContinuousJog,
   type CommandSender,
@@ -28,10 +31,12 @@ import {
 } from '../features/setup/use-continuous-jog';
 import type { JogChoice } from '../features/setup/use-jog-choice';
 import { useKeyJog } from '../features/setup/use-key-jog';
+import { useSetupMode } from '../features/setup/use-setup-mode';
 import { ZeroDialog } from '../features/setup/zero-dialog';
 import { de, interpolate } from '../i18n/de';
 import { formatWhole } from '../i18n/format';
 import type { SetupActionAvailability } from '../state/action-availability';
+import { missingBeforePower } from '../state/commissioning';
 import { axesOnLimit } from '../state/limits';
 
 interface SetupViewProps {
@@ -59,7 +64,10 @@ export function SetupView({
   const [axisToZero, setAxisToZero] = useState<Axis | null>(null);
   const [showsOrigins, setShowsOrigins] = useState(false);
   const [isProbing, setProbing] = useState(false);
+  const [isParking, setParking] = useState(false);
+  const [asksForSetup, setAsksForSetup] = useState(false);
   const jog = useContinuousJog(sendCommand);
+  const setupMode = useSetupMode(status, sendCommand);
 
   const send = useCallback<(...command: Parameters<CommandSender>) => void>(
     (action, params) => void sendCommand(action, params).catch(() => undefined),
@@ -107,6 +115,8 @@ export function SetupView({
     }
   };
   const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
+  const isHomed = axes.every((axis) => status?.homed?.[axis] === true);
+  const missingProofs = missingBeforePower(status);
   const home = ({ atMark, onSwitch, target, untouched }: HomingOrder) => {
     setHoming(false);
     send('axis.home', {
@@ -119,41 +129,47 @@ export function SetupView({
 
   return (
     <section aria-label={de.setup.title} className="setup-view">
-      <Pane
-        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} touches={touching} />}
-        className="jog"
-        title={de.setup.jogging}
-      >
-        <JogPad
-          canMove={() => canMove}
-          jog={jog}
-          onStep={makeStep}
-          step={step}
-          velocity={velocity}
-        />
-        {/* SAFETY: What a key does stays the same for as long as somebody holds it. The click that
+      {setupMode.isOn ? (
+        <Pane aside={<mark>{de.setup.setupHint}</mark>} className="jog" title={de.setup.setupMode}>
+          <SetupPad canStep={availability.setupStep} mode={setupMode} status={status} />
+        </Pane>
+      ) : (
+        <Pane
+          aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} touches={touching} />}
+          className="jog"
+          title={de.setup.jogging}
+        >
+          <JogPad
+            canMove={() => canMove}
+            jog={jog}
+            onStep={makeStep}
+            step={step}
+            velocity={velocity}
+          />
+          {/* SAFETY: What a key does stays the same for as long as somebody holds it. The click that
             follows the release would otherwise move one step more. */}
-        <div className="jog__choices">
-          <Choice
-            className="choice--square"
-            disabled={jog.isAnyActive}
-            label={de.setup.step}
-            onChoose={setStep}
-            options={jogSteps.map((value) => [value, stepText(value)])}
-            showsLabel
-            value={step}
-          />
-          <Choice
-            disabled={jog.isAnyActive}
-            label={de.setup.speed}
-            onChoose={setSpeed}
-            options={jogSpeeds.map((value) => [value, `${value} %`])}
-            showsLabel
-            value={speed}
-          />
-          <SpeedFacts limit={limitText(status)} velocity={velocity} />
-        </div>
-      </Pane>
+          <div className="jog__choices">
+            <Choice
+              className="choice--square"
+              disabled={jog.isAnyActive}
+              label={de.setup.step}
+              onChoose={setStep}
+              options={jogSteps.map((value) => [value, stepText(value)])}
+              showsLabel
+              value={step}
+            />
+            <Choice
+              disabled={jog.isAnyActive}
+              label={de.setup.speed}
+              onChoose={setSpeed}
+              options={jogSpeeds.map((value) => [value, `${value} %`])}
+              showsLabel
+              value={speed}
+            />
+            <SpeedFacts limit={limitText(status)} velocity={velocity} />
+          </div>
+        </Pane>
+      )}
 
       <Pane className="origin" title={de.setup.origin}>
         <Choice
@@ -209,8 +225,9 @@ export function SetupView({
         <Softkey disabled={!availability.home} onPress={() => setHoming(true)} slot={6}>
           {de.setup.home}
         </Softkey>
-        {/* Nur wenn eine Achse dort steht. An ihrem Platz ist sonst nichts, sie verschiebt also keine. */}
-        {axesOnLimit(status?.io).length === 0 ? null : (
+        {/* Auf diesem Platz steht, was es nur je nach Stand der Maschine gibt: zuerst vom Endschalter
+            weg, dann ohne Referenz der Einrichtbetrieb, mit ihr das Parken. */}
+        {axesOnLimit(status?.io).length > 0 && !setupMode.isOn ? (
           <Softkey
             disabled={!availability.leaveLimit}
             onPress={() => setLeavingLimit(true)}
@@ -218,9 +235,23 @@ export function SetupView({
           >
             {de.setup.leaveLimit}
           </Softkey>
+        ) : setupMode.isOn || !isHomed ? (
+          <Softkey
+            aria-pressed={setupMode.isOn}
+            disabled={!setupMode.isOn && !availability.enterSetup}
+            onPress={() => (setupMode.isOn ? setupMode.leave() : setAsksForSetup(true))}
+            slot={7}
+          >
+            {de.setup.setupMode}
+          </Softkey>
+        ) : status?.parking === null ? null : (
+          <Softkey disabled={!availability.park} onPress={() => setParking(true)} slot={7}>
+            {de.parking.title}
+          </Softkey>
         )}
         <Softkey
-          disabled={!availability.enable}
+          detail={missingProofs.length === 0 ? undefined : de.setup.needsProofs}
+          disabled={!availability.enable || missingProofs.length > 0}
           onPress={() => send('machine.enable', {})}
           shape="play"
           slot={8}
@@ -245,6 +276,27 @@ export function SetupView({
           io={status?.io}
           onClose={() => setLeavingLimit(false)}
           onLeave={(axis, direction) => send('axis.leave_limit', { axis, direction })}
+          unproven={status?.commissioning?.directions_unproven}
+        />
+      ) : null}
+      {asksForSetup ? (
+        <ConfirmDialog
+          confirmLabel={de.setup.setupConfirm}
+          onCancel={() => setAsksForSetup(false)}
+          onConfirm={() => {
+            setAsksForSetup(false);
+            setupMode.enter();
+          }}
+          text={de.setup.setupText}
+          title={de.setup.setupMode}
+        />
+      ) : null}
+      {isParking ? (
+        <ParkingDialog
+          canPark={availability.park}
+          onClose={() => setParking(false)}
+          onPark={() => send('machine.park_and_disable', {})}
+          place={status?.parking ?? null}
         />
       ) : null}
       {axisToZero === null ? null : (

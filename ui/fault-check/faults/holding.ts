@@ -325,7 +325,7 @@ export const holdFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Die Taste einer fahrenden Achse wird gesperrt',
-        '!jog.isActive(axis) && (speed === null || !canMove(axis))',
+        '!jog?.isActive(axis) && (speed === null || !canMove(axis))',
         'speed === null || !canMove(axis)',
       ],
       [

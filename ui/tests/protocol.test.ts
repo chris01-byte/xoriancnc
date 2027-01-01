@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
+import commissioningSchema from '../../docs/api/commissioning.schema.json';
 import commonSchema from '../../docs/api/common.schema.json';
 import eventSchema from '../../docs/api/event.schema.json';
 import probeSchema from '../../docs/api/probe.schema.json';
+import statusSchema from '../../docs/api/status.schema.json';
 import toolSchema from '../../docs/api/tool.schema.json';
 import zeroSchema from '../../docs/api/zero.schema.json';
+import { isCommissioningDocument, type CommissioningDocument } from '../src/api/commissioning';
 import { parseProgramCheck } from '../src/api/program-check';
 import {
+  commissioningPages,
+  commissioningSteps,
   isToolTable,
   parseServerDocument,
   probingKinds,
@@ -14,6 +19,7 @@ import {
   runModes,
   statusFieldNames,
   toolTypes,
+  type RunningProof,
   type StatusFields,
 } from '../src/api/protocol';
 import { de } from '../src/i18n/de';
@@ -107,6 +113,149 @@ describe('Vertrag', () => {
     const message = parsed(statusDelta(1, { z_lock } as object));
     expect(message.unreadable).toEqual(isReadable ? [] : ['z_lock']);
     expect('z_lock' in message.data).toBe(isReadable);
+  });
+
+  const runningProof: RunningProof = {
+    page: 'switches',
+    proof: 'switch.x.min',
+    by: 'CB',
+    step: 'trip',
+    tripped: false,
+    other_terminal: null,
+    moved_mm: null,
+    hint: null,
+  };
+  it('kennt jede Seite und jeden Schritt der Inbetriebnahme aus dem Vertrag', () => {
+    const { page, running, step: steps, summary } = commissioningSchema.$defs;
+    expect(commissioningPages).toEqual(page.enum);
+    expect(Object.keys(baseStatus.commissioning).sort()).toEqual([...summary.required].sort());
+    expect(Object.keys(runningProof).sort()).toEqual([...running.required].sort());
+    expect([...commissioningSteps].sort()).toEqual([...steps.enum].sort());
+    for (const step of commissioningSteps) expect(de.commissioning.tasks.any).toHaveProperty(step);
+  });
+
+  it.each<[string, Partial<Record<keyof RunningProof, unknown>>, boolean]>([
+    ['vollständig', {}, true],
+    ['für alle Drähte zugleich', { proof: null, step: 'pull_wires', tripped: null }, true],
+    ['ohne Schritt', { step: undefined }, false],
+    ['mit einem Schritt, den es nicht gibt', { step: 'done' }, false],
+    ['ohne das Signal', { tripped: undefined }, false],
+    ['mit einem Eingang, der keiner ist', { other_terminal: 'zwei' }, false],
+    ['mit einem Weg, der keiner ist', { moved_mm: '5' }, false],
+    ['ohne den Hinweis', { hint: undefined }, false],
+  ])('SAFETY: nimmt einen laufenden Nachweis nur ganz: %s', (_, change, isReadable) => {
+    const running = { ...runningProof, ...change };
+    const commissioning = { ...baseStatus.commissioning, running };
+    const message = parsed(statusDelta(1, { commissioning } as object));
+    expect(message.unreadable).toEqual(isReadable ? [] : ['commissioning']);
+  });
+
+  it.each<[string, object]>([
+    ['eine Seite fehlt', { pages: { card: 'open' } }],
+    [
+      'eine Seite hat einen Stand, den es nicht gibt',
+      { pages: { ...baseStatus.commissioning.pages, estop: 'fertig' } },
+    ],
+    ['offen ist, ob etwas davon abhängt', { required: undefined }],
+    ['eine unbekannte Achse', { directions_unproven: ['a'] }],
+    ['unklar ist, wie es weitergeht', { next: 'irgendwo' }],
+  ])('SAFETY: hält den Stand der Inbetriebnahme für unlesbar, wenn %s', (_, change) => {
+    const commissioning = { ...baseStatus.commissioning, ...change };
+    const message = parsed(statusDelta(1, { commissioning } as object));
+    expect(message.unreadable).toEqual(['commissioning']);
+  });
+
+  it('SAFETY: nimmt die Nachweise nur mit allen Angaben', () => {
+    const proof = {
+      id: 'switch.x.min',
+      page: 'switches',
+      state: 'open',
+      can_skip: false,
+      terminals: [1],
+      about: 'Eingang 1, Öffner',
+      result: null,
+      by: null,
+      at: null,
+    } as const;
+    const correction = {
+      proof: 'switch.x.min',
+      path: 'axes.x.switches.min.input',
+      value: 2,
+      before: 1,
+      text: 'Eingang 2 statt 1.',
+    };
+    const document: CommissioningDocument = {
+      revision: 3,
+      machine: 'Meine Fräse',
+      proofs: [{ ...proof, terminals: [1] }],
+      corrections: [correction],
+    };
+    expect(isCommissioningDocument(document)).toBe(true);
+    const { correction: corrected, proof: wanted } = commissioningSchema.$defs;
+    expect(Object.keys(proof).sort()).toEqual([...wanted.required].sort());
+    expect(Object.keys(correction).sort()).toEqual([...corrected.required].sort());
+    for (const name of Object.keys(document)) {
+      expect(isCommissioningDocument({ ...document, [name]: undefined }), name).toBe(false);
+    }
+    for (const [name, value] of [
+      ['id', 5],
+      ['page', 'irgendwo'],
+      ['state', 'fertig'],
+      ['can_skip', undefined],
+      ['terminals', ['eins']],
+      ['result', undefined],
+      ['by', undefined],
+    ] as const) {
+      const proofs = [{ ...proof, [name]: value }];
+      expect(isCommissioningDocument({ ...document, proofs }), name).toBe(false);
+    }
+    for (const [name, value] of [
+      ['path', undefined],
+      ['value', null],
+      ['text', 5],
+    ] as const) {
+      const corrections = [{ ...correction, [name]: value }];
+      expect(isCommissioningDocument({ ...document, corrections }), name).toBe(false);
+    }
+  });
+
+  it.each<[string, object, string[]]>([
+    ['einen Weg ohne Zahl', { setup: { moving: null, moved_mm: { x: 1, y: 2 } } }, ['setup']],
+    [
+      'eine unbekannte Achse',
+      { setup: { moving: 'a', moved_mm: { x: 1, y: 2, z: 3 } } },
+      ['setup'],
+    ],
+    ['eine Parkstelle ohne Höhe', { parking: { x_mm: 1, y_mm: 2, max_tool_mm: 0 } }, ['parking']],
+    [
+      'eine Parkstelle ohne Werkzeuglänge',
+      { parking: { x_mm: 1, y_mm: 2, z_mm: -3 } },
+      ['parking'],
+    ],
+    [
+      'eine Klemme ohne Strom oder nicht',
+      { io: { ...baseStatus.io, terminals: [{ uses: [], normally_closed: null }] } },
+      ['io'],
+    ],
+    [
+      'eine Klemme, deren Kontakt fehlt',
+      { io: { ...baseStatus.io, terminals: [{ current: true, uses: ['estop'] }] } },
+      ['io'],
+    ],
+  ])('SAFETY: glaubt keinen halben Angaben: %s', (_, change, unreadable) => {
+    expect(parsed(statusDelta(1, change)).unreadable).toEqual(unreadable);
+  });
+
+  it('kennt jedes Feld für Einrichtbetrieb, Parken und Klemmen aus dem Vertrag', () => {
+    const { io, parking, setup } = statusSchema.$defs.status_data.properties as Record<
+      string,
+      { anyOf?: { required?: string[] }[]; required?: string[] }
+    >;
+    expect(io?.required).toContain('terminals');
+    const fields = (schema: typeof setup) =>
+      [...(schema?.anyOf?.find(({ required }) => required)?.required ?? [])].sort();
+    expect(fields(setup)).toEqual(['moved_mm', 'moving']);
+    expect(fields(parking)).toEqual(Object.keys(baseStatus.parking!).sort());
   });
 
   it('kennt jedes Feld zum Antasten aus dem Vertrag', () => {

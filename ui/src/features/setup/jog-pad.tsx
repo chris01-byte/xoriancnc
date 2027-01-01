@@ -7,11 +7,15 @@ import type { ContinuousJogController, JogDirection } from './use-continuous-jog
 interface JogPadProps {
   /** Ob diese Achse gerade fahren darf. Eine, die fährt, bleibt bedienbar. */
   canMove: (axis: Axis) => boolean;
-  jog: ContinuousJogController;
+  /** Fehlt im Einrichtbetrieb. Dort fährt nie etwas, solange jemand hält. */
+  jog?: ContinuousJogController;
   onStep: (axis: Axis, direction: JogDirection) => void;
   step: JogStep;
-  velocity: (axis: Axis) => number | null;
+  /** `null`, wenn die Grenze der Achse nicht zu lesen ist. */
+  velocity?: (axis: Axis) => number | null;
 }
+
+const fixed = () => 0;
 
 const directions: readonly JogDirection[] = ['plus', 'minus'];
 
@@ -21,18 +25,18 @@ const directions: readonly JogDirection[] = ['plus', 'minus'];
  * SAFETY: Every key says what a press on it does, a step or a run for as long as it is held. There
  * used to be two sets of the same six keys, one above the other.
  */
-export function JogPad({ canMove, jog, onStep, step, velocity }: JogPadProps) {
+export function JogPad({ canMove, jog, onStep, step, velocity = fixed }: JogPadProps) {
   return (
     <div className="jog-pad">
       {axes.flatMap((axis) =>
         directions.map((direction) => {
           const speed = velocity(axis);
-          const isDisabled = !jog.isActive(axis) && (speed === null || !canMove(axis));
+          const isDisabled = !jog?.isActive(axis) && (speed === null || !canMove(axis));
           const handlers =
             speed === null
               ? {}
               : step === null
-                ? jog.pointerHandlers(axis, direction, speed)
+                ? jog?.pointerHandlers(axis, direction, speed)
                 : { onClick: () => onStep(axis, direction) };
           const label = interpolate(de.setup.jog[direction], { axis: de.axis[axis] });
           return (

@@ -55,6 +55,27 @@
     padding: 0 8px;
   }
 
+  /* Acht Reiter nebeneinander wären zu schmal für ihre Namen. */
+  .profile-form__pages {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .profile-form__help {
+    min-height: 92px;
+  }
+
+  .commissioning {
+    grid-template-columns: 150px minmax(0, 1fr);
+  }
+
+  .task__direction {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+
+  .terminals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .program-bar {
     gap: 14px;
     padding: 0 12px 5px;
@@ -283,8 +304,36 @@
   .program-view,
   .diagnostics-view__panes,
   .setup-view .jog,
+  .commissioning,
+  .task__direction,
+  .profile-field,
+  .profile-check__page,
   .fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Drei Achsen nebeneinander gehen auf dem Telefon nur mit der Angabe darüber. */
+  .axis-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .axis-table thead th:first-child {
+    display: none;
+  }
+
+  .axis-table :is(th, td) {
+    height: auto;
+  }
+
+  .axis-table tbody th {
+    grid-column: 1 / -1;
+    width: auto;
+    border: 0;
+  }
+
+  .terminal-input {
+    flex-wrap: wrap;
   }
 
   .probing__description {

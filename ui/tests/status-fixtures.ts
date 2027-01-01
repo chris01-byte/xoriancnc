@@ -88,6 +88,7 @@ export const baseStatus: StatusFields = {
     estop_feedback: true,
     spindle_enable: false,
     warnings: [],
+    terminals: null,
   },
   probing: {
     running: null,
@@ -110,18 +111,21 @@ export const baseStatus: StatusFields = {
       travel_max_mm: 400,
       max_velocity_mm_min: 6000,
       homing: { method: 'switch', sequence: 1, direction: 'minus' },
+      holds_without_power: null,
     },
     y: {
       travel_min_mm: 0,
       travel_max_mm: 300,
       max_velocity_mm_min: 6000,
       homing: { method: 'switch', sequence: 1, direction: 'minus' },
+      holds_without_power: null,
     },
     z: {
       travel_min_mm: -120,
       travel_max_mm: 0,
       max_velocity_mm_min: 3000,
       homing: { method: 'switch', sequence: 0, direction: 'plus' },
+      holds_without_power: null,
     },
   },
   link: {
@@ -136,6 +140,26 @@ export const baseStatus: StatusFields = {
   tool_table_checksum: 'c'.repeat(64),
   length_reference: { tool: 0, set_at: '2026-12-30T08:15:00Z' },
   profile_activation: null,
+  setup: null,
+  parking: { x_mm: 200, y_mm: 290, z_mm: -40, max_tool_mm: 60 },
+  commissioning: {
+    revision: 0,
+    pages: {
+      card: 'absent',
+      estop: 'absent',
+      switches: 'absent',
+      drives: 'absent',
+      direction: 'open',
+      scale: 'open',
+      homing: 'open',
+      spindle: 'open',
+      probes: 'absent',
+    },
+    next: 'direction',
+    running: null,
+    required: false,
+    directions_unproven: [],
+  },
   access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
 };
 

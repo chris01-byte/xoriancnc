@@ -49,6 +49,7 @@ describe('Zustandsfeld', () => {
     homing: ['homing', 'running'],
     probing: ['probing', 'running'],
     jogging: ['jogging', 'running'],
+    setup: ['setup', 'caution'],
     program_paused: ['program_paused', 'caution'],
     program: ['program', 'running'],
     moving: ['moving', 'running'],
@@ -58,6 +59,19 @@ describe('Zustandsfeld', () => {
   it.each(activities)('zeigt %s mit Wort und Farbe', (activity) => {
     const [kind, tone] = expected[activity];
     expect(see({ activity })).toMatchObject({ kind, tone, title: de.machine[kind].title });
+  });
+
+  it('sagt bei ausgeschalteter Maschine, wenn vor dem Einschalten noch ein Nachweis fehlt', () => {
+    // „Maschine einschalten“ hülfe dann niemandem weiter.
+    const { commissioning } = baseStatus;
+    const missing = {
+      ...commissioning,
+      pages: { ...commissioning.pages, switches: 'open' as const },
+      required: true,
+    };
+    expect(see({ activity: 'off', commissioning: missing }).detail).toBe(de.needsProofs);
+    expect(see({ activity: 'off', commissioning }).detail).toBe(de.machine.off.detail);
+    expect(see({ activity: 'idle', commissioning: missing }).detail).not.toBe(de.needsProofs);
   });
 
   it('SAFETY: „Bereit“ heißt es erst, wenn alle Achsen referenziert sind', () => {
@@ -665,6 +679,8 @@ describe('Tastenreihen', () => {
     await pass(1000);
     fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
     await pass(1000);
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
+    await pass(1);
     const name = () => screen.getByLabelText(de.configuration.profileName);
     fireEvent.change(name(), { target: { value: 'meine-fraese' } });
 
@@ -767,12 +783,13 @@ describe('Tastenreihen', () => {
           if (answer === null && (end !== '/draft-sim' || init?.method === 'PUT')) {
             throw new Error('Platte voll.');
           }
-          return new Response(answer ? JSON.stringify({ v: 1, ...answer }) : '');
+          return new Response(answer ? JSON.stringify({ v: 1, ...answer }) : '# sim');
         }),
       );
       let received = 0;
       const answered = async (status = {}) => {
-        await pass(1000);
+        await pass(1000); // Die Seite wechselt,
+        await pass(1000); // und was sie dabei selbst fragt, ist beantwortet.
         service.receive(statusDelta((received += 1), status));
       };
       service.open();
@@ -781,6 +798,7 @@ describe('Tastenreihen', () => {
       press(de.configuration.accessConfirm);
       await answered();
       press(de.configuration.expert);
+      await answered();
       return { answered, documents };
     };
 
@@ -821,11 +839,15 @@ describe('Tastenreihen', () => {
       fireEvent.keyDown(document.body, { key: 'F6' });
       await answered();
       documents['/draft-sim'] = null;
+      press(de.configuration.expert);
+      await answered();
       press(de.configuration.saveDraft);
       await answered();
       expect(inTheLine()).toHaveTextContent(de.localErrors.connectionLost);
       documents['/draft-sim'] = saved;
       press(de.configuration.validate);
+      await answered();
+      press(de.configuration.checkAgain);
       await answered();
       expect(inTheLine()).toHaveTextContent(failure);
 

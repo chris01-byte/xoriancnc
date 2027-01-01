@@ -97,6 +97,56 @@ describe('ProfileApi', () => {
     expect(init).toMatchObject({ method: 'POST', body });
   });
 
+  it('SAFETY: nennt dem Service, ob es dieselbe Maschine ist, aber nur, wenn es jemand gesagt hat', async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => jsonResponse({ v: 1, name: 'neu', status: 'accepted' }));
+    const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
+    for (const answer of [true, false, undefined]) {
+      await api.activate('neu', '[x]', [], answer);
+      const body = JSON.parse(String(fetchFn.mock.lastCall?.[1]?.body)) as Record<string, unknown>;
+      expect(body.same_machine).toBe(answer);
+      expect('same_machine' in body).toBe(answer !== undefined);
+    }
+  });
+
+  it('lässt den Service ausrechnen, wie ein Profil mit einer Änderung lautet', async () => {
+    const answer = {
+      v: 1,
+      content: '[machine]\nname = "Fräse"\n',
+      values: { machine: { name: 'Fräse' } },
+      unreadable: null,
+      errors: [{ path: 'machine.type', expected: '', found: 'nichts', message: 'Fehlt.' }],
+    };
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(answer));
+    const api = createProfileApi({
+      accessToken: () => 'geheim',
+      baseUrl: 'http://service.test',
+      fetchFn,
+    });
+    const changes = [{ path: 'machine.name', value: 'Fräse' }];
+    await expect(api.edit(null, changes)).resolves.toMatchObject({ content: answer.content });
+    const [url, init] = fetchFn.mock.lastCall ?? [];
+    expect(url).toBe('http://service.test/api/v1/profile-edit');
+    expect(init).toMatchObject({ method: 'POST', headers: { 'X-Xorian-Access': 'geheim' } });
+    expect(JSON.parse(String(init?.body))).toEqual({ v: 1, content: null, changes });
+    // SAFETY: Halb gelesen stünden leere Felder da, wo etwas steht.
+    for (const broken of [
+      { content: null },
+      { values: null },
+      { unreadable: undefined },
+      { errors: [{}] },
+    ]) {
+      fetchFn.mockResolvedValueOnce(jsonResponse({ ...answer, ...broken }));
+      await expect(api.edit(null, changes)).rejects.toThrow();
+    }
+    const message = 'Unter axes.q gibt es nichts.';
+    fetchFn.mockResolvedValueOnce(
+      jsonResponse({ v: 1, status: 'rejected', reason: 'invalid_params', message }, 400),
+    );
+    await expect(api.edit('', changes)).rejects.toThrow(message);
+  });
+
   it('nennt den Grund, wenn der Service beim Aktivieren gerade beschäftigt ist', async () => {
     // Das ist keine Ablehnung in seiner üblichen Form und hieß „ungültige Antwort“.
     const message = 'Gerade wird ein Profil gespeichert.';
@@ -123,7 +173,12 @@ describe('ProfileApi', () => {
     try {
       const fetchFn = vi.fn<typeof fetch>().mockImplementation(answer);
       const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
-      const requests = [api.list(), api.read('sim'), api.activate('sim', 'x', [])];
+      const requests = [
+        api.list(),
+        api.read('sim'),
+        api.activate('sim', 'x', []),
+        api.edit('x', []),
+      ];
       const failures = requests.map((request) =>
         expect(request).rejects.toThrow(de.localErrors.unanswered),
       );
@@ -131,21 +186,28 @@ describe('ProfileApi', () => {
       await Promise.all(failures);
       // Sechs hängende Anfragen, und der Browser schickte keine siebte.
       const signals = fetchFn.mock.calls.map(([, init]) => init?.signal?.aborted);
-      expect(signals).toEqual([true, true, true]);
+      expect(signals).toEqual([true, true, true, true]);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('SAFETY: hält ein Profil nicht für geprüft, wenn unklar ist, wovor es warnt', async () => {
-    const warnings = [{ id: 'a:x', path: 'x', message: 'Folge' }];
-    const machine = { name: 'Meine Fräse', new: false, tools: 12, systems: ['g54'] };
+    const warnings = [{ id: 'a:x', path: 'x', message: 'Folge', confirmed: false }];
+    const machine = { name: 'Meine Fräse', new: false, tools: 12, systems: ['g54'], proofs: 3 };
     const result = { v: 1, name: 'neu', valid: true, errors: [], warnings, machine };
     const fetchFn = vi.fn<typeof fetch>();
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
     fetchFn.mockResolvedValueOnce(jsonResponse(result));
     await expect(api.validate('neu')).resolves.toMatchObject({ warnings });
-    for (const broken of [undefined, null, ['Folge'], [{ path: 'x', message: 'Folge' }]]) {
+    for (const broken of [
+      undefined,
+      null,
+      ['Folge'],
+      [{ path: 'x', message: 'Folge', confirmed: false }],
+      // Ohne diese Angabe gälte sie als schon bestätigt oder nie.
+      [{ id: 'a:x', path: 'x', message: 'Folge' }],
+    ]) {
       fetchFn.mockResolvedValueOnce(jsonResponse({ ...result, warnings: broken }));
       await expect(api.validate('neu')).rejects.toThrow();
     }
@@ -154,6 +216,7 @@ describe('ProfileApi', () => {
       undefined,
       { ...machine, tools: '12' },
       { ...machine, systems: ['g53'] },
+      { ...machine, proofs: undefined },
     ]) {
       fetchFn.mockResolvedValueOnce(jsonResponse({ ...result, machine: broken }));
       await expect(api.validate('neu')).rejects.toThrow();

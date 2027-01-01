@@ -12,6 +12,7 @@ const shapes = {
   cross:
     'M12 1l4 5h-2.5v4.5H18V8l5 4-5 4v-2.5h-4.5V18H16l-4 5-4-5h2.5v-4.5H6V16l-5-4 5-4v2.5h4.5V6H8z',
   arrow: 'M2 10h11V4.5L23 12l-10 7.5V14H2z',
+  step: 'M1 10h9V4.5L19 12l-9 7.5V14H1zM20 3h3v18h-3z',
   warning: 'M12 1.5 23.5 22H.5zM10.7 8.5v7h2.6v-7zM10.7 17.2v2.5h2.6v-2.5z',
   link: 'M13 1 4 13.5h6L8.5 23 20 9.5h-7z',
   probe:
@@ -54,6 +55,7 @@ const machineShapes: Partial<Record<MachineKind, ShapeName>> = {
   tool_change: 'tool',
   probing: 'probe',
   jogging: 'cross',
+  setup: 'step',
   program_paused: 'pause',
   program: 'play',
   dry_run: 'rehearsal',

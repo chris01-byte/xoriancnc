@@ -29,6 +29,8 @@ export interface HomingOrder {
 interface HomingDialogProps {
   /** Ob gerade überhaupt jemand referenzieren kann. */
   canHome: boolean;
+  /** Was zuerst gewählt ist. */
+  first?: HomingTarget;
   /** `undefined`, wenn nicht zu lesen ist, welche Schalter ausgelöst sind. */
   io: StatusFields['io'] | undefined;
   onCancel: () => void;
@@ -47,13 +49,14 @@ interface HomingDialogProps {
  */
 export function HomingDialog({
   canHome,
+  first = 'all',
   io,
   onCancel,
   onConfirm,
   probing,
   setup,
 }: HomingDialogProps) {
-  const [target, setTarget] = useState<HomingTarget>('all');
+  const [target, setTarget] = useState<HomingTarget>(first);
   const [checked, setChecked] = useState<readonly Axis[]>([]);
   const [placed, setPlaced] = useState<readonly Axis[]>([]);
   /** Hier hat jemand nachgesehen, dass nichts dagegen drückt. */

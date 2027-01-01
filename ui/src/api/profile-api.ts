@@ -30,6 +30,31 @@ export interface ProfileWarning {
   id: string;
   path: string;
   message: string;
+  /** Genau diese ist für das geltende Profil derselben Maschine schon bestätigt. */
+  confirmed: boolean;
+  /** Der Bediener muss sagen, ob es dieselbe Maschine unter einem neuen Namen ist (ADR-0030). */
+  asks_for_identity?: true;
+}
+
+/** Was in einem Profil steht, nach `profile.schema.json`. Was noch fehlt, fehlt auch hier. */
+export type ProfileValues = Readonly<Record<string, unknown>>;
+export type ProfileValue =
+  number | boolean | string | Readonly<Record<string, number | string | boolean>>;
+
+/** Eine neue Angabe an einer Stelle, etwa `axes.x.travel_max_mm`. `null` entfernt sie. */
+export interface ProfileChange {
+  path: string;
+  value: ProfileValue | null;
+}
+
+/** Ein Profiltext nach einer Änderung (ADR-0042). Gespeichert ist er damit nicht. */
+export interface ProfileEdit {
+  content: string;
+  values: ProfileValues;
+  /** Warum sich die Werte nicht lesen lassen. Dann hilft nur der Expertenmodus. */
+  unreadable: string | null;
+  /** Was noch fehlt oder nicht zusammenpasst. */
+  errors: ProfileValidationError[];
 }
 
 /** Was an einer Maschine schon eingerichtet ist. Es gehört zu ihr und nicht zum Profil. */
@@ -40,6 +65,8 @@ export interface MachineFacts {
   /** `null`, wenn die Werkzeugtabelle nicht zu lesen ist. */
   tools: number | null;
   systems: Wcs[];
+  /** So viele Nachweise der Inbetriebnahme gibt es schon. */
+  proofs: number;
 }
 
 export interface ProfileValidation {
@@ -81,10 +108,20 @@ export interface ProfileApi {
   remove(name: string): Promise<void>;
   validate(name: string): Promise<ProfileValidation>;
   /**
-   * `content` ist der Text, den der Bediener geprüft hat, `confirmed` nennt die Warnungen, die er
-   * dazu bestätigt hat.
+   * Rechnet aus, wie ein Profiltext mit diesen Änderungen lautet. `null` beginnt mit einem leeren
+   * Profil. Gespeichert wird nichts.
    */
-  activate(name: string, content: string, confirmed: readonly string[]): Promise<ProfileActivation>;
+  edit(content: string | null, changes: readonly ProfileChange[]): Promise<ProfileEdit>;
+  /**
+   * `content` ist der Text, den der Bediener geprüft hat, `confirmed` nennt die Warnungen, die er
+   * dazu bestätigt hat. `sameMachine` ist seine Antwort auf die Warnung mit `asks_for_identity`.
+   */
+  activate(
+    name: string,
+    content: string,
+    confirmed: readonly string[],
+    sameMachine?: boolean,
+  ): Promise<ProfileActivation>;
   detect(name: string): Promise<ControllerDetection>;
 }
 
@@ -162,12 +199,30 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         if (!isValidation(document)) throw invalidResponse(200);
         return document;
       }),
-    activate: (name, content, confirmed) =>
+    edit: (content, changes) =>
       answered(async (signal) => {
+        const init = withAccess(
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ v: 1, content, changes }),
+            signal,
+          },
+          accessToken,
+        );
+        const response = await responseFromFetch(fetchFn, `${baseUrl}/api/v1/profile-edit`, init);
+        if (!response.ok) throw await responseError(response);
+        const document = await jsonDocument(response);
+        if (!isEdit(document)) throw invalidResponse(200);
+        return document;
+      }),
+    activate: (name, content, confirmed, sameMachine) =>
+      answered(async (signal) => {
+        const answer = sameMachine === undefined ? {} : { same_machine: sameMachine };
         const response = await send(`${pathOf(name)}/activate`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ v: 1, content, confirmed }),
+          body: JSON.stringify({ v: 1, content, confirmed, ...answer }),
           signal,
         });
         const document = await jsonDocument(response);
@@ -301,7 +356,20 @@ function isMachineFacts(value: unknown): value is MachineFacts {
     typeof value.new === 'boolean' &&
     (value.tools === null || isCount(value.tools)) &&
     Array.isArray(value.systems) &&
-    value.systems.every((system) => wcsValues.includes(system as Wcs))
+    value.systems.every((system) => wcsValues.includes(system as Wcs)) &&
+    isCount(value.proofs)
+  );
+}
+
+function isEdit(value: unknown): value is ProfileEdit {
+  return (
+    isRecord(value) &&
+    value.v === 1 &&
+    typeof value.content === 'string' &&
+    isRecord(value.values) &&
+    (value.unreadable === null || typeof value.unreadable === 'string') &&
+    Array.isArray(value.errors) &&
+    value.errors.every(isValidationError)
   );
 }
 
@@ -310,7 +378,8 @@ function isWarning(value: unknown): value is ProfileWarning {
     isRecord(value) &&
     typeof value.id === 'string' &&
     typeof value.path === 'string' &&
-    typeof value.message === 'string'
+    typeof value.message === 'string' &&
+    typeof value.confirmed === 'boolean'
   );
 }
 

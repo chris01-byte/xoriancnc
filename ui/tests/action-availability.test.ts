@@ -19,6 +19,7 @@ import {
   ruledActions,
   unreadableFields,
 } from '../src/state/action-availability';
+import { missingBeforePower } from '../src/state/commissioning';
 import { baseStatus, storeState, withProgram } from './fixtures';
 
 const document = readFileSync(
@@ -97,6 +98,30 @@ describe('Knöpfe und Regeln', () => {
     const unreadable: StatusData = { ...baseStatus };
     delete unreadable.machine_state;
     expect(isOffered(unreadable)).toBe(true);
+  });
+
+  it('SAFETY: bietet das Parken nur an, wenn im Profil steht, wo', () => {
+    const offers = (parking: StatusData['parking']) =>
+      getSetupActionAvailability(storeState({ status: { ...baseStatus, parking } })).park;
+    expect(offers(baseStatus.parking)).toBe(true);
+    expect(offers(null)).toBe(false);
+    expect(offers(undefined)).toBe(false);
+  });
+
+  it('sagt, welche Seite vor dem Einschalten noch fehlt, aber nur, wo es darauf ankommt', () => {
+    const { commissioning } = baseStatus;
+    const pages = {
+      ...commissioning.pages,
+      card: 'done',
+      estop: 'open',
+      switches: 'open',
+      drives: 'open',
+    } as const;
+    const see = (required: boolean) =>
+      missingBeforePower({ ...baseStatus, commissioning: { ...commissioning, pages, required } });
+    expect(see(true)).toEqual(['estop', 'switches']);
+    expect(see(false)).toEqual([]);
+    expect(missingBeforePower(null)).toEqual([]);
   });
 
   it('lässt ohne bereite Steuerung nur das Anhalten zu', () => {

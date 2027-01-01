@@ -1,6 +1,7 @@
 import { axes, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { unreadableFields, visibleStatus } from './action-availability';
+import { missingBeforePower } from './commissioning';
 import { axesOnLimit } from './limits';
 import type { MachineStoreState } from './machine-store';
 
@@ -32,6 +33,7 @@ const tones: Record<MachineKind, Tone> = {
   homing: 'running',
   probing: 'running',
   jogging: 'running',
+  setup: 'caution',
   program_paused: 'caution',
   program: 'running',
   dry_run: 'running',
@@ -84,6 +86,7 @@ const standsStill: Partial<Record<MachineKind, true>> = {
   estop: true,
   off: true,
   not_homed: true,
+  setup: true,
 };
 /** So viele Namen haben in der zweiten Zeile Platz. */
 const mostNames = 2;
@@ -163,6 +166,10 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
       const unmeasured = status?.spindle?.at_rest === null ? de.spindleState.off.unmeasured : null;
       const onLimit = kind === 'off' ? onLimitText(status) : null;
       if (onLimit !== null) return unmeasured === null ? onLimit : `${onLimit}. ${unmeasured}`;
+      // Solange etwas fehlt, hülfe der Hinweis auf „Maschine einschalten“ niemandem.
+      if (kind === 'off' && unmeasured === null && missingBeforePower(status).length > 0) {
+        return de.needsProofs;
+      }
       if (kind !== 'not_homed' || unmeasured !== null) return unmeasured;
       const missing = axes.filter((axis) => status?.homed?.[axis] !== true);
       const names = missing.map((axis) => de.axis[axis]).join(', ');

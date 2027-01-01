@@ -264,6 +264,7 @@ export function App() {
                 onFailure={(message) => store.recordFailure(message)}
                 onNotActivated={(message, open) => store.recordActivationError(message, open)}
                 sendCommand={sendCommand}
+                service={visible}
                 status={machine}
               />
             )}

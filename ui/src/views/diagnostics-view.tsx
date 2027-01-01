@@ -12,6 +12,7 @@ import {
   type ReleaseChain,
   type StatusData,
   type StatusFields,
+  type TerminalState,
 } from '../api/protocol';
 import { LogPanel } from '../components/log-panel';
 import { Pane } from '../components/pane';
@@ -74,6 +75,11 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
         <Pane title={de.diagnostics.spindle}>
           <SpindleSignals spindle={status?.spindle} />
         </Pane>
+        {machine?.io?.terminals == null ? null : (
+          <Pane className="diagnostics-view__wide" title={de.diagnostics.terminals}>
+            <TerminalSignals terminals={machine.io.terminals} />
+          </Pane>
+        )}
       </div>
       <LogPanel
         api={logApi}
@@ -141,6 +147,36 @@ function Known<Value>({
   value: Value | undefined;
 }) {
   return value === undefined ? <p className="hint">{missing}</p> : children(value);
+}
+
+/**
+ * Jede Eingangsklemme der Karte, auch die freien: ob Strom fließt und was daran hängt.
+ *
+ * Sitzt ein Draht an der falschen, sieht man es nur hier (ADR-0042).
+ */
+export function TerminalSignals({ terminals }: { terminals: readonly TerminalState[] }) {
+  const names: Readonly<Record<string, string>> = de.diagnostics.terminalUses;
+  return (
+    <ol className="terminals">
+      {terminals.map(({ current, normally_closed: isClosed, uses }, number) => (
+        <li
+          data-current={current}
+          data-state={isClosed === null || current === isClosed ? 'normal' : 'notable'}
+          key={number}
+        >
+          <strong>{number}</strong>
+          <span>
+            {uses.length === 0
+              ? de.diagnostics.terminalFree
+              : uses.map((use) => names[use] ?? use).join(', ')}
+          </span>
+          <small>
+            {current ? de.diagnostics.terminalCurrent : de.diagnostics.terminalNoCurrent}
+          </small>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 interface IoSignalsProps {

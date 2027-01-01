@@ -207,6 +207,50 @@ describe('Signale', () => {
   });
 });
 
+describe('Eingangsklemmen', () => {
+  const terminal = (current: boolean, uses: string[] = [], isClosed: boolean | null = null) => ({
+    current,
+    uses,
+    normally_closed: isClosed,
+  });
+  const withTerminals = (terminals: StatusFields['io']['terminals']): StatusData => ({
+    ...cardStatus,
+    io: { ...cardStatus.io, terminals },
+  });
+  const rows = () =>
+    [...document.querySelectorAll<HTMLElement>('.terminals li')].map((row) => [
+      row.textContent,
+      row.dataset.state,
+    ]);
+
+  it('SAFETY: stehen alle da, auch die freien, mit Strom und dem, was daran hängt', () => {
+    // Sitzt ein Draht an der falschen, sieht man es nur hier.
+    renderView(
+      withTerminals([
+        terminal(true, ['estop'], true),
+        terminal(false, ['x-min', 'x-home'], true),
+        terminal(true, ['probe'], false),
+        terminal(false, ['z-fault'], false),
+        terminal(true),
+        terminal(false),
+      ]),
+    );
+    expect(rows()).toEqual([
+      ['0Not-AusStrom', 'normal'],
+      ['1Endschalter X minus, Referenz Xkein Strom', 'notable'],
+      ['2TasterStrom', 'notable'],
+      ['3Störung Zkein Strom', 'normal'],
+      ['4freiStrom', 'normal'],
+      ['5freikein Strom', 'normal'],
+    ]);
+  });
+
+  it('gibt es ohne Karte nicht', () => {
+    renderView(withTerminals(null));
+    expect(screen.queryByText(de.diagnostics.terminals)).not.toBeInTheDocument();
+  });
+});
+
 describe('Freigabekette', () => {
   const see = (release: Partial<StatusFields['release']>) =>
     renderView({ ...baseStatus, release: { ...baseStatus.release, ...release } });
