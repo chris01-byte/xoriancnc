@@ -6,10 +6,12 @@ Dass der Echtzeitteil Z wirklich hält, prüfen ``test_z_lock.py`` und ``test_dr
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 
+from core.machine.dry_run import DryRun
 from core.machine.offsets import Offsets
 from tests.linuxcnc_double import Block, Dwell, End, Fault, Length, Move, Spindle, Stop, ToolChange
 from tests.linuxcnc_double import ToolEntry as Tool
@@ -47,6 +49,12 @@ def _lock(bench: Bench) -> Mapping[str, float] | None:
 
 def _machine(bench: Bench) -> Mapping[str, object]:
     return cast(Mapping[str, object], bench.status["machine"])
+
+
+def _spindle(bench: Bench) -> Mapping[str, object]:
+    """Was der Status über sie sagt, außer der zuletzt genannten Drehzahl."""
+    spindle = cast(Mapping[str, object], _machine(bench)["spindle"])
+    return {name: value for name, value in spindle.items() if name != "rpm_word"}
 
 
 def _tool(bench: Bench) -> Mapping[str, float]:
@@ -88,13 +96,16 @@ def test_z_goes_up_is_held_and_comes_free_at_the_end() -> None:
 def test_the_status_says_what_really_happens() -> None:
     """Abnahme zu B-18: Die Sperre steht im Status, solange sie hält, auch nach dem Programmende.
     LinuxCNC glaubt dagegen, dass sich die Spindel dreht."""
-    bench = _started()
+    bench = _ready()
+    before = _spindle(bench)
+    bench.request("program.start", mode="z_locked")
     bench.wait(lambda: bench.machine.spindle_speed > 0)
     bench.run_for(0.1)
-    assert _machine(bench)["spindle"]["direction"] == "stopped"  # type: ignore[index]
-    assert _machine(bench)["spindle"]["rpm_set"] == 0.0  # type: ignore[index]
+    # Auch nicht „eben eingeschaltet“: Sonst glaubte der Service keinem Messwert mehr.
+    assert _spindle(bench) == before == {**before, "direction": "stopped", "rpm_set": 0.0}
 
     bench.run_until("idle")
+    assert _spindle(bench)["switched_at"] == before["switched_at"]
     held = [_lock_of(status) is not None for status in bench.sent("status")]
     first, last = held.index(True), len(held) - 1 - held[::-1].index(True)
     assert all(held[first : last + 1]), "Dazwischen verschwindet sie nie."
@@ -324,6 +335,42 @@ def test_a_doubt_from_before_stays_a_doubt() -> None:
     assert _machine(bench)["aborted_change"] == doubt
 
 
+def test_a_stop_in_the_middle_of_a_change_leaves_nothing_behind() -> None:
+    """Im Echtzeitteil zählt nur die Flanke. Bliebe die Bestätigung stehen, wartete der nächste
+    echte Wechsel ohne Ende."""
+    bench = _with_a_tool()
+    bench.tools.is_deaf = True
+    bench.request("program.start", mode="z_locked")
+    bench.wait(lambda: bench.events("tool_change_passed") != [])
+    bench.request("program.stop")
+    bench.wait(lambda: _is_over(bench))
+
+    bench.tools.is_deaf = False
+    assert bench.request("program.start")["status"] == "accepted"
+    bench.run_until("tool_change")
+    change = cast(Mapping[str, int], _machine(bench)["tool_change"])
+    assert bench.request("tool_change.confirm", **change)["status"] == "accepted"
+    bench.wait(lambda: bench.machine.tools_taken == [5])
+
+
+def test_without_the_lock_it_confirms_no_tool_change() -> None:
+    """# SAFETY: Hier wechselt niemand. Was danach kommt, darf nur LinuxCNC so glauben."""
+    confirmed: list[bool] = []
+    holder = SimpleNamespace(z_is_held=False, hold_z=lambda _active: None)
+    changer = SimpleNamespace(requested_tool=5, confirm_tool=confirmed.append)
+    driver = SimpleNamespace(clock=lambda: 0.0)
+    dry_run = DryRun(driver, holder, changer, lambda _line: iter(()))  # type: ignore[arg-type]
+
+    assert dry_run.pass_tool_change() is None
+    assert confirmed == []
+    holder.z_is_held = True
+    assert dry_run.pass_tool_change() == 5
+    assert confirmed == [True]
+    # Geht jetzt der Strom weg, steht die Anforderung in diesem Takt noch da.
+    dry_run.let_go()
+    assert confirmed == [True, False]
+
+
 def test_an_unanswered_change_ends_the_run() -> None:
     """Sonst stünde der Probelauf ohne ein Wort für immer."""
     bench = _with_a_tool()
@@ -365,12 +412,27 @@ def test_if_she_moves_after_all_the_machine_goes_off(fault: str) -> None:
         bench.z_axis.slips_mm = -0.04
         bench.run_for(0.1)
         assert bench.activity == "program", "So wenig ist Rundung."
+        assert _lock(bench) == {"machine_mm": pytest.approx(-0.04), "program_tool": 0}
         bench.z_axis.slips_mm = -0.06
     bench.run_until("off", 2.0)
 
     (text,) = bench.events("sequence_failed")
     assert str(text).endswith("Die Maschine wird ausgeschaltet.")
     assert bench.program["state"] == "failed"
+
+
+def test_a_lock_that_is_gone_is_noticed_before_she_moves() -> None:
+    """# SAFETY: Dieses Programm fährt gerade nur zur Seite. Der nächste Satz kann in die Tiefe
+    führen."""
+    bench = _started([Move(1, 200.0), End(2)])
+    bench.wait(lambda: bench.machine.axes[0].position > 20.0)
+    bench.z_axis.fault = "gone"
+    bench.run_until("off", 1.0)
+
+    assert bench.machine.axes[0].position < 100.0
+    assert bench.events("sequence_failed") == [
+        "Die Z-Sperre des Probelaufs ist weg. Die Maschine wird ausgeschaltet."
+    ]
 
 
 def test_a_lock_that_does_not_let_go_ends_with_the_machine_off() -> None:
@@ -428,6 +490,20 @@ def test_the_machine_is_not_ready_as_long_as_a_lock_is_left(z_mm: float, ends: s
     assert bench.machine.axes[2].position == z_mm
 
 
+def test_right_after_tidying_up_a_lock_counts_as_well() -> None:
+    """# SAFETY: Aufgeräumt wird nur alle paar Sekunden. Dazwischen glaubte man der Maschine sonst,
+    dass sie bereit ist."""
+    bench = _ready(z_mm=0.0)
+    bench.z_axis.hold_z(True)
+    bench.run_until("moving")
+    bench.run_until("idle")
+    bench.z_axis.hold_z(True)
+    bench.run_for(0.2)
+
+    assert bench.activity == "moving"
+    assert bench.request("mdi.execute", line="G0 Z-5")["reason"] == "busy"
+
+
 # ---- Sicher anfahren -----------------------------------------------------------------------------
 
 
@@ -478,6 +554,31 @@ def test_if_an_axis_does_not_arrive_nothing_begins() -> None:
     bench.run_until("idle")
 
     assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls
+    assert bench.program["state"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("mode", "axis", "says"),
+    [
+        ("z_locked", 2, "Z ist nicht ganz oben angekommen."),
+        ("safe_approach", 2, "Z ist nicht ganz oben angekommen."),
+        ("safe_approach", 1, "X und Y sind nicht über dem ersten Schnitt angekommen."),
+    ],
+)
+def test_if_an_axis_stands_somewhere_else_nothing_begins(mode: str, axis: int, says: str) -> None:
+    """# SAFETY: Auch wenn LinuxCNC nichts davon sagt. Gesperrt stünde Z sonst mitten im Teil."""
+    bench = _ready([Move(1, 130.0), End(2)], z_mm=-60.0)
+    place = {"x": 130.0, "y": 85.5} if mode == "safe_approach" else None
+    bench.request("program.start", mode=mode, begin_at=place)
+    moving = bench.machine.axes[axis]
+    bench.wait(lambda: abs(moving.velocity) > 0.0)
+    assert moving.travel is not None
+    moving.travel.target = moving.position + 3.0
+    bench.run_until("idle")
+
+    assert bench.events("sequence_failed") == [says]
+    assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls
+    assert all(_lock_of(status) is None for status in bench.sent("status"))
     assert bench.program["state"] == "failed"
 
 

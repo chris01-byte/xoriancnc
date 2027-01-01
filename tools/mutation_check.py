@@ -106,6 +106,9 @@ PROBING = "core/machine/probing.py"
 CONTACT_WATCH = "core/machine/contact_watch.py"
 PROGRAM_CHECK = "core/program_check.py"
 PROGRAM_RUNNER = "core/program_runner.py"
+RUN_BEGINNING = "core/run_beginning.py"
+DRY_RUN = "core/machine/dry_run.py"
+Z_LOCK = "core/machine/z_lock.py"
 RELEASE_CHAIN = "core/machine/release_chain.py"
 CONTROL = "core/machine/control.py"
 SUPERVISION = "core/machine/supervision.py"
@@ -141,9 +144,11 @@ FIRST_TESTS = {
     PROCESS: ("test_machine_process.py", "test_operations.py"),
     JOGS: ("test_operations.py", "test_probing.py"),
     PINS: ("test_pins.py",),
+    Z_LOCK: ("test_z_lock.py",),
+    RUN_BEGINNING: ("test_run_mode.py", "test_first_cut.py"),
     DRIVER: ("test_operations.py",),
     OFFSETS: ("test_operations.py", "test_comparison.py"),
-    OPERATIONS: ("test_operations.py", "test_probing.py"),
+    OPERATIONS: ("test_operations.py", "test_dry_run.py", "test_probing.py"),
     READINGS: ("test_readings.py", "test_operations.py"),
     TOOL_CHANGE: ("test_operations.py",),
     SIMULATOR: (
@@ -155,12 +160,13 @@ FIRST_TESTS = {
     ),
     CONFIGURATION: (
         "test_simulator_configuration.py",
+        "test_z_lock.py",
         "test_mesa_logic.py",
         "test_mesa_hal.py",
         "test_probe_signal.py",
     ),
     RELEASE_CHAIN: ("test_simulator_configuration.py", "test_mesa_logic.py"),
-    STATE_MACHINE: ("test_state_machine.py", "test_unavailable_functions.py"),
+    STATE_MACHINE: ("test_state_machine.py",),
     STATUS_STREAM: (
         "test_access.py",
         "test_network_access.py",
@@ -180,7 +186,7 @@ FIRST_TESTS = {
     PROFILE: ("test_profile.py",),
     PROFILE_CHECK: ("test_profile.py",),
     CARDS: ("test_profile.py", "test_profile_management.py"),
-    MESA_HAL: ("test_mesa_logic.py", "test_mesa_hal.py"),
+    MESA_HAL: ("test_mesa_logic.py", "test_mesa_hal.py", "test_z_lock.py"),
     MESA_CARDS: ("test_mesa_hal.py",),
     RELEASE_PROOF: ("test_machine_process.py", "test_operations.py"),
     STATUS_READER: ("test_status_stream.py",),
@@ -196,6 +202,7 @@ FIRST_TESTS = {
         "test_tool_table.py",
         "test_probe_commands.py",
         "test_program_runner.py",
+        "test_run_mode.py",
     ),
     RECORDER: (
         "test_preview.py",
@@ -203,6 +210,7 @@ FIRST_TESTS = {
         "test_zero_height.py",
         "test_arcs.py",
         "test_work_place.py",
+        "test_run_mode.py",
     ),
     TOOL_DATA: (
         "test_program_check.py",
@@ -210,13 +218,13 @@ FIRST_TESTS = {
         "test_probing.py",
         "test_tool_table.py",
     ),
-    WHEREABOUTS: ("test_work_place.py",),
+    WHEREABOUTS: ("test_work_place.py", "test_first_cut.py"),
     WORK_PLACE: ("test_work_place.py", "test_program_runner.py"),
     TYPED_LINE: ("test_typed_line.py", "test_commands.py", "test_probe_commands.py"),
     PROBE_CYCLES: ("test_probe_commands.py",),
     CONTACT_WATCH: ("test_probing.py",),
-    PROGRAM_CHECK: ("test_program_check.py", "test_program_runner.py"),
-    PROGRAM_RUNNER: ("test_program_runner.py", "test_probe_commands.py"),
+    PROGRAM_CHECK: ("test_program_check.py", "test_run_mode.py", "test_program_runner.py"),
+    PROGRAM_RUNNER: ("test_program_runner.py", "test_run_mode.py", "test_probe_commands.py"),
     ZERO_POINTS: ("test_zero_points.py", "test_program_runner.py", "test_parameter_file.py"),
     ZEROED_WITH: ("test_zeroed_with.py", "test_tool_table.py"),
     MACHINE_NOTES: (
@@ -1915,9 +1923,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo ein Programm fräst, merkt sich erst sein Ende",
         PROGRAM_RUNNER,
-        "        notes.change(places=places.with_begun(checked.work, program, "
-        "has_looked=has_looked))\n",
-        "",
+        "            notes.change(places=places.with_begun(",
+        "            _ = dict(places=places.with_begun(",
     ),
     Mutation(
         "Auch zu Ende gelaufen, fragt derselbe Weg wieder",
@@ -3631,8 +3638,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ein abgebrochener Lauf zählt als zu Ende",
         PROGRAM_RUNNER,
-        'if run is not None and program["state"] == "finished":',
-        "if run is not None:",
+        'run.checked.is_real and program["state"] == "finished":',
+        "run.checked.is_real:",
     ),
     Mutation(
         "Wo der Bediener nullt, merkt sich niemand",
@@ -3661,14 +3668,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Programm, das Z nur kurz hebt, löscht die Warnung nach dem Abbruch",
         OPERATIONS,
-        '        if run.outcome != "finished" or run.height_confirmed:\n',
-        "        if True:\n",
+        ' and (run.outcome != "finished" or run.height_confirmed):\n',
+        ":\n",
     ),
     Mutation(
         "Auch wer nachgesehen hat, wird nach dem nächsten Lauf wieder gefragt",
         OPERATIONS,
-        '        if run.outcome != "finished" or run.height_confirmed:\n',
-        '        if run.outcome != "finished":\n',
+        ' and (run.outcome != "finished" or run.height_confirmed):\n',
+        ' and run.outcome != "finished":\n',
     ),
     Mutation(
         "Dass gerade alles verschoben ist, sagt der Status nicht",
@@ -7063,12 +7070,6 @@ FAULTS: tuple[Mutation, ...] = (
         '        return "block"\n',
     ),
     Mutation(
-        "Probelauf ist nicht mehr gesperrt",
-        STATE_MACHINE,
-        '= ("dry_run",)\n',
-        "= ()\n",
-    ),
-    Mutation(
         "Ein früherer Not-Aus beendet das nächste Einschalten",
         PROCESS,
         "            self._estop_opened_at = None\n            return\n",
@@ -8237,15 +8238,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Kein Start beantwortet die Frage nach dem Werkzeug",
         OPERATIONS,
-        "        if tool_confirmed:\n",
+        '        if params["tool_confirmed"]:\n',
         "        if False:\n",
     ),
     Mutation(
         "Auch ein gescheiterter Start beantwortet die Frage nach dem Werkzeug",
         OPERATIONS,
-        "        driver, program = self._driver, self._program\n        if program is None:\n",
-        "        driver, program = self._driver, self._program\n"
-        "        if tool_confirmed:\n            self._tool_change.settle()\n"
+        'cast(RunMode, params["mode"])\n        if program is None:\n',
+        'cast(RunMode, params["mode"])\n'
+        '        if params["tool_confirmed"]:\n            self._tool_change.settle()\n'
         "        if program is None:\n",
     ),
     Mutation(
@@ -8557,8 +8558,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein fehlendes Werkzeug gilt nur als Warnung",
         PROGRAM_CHECK,
-        '    {\n        "tool_length_zero",\n',
-        '    {\n        "tool_missing",\n        "tool_length_zero",\n',
+        "_TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(\n    {\n",
+        '_TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(\n    {\n        "tool_missing",\n',
     ),
     Mutation(
         "Ohne Vorschau gilt alles als geprüft",
@@ -9181,8 +9182,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Abbruch zeigt der Bildschirm Versätze, die nicht gelten",
         OPERATIONS,
-        "                offsets,\n                spindle_switched_at",
-        "                Offsets.of(self._driver.stat),\n                spindle_switched_at",
+        "                offsets,\n                tool=",
+        "                Offsets.of(self._driver.stat),\n                tool=",
     ),
     Mutation(
         "Ein spätes „Fortsetzen“ läuft über das nächste M0 hinweg",
@@ -10183,7 +10184,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vor dem Start merkt niemand, dass ab jetzt das Programm handelt",
         PROGRAM_RUNNER,
-        "        zero_points.program_begins(checked.confirmed)\n",
+        "        zero_points.program_begins(checked.confirmed_by_running)\n",
         "",
     ),
     Mutation(
@@ -12052,8 +12053,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Achse fährt im Takt einer Spindel, die niemand zählt",
         PROGRAM_CHECK,
-        "    if not situation.spindle.counts_turns and preview.synchronized_line is not None:\n",
-        "    if False:\n",
+        "        elif not situation.spindle.counts_turns:\n",
+        "        elif False:\n",
     ),
     Mutation(
         "Die Startprüfung weiß nicht, was die Spindel kann",
@@ -15318,6 +15319,486 @@ FAULTS: tuple[Mutation, ...] = (
         COMMANDS,
         "        if still > 0:\n",
         "        if still > 1:\n",
+    ),
+    # ---- Probelauf und „Sicher anfahren“ (LP-12) ----
+    Mutation(
+        "Endet die Sperre, springt Z in die Tiefe des Programms",
+        Z_LOCK,
+        '            f"setp xorian-z-together.min {-_SAME_PLACE_MM}",\n',
+        '            "setp xorian-z-together.min -1000",\n',
+    ),
+    Mutation(
+        "Endet die Sperre, springt Z nach oben",
+        Z_LOCK,
+        '            f"setp xorian-z-together.max {_SAME_PLACE_MM}",\n',
+        '            "setp xorian-z-together.max 1000",\n',
+    ),
+    Mutation(
+        "Ein halber Millimeter Sprung gilt als dieselbe Stelle",
+        Z_LOCK,
+        "_SAME_PLACE_MM: Final = 0.002\n",
+        "_SAME_PLACE_MM: Final = 0.5\n",
+    ),
+    Mutation(
+        "Endet die Sperre, läuft die Spindel an",
+        Z_LOCK,
+        '"xorian-z-busy": NAND | 2,',
+        '"xorian-z-busy": NAND | 1,',
+    ),
+    Mutation(
+        "Wer die Sperre nicht mehr verlangt, hat Z sofort wieder",
+        Z_LOCK,
+        '"xorian-z-lock": OR | 2,',
+        '"xorian-z-lock": OR | 1,',
+    ),
+    Mutation(
+        "Nach einem Not-Aus glaubt LinuxCNC weiter an die Tiefe des Programms",
+        Z_LOCK,
+        '"xorian-z-imagined": AND | 2,',
+        '"xorian-z-imagined": AND | 1,',
+    ),
+    Mutation(
+        "Im Probelauf laufen Spindel und Pumpen",
+        Z_LOCK,
+        '"xorian-z-unlocked": NAND | 1,',
+        '"xorian-z-unlocked": NAND | 2,',
+    ),
+    Mutation(
+        "LinuxCNC merkt, dass Z nicht folgt, und bricht ab",
+        Z_LOCK,
+        "{_TO_LINUXCNC}.in1 xorian-z-way.in0",
+        "{_TO_LINUXCNC}.in2 xorian-z-way.in0",
+    ),
+    Mutation(
+        "Gesperrt ist Z bei Maschinennull statt dort, wo es steht",
+        Z_LOCK,
+        "=> {_TO_DRIVE}.in1 xorian-z-way.in1",
+        "=> {_TO_DRIVE}.in2 xorian-z-way.in1",
+    ),
+    Mutation(
+        "Vor dem Antrieb steht ein Takt lang der alte Sollwert",
+        Z_LOCK,
+        'return ["xorian-z-way", "xorian-z-together", *self.gates]',
+        'return [*self.gates, "xorian-z-way", "xorian-z-together"]',
+    ),
+    Mutation(
+        "An der Karte darf die Spindel im Probelauf drehen",
+        MESA_HAL,
+        "[_HAS_SPEED, WHILE_Z_IS_FREE, *feeler.spindle_conditions]",
+        "[_HAS_SPEED, *feeler.spindle_conditions]",
+    ),
+    Mutation(
+        "An der Karte fließt im Probelauf Kühlmittel",
+        MESA_HAL,
+        "self._gates[gate] = AND | 2",
+        "self._gates[gate] = AND | 1",
+    ),
+    Mutation(
+        "Im Probelauf wartet jeder Vorschub ohne Ende auf die Spindel",
+        MESA_HAL,
+        '"xorian-may-feed": OR | 3',
+        '"xorian-may-feed": OR | 2',
+    ),
+    Mutation(
+        "An der Karte hält der Probelauf Y statt Z",
+        MESA_HAL,
+        '        if name == "z":\n            self._through_the_lock',
+        '        if name == "y":\n            self._through_the_lock',
+    ),
+    Mutation(
+        "An der Karte entscheidet die Sperre erst nach ihr",
+        MESA_HAL,
+        '            *self._at_the_end,\n            f"addf {card.prefix}.write servo-thread",\n',
+        '            f"addf {card.prefix}.write servo-thread",\n            *self._at_the_end,\n',
+    ),
+    Mutation(
+        "Im Simulator darf die Spindel im Probelauf drehen",
+        CONFIGURATION,
+        "for_the_spindle = [WHILE_Z_IS_FREE, *way.spindle_conditions]",
+        "for_the_spindle = [*way.spindle_conditions]",
+    ),
+    Mutation(
+        "Im Simulator hinkt Z hinter X und Y her",
+        CONFIGURATION,
+        'f"addf {lock.to_drive} servo-thread 3",',
+        'f"addf {lock.to_drive} servo-thread",',
+    ),
+    Mutation(
+        "Der Generator lädt dieselbe Art Baustein zweimal",
+        RELEASE_CHAIN,
+        "            names[kind] += some\n",
+        "            names[kind] = list(some)\n",
+    ),
+    Mutation(
+        "Die Bitte um die Z-Sperre kommt nie an",
+        PINS,
+        'self._component["z-hold"] = active',
+        'self._component["z-hold"] = False',
+    ),
+    Mutation(
+        "Ob Z gesperrt ist, liest niemand",
+        PINS,
+        'return bool(self._component["z-held"])',
+        "return True",
+    ),
+    Mutation(
+        "Z bewegt sich im Probelauf, und niemand hält an",
+        DRY_RUN,
+        "        elif abs(self._holder.z_place_mm - self._place_mm) > _HOLDS_WITHIN_MM:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Die Sperre reißt ab, und das Programm fährt weiter",
+        DRY_RUN,
+        '        if not self.is_held:\n            fault = "Die Z-Sperre',
+        '        if False:\n            fault = "Die Z-Sperre',
+    ),
+    Mutation(
+        "Ob die Sperre hält, sieht vor dem Start niemand nach",
+        DRY_RUN,
+        "        yield from self._driver.wait_for(\n"
+        '            lambda: self.is_held, _LOCK_TIMEOUT_SECONDS, "Die Z-Sperre hält nicht."\n'
+        "        )\n",
+        "        yield\n",
+    ),
+    Mutation(
+        "Ob sich die Sperre löst, sieht danach niemand nach",
+        DRY_RUN,
+        "        yield from self._driver.wait_for(\n"
+        "            lambda: not self.is_held, _LOCK_TIMEOUT_SECONDS, "
+        '"Die Z-Sperre löst sich nicht."\n'
+        "        )\n",
+        "        yield\n",
+    ),
+    Mutation(
+        "Nach dem Probelauf bleibt die gedachte Achse in der Tiefe",
+        DRY_RUN,
+        "        yield from self._enter(UP)\n"
+        "        yield from self._driver.until_settled()\n"
+        "        self.let_go()\n",
+        "        yield\n        self.let_go()\n",
+    ),
+    Mutation(
+        "Auch ohne Sperre bestätigt sich ein Werkzeugwechsel von selbst",
+        DRY_RUN,
+        "            if tool is None or not self.is_held:\n",
+        "            if tool is None:\n",
+    ),
+    Mutation(
+        "Die Bestätigung bleibt stehen, und der nächste Wechsel wartet ohne Ende",
+        DRY_RUN,
+        "        self._passing = None\n        changer.confirm_tool(False)\n",
+        "        self._passing = None\n",
+    ),
+    Mutation(
+        "LinuxCNC nimmt den Wechsel nicht an, und niemand sagt es",
+        DRY_RUN,
+        "        if tool == wanted:\n            raise OperationError(",
+        "        if False:\n            raise OperationError(",
+    ),
+    Mutation(
+        "Fällt im Probelauf der Strom aus, wartet der nächste echte Wechsel ohne Ende",
+        DRY_RUN,
+        "            self._changer.confirm_tool(False)\n"
+        "            self._passing = None\n"
+        "        self.is_on",
+        "            self._passing = None\n        self.is_on",
+    ),
+    Mutation(
+        "Auf dem Bildschirm steht Z fest, auch wenn es sich bewegt",
+        DRY_RUN,
+        '"machine_mm": self._machine_mm + self._holder.z_place_mm - self._place_mm,',
+        '"machine_mm": self._machine_mm,',
+    ),
+    Mutation(
+        "Die wirkliche Höhe zählt ab dem Antrieb statt ab Maschinennull",
+        DRY_RUN,
+        '"machine_mm": self._machine_mm + self._holder.z_place_mm - self._place_mm,',
+        '"machine_mm": self._holder.z_place_mm,',
+    ),
+    Mutation(
+        "Nach dem Probelauf glaubt LinuxCNC an ein Werkzeug, das nicht steckt",
+        OPERATIONS,
+        "        if tool is not None:\n            # SAFETY: In the dry run",
+        "        if False:\n            # SAFETY: In the dry run",
+    ),
+    Mutation(
+        "Nach dem Probelauf gilt die Länge des letzten Werkzeugs im Programm",
+        OPERATIONS,
+        "replace(self._offsets, tool=self._dry_run.tool_offset)",
+        "replace(self._offsets)",
+    ),
+    Mutation(
+        "Ein Probelauf beginnt, ohne dass Z oben ist",
+        OPERATIONS,
+        "        if not self._stands_on_top:\n            raise",
+        "        if False:\n            raise",
+    ),
+    Mutation(
+        "„Sicher anfahren“ fährt zur Seite, ohne Z zu heben",
+        OPERATIONS,
+        "        yield from self._enter(UP)\n"
+        "        yield from driver.until_settled()\n"
+        "        if not self._stands_on_top:\n"
+        '            raise OperationError("Z ist nicht ganz oben angekommen.")\n',
+        "",
+    ),
+    Mutation(
+        "Ob X und Y über dem ersten Schnitt angekommen sind, prüft niemand",
+        OPERATIONS,
+        "        if any(abs(position[at] - mm) > _TOLERANCE_MM for at, mm in places.items()):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Probelauf ohne Sperre",
+        OPERATIONS,
+        '        if mode == "z_locked":\n            yield from self._dry_run.begin()\n',
+        "",
+    ),
+    Mutation(
+        "Solange Z gesperrt ist, heißt es schon „Bereit“",
+        OPERATIONS,
+        'return "moving" if activity == "idle" and self._dry_run.is_held else activity',
+        "return activity",
+    ),
+    Mutation(
+        "Einschalten geht, obwohl Z noch gesperrt ist",
+        OPERATIONS,
+        "        if self._dry_run.is_held:\n            # SAFETY: With a spindle",
+        "        if False:\n            # SAFETY: With a spindle",
+    ),
+    Mutation(
+        "Nach einem Probelauf warnt niemand mehr vor dem Fräser im Teil",
+        OPERATIONS,
+        'if run.mode != "z_locked" and (',
+        "if (",
+    ),
+    Mutation(
+        "Ein Probelauf endet mit „fertig“",
+        OPERATIONS,
+        '(_DRY_OUTCOMES if run.mode == "z_locked" else _OUTCOMES)[run.outcome]',
+        "_OUTCOMES[run.outcome]",
+    ),
+    Mutation(
+        "Löst sich die Sperre nicht, bleibt die Maschine an",
+        OPERATIONS,
+        "        if self._driver.powered:\n"
+        "            yield from self._halt(switch_off=True)\n"
+        "            raise",
+        "        if self._driver.powered:\n            raise",
+    ),
+    Mutation(
+        "Versagt die Sperre, hält die Steuerung nur an, statt auszuschalten",
+        OPERATIONS,
+        'Die Maschine wird ausgeschaltet.", switch_off=True)',
+        'Die Maschine wird ausgeschaltet.")',
+    ),
+    Mutation(
+        "Auch ohne Strom verlangt noch jemand die Sperre",
+        OPERATIONS,
+        "            self._dry_run.let_go()\n",
+        "",
+    ),
+    Mutation(
+        "Der Bediener erfährt nicht, dass hier ein Werkzeug dran wäre",
+        OPERATIONS,
+        "        if wanted is not None and self._notes.admit():\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Auf dem Weg zum Anfang gilt noch der Bereich des letzten Programms",
+        OPERATIONS,
+        "        self._checked_range = None\n        program.state, program.mode",
+        "        program.state, program.mode",
+    ),
+    Mutation(
+        "Laut Status dreht die Spindel im Probelauf",
+        OPERATIONS,
+        "                spindle_is_held_back=self._dry_run.is_held,\n",
+        "                spindle_is_held_back=False,\n",
+    ),
+    Mutation(
+        "Laut Status steckt im Probelauf das Werkzeug des Programms",
+        OPERATIONS,
+        "                tool=self._tool_in_spindle,\n                spindle_is",
+        "                tool=readings.tool_in_spindle(self._driver.stat),\n"
+        "                spindle_is",
+    ),
+    Mutation(
+        "Im Probelauf gilt die Spindel als eben eingeschaltet",
+        OPERATIONS,
+        " and not self._dry_run.is_held\n        if shall_turn",
+        "\n        if shall_turn",
+    ),
+    Mutation(
+        "Der Weg zum Anfang zählt schon als Weg des Programms",
+        ACTIVITY,
+        "        if not self._is_underway:\n            return\n",
+        "",
+    ),
+    Mutation(
+        "Jede Startprüfung gilt dem echten Lauf",
+        COMMANDS,
+        'mode = cast(RunMode, params["mode"])',
+        'mode: RunMode = "normal"',
+    ),
+    Mutation(
+        "Die Prüfung rechnet „Sicher anfahren“ von hier aus",
+        RUN_BEGINNING,
+        '    if mode == "safe_approach" and first_cut is not None:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Die Prüfung rechnet den Probelauf von der jetzigen Höhe aus",
+        RUN_BEGINNING,
+        "position_mm=(x, y, 0.0)",
+        "position_mm=(x, y, start.position_mm[2])",
+    ),
+    Mutation(
+        "Zählt ein Programm vom Werkzeug aus, fräst es nach „Sicher anfahren“ woanders",
+        RUN_BEGINNING,
+        "    line = from_here.zero_from_start_line\n"
+        "    if line is None and _is_same(here, there):\n",
+        "    line = from_here.zero_from_start_line\n    if line is None:\n",
+    ),
+    Mutation(
+        "Nach „Sicher anfahren“ nullt ein Programm über dem ersten Schnitt",
+        RUN_BEGINNING,
+        "    line = from_here.zero_from_start_line\n"
+        "    if line is None and _is_same(here, there):\n",
+        "    line = from_here.zero_from_start_line\n    if _is_same(here, there):\n",
+    ),
+    Mutation(
+        "Nach einem Probelauf liegt der Nullpunkt ganz oben",
+        RUN_BEGINNING,
+        "        if line is None and _is_same(here, there):\n            return None\n",
+        "        if _is_same(here, there):\n            return None\n",
+    ),
+    Mutation(
+        "Im Probelauf zählt ein Programm seine Höhe von ganz oben",
+        RUN_BEGINNING,
+        "        if line is None and _is_same(here, there):\n            return None\n",
+        "        if line is None:\n            return None\n",
+    ),
+    Mutation(
+        "Der erste Schnitt darf woanders tief sein",
+        RUN_BEGINNING,
+        "return math.dist(one, other) <=",
+        "return math.dist(one[:2], other[:2]) <=",
+    ),
+    Mutation(
+        "„Sicher anfahren“ geht auch ohne ersten Schnitt",
+        RUN_BEGINNING,
+        "    if here is None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Geprüft ist ein Probelauf, und starten lässt sich damit alles",
+        PROGRAM_RUNNER,
+        '        if params["mode"] != mode:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Probelauf gilt als Arbeit am Teil",
+        PROGRAM_RUNNER,
+        'return self.check.mode != "z_locked"',
+        "return True",
+    ),
+    Mutation(
+        "Nach einem Probelauf gilt jeder Nullpunkt als gesehen",
+        PROGRAM_RUNNER,
+        "return confirmed if self.is_real else replace(",
+        "return confirmed if True else replace(",
+    ),
+    Mutation(
+        "Wohin „Sicher anfahren“ fährt, erfährt der Maschinenprozess nicht",
+        PROGRAM_RUNNER,
+        '            if mode != "safe_approach"\n',
+        "            if True\n",
+    ),
+    Mutation(
+        "Nach einem Probelauf steht das Teil als gefräst auf dem Tisch",
+        PROGRAM_RUNNER,
+        'run.checked.is_real and program["state"] == "finished":',
+        'program["state"] == "finished":',
+    ),
+    Mutation(
+        "Auch über dem ersten Schnitt warnt die Prüfung vor dem Fräser im Teil",
+        PROGRAM_RUNNER,
+        "replace(basis, start=start, run_interrupted=False)",
+        "replace(basis, start=start)",
+    ),
+    Mutation(
+        "Im Probelauf kündigt der Dialog Werkzeugwechsel an",
+        PROGRAM_RUNNER,
+        'return 0 if mode == "z_locked" else result.tool_changes',
+        "return result.tool_changes",
+    ),
+    Mutation(
+        "Der Probelauf fragt nach Längen und Spindel",
+        PROGRAM_CHECK,
+        '    if situation.mode == "z_locked":\n        findings = [',
+        "    if False:\n        findings = [",
+    ),
+    Mutation(
+        "Im Probelauf fehlt, dass eine Achse über ihr Ende führe",
+        PROGRAM_CHECK,
+        '        "corners_rounded",\n    }\n)\n_ORDER',
+        '        "corners_rounded",\n        "travel_exceeded",\n    }\n)\n_ORDER',
+    ),
+    Mutation(
+        "Warum es in dieser Laufart nicht geht, steht nirgends",
+        PROGRAM_CHECK,
+        "    if situation.about_the_beginning is not None:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Im Probelauf wartet die Achse ohne Ende auf die stehende Spindel",
+        PROGRAM_CHECK,
+        '        if situation.mode == "z_locked":\n            yield',
+        "        if False:\n            yield",
+    ),
+    Mutation(
+        "Im Probelauf fehlt, dass das Werkzeug zur Seite versetzt ist",
+        PROGRAM_CHECK,
+        "        if isinstance(preview, Summary) and preview.sideways_offset is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Probelauf verspricht einen Messwert",
+        PROGRAM_CHECK,
+        'touches = _TOUCHES_NOTHING if situation.mode == "z_locked" else _PROBES',
+        "touches = _PROBES",
+    ),
+    Mutation(
+        "Als erster Schnitt gilt der tiefste",
+        WHEREABOUTS,
+        "min(cuts, key=lambda one: one[1].since)",
+        "min(cuts, key=lambda one: one[1].lowest_mm)",
+    ),
+    Mutation(
+        "Wächst eine Stelle zusammen, beginnt sie dort, wo sie aufhört",
+        WHEREABOUTS,
+        "        if other.since < self.since:\n            self.begins_at",
+        "        if other.since > self.since:\n            self.begins_at",
+    ),
+    Mutation(
+        "Der erste Schnitt liegt am Ende der Rampe",
+        WHEREABOUTS,
+        "patch.line, patch.begins_at = line, begin\n",
+        "patch.line, patch.begins_at = line, end\n",
+    ),
+    Mutation(
+        "Wo der erste Schnitt liegt, hängt davon ab, woher das Werkzeug kommt",
+        WHEREABOUTS,
+        "min([first.lowest_mm, *here])",
+        "first.lowest_mm",
+    ),
+    Mutation(
+        "Nur wer X nullt, legt auch die Höhe fest",
+        RECORDER,
+        '                if letter == "z":\n                    self._zero_height_line',
+        '                if letter == "x":\n                    self._zero_height_line',
     ),
 )
 

@@ -14,6 +14,7 @@ from core.configuration import (
     generate_machine_configuration,
     release_timing,
 )
+from core.machine import release_chain
 from core.simulator import SimulatorRuntime
 from tests import mesa_profiles
 from tests.hal.netlist import Netlist
@@ -242,6 +243,22 @@ def test_in_the_simulator_a_spindle_at_rest_holds_back_nothing(
         hal.run()
         waits.append(not hal["spindle.0.at-speed"])
     assert waits == [False, True, False, False]
+
+
+def test_in_the_simulator_the_lock_sits_right_behind_linuxcnc(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Der dritte Platz ist der hinter ``motion-controller``. Weiter hinten hinkte Z einen Takt
+    hinter X und Y her, und jede Rampe wäre eine Stufe."""
+    profile = load_profile(repository_root / "profiles/sim.toml")
+    hal = generate_machine_configuration(profile, tmp_path).hal_path.read_text(encoding="utf-8")
+    assert "addf xorian-z-to-drive servo-thread 3\n" in hal
+
+
+def test_each_kind_of_part_is_loaded_once_with_all_its_names() -> None:
+    """Ein zweites ``loadrt`` derselben Art nimmt LinuxCNC nicht an."""
+    lines = release_chain.part_lines({"sum2": ["a", "b"], "mux4": ["c"]}, {"sum2": ["d"]})
+    assert lines == ["loadrt sum2 names=a,b,d", "loadrt mux4 names=c"]
 
 
 @pytest.mark.parametrize("controller", CONTROLLERS)

@@ -216,6 +216,18 @@ def test_a_program_that_only_reads_well_from_one_of_the_places_depends_on_it(sho
     assert len(calls) == 4
 
 
+def test_over_the_first_cut_no_cutter_is_stuck_any_more(shop: Shop) -> None:
+    """Der letzte Lauf ist abgebrochen. Wer „Sicher anfahren“ wählt, hat ihn vorher ganz nach oben
+    gefahren, und die Frage danach hätte keinen Sinn."""
+    shop.control.run_interrupted = True
+    shop.previews.summary = Summary(INSIDE, low_start_line_after_a_stop=3)
+    assert _codes(_check(shop, "normal")) == ["low_start"]
+    assert _codes(_check(shop, ABOVE)) == []
+    # Fährt es von dort aus zu tief über etwas, zählt das weiter.
+    shop.previews.summary = Summary(INSIDE, low_start_line=3, low_start_line_after_a_stop=3)
+    assert _codes(_check(shop, ABOVE)) == ["low_start"]
+
+
 # ---- Wonach ein Probelauf fragt ------------------------------------------------------------------
 
 

@@ -224,9 +224,8 @@ class Tools:
 
     def confirm_tool(self, active: bool) -> None:
         # Das Flipflop im Echtzeitteil: Nur die Flanke zählt, und nur während einer Anforderung.
-        if self.is_deaf:
-            return
-        if active and not self._level and self._machine.requested_tool is not None:
+        rises = active and not self._level and self._machine.requested_tool is not None
+        if rises and not self.is_deaf:
             self._machine.tool_confirmed = True
         self._level = active
 

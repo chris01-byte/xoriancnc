@@ -2115,6 +2115,24 @@ def test_a_zero_point_taken_from_the_start_is_noticed(
     assert summary.zero_from_start_line == line
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("G92 X0 Y0\nG10 L20 P2 Z0\nG0 Z5", 2),
+        ("G92 X0\nG0 Z5", None),
+        ("G92 Z0\nG92 Z0", 1),
+        ("G0 Z5\nG92 X0 Y0 Z0", None),
+    ],
+)
+def test_where_its_height_comes_from_is_told_apart(
+    tmp_path: Path, text: str, line: int | None
+) -> None:
+    """# SAFETY: Im Probelauf steht nur Z woanders als beim echten Start. Die Null, auch eine, die
+    dieses Programm gar nicht benutzt, läge danach ganz oben."""
+    _, summary = _interpret(tmp_path, f"{text}\nM2\n")
+    assert summary.height_from_start_line == line
+
+
 def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
     """# SAFETY: Fehlte ein Feld, fragte bei „G84“ niemand mehr nach dem Ausgleichsfutter."""
     extent = Extent(-1.0, 2.0, 3, 4)
