@@ -925,6 +925,19 @@ def test_nothing_jogs_further_into_what_it_touches(
     assert _refused(bench) == []
 
 
+def test_the_setup_mode_goes_no_further_into_it_either() -> None:
+    """# SAFETY: Den Taster kann auch jemand einstecken, der nur Millimeter fährt."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    bench.fingers = {"probe"}
+    _press(bench, ("x", "plus"))
+    assert bench.request("setup.enter", owner="a")["status"] == "accepted"
+
+    step = {"owner": "a", "axis": "x", "direction": "plus", "distance_mm": 1}
+    refused = bench.request("setup.step", **step)
+    assert refused["reason"] == "not_available" and "Taster" in str(refused["message"])
+    assert bench.request("setup.step", **{**step, "direction": "minus"})["status"] == "accepted"
+
+
 def test_a_step_into_something_counts_as_well() -> None:
     bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
     step = {"axis": "y", "direction": "minus", "distance_mm": 5.0, "velocity_mm_min": 600.0}

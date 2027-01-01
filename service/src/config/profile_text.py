@@ -11,7 +11,7 @@ import json
 import math
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -19,7 +19,15 @@ import tomlkit
 from tomlkit.container import Container
 from tomlkit.items import AbstractTable, Comment, InlineTable, Item, Table, Whitespace
 
-from config.profile import PROFILE_VERSION, TODO, ProfileValidationError, in_todays_form
+from config.issues import ProfileIssue
+from config.profile import (
+    PROFILE_VERSION,
+    TODO,
+    ProfileValidationError,
+    checked_profile,
+    in_todays_form,
+    still_marked,
+)
 
 EMPTY_PROFILE: Final = f"""\
 # Maschinenprofil, angelegt unter „Konfiguration“.
@@ -61,6 +69,9 @@ _TOO_UNUSUAL: Final = (
     "lassen. Im Expertenmodus geht es."
 )
 
+_PLACE: Final = Path("Entwurf")
+"""Der Text liegt noch in keiner Datei."""
+
 Place = tuple[str, ...]
 Section = Container | AbstractTable
 
@@ -77,6 +88,49 @@ class Given:
     """Ohne Angaben, neben denen noch ``TODO`` steht. Ihr Wert ist nur ein Beispiel."""
     marked_lines: tuple[int, ...]
     """Zeilen, in denen ``TODO`` allein steht, also neben keiner Angabe."""
+
+
+@dataclass(frozen=True)
+class Edited:
+    """Ein Profiltext nach einer Änderung, und was die Prüfung daran findet."""
+
+    content: str
+    values: Mapping[str, Any]
+    issues: tuple[ProfileIssue, ...]
+    unreadable: str | None = None
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``profile-management.schema.json``."""
+        return {
+            "v": 1,
+            "content": self.content,
+            "values": _without_what_json_lacks(self.values),
+            "unreadable": self.unreadable,
+            "errors": [asdict(issue) for issue in self.issues],
+        }
+
+
+def edited(text: str | None, changes: Sequence[tuple[str, object]]) -> Edited:
+    """Sag, wie der Text mit diesen Änderungen lautet, was dann darin steht und was noch fehlt.
+
+    ``None`` beginnt mit einem leeren Profil. Gespeichert wird nichts.
+
+    SAFETY: What stands next to a TODO is left out, here and for the check. It is only an example,
+    and the check names the field as missing.
+    """
+    content = EMPTY_PROFILE if text is None else text
+    if changes:
+        content = changed(content, changes)
+    try:
+        found = given(content)
+    except ProfileTextError as error:
+        return Edited(content, {}, (), str(error))
+    issues = [still_marked(found.marked_lines)] if found.marked_lines else []
+    try:
+        checked_profile(found.values, _PLACE)
+    except ProfileValidationError as error:
+        issues += error.issues
+    return Edited(content, found.values, tuple(issues))
 
 
 def given(text: str) -> Given:
@@ -134,7 +188,7 @@ def _parsed(text: str) -> tomlkit.TOMLDocument:
 
 def _todays(values: dict[str, Any]) -> dict[str, Any]:
     try:
-        return in_todays_form(values, Path("Profil"))
+        return in_todays_form(values, _PLACE)
     except ProfileValidationError as error:
         raise ProfileTextError(error.issues[0].message) from error
 
@@ -160,6 +214,18 @@ def _put_in(values: dict[str, Any], place: Place, value: object) -> None:
         values.pop(name, None)
     else:
         values[name] = value
+
+
+def _without_what_json_lacks(value: Any) -> Any:
+    """In TOML gibt es auch ein Datum und Unendlich. Beides passt in kein Feld, und die Prüfung
+    nennt es."""
+    if isinstance(value, Mapping):
+        plain = {name: _without_what_json_lacks(one) for name, one in value.items()}
+        return {name: one for name, one in plain.items() if one is not None}
+    if isinstance(value, list):
+        return [_without_what_json_lacks(one) for one in value]
+    is_known = isinstance(value, str | int | float) and _is_finite(value)
+    return value if is_known else None
 
 
 def _is_finite(value: object) -> bool:

@@ -62,8 +62,10 @@ Karte hängt daran auch, was sonst geht:
 | Referenzfahrt einer Achse, die ihren Schalter sucht | ihre Drehrichtung |
 | Programm starten | fehlt auf Seite 1 bis 8 noch etwas, fragt der Startdialog jedes Mal |
 
-Vom Endschalter wegfahren geht auch vorher, sobald sich die Maschine einschalten lässt. Ist die Drehrichtung noch
-nicht nachgewiesen, aber nur 1 mm und in beide Richtungen: Welche die richtige ist, sieht dann nur der Bediener.
+Vom Endschalter wegfahren geht auch vorher, sobald sich die Maschine einschalten lässt, ohne nachgewiesene Drehrichtung
+aber nur 1 mm. Läuft ein Antrieb verkehrt herum, führt diese Richtung weiter auf den Schalter, und die andere lässt
+LinuxCNC dort nicht zu. Dann hilft nur, die Achse stromlos von Hand wegzudrehen. Deshalb beginnt die Seite
+„Drehrichtung“ mit der Achse in der Mitte ihres Wegs.
 
 **Übergehen** lässt sich, was an mancher Maschine nicht geht, etwa eine Störungsmeldung, die sich nicht auslösen lässt,
 oder ein gelöteter Draht. Name und Grund stehen danach im Protokoll. Nicht übergehen lassen sich Not-Aus, Schalter,
@@ -88,13 +90,16 @@ Dafür liest der Maschinenprozess **jede** Eingangsklemme der Karte, auch die un
 
 ### Das Profil ändert der Service
 
-Der Bildschirm kennt die Werte eines Profils nur als JSON (`GET`/`POST /profiles/{name}/values`) und nennt Änderungen nach
-ihrem Pfad. Geschrieben wird der TOML-Text im Service, und Kommentare bleiben dabei stehen. Bisher änderte der
-Bildschirm den Text selbst, mit eigenen Regeln für TOML.
+Der Bildschirm kennt die Werte eines Profils nur als JSON und nennt Änderungen nach ihrem Pfad. Den TOML-Text dazu rechnet
+der Service aus (`POST /profile-edit`), und Kommentare bleiben dabei stehen. Bisher änderte der Bildschirm den Text
+selbst, mit eigenen Regeln für TOML.
+
+Gespeichert wird dabei nichts. Der Text, den jemand vor sich hat, liegt im Editor, wie bisher, und wird erst auf seinen
+Wunsch zu einem Entwurf. So gibt es nur einen Weg in die Ablage, mit allen Prüfungen, die er schon hat.
 
 Dafür kommt **tomlkit** dazu (MIT-Lizenz, reines Python). Die Standardbibliothek liest TOML nur. SAFETY: Nach jeder
 Änderung liest der Service den neuen Text mit `tomllib` zurück. Steht darin etwas anderes als die alten Werte mit genau
-dieser Änderung, schreibt er nichts.
+dieser Änderung, lehnt er sie ab.
 
 Was noch fehlt, bleibt leer und wird nicht geraten, auch nicht mit einem Beispielwert. Vorbelegt ist nur, was für jede
 Fräse gilt: Die Null von Z liegt oben, Z referenziert zuerst und nach oben, und Kontakte sind Öffner, bis jemand etwas

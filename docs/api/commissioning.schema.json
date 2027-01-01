@@ -82,7 +82,7 @@
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/axis" },
           "uniqueItems": true,
-          "description": "Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm und nimmt beide Richtungen. Im Simulator leer."
+          "description": "Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm. Im Simulator leer."
         }
       },
       "required": ["revision", "pages", "next", "running", "required", "directions_unproven"],

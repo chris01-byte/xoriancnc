@@ -231,7 +231,7 @@
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
         "direction": { "enum": ["plus", "minus"] },
-        "is_proven": { "type": "boolean", "description": "false: Niemand hat bisher nachgewiesen, dass die Achse in die richtige Richtung fährt. Dann gelten beide, und sie fährt nur 1 mm." }
+        "is_proven": { "type": "boolean", "description": "false: Niemand hat bisher nachgewiesen, dass die Achse in die richtige Richtung fährt. Dann fährt sie nur 1 mm." }
       },
       "required": ["axis", "direction", "is_proven"],
       "additionalProperties": false

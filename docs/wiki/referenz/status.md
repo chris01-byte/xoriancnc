@@ -369,7 +369,7 @@ Statusfeld commissioning. Die Punkte selbst liefert commissioning.get.
 | `commissioning.running.moved_mm` | Zahl oder `null` | So weit ist die Achse seit dem Beginn gefahren, mit Vorzeichen. null, wenn es hier um keine Fahrt geht. |
 | `commissioning.running.hint` | Text oder `null` | Was dabei aufgefallen ist, auf Deutsch. |
 | `commissioning.required` | `true`, `false` | true an einer Karte: Ohne die Nachweise lässt sich die Maschine nicht einschalten. Im Simulator false. |
-| `commissioning.directions_unproven` | Liste aus: `"x"`, `"y"`, `"z"` | Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm und nimmt beide Richtungen. Im Simulator leer. |
+| `commissioning.directions_unproven` | Liste aus: `"x"`, `"y"`, `"z"` | Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm. Im Simulator leer. |
 
 ## `access`
 

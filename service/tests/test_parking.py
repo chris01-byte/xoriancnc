@@ -53,7 +53,9 @@ def _places(bench: Bench) -> tuple[float, ...]:
 def _follow(bench: Bench) -> list[tuple[float, ...]]:
     """Nenne jede Stelle, an der es auf dem Weg steht oder umkehrt."""
     corners, before = [_places(bench)], _places(bench)
+    begun = bench.clock.now
     while bench.activity != "off":
+        assert bench.clock.now - begun < 120.0, "Es kommt nie an."
         bench.run_for(0.02)
         now = _places(bench)
         if now == before and corners[-1] != now:
@@ -98,8 +100,9 @@ def test_it_goes_down_slowly() -> None:
     _park(bench)
     _follow(bench)
 
-    (down,) = [line for line in _lines(bench) if "Z-95" in line]
-    assert down == "G53 G1 Z-95 F600"
+    lines = _lines(bench)
+    assert [line for line in lines if "Z-95" in line] == ["G53 G1 Z-95 F600"]
+    assert "M9" in lines[: lines.index("G53 G1 Z-95 F600")], "Auch die Kühlung ist dann aus."
 
 
 def test_without_a_place_x_and_y_stay() -> None:
@@ -149,16 +152,18 @@ def test_nobody_parks_while_it_is_open_what_is_in_the_spindle(why: str) -> None:
 def test_a_turning_spindle_comes_to_rest_before_z_goes_down() -> None:
     """# SAFETY: Der Fräser träfe sonst drehend auf die Stütze."""
     bench = _ready_to_park()
-    bench.machine.spindle_speed = 12000.0
-    bench.run_for(0.2)
+    bench.request("mdi.execute", line="M3 S12000")
+    bench.run_until("idle")
 
-    _park(bench)
+    # Länger, als die Fahrt zur Seite dauert.
+    _park(bench, spindle_coasts_s=20.0)
     stood_at = bench.clock.now
     while _places(bench)[2] > -1.0 or _places(bench)[0] != 380.0:
         assert bench.machine.spindle_speed == 0.0
+        assert bench.clock.now - stood_at < 120.0, "Es fährt nie hinab."
         bench.run_for(0.02)
 
-    assert bench.clock.now - stood_at >= 4.0
+    assert bench.clock.now - stood_at >= 20.0
     _follow(bench)
     assert _places(bench)[2] == -95.0
 

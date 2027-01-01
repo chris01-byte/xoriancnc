@@ -251,7 +251,7 @@ _GENERAL = [
     ({"axes.x.travel_max_mm": -1}, "axes.x.travel_min_mm", "unter -1"),
     ({"axes.x.travel_max_mm": 400_000}, "axes.x.travel_max_mm", "höchstens 20000"),
     ({"axes.z.travel_min_mm": -120_000}, "axes.z.travel_min_mm", "mindestens -20000"),
-    ({"axes.y.homing.velocity_mm_min": 9000}, "axes.y.homing.velocity_mm_min", "also 3000"),
+    ({"axes.y.homing.velocity_mm_min": 9000}, "axes.y.homing.velocity_mm_min", "höchstens 3000"),
     ({"axes.z.homing.backoff_mm": 15, "axes.z.travel_min_mm": -10}, "axes.z.homing.backoff_mm", ""),
     ({"spindle.rpm_min": 30000}, "spindle.rpm_min", "also 24000"),
     ({"axes.x.max_accel_mm_s2": 19.9}, "axes.x.max_accel_mm_s2", "mindestens 20"),
@@ -319,7 +319,7 @@ def test_machine_zero_has_to_be_the_top_of_z(tmp_path: Path, bottom: int, top: i
     wanted = changed(document(), {"axes.z.travel_min_mm": bottom, "axes.z.travel_max_mm": top})
     (issue,) = _refused(tmp_path, wanted).issues
     assert (issue.path, issue.expected, issue.found) == ("axes.z.travel_max_mm", "0", str(top))
-    assert f"Statt travel_min_mm = {bottom} also -120" in issue.message
+    assert f"Das untere Ende liegt dann bei -120 statt {bottom}" in issue.message
 
 
 @pytest.mark.parametrize("numbers", [(2, 2, 0), (1, 3, 0), (3, 3, 2), (2, 2, 2)])

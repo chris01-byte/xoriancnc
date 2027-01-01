@@ -139,6 +139,14 @@ ZERO_HISTORY = "core/zero_history.py"
 MACHINE_DATA = "core/machine_data.py"
 MACHINE_NOTES = "core/machine_notes.py"
 TEXTS = "core/texts.py"
+SETUP_MODE = "core/machine/setup_mode.py"
+SETUP_COMMANDS = "core/setup_commands.py"
+PROOF_ITEMS = "core/commissioning/items.py"
+PROOF_WATCHES = "core/commissioning/watches.py"
+PROOF_RECORD = "core/commissioning/record.py"
+PROOFS = "core/commissioning/proof.py"
+INPUTS = "config/inputs.py"
+PROFILE_TEXT = "config/profile_text.py"
 
 # Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
 FIRST_TESTS = {
@@ -149,7 +157,13 @@ FIRST_TESTS = {
     RUN_BEGINNING: ("test_run_mode.py", "test_first_cut.py"),
     DRIVER: ("test_operations.py",),
     OFFSETS: ("test_operations.py", "test_comparison.py"),
-    OPERATIONS: ("test_operations.py", "test_dry_run.py", "test_probing.py"),
+    OPERATIONS: (
+        "test_operations.py",
+        "test_dry_run.py",
+        "test_probing.py",
+        "test_setup_mode.py",
+        "test_parking.py",
+    ),
     READINGS: ("test_readings.py", "test_operations.py"),
     TOOL_CHANGE: ("test_operations.py",),
     SIMULATOR: (
@@ -250,7 +264,7 @@ FIRST_TESTS = {
     ZERO_HEIGHT: ("test_zero_height.py", "test_preview.py"),
     WORKER: ("test_preview.py", "test_preview_service.py"),
     PREVIEWS: ("test_preview_service.py",),
-    PROFILE_MANAGER: ("test_profile_management.py", "test_app.py"),
+    PROFILE_MANAGER: ("test_profile_management.py", "test_profile_edit.py", "test_app.py"),
     ERRORS: ("test_app.py", "test_tool_table.py", "test_operation_log.py"),
     ZERO_HISTORY: ("test_zero_history.py", "test_commands.py"),
     MACHINE_DATA: (
@@ -259,6 +273,14 @@ FIRST_TESTS = {
         "test_runtime_supervisor.py",
     ),
     TEXTS: ("test_operations.py", "test_tool_table.py"),
+    SETUP_MODE: ("test_setup_mode.py", "test_operations.py"),
+    SETUP_COMMANDS: ("test_setup_commands.py", "test_commissioning.py"),
+    PROOF_ITEMS: ("test_commissioning.py",),
+    PROOF_WATCHES: ("test_commissioning.py",),
+    PROOF_RECORD: ("test_commissioning.py", "test_setup_commands.py"),
+    PROOFS: ("test_machine_notes.py", "test_setup_commands.py"),
+    INPUTS: ("test_profile.py", "test_commissioning.py"),
+    PROFILE_TEXT: ("test_profile_text.py", "test_profile_edit.py"),
 }
 # Skripte und Units prüfen nur diese Tests. Die übrigen kämen auch mit dem ärgsten Fehler darin aus.
 SCRIPT_TESTS = {
@@ -7006,10 +7028,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem Ausfall der Karte sehen ihre Schalter frei aus",
         PROCESS,
-        (
-            '        if self._chain.condition("card") is False:\n'
-            "            raise ControlFailedError(_CARD_FAILED)\n"
-        ),
+        '        if self._chain.condition("card") is False:\n'
+        "            raise ControlFailedError(CARD_FAILED)\n",
         "        pass\n",
     ),
     Mutation(
@@ -7360,7 +7380,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zweite Referenzfahrt während der ersten erlaubt",
         STATE_MACHINE,
-        '"axis.home": CommandRule(_IDLE),',
+        '"axis.home": CommandRule(frozenset({"idle", "setup"})),',
         '"axis.home": CommandRule(_POWERED),',
     ),
     Mutation(
@@ -7866,8 +7886,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Verbindungsverlust stoppt Jog nicht",
         COMMANDS,
-        '            await self._send("jog.stop", {"owner": client_id})\n',
-        "            return\n",
+        '        ends = ["jog.stop", *(',
+        "        ends = [*(",
     ),
     Mutation(
         "Alle Verbindungen teilen sich ihre Jogs",
@@ -8181,8 +8201,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Start mit veralteter Prüfung geht durch",
         OPERATIONS,
-        '            outdated = message["params"]["revision"] != self._revision\n',
-        "            outdated = False\n",
+        '            if params["revision"] != self._revision:\n',
+        "            if False:\n",
     ),
     Mutation(
         "Eine Prüfung überlebt den nächsten Jog",
@@ -11183,7 +11203,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Verschiebung von vorher lässt sich bestätigen",
         PROGRAM_CHECK,
-        '        "shift_changed",\n        "origin_changed",\n        "probing",\n'
+        '        "shift_changed",\n        "origin_changed",\n        "commissioning_open",\n'
+        '        "probing",\n'
         '        "tapping",\n        "tapping_cycle",\n        "spindle_off",\n'
         '        "spindle_speed_unset",\n'
         '        "spindle_speed_limited",\n        "unset_parameter",\n'
@@ -11705,8 +11726,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Niemand warnt, dass Z ohne Strom absinken kann",
         PROFILE_CHECK,
-        "    if drive is not None and drive.enable is not None:\n",
-        "    if False:\n",
+        "    elif z.holds_without_power is None and z.drive is not None and "
+        "z.drive.enable is not None:\n",
+        "    elif False:\n",
     ),
     Mutation(
         "Eine Warnung bleibt dieselbe, obwohl sich die Angabe geändert hat",
@@ -11905,14 +11927,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vom Endschalter weg: fährt 5 mm, obwohl unklar ist, welche Achse darauf steht",
         OPERATIONS,
-        "is_the_only_one = readings.tripped_limits(driver.stat) == 1",
-        "is_the_only_one = at_min != at_max",
+        "goes_all_the_way = is_proven and readings.tripped_limits(driver.stat) == 1",
+        "goes_all_the_way = is_proven and at_min != at_max",
     ),
     Mutation(
         "Vom Endschalter weg: fährt schnell",
-        OPERATIONS,
-        "_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 2.0",
-        "_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 50.0",
+        SETUP_MODE,
+        "FASTEST_MM_PER_SECOND: Final = 2.0",
+        "FASTEST_MM_PER_SECOND: Final = 50.0",
     ),
     Mutation(
         "Ein übergangener Endschalter bleibt nach einem Abbruch übergangen",
@@ -11938,7 +11960,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Niemand sagt, dass eine andere Achse auf dem Schalter stehen kann",
         OPERATIONS,
-        "        if still_on and not is_the_only_one:\n",
+        "        if still_on and not goes_all_the_way:\n",
         "        if False:\n",
     ),
     Mutation(
@@ -12030,7 +12052,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ohne Antwort der Karte gilt die Steuerung als bereit",
         PROCESS,
-        '        if self._chain.condition("card") is False:\n            return _CARD_FAILED\n',
+        '        if self._chain.condition("card") is False:\n            return CARD_FAILED\n',
         "        pass\n",
     ),
     Mutation(
@@ -12318,7 +12340,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Jedes Profil beginnt wieder ohne Nullpunkte und Werkzeuge",
         APP,
-        "return folder_of(profile.identity, self._configured_runtime_directory or _data_root())",
+        "return folder_of(profile.identity, self._data_root)",
         "return self._runtime_directory_for(profile)",
     ),
     Mutation(
@@ -12336,14 +12358,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Welche Warnungen bestätigt sind, kommt nicht an",
         STATUS_STREAM,
-        'return str(document["content"]), cast(list[str], document["confirmed"])',
-        'return str(document["content"]), []',
+        '                order["confirmed"],\n',
+        "                [],\n",
     ),
     Mutation(
         "Welchen Text jemand geprüft hat, kommt beim Aktivieren nicht an",
         STATUS_STREAM,
-        'return str(document["content"]), cast(',
-        'return "", cast(',
+        '                order["content"],\n',
+        '                "",\n',
     ),
     Mutation(
         "Nach einem kurzen Halt rechnet der Hochlauf dort weiter, wo die Spindel war",
@@ -14792,14 +14814,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach dem Stopp geht jeder weitere Schritt tiefer in das Teil",
         OPERATIONS,
-        "            text = self._probing.obstacle_to_jogging(axis, int(sign))\n",
-        "            text = None\n",
+        "            against = "
+        '_not_available(self._probing.obstacle_to_jogging(params["axis"], sign))\n',
+        "            against = None if sign else None\n",
     ),
     Mutation(
         "Gesperrt ist nur der dauernde Jog, nicht der Schritt",
         OPERATIONS,
-        '_JOGS = frozenset({"jog.start", "jog.increment"})',
-        '_JOGS = frozenset({"jog.start"})',
+        '_JOGS = frozenset({"jog.start", "jog.increment", "setup.step"})',
+        '_JOGS = frozenset({"jog.start", "setup.step"})',
     ),
     Mutation(
         "Gesperrt ist der Weg zurück statt der ins Teil",
@@ -15091,15 +15114,15 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit gedrücktem Taster fährt eine getippte Zeile weiter in das Teil",
         OPERATIONS,
-        'if reason is None and ProgramText(line.encode("utf-8")).may_hit_something(1):',
-        "if False:",
+        "            elif ProgramText(block).may_hit_something(1):\n",
+        "            elif False:\n",
     ),
     Mutation(
         "Mit gedrücktem Messtaster beginnt ein Programm",
         OPERATIONS,
-        "            if reason is None:\n"
-        "                text = self._probing.obstacle_to_moving()\n",
-        "            if False:\n                text = self._probing.obstacle_to_moving()\n",
+        '        elif name == "program.start":\n'
+        "            against = _not_available(self._probing.obstacle_to_moving())\n",
+        '        elif name == "program.start":\n            against = None\n',
     ),
     Mutation(
         "G28 fällt in MDI nicht als Fahrt auf",
@@ -16254,6 +16277,970 @@ FAULTS: tuple[Mutation, ...] = (
         RECORDER,
         '                if letter == "z":\n                    self._zero_height_line',
         '                if letter == "x":\n                    self._zero_height_line',
+    ),
+    Mutation(
+        "Der Einrichtbetrieb bleibt an, auch wenn ihn jemand vergessen hat",
+        SETUP_MODE,
+        "UNUSED_AFTER_SECONDS: Final = 300.0",
+        "UNUSED_AFTER_SECONDS: Final = 300_000.0",
+    ),
+    Mutation(
+        "Jedes Gerät fährt im Einrichtbetrieb eines anderen mit",
+        SETUP_MODE,
+        "        if owner == self._owner:\n            return None\n",
+        "        if True:\n            return None\n",
+    ),
+    Mutation(
+        "Eine langsame Achse bekommt im Einrichtbetrieb mehr, als sie kann",
+        SETUP_MODE,
+        "        return min(FASTEST_MM_PER_SECOND, self._fastest_mm_s[joint])\n",
+        "        return FASTEST_MM_PER_SECOND\n",
+    ),
+    Mutation(
+        "Ein Schritt, den LinuxCNC wegließ, gilt als gefahren",
+        SETUP_MODE,
+        "        if abs(driver.stat.joint_position[joint] - target) > _TOLERANCE_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Im Einrichtbetrieb fährt minus nach plus",
+        SETUP_MODE,
+        '        sign = 1.0 if direction == "plus" else -1.0\n',
+        "        sign = 1.0\n",
+    ),
+    Mutation(
+        "Ein Schritt zählt nicht als Benutzung: Mitten im Einrichten ist nach fünf Minuten Schluss",
+        SETUP_MODE,
+        "        self._used_at, self._moving = driver.clock(), axis\n",
+        "        self._moving = axis\n",
+    ),
+    Mutation(
+        "Der Weg im Einrichtbetrieb zählt ab Maschinennull statt ab dem Einschalten",
+        SETUP_MODE,
+        "        self._began_at = self._places()\n",
+        "        self._began_at = (0.0,) * len(AXES)\n",
+    ),
+    Mutation(
+        "Ohne Referenz fährt im Einrichtbetrieb nichts: LinuxCNC bleibt im Achsbetrieb",
+        SETUP_MODE,
+        "    if driver.now.teleop:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Der Abbau einer Verbindung beendet auch den Einrichtbetrieb eines anderen",
+        SETUP_MODE,
+        "        return self.is_on and owner in (None, self._owner)\n",
+        "        return self.is_on\n",
+    ),
+    Mutation(
+        "Wer den Einrichtbetrieb nicht mehr braucht, bekommt ihn nicht aus",
+        OPERATIONS,
+        '            if self._setup.belongs_to(params.get("owner")):\n',
+        "            if False:\n",
+    ),
+    Mutation(
+        "Mit laufender Spindel beginnt der Einrichtbetrieb",
+        OPERATIONS,
+        '_NEEDS_A_RESTING_SPINDLE = frozenset({"setup.enter", "spindle.try"})',
+        '_NEEDS_A_RESTING_SPINDLE = frozenset({"spindle.try"})',
+    ),
+    Mutation(
+        "Ein „Stopp“ lässt den Einrichtbetrieb an",
+        OPERATIONS,
+        "        self._jogs.forget()\n        self._setup.end()\n",
+        "        self._jogs.forget()\n",
+    ),
+    Mutation(
+        "Nach fünf Minuten geht der Einrichtbetrieb nicht aus",
+        OPERATIONS,
+        "        elif self._setup.is_forgotten and self._operation is None:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Beim Ausschalten bleibt der Einrichtbetrieb stehen und gilt nach dem Einschalten weiter",
+        OPERATIONS,
+        "            self._dry_run.let_go()\n            self._setup.end()\n",
+        "            self._dry_run.let_go()\n",
+    ),
+    Mutation(
+        "Nach einer Referenzfahrt im Einrichtbetrieb fährt noch ein Schritt ohne Grenze",
+        OPERATIONS,
+        "        self._setup.end()\n        yield from into_joint_mode(driver)\n",
+        "        yield from into_joint_mode(driver)\n",
+    ),
+    Mutation(
+        "Ein zweites Gerät fährt einen Schritt, während das erste zusieht",
+        OPERATIONS,
+        '            against = self._setup.obstacle_to(params["owner"])\n',
+        "            against = None\n",
+    ),
+    Mutation(
+        "Mit gedrücktem Taster fährt ein Schritt im Einrichtbetrieb tiefer in das Teil",
+        OPERATIONS,
+        '_JOGS = frozenset({"jog.start", "jog.increment", "setup.step"})',
+        '_JOGS = frozenset({"jog.start", "jog.increment"})',
+    ),
+    Mutation(
+        "Im Einrichtbetrieb stellt sich LinuxCNC nach jedem Schritt zurück in den Achsbetrieb",
+        OPERATIONS,
+        "        if not driver.settled or not driver.powered or self._setup.is_on:\n",
+        "        if not driver.settled or not driver.powered:\n",
+    ),
+    Mutation(
+        "Ein Schritt geht auch ohne Einrichtbetrieb",
+        STATE_MACHINE,
+        '    "setup.step": CommandRule(frozenset({"setup"})),\n',
+        '    "setup.step": CommandRule(frozenset({"setup", "idle"})),\n',
+    ),
+    Mutation(
+        "Der Einrichtbetrieb beginnt mitten im Programm",
+        STATE_MACHINE,
+        '    "setup.enter": CommandRule(_IDLE),\n',
+        '    "setup.enter": CommandRule(_POWERED),\n',
+    ),
+    Mutation(
+        "Im Einrichtbetrieb heißt die Maschine bereit",
+        ACTIVITY,
+        '    if setup:\n        return "setup"\n',
+        "",
+    ),
+    Mutation(
+        "Mit unbekannter Drehrichtung fährt die Achse 5 mm statt 1 mm",
+        OPERATIONS,
+        "        goes_all_the_way = is_proven and ",
+        "        goes_all_the_way = ",
+    ),
+    Mutation(
+        "Parken geht auch mit einem zu langen Werkzeug",
+        OPERATIONS,
+        "        if tool is not None and tool.length_mm > max_tool_mm + _TOLERANCE_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Parken geht, obwohl niemand weiß, was in der Spindel steckt",
+        OPERATIONS,
+        "        if not self._tool_change.is_told or self._tool_change.aborted is not None:\n"
+        '            text = f"Es steht nicht fest, was in der Spindel steckt.',
+        '        if False:\n            text = f"Es steht nicht fest, was in der Spindel steckt.',
+    ),
+    Mutation(
+        "Nach einem abgebrochenen Werkzeugwechsel gilt zum Parken, was vorher steckte",
+        OPERATIONS,
+        "        if not self._tool_change.is_told or self._tool_change.aborted is not None:\n"
+        '            text = f"Es steht',
+        '        if not self._tool_change.is_told:\n            text = f"Es steht',
+    ),
+    Mutation(
+        "Beim Parken fährt Z nicht zuerst nach oben",
+        OPERATIONS,
+        "        yield from self._go(UP, {2: 0.0})\n",
+        "",
+    ),
+    Mutation(
+        "Beim Parken fährt Z hinab, während die Spindel noch ausläuft",
+        OPERATIONS,
+        '        while not self._spindle_has_come_to_rest(params["spindle_coasts_s"]):\n'
+        "            yield\n",
+        "",
+    ),
+    Mutation(
+        "Beim Parken bleibt die Spindel an",
+        OPERATIONS,
+        '        yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n'
+        '        yield from self._enter("M9")\n',
+        '        yield from self._enter("M9")\n',
+    ),
+    Mutation(
+        "Beim Parken läuft die Kühlung weiter",
+        OPERATIONS,
+        '        yield from self._enter("M9")\n        # SAFETY: Otherwise inches',
+        "        # SAFETY: Otherwise inches",
+    ),
+    Mutation(
+        "Beim Parken gelten die Zoll des Bedieners",
+        OPERATIONS,
+        "        yield from self._enter(PROGRAM_START_CODES)\n        self._accept_early()\n"
+        "        yield from self._go(UP",
+        "        self._accept_early()\n        yield from self._go(UP",
+    ),
+    Mutation(
+        "Beim Parken fährt Z im Eilgang hinab",
+        OPERATIONS,
+        'f"G53 G1 Z{code_number(z)} F{code_number(feed)}"',
+        'f"G53 G0 Z{code_number(z)} F{code_number(feed)}"',
+    ),
+    Mutation(
+        "Nach einer misslungenen Fahrt schaltet das Parken trotzdem aus",
+        OPERATIONS,
+        "            raise OperationError(text, error.reason) from error\n"
+        "        if self._operation is not None:\n            self._operation.needs_power = False",
+        "            self._report_failure(text)\n        if self._operation is not None:\n"
+        "            self._operation.needs_power = False",
+    ),
+    Mutation(
+        "Ob die Achse beim Parken ankam, prüft niemand",
+        OPERATIONS,
+        "            if abs(position[index] - place) > _TOLERANCE_MM:\n"
+        '                raise OperationError(f"{AXES[index].upper()} ist nicht angekommen.")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Nach dem Parken bleibt die Maschine an",
+        OPERATIONS,
+        '        yield from self._halt(switch_off=True)\n        self._event("parked"',
+        '        self._event("parked"',
+    ),
+    Mutation(
+        "Parken lässt sich auch ohne Referenz verlangen",
+        STATE_MACHINE,
+        '"machine.park_and_disable": CommandRule(_IDLE, requires_homed=True)',
+        '"machine.park_and_disable": CommandRule(_IDLE)',
+    ),
+    Mutation(
+        "Eine Parkstelle außerhalb des Verfahrwegs gilt",
+        PROFILE_CHECK,
+        "        if value is not None and not axis.travel_min_mm <= value <= "
+        'axis.travel_max_mm:\n            yield ProfileIssue(\n                f"parking.',
+        '        if False:\n            yield ProfileIssue(\n                f"parking.',
+    ),
+    Mutation(
+        "Wer weiß, dass Z absinkt, wird nicht mehr gewarnt",
+        PROFILE_CHECK,
+        "    if z.holds_without_power is False:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Auch wer nachgemessen hat, dass Z hält, wird weiter gewarnt",
+        PROFILE_CHECK,
+        "    elif z.holds_without_power is None and z.drive",
+        "    elif z.drive",
+    ),
+    Mutation(
+        "Auch an X lässt sich eintragen, dass sie ohne Strom absinkt",
+        PROFILE_CHECK,
+        "        if profile.axes[name].holds_without_power is not None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine Spindelprobe kehrt die auslaufende Spindel um",
+        OPERATIONS,
+        '        elif name == "spindle.try" and not '
+        'self._spindle_has_come_to_rest(params["coasts_s"]):\n',
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Nach der Probe läuft die Spindel weiter",
+        OPERATIONS,
+        '            yield\n        yield from self._enter(f"M5 S{self._resting_speed:.15g}")\n'
+        "        yield from self._driver.until_settled()\n",
+        "            yield\n",
+    ),
+    Mutation(
+        "Die Spindel läuft zur Probe immer rechts herum",
+        OPERATIONS,
+        "{'M3' if direction == 'cw' else 'M4'} S",
+        "M3 S",
+    ),
+    Mutation(
+        "Mit Werkzeug in der Spindel läuft sie zur Probe",
+        SETUP_COMMANDS,
+        "        if basis.start.tool or not basis.tool_told or basis.aborted_change is not None:\n",
+        "        if not basis.tool_told or basis.aborted_change is not None:\n",
+    ),
+    Mutation(
+        "Zur Probe läuft die Spindel, obwohl niemand weiß, ob etwas darin steckt",
+        SETUP_COMMANDS,
+        "        if basis.start.tool or not basis.tool_told or basis.aborted_change is not None:\n",
+        "        if basis.start.tool:\n",
+    ),
+    Mutation(
+        "Zur Probe läuft die Spindel schneller, als sie laut Profil darf",
+        SETUP_COMMANDS,
+        "        elif not spindle.rpm_min <= rpm <= spindle.rpm_max:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Die Probe endet, bevor die Spindel ihre Drehzahl haben kann",
+        SETUP_COMMANDS,
+        '            "seconds": ramp + _TRIES_THE_SPINDLE_FOR_SECONDS,\n',
+        '            "seconds": _TRIES_THE_SPINDLE_FOR_SECONDS,\n',
+    ),
+    Mutation(
+        "An einer Karte schaltet die Maschine ein, bevor Not-Aus und Endschalter geprüft sind",
+        SETUP_COMMANDS,
+        '                self.proofs.require(BEFORE_POWER, "Einschalten")\n',
+        "                pass\n",
+    ),
+    Mutation(
+        "Vom Endschalter weg geht es, bevor die Schalter geprüft sind",
+        SETUP_COMMANDS,
+        '                self.proofs.require(BEFORE_POWER, "Vom Endschalter wegfahren")\n',
+        "",
+    ),
+    Mutation(
+        "Der Einrichtbetrieb beginnt mit ungeprüften Antrieben",
+        SETUP_COMMANDS,
+        '                self.proofs.require(BEFORE_SETUP, "Der Einrichtbetrieb")\n',
+        "",
+    ),
+    Mutation(
+        "Jede Drehrichtung gilt als nachgewiesen",
+        SETUP_COMMANDS,
+        '                is_proven = params["axis"] not in self.proofs.directions_unproven\n',
+        "                is_proven = True\n",
+    ),
+    Mutation(
+        "Ein Schritt über den Verfahrweg fällt still weg",
+        SETUP_COMMANDS,
+        "                self._stay_within_the_travel(params)\n",
+        "",
+    ),
+    Mutation(
+        "Ohne Referenz ist jeder Schritt am Rand gesperrt",
+        SETUP_COMMANDS,
+        "        if not self._control.read_state().homed.get(axis):\n            return\n",
+        "",
+    ),
+    Mutation(
+        "Geht ein Gerät verloren, bleibt sein Einrichtbetrieb an",
+        SETUP_COMMANDS,
+        "        was_in_setup = client_id in self._in_setup\n",
+        "        was_in_setup = False\n",
+    ),
+    Mutation(
+        "Z fährt zum Parken schneller, als sie laut Profil darf",
+        SETUP_COMMANDS,
+        '            "down_mm_min": min(_PARKS_WITH_MM_MIN, '
+        'self._profile.axes["z"].max_velocity_mm_min),\n',
+        '            "down_mm_min": _PARKS_WITH_MM_MIN,\n',
+    ),
+    Mutation(
+        "Eine Seite der Inbetriebnahme beginnt mit ausgefallener Steuerung",
+        SETUP_COMMANDS,
+        "                if reason is not None:\n"
+        "                    raise CommandRejectedError(reason)\n"
+        "                self.proofs.begin(",
+        "                self.proofs.begin(",
+    ),
+    Mutation(
+        "Jeder Ausfall der Steuerung gilt als abgezogenes Kabel",
+        SETUP_COMMANDS,
+        "        return failure is not None and failure.cause == CARD_FAILED\n",
+        "        return failure is not None\n",
+    ),
+    Mutation(
+        "Eine Referenzfahrt geht mit unbekannter Drehrichtung",
+        COMMANDS,
+        "        self.setup.proofs.require_directions(moving)\n",
+        "",
+    ),
+    Mutation(
+        "Ein fehlgeschlagener Jog-Stopp lässt den Einrichtbetrieb an",
+        COMMANDS,
+        '                _LOGGER.error("%s für einen getrennten Client ist '
+        'gescheitert: %s", name, error)\n',
+        '                _LOGGER.error("%s für einen getrennten Client ist '
+        'gescheitert: %s", name, error)\n                return\n',
+    ),
+    Mutation(
+        "Kein Programmstart fragt nach fehlenden Nachweisen",
+        COMMANDS,
+        "            lambda: self.setup.proofs.missing_for_programs,\n",
+        "",
+    ),
+    Mutation(
+        "Die fehlenden Nachweise kommen in der Startprüfung nicht an",
+        PROGRAM_RUNNER,
+        "                    missing_proofs=self._missing_proofs(),\n",
+        "",
+    ),
+    Mutation(
+        "Im Simulator verlangt das Einschalten Nachweise",
+        PROOF_RECORD,
+        "        return self._profile.has_card and self._profile.obstacle is None\n",
+        "        return self._profile.obstacle is None\n",
+    ),
+    Mutation(
+        "An einer Karte ist ohne Nachweis nichts gesperrt",
+        PROOF_RECORD,
+        "        return self._profile.has_card and self._profile.obstacle is None\n",
+        "        return False\n",
+    ),
+    Mutation(
+        "Zum Einschalten genügen Karte und Not-Aus, die Endschalter prüft niemand",
+        PROOF_RECORD,
+        '= ("card", "estop", "switches")\n"""Ohne',
+        '= ("card", "estop")\n"""Ohne',
+    ),
+    Mutation(
+        "Der Einrichtbetrieb fragt nicht nach den Antrieben",
+        PROOF_RECORD,
+        '= (*BEFORE_POWER, "drives")',
+        "= (*BEFORE_POWER,)",
+    ),
+    Mutation(
+        "Eine übergangene Drehrichtung gilt als nachgewiesen",
+        PROOF_RECORD,
+        'if self._state(f"direction.{axis}") != "proven")',
+        'if self._state(f"direction.{axis}") == "open")',
+    ),
+    Mutation(
+        "Auch eine Achse ohne Referenzschalter braucht für die Referenz ihre Drehrichtung",
+        PROOF_RECORD,
+        "            and isinstance(self._profile.axes[axis].homing, SwitchHoming)\n",
+        "",
+    ),
+    Mutation(
+        "Ein fehlender Taster hält jeden Programmstart auf",
+        PROOF_RECORD,
+        'for page in PAGES if page != "probes" and self._is_open(page))',
+        "for page in PAGES if self._is_open(page))",
+    ),
+    Mutation(
+        "Ein Nachweis gilt auch nach dem Umklemmen weiter",
+        PROOF_RECORD,
+        "        if proof.basis != item.basis:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein veralteter Nachweis hält nichts auf",
+        PROOF_RECORD,
+        'if item.page == page and self._state(item.id) in {"open", "outdated"}\n',
+        'if item.page == page and self._state(item.id) == "open"\n',
+    ),
+    Mutation(
+        "Jede Seite geht auf, auch wenn davor etwas fehlt",
+        PROOF_RECORD,
+        "        missing = [PAGE_NAMES[other] for other in before if self._is_open(other)]\n"
+        "        if missing:\n",
+        "        missing = [PAGE_NAMES[other] for other in before if self._is_open(other)]\n"
+        "        if False:\n",
+    ),
+    Mutation(
+        "Schalter prüft jemand mit eingeschalteter Maschine",
+        PROOF_RECORD,
+        "        if page in _WITHOUT_POWER and not view.is_off:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Wird mitten im Prüfen der Schalter eingeschaltet, geht es einfach weiter",
+        PROOF_RECORD,
+        "        if run.page in _WITHOUT_POWER and is_ready and not view.is_off:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Den Maßstab misst jemand mit dem Spiel der Spindel darin",
+        PROOF_RECORD,
+        '        if item.id.startswith("scale.") and came_from == 0:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach dem Ausschalten gilt noch, woher die Achse zuletzt kam",
+        PROOF_RECORD,
+        "        if view.moved_mm is None:\n            self._ways = dict.fromkeys(AXES, 0)",
+        "        if view.moved_mm is None:\n            pass",
+    ),
+    Mutation(
+        "Nach jedem Schalter muss jemand den nächsten von Hand aufrufen",
+        PROOF_RECORD,
+        '_IN_A_ROW: Final = frozenset[Page]({"switches", "probes"})',
+        "_IN_A_ROW: Final = frozenset[Page]()",
+    ),
+    Mutation(
+        "Ein Schalter, der am Ende der Seite ausgelöst bleibt, fällt nicht auf",
+        PROOF_RECORD,
+        "            self._look_once_more(run.page, view)\n",
+        "",
+    ),
+    Mutation(
+        "Der erste Blick auf den nächsten Schalter zählt nicht mit",
+        PROOF_RECORD,
+        "                run.watch.see(view)  # So war es, bevor jemand nach dem "
+        "nächsten greift.\n",
+        "",
+    ),
+    Mutation(
+        "Ein Schritt gleich nach dem Beginn fehlt im Maßstab",
+        PROOF_RECORD,
+        "        watch.see(view)\n        self._run = _Run(",
+        "        self._run = _Run(",
+    ),
+    Mutation(
+        "Ist das Gerät weg, prüft der Service allein weiter",
+        PROOF_RECORD,
+        "        if self._run is not None and self._run.client == client:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Abbau irgendeiner Verbindung bricht die Prüfung ab",
+        PROOF_RECORD,
+        "        if self._run is not None and self._run.client == client:\n",
+        "        if self._run is not None:\n",
+    ),
+    Mutation(
+        "Jede Antwort zählt für den Punkt, der gerade dran ist",
+        PROOF_RECORD,
+        "        if run is None or run.watch.proof != proof_id:\n",
+        "        if run is None:\n",
+    ),
+    Mutation(
+        "Übergehen lässt sich alles, auch der Not-Aus",
+        PROOF_RECORD,
+        "        if not item.can_skip:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein übergangener Draht hält die Seite weiter auf",
+        PROOF_RECORD,
+        "            self._run.watch.drop(proof_id)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Was übergangen ist, heißt nachgewiesen",
+        PROOF_RECORD,
+        '        return "skipped" if proof.is_skipped else "proven"\n',
+        '        return "proven"\n',
+    ),
+    Mutation(
+        "Im Protokoll fehlt, wer etwas nachgewiesen hat",
+        PROOF_RECORD,
+        '        record("commissioning", "info", text, proof=proof_id, by=by, '
+        "basis=dict(item.basis))\n",
+        "",
+    ),
+    Mutation(
+        "Die Karte muss jemand von Hand nachweisen",
+        PROOF_RECORD,
+        '            if "card" in self._items and self._state("card") != "proven":\n',
+        "            if False:\n",
+    ),
+    Mutation(
+        "Der Bildschirm erfährt nicht, dass sich an den Nachweisen etwas geändert hat",
+        PROOF_RECORD,
+        "        self._keep({**self._proofs(), proof_id: proof})\n        self._revision += 1\n",
+        "        self._keep({**self._proofs(), proof_id: proof})\n",
+    ),
+    Mutation(
+        "Eine Berichtigung verschwindet, sobald sie gefunden ist",
+        PROOF_RECORD,
+        "            self._fixes[watch.item.id] = tuple(watch.fixes)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Zucken am Schalter genügt als Nachweis",
+        PROOF_WATCHES,
+        "        if self.value is None or now == self._last:\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Ein Schalter gilt als geprüft, ohne dass er wieder frei wurde",
+        PROOF_WATCHES,
+        '                self.step, self.other_terminal = "clear", None\n',
+        '                self._has_shown("Gemeldet.")\n',
+    ),
+    Mutation(
+        "Ein Schalter gilt als geprüft, obwohl er von Anfang an ausgelöst war",
+        PROOF_WATCHES,
+        "        elif self._began_tripped:\n            if not is_tripped:\n",
+        "        elif False:\n            if not is_tripped:\n",
+    ),
+    Mutation(
+        "Meldet sich die falsche Klemme, sagt es niemand",
+        PROOF_WATCHES,
+        "            if steady.take(now != before):\n"
+        "                self.other_terminal = number\n",
+        "            steady.take(now != before)\n",
+    ),
+    Mutation(
+        "An der anderen Klemme bleibt die Kontaktart, auch wenn sie nicht stimmt",
+        PROOF_WATCHES,
+        "        if contact != signal.contact:\n"
+        "            self.fixes.append(self._other_contact(contact))\n",
+        "",
+    ),
+    Mutation(
+        "Ein Öffner lässt sich als Schließer eintragen, obwohl er richtig gemeldet hat",
+        PROOF_WATCHES,
+        "        if not self._began_tripped:\n            raise NotAskedError(\n"
+        '                "Er hat sich',
+        '        if False:\n            raise NotAskedError(\n                "Er hat sich',
+    ),
+    Mutation(
+        "Beim Not-Aus genügt ein Druck, den Draht zieht niemand ab",
+        PROOF_WATCHES,
+        '("trip", "clear", "pull_wire", "reconnect")',
+        '("trip", "clear")',
+    ),
+    Mutation(
+        "Ein Draht gilt als geprüft, ohne dass ihn jemand wieder angeklemmt hat",
+        PROOF_WATCHES,
+        "            elif not flows:\n                self._was_pulled.add(number)\n",
+        '            elif not flows:\n                self.shown[item.id] = "ab"\n'
+        "                del self._open[number]\n",
+    ),
+    Mutation(
+        "Ein Draht, an dem nie Strom floss, gilt als geprüft",
+        PROOF_WATCHES,
+        "            if not flows and number not in self._was_connected:\n"
+        "                dead.append(number)\n            elif",
+        "            if False:\n                dead.append(number)\n            elif",
+    ),
+    Mutation(
+        "Nach dem Ausschalten wartet niemand, ob Z langsam sinkt",
+        PROOF_WATCHES,
+        "        if seconds < _RESTS_FOR_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Sinkt Z um 5 mm, heißt es, sie hält",
+        PROOF_WATCHES,
+        "        holds = measured_mm <= _HOLDS_WITHIN_MM\n",
+        "        holds = measured_mm <= 10.0\n",
+    ),
+    Mutation(
+        "Die Drehrichtung ist nachgewiesen, ohne dass etwas fuhr",
+        PROOF_WATCHES,
+        '        if self.step != "answer":\n'
+        '            raise NotAskedError(f"Achse {name} ist noch nicht gefahren.")\n',
+        "",
+    ),
+    Mutation(
+        "Fährt die Achse verkehrt herum, gilt sie als richtig",
+        PROOF_WATCHES,
+        '        if answer == "as_shown":\n            way',
+        '        if answer in {"as_shown", "reversed"}:\n            way',
+    ),
+    Mutation(
+        "Die berichtigte Drehrichtung ist dieselbe wie vorher",
+        PROOF_WATCHES,
+        "            turned = not self._drive.reverse\n",
+        "            turned = self._drive.reverse\n",
+    ),
+    Mutation(
+        "Für den Maßstab genügt ein halber Millimeter",
+        PROOF_WATCHES,
+        "SHORTEST_WAY_MM: Final = 5.0",
+        "SHORTEST_WAY_MM: Final = 0.5",
+    ),
+    Mutation(
+        "Mit Umkehrspiel gemessen gilt der Maßstab trotzdem",
+        PROOF_WATCHES,
+        "        if way < self._farthest_mm - _ROUNDING_MM:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Maßstab mit 3 % Fehler gilt als richtig",
+        PROOF_WATCHES,
+        "LARGEST_DEVIATION: Final = 0.005",
+        "LARGEST_DEVIATION: Final = 0.05",
+    ),
+    Mutation(
+        "Der berichtigte Maßstab verdoppelt den Fehler",
+        PROOF_WATCHES,
+        "before * moved / measured_mm",
+        "before * measured_mm / moved",
+    ),
+    Mutation(
+        "Nach einer Pause im Einrichtbetrieb beginnt der Weg von vorn",
+        PROOF_WATCHES,
+        "            self._from_mm = now - self._moved_mm\n",
+        "            self._from_mm = now\n",
+    ),
+    Mutation(
+        "Der Halt am Endschalter gilt, obwohl die Maschine weiterläuft",
+        PROOF_WATCHES,
+        "        if view.is_off and stands:\n",
+        "        if stands:\n",
+    ),
+    Mutation(
+        "Geht die Maschine am Endschalter nicht aus, sagt es niemand",
+        PROOF_WATCHES,
+        "        elif view.now - at > _GOES_OFF_WITHIN_SECONDS:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Der eigene Referenzschalter zählt als Endschalter",
+        PROOF_WATCHES,
+        '            if side != "home" and (home is None or signal.input != home.input)\n',
+        "            if True\n",
+    ),
+    Mutation(
+        "Eine Referenz von vorher zählt als Nachweis",
+        PROOF_WATCHES,
+        "        if self._had_none is None:\n            self._had_none = False\n",
+        "        if self._had_none is None:\n            self._had_none = True\n",
+    ),
+    Mutation(
+        "Ein Referenzschalter, der nach der Fahrt ausgelöst bleibt, gilt als gut",
+        PROOF_WATCHES,
+        "        elif view.tripped.get(self._name, False):\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Kommt „Drehzahl erreicht“ nie, fällt es nicht auf",
+        PROOF_WATCHES,
+        "        if self._reports and self._reached_after is None:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "„Drehzahl erreicht“ bleibt an, und niemand sagt es",
+        PROOF_WATCHES,
+        "            if view.now - self._ended_at > self._coasts_s + _GOES_OFF_WITHIN_SECONDS:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Die falsche Drehrichtung der Spindel gilt als nachgewiesen",
+        PROOF_WATCHES,
+        '        if answer == "right_way":\n',
+        '        if answer in {"right_way", "wrong_way"}:\n',
+    ),
+    Mutation(
+        "Fällt das Kabel aus, bekommt niemand den Nachweis",
+        PROOF_WATCHES,
+        "        if view.has_lost_the_card:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Der Not-Aus fehlt in der Inbetriebnahme",
+        PROOF_ITEMS,
+        '        if use.kind == "at_speed":\n            continue\n',
+        '        if use.kind in {"at_speed", "estop"}:\n            continue\n',
+    ),
+    Mutation(
+        "Jeder Schalter lässt sich übergehen",
+        PROOF_ITEMS,
+        '            can_skip=use.kind in {"drive_fault", "spindle_fault"},\n',
+        "            can_skip=True,\n",
+    ),
+    Mutation(
+        "Auch der Draht eines Schließers steht in der Liste, und niemand kann ihn prüfen",
+        PROOF_ITEMS,
+        "        if not watched or not here[0].signal.is_normally_closed:\n",
+        "        if not watched:\n",
+    ),
+    Mutation(
+        "Hängen zwei Schalter an einem Eingang, sagt es niemand",
+        PROOF_ITEMS,
+        "        if others:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Mit anderer Umkehr bleibt die Drehrichtung nachgewiesen",
+        PROOF_ITEMS,
+        '        turns = motor if drive is None else {**motor, "reverse": drive.reverse}\n',
+        "        turns = motor\n",
+    ),
+    Mutation(
+        "Mit anderem Maßstab bleibt er nachgewiesen",
+        PROOF_ITEMS,
+        '        steps = motor if drive is None else {**motor, "steps_per_mm": '
+        "drive.steps_per_mm}\n",
+        "        steps = motor\n",
+    ),
+    Mutation(
+        "Wer den Referenzschalter umklemmt, muss die Referenz nicht noch einmal zeigen",
+        PROOF_ITEMS,
+        '                "home": None if home is None else [home.input, home.contact],\n',
+        "",
+    ),
+    Mutation(
+        "Mit anderen Pulszeiten gilt der Antrieb weiter als geprüft",
+        PROOF_ITEMS,
+        '        "times_ns": [times.pulse_ns, times.pause_ns, times.dir_setup_ns, '
+        "times.dir_hold_ns],\n",
+        "",
+    ),
+    Mutation(
+        "Eine Spindel, die nur rechts herum darf, muss links herum laufen",
+        PROOF_ITEMS,
+        "    if spindle.can_reverse:\n",
+        "    if True:\n",
+    ),
+    Mutation(
+        "Im Simulator verlangt die Inbetriebnahme eine Karte",
+        PROOF_ITEMS,
+        "    if not profile.has_card or profile.obstacle is not None:\n",
+        "    if profile.obstacle is not None:\n",
+    ),
+    Mutation(
+        "Nachweise überleben keinen Neustart",
+        MACHINE_NOTES,
+        "                str(name): Proof.from_document(proof)\n",
+        "                str(name): Proof.from_document(proof)\n                if False\n"
+        '                else Proof("", None, "")\n',
+    ),
+    Mutation(
+        "Nach dem Neustart heißt Übergangenes nachgewiesen",
+        PROOFS,
+        '            document.get("is_skipped") is True,\n',
+        "            False,\n",
+    ),
+    Mutation(
+        "Freie Klemmen zeigen nie Strom",
+        SIMULATOR,
+        '                current = inputs.get(f"input-{number:02d}", False)\n',
+        "                current = False\n",
+    ),
+    Mutation(
+        "Ein Öffner mit Strom sieht ausgelöst aus",
+        SIMULATOR,
+        "                current = is_tripped is not None and is_tripped != is_closed\n",
+        "                current = bool(is_tripped)\n",
+    ),
+    Mutation(
+        "Den Not-Aus zeigt die Klemme nicht",
+        SIMULATOR,
+        '            elif here[0].kind == "estop":\n                current = estop_closed\n',
+        "",
+    ),
+    Mutation(
+        "Die freien Klemmen liest niemand",
+        MESA_HAL,
+        "        self._free_terminals()\n",
+        "",
+    ),
+    Mutation(
+        "Eine Zahl aus der Vorlage steht im Assistenten wie gemessen",
+        PROFILE_TEXT,
+        "            _put_in(values, place, None)\n            _unmark(item)\n",
+        "            _unmark(item)\n",
+    ),
+    Mutation(
+        "Wer die Klemme nennt, bestätigt den Kontakt daneben mit",
+        PROFILE_TEXT,
+        "        if any(_is_below(one, place) for one in wanted):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach dem Ändern steht das TODO noch da",
+        PROFILE_TEXT,
+        "        if any(_touches(one, place) for one in wanted):\n            _unmark(item)",
+        "        if False:\n            _unmark(item)",
+    ),
+    Mutation(
+        "Der Service prüft nicht, was er ins Profil geschrieben hat",
+        PROFILE_TEXT,
+        "    if not says_the_same or not unmarked <= settled:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Mit dem TODO verschwindet auch, was davor stand",
+        PROFILE_TEXT,
+        "    kept = item.trivia.comment.partition(TODO)[0].rstrip()\n",
+        '    kept = ""\n',
+    ),
+    Mutation(
+        "Ein neuer Abschnitt steht unter der Überschrift des nächsten",
+        PROFILE_TEXT,
+        "    behind = _taken_from_the_end(section)\n",
+        "    behind = list[tuple[Any, Item]]()\n",
+    ),
+    Mutation(
+        "Ein TODO ohne Wert daneben fällt niemandem auf",
+        PROFILE_TEXT,
+        "for number, line in enumerate(lines, start=1) if TODO in line)",
+        "for number, line in enumerate(lines, start=1) if False)",
+    ),
+    Mutation(
+        "Ein älteres Profil bleibt nach einer Änderung in der alten Form",
+        PROFILE_TEXT,
+        "    target, marked = copy.deepcopy(_todays(now)), _marked(document)\n",
+        "    target, marked = copy.deepcopy(now), _marked(document)\n",
+    ),
+    Mutation(
+        "Unendlich lässt sich als Verfahrweg eintragen",
+        PROFILE_TEXT,
+        "    if not all(map(_is_finite, wanted.values())):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein neues Profil beginnt mit Z null unten",
+        PROFILE_TEXT,
+        "[axes.z]\ntravel_max_mm = 0.0\n",
+        "[axes.z]\ntravel_min_mm = 0.0\n",
+    ),
+    Mutation(
+        "Was an einer Maschine bestätigt ist, gilt auch an der nächsten",
+        PROFILE_MANAGER,
+        "        if not isinstance(in_force, Mapping) or self.machine_in_force != machine:\n",
+        "        if not isinstance(in_force, Mapping):\n",
+    ),
+    Mutation(
+        "Beim Umbenennen kopiert der Service, und der alte Name behält alte Nullpunkte",
+        MACHINE_DATA,
+        "    place.symlink_to(folder.name)\n",
+        "    if folder.exists():\n        shutil.copytree(folder, place)\n    else:\n"
+        "        place.mkdir()\n",
+    ),
+    Mutation(
+        "Ein Versuch unter dem neuen Namen verhindert das Umbenennen",
+        MACHINE_DATA,
+        "    if os.path.lexists(place):\n        place.rename(_free_name(place))",
+        "    if False:\n        place.rename(_free_name(place))",
+    ),
+    Mutation(
+        "Eine Maschine nur mit Nachweisen gilt als neu",
+        MACHINE_DATA,
+        "        return self.tools == 0 and not self.systems and not self.proofs\n",
+        "        return self.tools == 0 and not self.systems\n",
+    ),
+    Mutation(
+        "Ohne Antwort nimmt jede neue Maschine die Daten der alten mit",
+        PROFILE_MANAGER,
+        "        if is_the_same_machine and any(",
+        "        if any(",
+    ),
+    Mutation(
+        "Gelingt das Mitnehmen nicht, beginnt die Maschine still bei null",
+        PROFILE_MANAGER,
+        "                raise ProfileStoreError(\n"
+        '                    f"Die Daten der Maschine ließen sich nicht mitnehmen. '
+        '{plain_reason(error)}",\n                    reason="internal_error",\n'
+        "                ) from error\n",
+        "                del error\n",
+    ),
+    Mutation(
+        "Ob es dieselbe Maschine ist, kommt beim Aktivieren nicht an",
+        STATUS_STREAM,
+        '                is_the_same_machine=order.get("same_machine", False),\n',
+        "",
+    ),
+    Mutation(
+        "Die Seiten nennen ein Profil fertig, in dem noch ein TODO steht",
+        PROFILE_TEXT,
+        "    issues = [still_marked(found.marked_lines)] if found.marked_lines else []\n",
+        "    issues = list[ProfileIssue]()\n",
+    ),
+    Mutation(
+        "Mit Unendlich im Profil kann der Browser die Antwort nicht lesen",
+        PROFILE_TEXT,
+        '            "values": _without_what_json_lacks(self.values),\n',
+        '            "values": self.values,\n',
+    ),
+    Mutation(
+        "Was noch fehlt, sagt im Assistenten niemand",
+        PROFILE_TEXT,
+        "        issues += error.issues\n",
+        "        del error\n",
+    ),
+    Mutation(
+        "Wer neu beginnt, bekommt ein ganz leeres Blatt",
+        PROFILE_TEXT,
+        "    content = EMPTY_PROFILE if text is None else text\n",
+        '    content = "" if text is None else text\n',
+    ),
+    Mutation(
+        "Profile ändern darf jeder im Netz",
+        STATUS_STREAM,
+        """        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
+        try:
+            order = cast(dict[str, Any], _parse_json(await request.text()))
+""",
+        """        try:
+            order = cast(dict[str, Any], _parse_json(await request.text()))
+""",
     ),
 )
 

@@ -110,15 +110,15 @@ class ApiSchemaValidator:
         """Validiere die Antwort auf das Löschen eines Entwurfs."""
         self._validate_definition(document, "profile-management.schema.json", "profile_delete")
 
-    def validate_profile_values(self, document: object) -> None:
-        """Prüfe den Inhalt eines Profils."""
-        self._validate_definition(document, "profile-management.schema.json", "profile_values")
-
-    def validate_profile_change_request(self, document: object) -> None:
-        """Prüfe den Auftrag, einzelne Angaben zu ändern."""
+    def validate_profile_edit_request(self, document: object) -> None:
+        """Prüfe die Frage, wie ein Profiltext mit einer Änderung lautet."""
         self._validate_definition(
-            document, "profile-management.schema.json", "profile_change_request"
+            document, "profile-management.schema.json", "profile_edit_request"
         )
+
+    def validate_profile_edit(self, document: object) -> None:
+        """Prüfe die Antwort darauf."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_edit")
 
     def validate_profile_validation(self, document: object) -> None:
         """Validiere strukturierte Fehler eines vollständigen Profilchecks."""

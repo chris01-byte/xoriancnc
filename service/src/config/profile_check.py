@@ -43,6 +43,17 @@ STEP_RATE_RESERVE: Final = 1.25
 _FAULTS: Final = frozenset({"drive_fault", "spindle_fault"})
 _FEELERS: Final = frozenset({"probe", "toolsetter"})
 _ENDS: Final[Mapping[str, str]] = {"min": "minus", "max": "plus"}
+_OUTPUT_LABELS: Final[Mapping[str, str]] = {
+    **{f"axes.{axis}.drive.enable": f"die Freigabe von {axis.upper()}" for axis in "xyz"},
+    "spindle.enable": "die Freigabe der Spindel",
+    "spindle.reverse": "den Linkslauf der Spindel",
+    "coolant.flood": "die Flutkühlung",
+    "coolant.mist": "den Kühlnebel",
+}
+_CHANNEL_LABELS: Final[Mapping[str, str]] = {
+    **{f"axes.{axis}.drive": f"Achse {axis.upper()}" for axis in "xyz"},
+    "spindle.step_dir": "die Spindel",
+}
 
 
 def check_profile(profile: MachineProfile) -> tuple[list[ProfileIssue], list[ProfileWarning]]:
@@ -81,9 +92,9 @@ def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             "0",
             _number(z.travel_max_mm),
             "Vor jedem Werkzeugwechsel fährt Z auf die Maschinennull, und die muss oben liegen. "
-            f"Statt travel_min_mm = {_number(z.travel_min_mm)} also "
-            f"{_number(z.travel_min_mm - z.travel_max_mm)} eintragen und jede andere Höhe in "
-            "Maschinenkoordinaten ebenso verschieben.",
+            f"Das untere Ende liegt dann bei {_number(z.travel_min_mm - z.travel_max_mm)} statt "
+            f"{_number(z.travel_min_mm)}, und jede andere Höhe in Maschinenkoordinaten verschiebt "
+            "sich ebenso.",
         )
     numbers = sorted({homing.sequence for homing in _homing_on_switches(profile).values()})
     if numbers and (numbers[0] > 1 or numbers != [*range(numbers[0], numbers[0] + len(numbers))]):
@@ -109,7 +120,7 @@ def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
     if spindle.rpm_min > spindle.rpm_max:
         yield ProfileIssue(
             "spindle.rpm_min",
-            f"höchstens rpm_max, also {_number(spindle.rpm_max)}",
+            f"höchstens die größte, also {_number(spindle.rpm_max)}",
             _number(spindle.rpm_min),
             "Sonst gäbe es keine erlaubte Drehzahl.",
         )
@@ -136,7 +147,7 @@ def _axis_issues(path: str, axis: AxisProfile) -> Iterator[ProfileIssue]:
     if low >= high:
         yield ProfileIssue(
             f"{path}.travel_min_mm",
-            f"weniger als travel_max_mm, also unter {_number(high)}",
+            f"weniger als am anderen Ende, also unter {_number(high)}",
             _number(low),
             "Sonst hätte die Achse keinen Verfahrweg.",
         )
@@ -154,7 +165,7 @@ def _axis_issues(path: str, axis: AxisProfile) -> Iterator[ProfileIssue]:
     if homing.velocity_mm_min > axis.max_velocity_mm_min:
         yield ProfileIssue(
             f"{path}.homing.velocity_mm_min",
-            f"höchstens max_velocity_mm_min, also {_number(axis.max_velocity_mm_min)}",
+            f"höchstens {_number(axis.max_velocity_mm_min)}",
             _number(homing.velocity_mm_min),
             "Schneller fährt die Achse nie.",
         )
@@ -182,12 +193,12 @@ def _speed_issues(
             f"höchstens {fastest}",
             _number(feeler.fast_feed_mm_min),
             f"Nach der Berührung führe die Achse noch {_millimetres(way)} weiter. Nachgeben kann "
-            f"er laut overtravel_mm nur {_number(feeler.overtravel_mm)} mm.",
+            f"der Taster nur {_number(feeler.overtravel_mm)} mm.",
         )
     if feeler.fine_feed_mm_min > feeler.fast_feed_mm_min:
         yield ProfileIssue(
             f"{path}.fine_feed_mm_min",
-            f"höchstens fast_feed_mm_min, also {_number(feeler.fast_feed_mm_min)}",
+            f"höchstens so schnell wie die erste Suche, also {_number(feeler.fast_feed_mm_min)}",
             _number(feeler.fine_feed_mm_min),
             "Die zweite Suche ist die genaue.",
         )
@@ -197,8 +208,7 @@ def _search_issues(probe: ProbeProfile) -> Iterator[ProfileIssue]:
     if probe.retract_distance_mm >= probe.max_search_distance_mm:
         yield ProfileIssue(
             "probe.retract_distance_mm",
-            f"weniger als max_search_distance_mm, also unter "
-            f"{_number(probe.max_search_distance_mm)}",
+            f"weniger als der längste Suchweg, also unter {_number(probe.max_search_distance_mm)}",
             _number(probe.retract_distance_mm),
             "Sonst fände die zweite Suche nichts.",
         )
@@ -261,8 +271,8 @@ def _card_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
                 "ein Eingang",
                 "nichts",
                 "Die Achse soll an einem Schalter referenzieren. Hängt der Referenzschalter am "
-                "Endschalter, denselben Eingang noch einmal nennen. Gibt es keinen, homing.method "
-                "auf manual stellen.",
+                "Endschalter, denselben Eingang noch einmal nennen. Gibt es keinen, referenziert "
+                "die Achse von Hand (manual).",
             )
         if isinstance(axis.homing, ManualHoming) and "home" in axis.switches:
             yield ProfileIssue(
@@ -395,8 +405,8 @@ def _output_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
                 f"{path}.output",
                 "ein freier Ausgang",
                 str(terminal),
-                f"Er schaltet schon {other}. Teilen dürfen ihn sich nur Antriebe, die alle gleich "
-                "freigegeben werden.",
+                f"Er schaltet schon {_OUTPUT_LABELS[other]}. Teilen dürfen ihn sich nur Antriebe, "
+                "die alle gleich freigegeben werden.",
             )
 
 
@@ -435,7 +445,10 @@ def _channel_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             )
         elif (other := known.setdefault(channel, path)) != path:
             yield ProfileIssue(
-                f"{path}.channel", "ein freier Schrittkanal", str(channel), f"Ihn benutzt {other}."
+                f"{path}.channel",
+                "ein freier Schrittkanal",
+                str(channel),
+                f"Ihn benutzt schon {_CHANNEL_LABELS[other]}.",
             )
 
 

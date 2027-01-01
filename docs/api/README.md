@@ -58,6 +58,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
 | `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect`: Welche Karte meldet sich? |
+| `POST /profile-edit` | `200 application/json`, `profile_edit` | Anfrage: `profile_edit_request`. Rechnet aus, wie ein Profiltext mit einzelnen Änderungen lautet, und nennt seine Werte. Gespeichert wird nichts |
 | `GET /log?month=…&limit=…` | `200 application/json`, `log` | Neueste Einträge des Protokolls; ohne `month` der laufende Monat, `limit` höchstens 1000, Standard 200 |
 | `GET /log/{month}` | `200 application/x-ndjson` | Protokolldatei eines Monats zum Speichern, ein Eintrag je Zeile |
 
@@ -493,17 +494,19 @@ Diesen Wortlaut hebt der Service beim Aktivieren auf. Fehlt er noch, etwa gleich
 
 ### Einzelne Werte ändern
 
-Die UI kennt kein TOML. `GET /profiles/{name}/values` liefert den Inhalt als JSON, dazu seine Prüfsumme und das Ergebnis
-von `validate`. Felder, neben denen noch ein `TODO` steht, fehlen darin: Ihr Wert ist nur ein Beispiel.
+Die UI kennt kein TOML. Sie hält den Text, den der Bediener vor sich hat, und `POST /profile-edit` rechnet aus, wie er mit
+einer Änderung lautet. Gespeichert wird dabei nichts. Das macht erst `PUT /profiles/{name}`.
 
-`POST /profiles/{name}/values` ändert einen Entwurf oder legt ihn an. `changes` nennt Stellen und neue Werte, `null`
-entfernt eine Angabe oder einen ganzen Abschnitt. `from` nennt das Profil, von dem aus es losgeht: derselbe Name ändert
-den Entwurf selbst, ein anderer legt eine Kopie an, `null` beginnt mit einem leeren Profil. Kommentare bleiben stehen.
-`based_on` ist die Prüfsumme, die der Bediener vor sich hatte. Lautet das Profil inzwischen anders, folgt
-`table_outdated` mit `409`, und nichts ändert sich.
+- `content` ist der bisherige Text, `null` beginnt mit einem leeren Profil.
+- `changes` nennt Stellen und neue Werte, `null` entfernt eine Angabe oder einen ganzen Abschnitt. Ohne Änderung kommen nur
+  die Werte zurück.
+- Die Antwort enthält den neuen Text mit allen Kommentaren, seine Werte als JSON und in `errors`, was noch fehlt oder nicht
+  zusammenpasst. Felder, neben denen noch ein `TODO` steht, fehlen in den Werten: Dort steht nur ein Beispiel.
+- Lässt sich der Text nicht lesen, sagt `unreadable`, warum.
 
 SAFETY: Der Service liest jeden neuen Text zurück. Steht darin etwas anderes als die alten Werte mit genau diesen
-Änderungen, schreibt er nicht.
+Änderungen, lehnt er ab. Zwei Änderungen zugleich begännen beide mit demselben alten Text. Die UI schickt deshalb immer nur
+eine und die nächste mit dem Text aus der Antwort.
 
 Eine Warnung mit `confirmed: true` ist für das geltende Profil derselben Maschine schon bestätigt. Die UI muss nicht
 noch einmal nach ihr fragen, `activate` verlangt sie trotzdem in `confirmed`.
@@ -550,8 +553,8 @@ SAFETY: An einer Karte (`required`) hängt daran, was sonst geht. Der Service le
 den Antrieben, und `axis.home` für eine Achse, die ihren Schalter sucht, solange ihre Drehrichtung fehlt. Vor einem
 Programmstart fragt die Prüfung mit `commissioning_open`.
 
-Was sich als falsch herausgestellt hat, steht in `corrections`. Die UI macht daraus mit `POST /profiles/{name}/values` einen
-neuen Entwurf.
+Was sich als falsch herausgestellt hat, steht in `corrections`. Die UI macht daraus mit `POST /profile-edit` und dem Text des
+geltenden Profils einen neuen Entwurf.
 
 `spindle.try` lässt die Spindel zur Probe laufen, höchstens 10 s nach dem Hochlauf und nur ohne Werkzeug.
 

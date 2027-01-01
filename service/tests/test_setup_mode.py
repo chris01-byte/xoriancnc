@@ -85,6 +85,19 @@ def test_the_screen_says_setup_all_the_time() -> None:
     assert _setup(bench) == {"moving": None, "moved_mm": {"x": 1.0, "y": 0.0, "z": 0.0}}
 
 
+def test_the_way_counts_from_switching_it_on() -> None:
+    """Die Messuhr steht dann auf null, und die Achse irgendwo."""
+    bench = Bench().ready().homed()
+    bench.machine.axes[0].position = 120.0
+    _in_setup(bench)
+    assert _moved(bench) == [0.0, 0.0, 0.0]
+
+    bench.request("setup.step", **STEP)
+    bench.run_for(1.0)
+
+    assert _moved(bench) == [1.0, 0.0, 0.0]
+
+
 def test_a_press_during_a_step_is_refused_and_not_remembered() -> None:
     """# SAFETY: Sonst führe die Achse noch, wenn der Finger längst weg ist."""
     bench = _in_setup()
@@ -255,15 +268,17 @@ def test_homing_ends_it() -> None:
     assert bench.machine.motion_mode == bench.machine.TRAJ_MODE_TELEOP
 
 
+@pytest.mark.parametrize("while_moving", [True, False])
 @pytest.mark.parametrize("cause", ["estop", "limit", "chain"])
-def test_it_ends_without_power(cause: str) -> None:
-    """# SAFETY: Not-Aus, Endschalter und Freigabekette wirken wie immer, mitten im Schritt."""
+def test_it_ends_without_power(cause: str, while_moving: bool) -> None:
+    """# SAFETY: Not-Aus, Endschalter und Freigabekette wirken wie immer, auch mitten im Schritt."""
     bench = _in_setup()
-    bench.request("setup.step", **STEP)
+    if while_moving:
+        bench.request("setup.step", **STEP)
     if cause == "estop":
         bench.chain.estop_chain_closed = False
     elif cause == "limit":
-        bench.machine.axes[0].upper_limit = 0.2
+        bench.machine.axes[0].upper_limit = 0.2 if while_moving else -0.1
     else:
         bench.chain.conditions["drives"] = False
 
@@ -335,3 +350,39 @@ def test_linuxcnc_that_stays_in_axes_is_no_setup() -> None:
     assert answer["status"] == "rejected"
     assert answer["message"] == "LinuxCNC wechselt nicht in den Gelenkbetrieb."
     assert _setup(bench) is None
+
+
+# ---- Ohne nachgewiesene Drehrichtung vom Endschalter weg (ADR-0042) ------------------------------
+
+
+def _on_her_lower_switch() -> Bench:
+    bench = Bench()
+    x = bench.machine.axes[0]
+    x.position, x.lower_limit = -6.5, -4.0
+    return bench.ready()
+
+
+def test_an_axis_of_unknown_direction_feels_for_the_way() -> None:
+    """# SAFETY: „Weg vom Schalter“ kann dann auch weiter darauf heißen. Also nur 1 mm."""
+    bench = _on_her_lower_switch()
+
+    bench.request("axis.leave_limit", axis="x", direction="plus", is_proven=False)
+    bench.run_until("off")
+    bench.run_for(0.2)
+
+    assert bench.x == pytest.approx(-5.5)
+    (failure,) = bench.events("sequence_failed")
+    assert "1 mm gefahren" in failure
+
+
+def test_an_axis_the_wrong_way_round_has_to_be_turned_by_hand() -> None:
+    """LinuxCNC fährt auf dem Schalter nur in die eine Richtung. Das sagt es besser vorher, als dass
+    die Maschine dafür einschaltet."""
+    bench = _on_her_lower_switch()
+
+    answer = bench.request("axis.leave_limit", axis="x", direction="minus", is_proven=False)
+
+    assert answer["reason"] == "limit_violation"
+    assert "von Hand wegdrehen" in str(answer["message"])
+    assert bench.x == -6.5
+    assert ("state", LinuxCncDouble.STATE_ON) not in bench.machine.calls

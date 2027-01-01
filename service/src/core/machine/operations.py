@@ -1046,11 +1046,17 @@ class Operations:
         at_min, at_max = readings.limits_of(driver.stat, joint)
         if not (at_min or at_max):
             raise OperationError(f"Achse {name} steht auf keinem Endschalter.", "not_available")
-        if is_proven and at_min != at_max and at_min != (direction == "plus"):
-            raise OperationError(
-                f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter.",
-                "limit_violation",
+        if at_min != at_max and at_min != (direction == "plus"):
+            # SAFETY: LinuxCNC allows it neither way. But an axis that goes the wrong way round can
+            # get off only like this, and somebody has to hear how else.
+            text = (
+                f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter."
+                if is_proven
+                else f"In dieser Richtung fährt LinuxCNC Achse {name} auf diesem Endschalter "
+                "nicht. Führt nur sie weg, läuft der Antrieb verkehrt herum. Dann seinen Strom "
+                "abschalten, die Achse von Hand wegdrehen und im Profil die Drehrichtung umkehren."
             )
+            raise OperationError(text, "limit_violation")
         goes_all_the_way = is_proven and readings.tripped_limits(driver.stat) == 1
         yield from self._enable(past_limits=True)
         if driver.clock() - begun > _STILL_MEANT_SECONDS:

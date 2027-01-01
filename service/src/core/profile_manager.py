@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
-import math
 import os
 import re
 import stat
@@ -27,11 +26,8 @@ from config.profile import (
     MachineProfile,
     ProfileValidationError,
     ProfileWarning,
-    checked_profile,
     load_profile,
-    still_marked,
 )
-from config.profile_text import EMPTY_PROFILE, ProfileTextError, changed, given
 from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
@@ -67,7 +63,6 @@ ProfileReason = Literal[
     "profile_invalid",
     "confirmation_required",
     "busy",
-    "table_outdated",
     "internal_error",
 ]
 
@@ -146,28 +141,6 @@ class ProfileValidationResult:
                 for warning in self.warnings
             ],
             "machine": None if self.machine is None else self.machine.as_document(),
-        }
-
-
-@dataclass(frozen=True)
-class ProfileContent:
-    """Der Inhalt eines Profils, wie ihn die Seiten unter „Konfiguration“ zeigen (ADR-0042)."""
-
-    descriptor: ProfileDescriptor
-    sha256: str
-    validation: ProfileValidationResult
-    values: Mapping[str, object]
-    unreadable: str | None = None
-
-    def as_document(self) -> dict[str, object]:
-        """Liefere die Form aus ``profile-management.schema.json``."""
-        return {
-            "v": 1,
-            "profile": self.descriptor.as_document(),
-            "sha256": self.sha256,
-            "values": _without_what_json_lacks(self.values),
-            "unreadable": self.unreadable,
-            "validation": self.validation.as_document(),
         }
 
 
@@ -801,10 +774,6 @@ class ProfileStore:
             )
         return active
 
-    def exists(self, name: str) -> bool:
-        """Melde, ob es ein Profil dieses Namens gibt."""
-        return self._path_for(name).exists() or name in self._state()["drafts"]
-
     def path_for(self, name: str) -> Path:
         """Gib den vorhandenen sicheren TOML-Pfad eines Profilnamens zurück."""
         return self._require_existing(name)
@@ -1027,58 +996,6 @@ class ProfileManager:
             confirmed=self._store.confirmed_for(profile.identity),
         )
 
-    def content(self, name: str) -> ProfileContent:
-        """Nenne, was in einem Profil steht, auch wenn noch etwas fehlt, und was die Prüfung sagt.
-
-        SAFETY: What stands next to a TODO is left out, here and for the check. It is only an
-        example, and the check names the field as missing.
-        """
-        text, descriptor = self._store.read(name), self._store.descriptor(name)
-        digest = _sha256(text.encode("utf-8"))
-        try:
-            found = given(text)
-        except ProfileTextError as error:
-            return ProfileContent(descriptor, digest, self.validate(name), {}, str(error))
-        marked = (still_marked(found.marked_lines),) if found.marked_lines else ()
-        try:
-            checked = self._found(name, checked_profile(found.values, self._store.path_for(name)))
-            if marked:
-                checked = ProfileValidationResult(name, errors=marked)
-        except ProfileValidationError as error:
-            checked = ProfileValidationResult(name, errors=(*marked, *error.issues))
-        return ProfileContent(descriptor, digest, checked, found.values)
-
-    def change(
-        self,
-        name: str,
-        source: str | None,
-        based_on: str | None,
-        changes: Sequence[tuple[str, object]],
-    ) -> ProfileContent:
-        """Trage einzelne Angaben in einen Entwurf ein oder lege ihn damit an.
-
-        ``source`` ist das Profil, von dem es losgeht, ``None`` ein leeres. ``based_on`` ist die
-        Prüfsumme, die der Bediener von ihm vor sich hatte.
-        """
-        with self._writing:
-            if source != name and self._store.exists(name):
-                raise ProfileStoreError(
-                    f"„{name}“ gibt es schon. Bitte einen anderen Namen wählen.",
-                    reason="invalid_params",
-                )
-            text = EMPTY_PROFILE if source is None else self._store.read(source)
-            if source is not None and _sha256(text.encode("utf-8")) != based_on:
-                # SAFETY: Somebody else has changed it meanwhile, and nobody would have read that.
-                raise ProfileStoreError(
-                    f"„{source}“ lautet inzwischen anders. Bitte neu laden und noch einmal ändern.",
-                    reason="table_outdated",
-                )
-            try:
-                self.put(name, changed(text, changes))
-            except ProfileTextError as error:
-                raise ProfileStoreError(str(error), reason="invalid_params") from error
-            return self.content(name)
-
     def _what_follows(
         self, profile: MachineProfile
     ) -> tuple[MachineFacts, tuple[ProfileWarning, ...]]:
@@ -1286,19 +1203,6 @@ def _digest_of_values(content: bytes) -> str:
         values = _with_plain_numbers(tomllib.loads(content.decode("utf-8")))
         content = json.dumps(values, sort_keys=True, default=str).encode()
     return _sha256(content)
-
-
-def _without_what_json_lacks(value: Any) -> Any:
-    """In TOML gibt es auch ein Datum und Unendlich. Beides passt in kein Feld, und die Prüfung
-    nennt es."""
-    if isinstance(value, Mapping):
-        plain = {name: _without_what_json_lacks(one) for name, one in value.items()}
-        return {name: one for name, one in plain.items() if one is not None}
-    if isinstance(value, list):
-        return [_without_what_json_lacks(one) for one in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value if isinstance(value, str | int | float) else None
 
 
 def _sha256(content: bytes) -> str:
