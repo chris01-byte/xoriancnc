@@ -17,6 +17,7 @@ from core.state_machine import (
     MachineMode,
     MachinePowerState,
     ProgramOutcome,
+    RunMode,
 )
 
 # So viele Takte muss alles stehen, bevor es als fertig oder als Pause gilt. Zwischen zwei
@@ -128,9 +129,12 @@ def activity_of(
 class ProgramRun:
     """Ein gestartetes Programm: letzte Zeile, gefahrener Weg und Grund für sein Ende."""
 
-    def __init__(self, height_confirmed: bool = False) -> None:
+    def __init__(self, height_confirmed: bool = False, mode: RunMode = "normal") -> None:
         self.height_confirmed = height_confirmed
         """Vor dem Start hat der Bediener nachgesehen, ob der Fräser in seiner Höhe frei ist."""
+        self.mode = mode
+        self._is_underway = False
+        """Vorher fährt die Steuerung erst dorthin, wo es beginnt."""
         self.line: int | None = None
         self.travelled_mm = 0.0
         self._position: tuple[float, ...] | None = None
@@ -143,13 +147,19 @@ class ProgramRun:
 
     def observe(self, observation: Observation, position: Sequence[float]) -> None:
         """Merke dir Zeile und Weg, solange es sie gibt, und bemerke eine Maschine ohne Strom."""
+        if observation.power != "on":
+            self.interrupt("failed")
+        if not self._is_underway:
+            return
         if self._position is not None:
             self.travelled_mm += math.dist(position, self._position)
         self._position = tuple(position)
         if observation.line > 0:  # LinuxCNC vergisst sie beim Abbruch.
             self._follow_line(observation)
-        if observation.power != "on":
-            self.interrupt("failed")
+
+    def begins(self) -> None:
+        """Jetzt liest LinuxCNC das Programm. Weg und Zeilen davor gehören nicht dazu."""
+        self._is_underway = True
 
     def _follow_line(self, observation: Observation) -> None:
         """Bis nach einem Wechsel wieder etwas fährt, nennt LinuxCNC noch die Bewegung davor."""

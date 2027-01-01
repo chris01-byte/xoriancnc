@@ -49,7 +49,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return {name: signal for name, signal in lines}
 
     probe_tool = configuration.find("XORIAN", "PROBE_TOOL")
-    pins = Pins(hal, noted("CONDITION"), noted("INPUT"), has_probe=probe_tool is not None)
+    pins = Pins(
+        hal,
+        noted("CONDITION"),
+        noted("INPUT"),
+        z_place=configuration.find("XORIAN", "Z_PLACE"),
+        has_probe=probe_tool is not None,
+    )
     setup = ProbeSetup(
         int(probe_tool) if probe_tool is not None else None,
         float(configuration.find("XORIAN", "PROBE_JOG") or "inf"),
@@ -64,6 +70,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     linuxcnc.nmlfile = str(Path(options.ini).with_name(BUFFER_FILE_NAME))
     process = MachineProcess(
         linuxcnc,
+        pins,
         pins,
         pins,
         pins,

@@ -1,7 +1,7 @@
 """HAL-Anschlüsse des Maschinenprozesses.
 
 Freigabekette (ADR-0024), Werkzeugwechsel (ADR-0027), Referenzschalter (ADR-0035), die Eingänge
-einer Karte (ADR-0029) und der Taster in der Spindel (ADR-0031).
+einer Karte (ADR-0029), der Taster in der Spindel (ADR-0031) und die Z-Sperre (ADR-0032).
 """
 
 from __future__ import annotations
@@ -25,8 +25,10 @@ class Pins:
         conditions: Mapping[str, str] | None = None,
         inputs: Mapping[str, str] | None = None,
         *,
+        z_place: str,
         has_probe: bool = False,
     ) -> None:
+        """``z_place`` ist das Signal, an dem der Antrieb meldet, wo Z steht."""
         self._hal = hal
         self._conditions = dict(conditions or {})
         self._inputs = dict(inputs or {})
@@ -37,6 +39,7 @@ class Pins:
             **{f"{name}-ok": signal for name, signal in self._conditions.items()},
             **{f"in-{name}": signal for name, signal in self._inputs.items()},
         }
+        signals = {**watched, "z-place": z_place}
         self._has_probe = has_probe
         about_the_probe = ("probe-is-in", "probe-may-be-in") if has_probe else ()
         pins = {
@@ -48,6 +51,9 @@ class Pins:
             "tool-number": (hal.HAL_S32, hal.HAL_IN),
             "tool-confirm": (hal.HAL_BIT, hal.HAL_OUT),
             "tool-changed": (hal.HAL_BIT, hal.HAL_IN),
+            "z-hold": (hal.HAL_BIT, hal.HAL_OUT),
+            "z-held": (hal.HAL_BIT, hal.HAL_IN),
+            "z-place": (hal.HAL_FLOAT, hal.HAL_IN),
             **dict.fromkeys(watched, (hal.HAL_BIT, hal.HAL_IN)),
             **dict.fromkeys(about_the_probe, (hal.HAL_BIT, hal.HAL_OUT)),
         }
@@ -55,8 +61,9 @@ class Pins:
             self._component.newpin(name, kind, direction)
         self._component.ready()
         for name in pins:
-            # Die Signale legt der Generator an: release_chain, probe_signal und configuration.
-            hal.connect(f"{_COMPONENT}.{name}", watched.get(name, f"{_COMPONENT}-{name}"))
+            # Die Signale legt der Generator an: release_chain, probe_signal, z_lock und
+            # configuration.
+            hal.connect(f"{_COMPONENT}.{name}", signals.get(name, f"{_COMPONENT}-{name}"))
 
     def beat(self) -> None:
         """Gib ein Lebenszeichen: Der Echtzeitteil achtet auf den Wechsel, nicht auf den Wert."""
@@ -104,6 +111,20 @@ class Pins:
     def confirm_tool(self, active: bool) -> None:
         """Bestätige das eingesetzte Werkzeug. Nur die steigende Flanke zählt."""
         self._component["tool-confirm"] = active
+
+    def hold_z(self, active: bool) -> None:
+        """Verlange die Z-Sperre. Ohne das löst sie sich, sobald nichts mehr dagegen spricht."""
+        self._component["z-hold"] = active
+
+    @property
+    def z_is_held(self) -> bool:
+        """Melde, ob der Echtzeitteil Z gerade festhält."""
+        return bool(self._component["z-held"])
+
+    @property
+    def z_place_mm(self) -> float:
+        """Nenne, wo Z wirklich steht, so wie es der Antrieb zählt."""
+        return float(self._component["z-place"])
 
     # Diese drei lesen absichtlich die Pins von LinuxCNC selbst, nicht die Signale der Kette.
     # Nur so fällt auf, wenn eigene HAL-Zeilen sie anders verdrahten.

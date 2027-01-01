@@ -122,14 +122,22 @@ def path_speed(stat: Any) -> float:
 
 
 def machine_document(
-    linuxcnc: ModuleType, stat: Any, offsets: Offsets, *, spindle_switched_at: float | None
+    linuxcnc: ModuleType,
+    stat: Any,
+    offsets: Offsets,
+    *,
+    tool: int,
+    spindle_is_held_back: bool,
+    spindle_switched_at: float | None,
 ) -> dict[str, object]:
     """Übersetze den Status in die Namen und Einheiten von ``status.schema.json``.
 
     ``offsets`` gelten für die nächste Bewegung. Nach einem Abbruch nennt LinuxCNC erst noch andere.
+    ``tool`` steckt wirklich, und wird die Spindel zurückgehalten, dreht sie sich nicht: Im
+    Probelauf stimmt beides nicht, so wie LinuxCNC es nennt.
     """
     spindle = stat.spindle[0]
-    direction = _spindle_direction(spindle)
+    direction = "stopped" if spindle_is_held_back else _spindle_direction(spindle)
     machine = _coordinates(stat.actual_position)
     return {
         "machine_state": _power(linuxcnc, stat.task_state),
@@ -144,7 +152,7 @@ def machine_document(
         "active_wcs": offsets.wcs,
         "tool_offset": _by_axis(offsets.tool),
         "tool": {
-            "number": tool_in_spindle(stat),
+            "number": tool,
             "length_offset_active": not math.isclose(offsets.tool[2], 0.0, abs_tol=1e-9),
             "length_offset_mm": offsets.tool[2],
         },

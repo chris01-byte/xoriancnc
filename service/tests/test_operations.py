@@ -2156,6 +2156,7 @@ def test_a_program_runs_until_its_end_is_certain() -> None:
     assert bench.activities[-3:] == ["idle", "program", "idle"]
     assert bench.program == {
         "state": "finished",
+        "mode": "normal",
         "name": "part.ngc",
         "path": PROGRAM,
         "line": 3,

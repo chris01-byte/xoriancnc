@@ -18,6 +18,7 @@ from types import ModuleType
 from typing import Protocol
 
 from core.machine.driver import Braking, ControlFailedError, Driver
+from core.machine.dry_run import ZHolder
 from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
 from core.machine.probing import ProbeSetup
@@ -102,6 +103,7 @@ class MachineProcess:
         chain: ReleaseChain,
         tools: ToolChanger,
         switches: HomeSwitches,
+        z_holder: ZHolder,
         watch: Watch,
         channel: Channel,
         ini: str,
@@ -131,6 +133,7 @@ class MachineProcess:
             chain,
             tools,
             switches,
+            z_holder,
             homing_rooms,
             timing,
             resting_speed,

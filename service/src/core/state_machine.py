@@ -16,6 +16,8 @@ MachineMode = Literal["manual", "auto", "mdi"]
 MachinePowerState = Literal["estop", "off", "on"]
 ProgramState = Literal["none", "loaded", "active", "finished", "aborted", "failed"]
 ProgramOutcome = Literal["finished", "aborted", "failed"]
+RunMode = Literal["normal", "z_locked", "safe_approach"]
+"""Wie ein Programm läuft: von hier aus, als Probelauf oder mit „Sicher anfahren“ (ADR-0032)."""
 Activity = Literal[
     "starting",
     "failed",

@@ -686,9 +686,9 @@
         "name": {
           "enum": [
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
-            "tool_change_aborted", "linuxcnc_message", "notes_omitted"
+            "tool_change_aborted", "tool_change_passed", "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, eine Stufe der Stopp-Leiter hat nicht gewirkt, oder die Spindel ist nach einer MDI-Zeile wieder aus, obwohl sie ein Unterprogramm eingeschaltet hatte; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, eine Stufe der Stopp-Leiter hat nicht gewirkt, oder die Spindel ist nach einer MDI-Zeile wieder aus, obwohl sie ein Unterprogramm eingeschaltet hatte; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; tool_change_passed = im Probelauf ist das Programm an einem Werkzeugwechsel vorbei, ohne dass jemand gewechselt hat; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },

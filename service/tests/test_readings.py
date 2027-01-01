@@ -199,6 +199,8 @@ def _document(**overrides: object) -> dict[str, dict[str, object]]:
         LinuxCncDouble,  # type: ignore[arg-type]
         stat,
         Offsets.of(stat),
+        tool=readings.tool_in_spindle(stat),
+        spindle_is_held_back=False,
         spindle_switched_at=12.5,
     )
 
@@ -223,3 +225,20 @@ def _stat(**overrides: object) -> SimpleNamespace:
     values = {name: getattr(double, name) for name in names}
     assert set(overrides) <= set(values)
     return SimpleNamespace(**{**values, **overrides})
+
+
+def test_in_the_dry_run_linuxcnc_is_wrong_about_spindle_and_tool() -> None:
+    """Es glaubt, dass sie sich mit T2 dreht. Gezeigt wird, was wirklich ist (ADR-0032)."""
+    stat = _stat(tool_in_spindle=2, spindle=({"direction": 1, "speed": 8000.0, "override": 1.0},))
+    document = readings.machine_document(
+        LinuxCncDouble,  # type: ignore[arg-type]
+        stat,
+        Offsets.of(stat),
+        tool=7,
+        spindle_is_held_back=True,
+        spindle_switched_at=None,
+    )
+
+    assert document["tool"]["number"] == 7  # type: ignore[index]
+    assert document["spindle"]["direction"] == "stopped"  # type: ignore[index]
+    assert document["spindle"]["rpm_set"] == 0.0  # type: ignore[index]

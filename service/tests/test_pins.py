@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -9,12 +10,13 @@ import pytest
 from core.machine.homing_watch import HomingSample
 from core.machine.pins import Pins
 from core.machine.probe_signal import IS_IN_THE_SPINDLE, MAY_BE_IN_THE_SPINDLE
+from core.machine.z_lock import HOLD_Z, Z_IS_HELD
 
 
 class HalDouble:
     """Das Modul ``hal`` von LinuxCNC, soweit ``Pins`` es braucht."""
 
-    HAL_BIT, HAL_S32, HAL_IN, HAL_OUT = "bit", "s32", "in", "out"
+    HAL_BIT, HAL_S32, HAL_FLOAT, HAL_IN, HAL_OUT = "bit", "s32", "float", "in", "out"
 
     def __init__(self) -> None:
         self.values: dict[str, Any] = {}
@@ -31,7 +33,8 @@ class HalDouble:
 
     def newpin(self, name: str, kind: str, direction: str) -> None:
         assert not self.is_ready
-        self.own[name], self.directions[name] = 0 if kind == self.HAL_S32 else False, direction
+        empty = {self.HAL_S32: 0, self.HAL_FLOAT: 0.0}.get(kind, False)
+        self.own[name], self.directions[name] = empty, direction
 
     def ready(self) -> None:
         self.is_ready = True
@@ -57,10 +60,14 @@ def hal() -> HalDouble:
     return HalDouble()
 
 
+def _pins(hal: HalDouble, *signals: Mapping[str, str], has_probe: bool = False) -> Pins:
+    return Pins(hal, *signals, z_place="z-feedback", has_probe=has_probe)  # type: ignore[arg-type]
+
+
 def test_reads_card_and_drives_from_pins_of_its_own(hal: HalDouble) -> None:
     """# SAFETY: Ohne sie erfährt niemand, dass die Karte ausgefallen ist. Beim Namen gelesen bliebe
     das ganze HAL gesperrt, wenn der Prozess dabei stirbt."""
-    pins = Pins(hal, {"card": "xorian-card-ok"}, {"x-min": "in-x-min", "y-fault": "in-y-fault"})  # type: ignore[arg-type]
+    pins = _pins(hal, {"card": "xorian-card-ok"}, {"x-min": "in-x-min", "y-fault": "in-y-fault"})
     wires = {name: hal.wires[name] for name in ("card-ok", "in-x-min", "in-y-fault")}
     assert wires == {
         "card-ok": "xorian-card-ok",
@@ -76,18 +83,19 @@ def test_reads_card_and_drives_from_pins_of_its_own(hal: HalDouble) -> None:
 
 
 def test_a_simulator_has_neither_card_nor_drives(hal: HalDouble) -> None:
-    pins = Pins(hal)  # type: ignore[arg-type]
+    pins = _pins(hal)
     assert (pins.condition("card"), pins.condition("drives"), pins.inputs) == (None, None, {})
-    assert hal.wires == {name: f"xorian-{name}" for name in hal.own}
+    wires = {name: f"xorian-{name}" for name in hal.own}
+    assert hal.wires == wires | {"z-place": "z-feedback"}
 
 
 def test_tells_the_realtime_part_about_the_probe(hal: HalDouble) -> None:
     """# SAFETY: Danach richtet sich, ob die Spindel drehen darf. Ohne Taster gibt es die Signale
     nicht, und LinuxCNC startete nicht."""
-    Pins(hal).tell_about_the_probe(is_in=True, may_be_in=True)  # type: ignore[arg-type]
+    _pins(hal).tell_about_the_probe(is_in=True, may_be_in=True)
     assert not any("probe" in name for name in hal.own)
     other = HalDouble()
-    pins = Pins(other, has_probe=True)  # type: ignore[arg-type]
+    pins = _pins(other, has_probe=True)
     names = ("probe-is-in", "probe-may-be-in")
     assert [other.wires[name] for name in names] == [f"xorian-{name}" for name in names]
     assert [other.wires[name] for name in names] == [IS_IN_THE_SPINDLE, MAY_BE_IN_THE_SPINDLE]
@@ -97,7 +105,7 @@ def test_tells_the_realtime_part_about_the_probe(hal: HalDouble) -> None:
 
 def test_every_heartbeat_changes_the_level(hal: HalDouble) -> None:
     """# SAFETY: Der Echtzeitteil achtet auf den Wechsel. Ein Pegel, der bleibt, ist keiner."""
-    pins = Pins(hal)  # type: ignore[arg-type]
+    pins = _pins(hal)
     levels = []
     for _ in range(4):
         pins.beat()
@@ -111,7 +119,7 @@ def test_every_heartbeat_changes_the_level(hal: HalDouble) -> None:
 
 def test_sees_the_release_as_linuxcnc_sees_it(hal: HalDouble) -> None:
     """# SAFETY: An den Pins von LinuxCNC selbst, sonst fiele eine überbrückte Kette nicht auf."""
-    pins = Pins(hal)  # type: ignore[arg-type]
+    pins = _pins(hal)
     hal.values = {
         "motion.enable": True,
         "iocontrol.0.emc-enable-in": False,
@@ -127,7 +135,7 @@ def test_sees_the_release_as_linuxcnc_sees_it(hal: HalDouble) -> None:
 
 
 def test_reads_the_tool_change_and_the_homing(hal: HalDouble) -> None:
-    pins = Pins(hal)  # type: ignore[arg-type]
+    pins = _pins(hal)
     hal.own["tool-number"] = 7
     assert pins.requested_tool is None
     hal.own["tool-change"] = True
@@ -150,8 +158,24 @@ def test_the_realtime_part_learns_both_about_the_probe(
     hal: HalDouble, is_in: bool, may_be_in: bool
 ) -> None:
     """# SAFETY: Vom einen hängt ab, ob die Spindel drehen darf, vom anderen, ob er zählt."""
-    pins = Pins(hal, has_probe=True)  # type: ignore[arg-type]
+    pins = _pins(hal, has_probe=True)
     pins.tell_about_the_probe(is_in=True, may_be_in=True)
     pins.tell_about_the_probe(is_in=is_in, may_be_in=may_be_in)
     told = {hal.wires[name]: hal.own[name] for name in ("probe-is-in", "probe-may-be-in")}
     assert told == {IS_IN_THE_SPINDLE: is_in, MAY_BE_IN_THE_SPINDLE: may_be_in}
+
+
+def test_asks_for_the_lock_and_sees_whether_it_holds(hal: HalDouble) -> None:
+    """# SAFETY: Ob Z festgehalten ist, sagt der Echtzeitteil, nicht das, was jemand verlangt."""
+    pins = _pins(hal)
+    assert (hal.wires["z-hold"], hal.wires["z-held"]) == (HOLD_Z, Z_IS_HELD)
+    assert (hal.directions["z-hold"], hal.directions["z-held"]) == ("out", "in")
+
+    pins.hold_z(True)
+    assert hal.own["z-hold"] is True
+    assert not pins.z_is_held
+    hal.own["z-held"], hal.own["z-place"] = True, -0.25
+    assert (pins.z_is_held, pins.z_place_mm) == (True, -0.25)
+    pins.hold_z(False)
+    assert hal.own["z-hold"] is False
+    assert hal.read_by_name == []

@@ -53,13 +53,14 @@ class LinuxCncError(Exception):
 
 @dataclass(frozen=True)
 class Move:
-    """Ein Satz, der X fährt."""
+    """Ein Satz, der X fährt, und Z, falls er es nennt."""
 
     line: int
     x: float
     speed: float = 25.0
     waits_for_spindle: float = 0.0
     """So lange steht die Achse noch, obwohl die Bewegung schon ansteht."""
+    z: float | None = None
 
 
 @dataclass(frozen=True)
@@ -104,13 +105,21 @@ class Spindle:
 
 
 @dataclass(frozen=True)
+class Length:
+    """``G43.1 Z…``"""
+
+    line: int
+    length_mm: float
+
+
+@dataclass(frozen=True)
 class End:
     """``M2``. Ohne diesen Satz endet ein Programm wie eines mit ``%``: Die Spindel dreht weiter."""
 
     line: int
 
 
-Block = Move | Dwell | Stop | ToolChange | Fault | Spindle | End
+Block = Move | Dwell | Stop | ToolChange | Fault | Spindle | Length | End
 
 
 @dataclass
@@ -424,7 +433,7 @@ class LinuxCncDouble:
         moving = self._mdi_moving or (
             bool(self._blocks)
             and isinstance(self._blocks[0], Move)
-            and (self._block_until is not None or self.axes[0].travel is not None)
+            and (self._block_until is not None or self._travels)
         )
         return int(moving)
 
@@ -627,6 +636,9 @@ class LinuxCncDouble:
                 return
             if isinstance(block, Spindle):
                 self.spindle_speed, self._only_names_the_speed = block.speed, False
+            elif isinstance(block, Length):
+                self.tool_offset = (0.0, 0.0, block.length_mm, *(0.0,) * 6)
+                self.interpreter.tool_offset = self.tool_offset
             elif isinstance(block, ToolChange):
                 if self.requested_tool is None and self._block_until is None:
                     self.requested_tool, self._block_until = block.tool, now
@@ -668,7 +680,9 @@ class LinuxCncDouble:
 
     def _finish(self, block: Move | Dwell, now: float) -> bool:
         """Beginne den Satz oder prüfe, ob er fertig ist."""
-        axis = self.axes[0]
+        ways = [(self.axes[0], block.x)] if isinstance(block, Move) else []
+        if isinstance(block, Move) and block.z is not None:
+            ways.append((self.axes[2], block.z))
         if isinstance(block, Dwell):
             if self._block_until is None:
                 self._block_until = now + block.seconds
@@ -677,13 +691,19 @@ class LinuxCncDouble:
             self._block_until = now + block.waits_for_spindle
             # Während sie fährt, liest LinuxCNC schon den nächsten Satz ein.
             self.current_line = self._blocks[1].line if len(self._blocks) > 1 else block.line
-        if axis.travel is None and axis.position != block.x:
+        if not self._travels and any(axis.position != place for axis, place in ways):
             if now >= self._block_until:
                 self.motion_line = block.line
-                axis.travel = Travel(block.x, block.speed)
+                for axis, place in ways:
+                    if axis.position != place:
+                        axis.travel = Travel(place, block.speed)
             return False
         self.motion_line = block.line
-        return axis.travel is None
+        return not self._travels
+
+    @property
+    def _travels(self) -> bool:
+        return any(axis.travel is not None for axis in self.axes)
 
     @property
     def read_line(self) -> int:
@@ -915,6 +935,9 @@ class CommandDouble:
             interpreter = machine.interpreter
             interpreter.tool_offset = (0.0, 0.0, tool.zoffset, *(0.0,) * 6)
             machine.tool_offset = interpreter.tool_offset
+        elif match := re.fullmatch(r"M61 Q(\d+)", line):
+            # Die Korrektur in der Länge ändert das nicht.
+            machine.tool_in_spindle = int(match[1])
         elif match := re.fullmatch(r"G43 H(\d+)", line):
             length = next(one.zoffset for one in machine.tool_table if one.id == int(match[1]))
             machine.interpreter.tool_offset = (0.0, 0.0, length, *(0.0,) * 6)
@@ -1054,7 +1077,8 @@ class CommandDouble:
     def _hold(self) -> None:
         # Beim Weiterfahren beginnt der Satz mit dem Rest seines Weges.
         machine = self.machine
-        machine.axes[0].brake(share=machine.braking_share)
+        for axis in machine.axes:
+            axis.brake(share=machine.braking_share)
 
     def _open(self, *, stepping: bool) -> None:
         machine = self.machine

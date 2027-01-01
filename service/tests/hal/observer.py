@@ -29,6 +29,9 @@ SPINDLE_COMMAND = "spindle.0.on"
 SPINDLE_OUTPUT = "xorian-spindle.and"
 TOOL_CHANGE = "iocontrol.0.tool-change"
 COOLANT = "iocontrol.0.coolant-flood"
+REAL_Z = "xorian-z-to-linuxcnc.in0"
+"""Wo Z wirklich steht. Im Probelauf meldet ``joint.2.motor-pos-fb`` LinuxCNC etwas anderes."""
+Z_LOCK = "xorian-z-lock.or"
 _PINS = (
     *POSITIONS,
     AXES_ON,
@@ -38,6 +41,8 @@ _PINS = (
     SPINDLE_OUTPUT,
     TOOL_CHANGE,
     COOLANT,
+    REAL_Z,
+    Z_LOCK,
 )
 
 

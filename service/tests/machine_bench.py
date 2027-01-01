@@ -186,6 +186,7 @@ class Channel:
             machine["program"]["state"],
             machine["program"]["line"] is None,
             machine["tool_change"] is None,
+            machine["z_lock"] is None,
         )
         is_new = lage not in self._seen
         self._seen.add(lage)
@@ -210,6 +211,8 @@ class Tools:
     def __init__(self, machine: LinuxCncDouble) -> None:
         self._machine = machine
         self._level = False
+        self.is_deaf = False
+        """Keine Bestätigung kommt an."""
 
     @property
     def requested_tool(self) -> int | None:
@@ -221,6 +224,8 @@ class Tools:
 
     def confirm_tool(self, active: bool) -> None:
         # Das Flipflop im Echtzeitteil: Nur die Flanke zählt, und nur während einer Anforderung.
+        if self.is_deaf:
+            return
         if active and not self._level and self._machine.requested_tool is not None:
             self._machine.tool_confirmed = True
         self._level = active
@@ -247,6 +252,55 @@ class Switches:
         )
 
 
+class ZAxis:
+    """Die Z-Sperre aus ``core.machine.z_lock`` und der Antrieb dahinter.
+
+    Dass die Bausteine so rechnen, prüft ``test_z_lock.py``, und dass LinuxCNC ausgeschaltet die
+    wirkliche Lage übernimmt, ``test_dry_run_live.py``.
+    """
+
+    COUNTS_FROM_MM = 7.25
+    """Der Antrieb zählt von woanders. Um so viel verschiebt es eine Referenzfahrt."""
+
+    def __init__(self, machine: LinuxCncDouble) -> None:
+        self._machine = machine
+        self._is_wanted = self._is_held = False
+        self._place_mm = 0.0
+        self.fault: str | None = None
+        self.slips_mm = 0.0
+        """So weit hat sie sich bewegt, obwohl sie festgehalten ist."""
+
+    def look(self) -> None:
+        """Rechne, was der Echtzeitteil seit dem letzten Mal getan hat."""
+        machine, axis = self._machine, self._machine.axes[2]
+        if self._is_held and machine.task_state != machine.STATE_ON:
+            axis.position = self._place_mm
+        turns = machine.spindle_speed > 0 and not machine._only_names_the_speed
+        busy = abs(axis.position - self._place_mm) > 0.002 or turns
+        self._is_held = (self._is_wanted and self.fault != "never") or (
+            self._is_held and (busy or self.fault == "always")
+        )
+        if self.fault == "gone":
+            self._is_held = False
+        if not self._is_held:
+            self._place_mm = axis.position
+
+    def hold_z(self, active: bool) -> None:
+        self.look()
+        self._is_wanted = active
+        self.look()
+
+    @property
+    def z_is_held(self) -> bool:
+        self.look()
+        return self._is_held
+
+    @property
+    def z_place_mm(self) -> float:
+        self.look()
+        return self._place_mm + self.slips_mm + self.COUNTS_FROM_MM
+
+
 class Bench:
     """Prüfstand. ``ready``, ``enabled`` und ``homed`` führen Schritt für Schritt hin."""
 
@@ -267,13 +321,16 @@ class Bench:
         self.machine.released = lambda: self.chain.released
         self.machine.braking = lambda: self.chain.braking
         self.machine.estop_chain_closed = lambda: self.chain.estop_chain_closed
+        self.tools = Tools(self.machine)
+        self.z_axis = ZAxis(self.machine)
         self.watch = Watch()
         self.channel = Channel()
         self.process = MachineProcess(
             self.machine,  # type: ignore[arg-type]
             self.chain,
-            Tools(self.machine),
+            self.tools,
             Switches(self.machine),
+            self.z_axis,
             self.watch,
             self.channel,
             INI,
@@ -342,6 +399,14 @@ class Bench:
             assert self.process.exit_code is None, "der Maschinenprozess hat sich beendet"
             self.run_for(TICK_SECONDS)
 
+    def wait(self, condition: Callable[[], bool], seconds: float = 20.0) -> None:
+        """Führe Takte aus, bis das gilt."""
+        end = self.clock.now + seconds
+        while not condition():
+            assert self.clock.now < end, f"nach {seconds:g} s nicht eingetreten"
+            assert self.process.exit_code is None, "der Maschinenprozess hat sich beendet"
+            self.run_for(TICK_SECONDS)
+
     def run_until_exit(self) -> int | None:
         self.run_for(20.0)
         return self.process.exit_code
@@ -356,6 +421,8 @@ class Bench:
             params.setdefault("checked_range", None)
             params.setdefault("tool_confirmed", False)
             params.setdefault("height_confirmed", False)
+            params.setdefault("mode", "normal")
+            params.setdefault("begin_at", None)
         self._commands += 1
         command = {
             "v": 1,

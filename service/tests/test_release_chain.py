@@ -30,9 +30,11 @@ from tests.hal.halt import halt
 from tests.hal.observer import (
     AXES_ON,
     BRAKE,
+    REAL_Z,
     RELEASE,
     SPINDLE_COMMAND,
     SPINDLE_OUTPUT,
+    Z_LOCK,
     Observer,
     Sample,
 )
@@ -637,3 +639,25 @@ def _burn(seconds: float) -> None:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         pass
+
+
+@pytest.mark.parametrize("victim", [MACHINE_PROCESS, "milltask"])
+def test_in_a_dry_run_z_stays_held_until_linuxcnc_is_gone(
+    rig: Rig, tmp_path: Path, victim: str
+) -> None:
+    """# SAFETY: Stirbt der Maschinenprozess, nimmt niemand die Sperre zurück. Stirbt milltask,
+    steht der Spindelbefehl für immer. Beides hält Z fest, bis LinuxCNC beendet ist (ADR-0032)."""
+    with Observer(tmp_path / "samples.jsonl") as observer:
+        rig.load_program("M3 S3000\nG0 Z-50\nG1 X200 F1500\nG1 X20\nM2\n")
+        begin = time.monotonic()
+        rig.accept("program.start", mode="z_locked")
+        observer.wait_for(lambda sample: sample.pins[Z_LOCK] and sample.x > 30.0, "X unterwegs")
+        os.kill(rig.pid(victim), signal.SIGKILL)
+        rig.wait(lambda: rig.runtime.control_state == "failed", "ausgefallen")
+        samples = [sample for sample in observer.samples() if sample.time >= begin]
+    held = [sample for sample in samples if sample.pins[Z_LOCK]]
+    places = [sample.pins[REAL_Z] for sample in held]
+
+    assert held[-1] is samples[-1]
+    assert max(places) - min(places) < 0.001
+    assert not any(sample.pins[SPINDLE_OUTPUT] for sample in held)

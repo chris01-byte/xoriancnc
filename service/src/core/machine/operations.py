@@ -25,6 +25,7 @@ from core.machine.driver import (
     Steps,
     UnsafeStateError,
 )
+from core.machine.dry_run import UP, DryRun, ZHolder
 from core.machine.homing_watch import HomingRoom, HomingSample, HomingWatch
 from core.machine.jogs import HeldJogs
 from core.machine.note_limit import NoteLimit
@@ -47,6 +48,7 @@ from core.state_machine import (
     MachineState,
     ProgramState,
     RejectionReason,
+    RunMode,
     check_command,
 )
 from core.texts import code_number, decimal_text, seconds_text
@@ -87,6 +89,8 @@ _LEAVES_A_LIMIT_BY_MM = 5.0
 _FEELS_FOR_THE_WAY_BY_MM = 1.0
 _STILL_MEANT_SECONDS = 1.0
 """So lange nach dem Loslassen des Knopfes rechnet jemand noch damit, dass die Achse losfährt."""
+_Z_IS_FREE_WITHIN_SECONDS = 0.5
+"""So lange braucht die Sperre des Probelaufs höchstens, bis sie sich ohne Strom löst."""
 _DRIVES_RECOVER_WITHIN_SECONDS = 3.0
 """So lange brauchen Antriebe höchstens, bis sie nach dem Einschalten ihre Störung zurücknehmen."""
 
@@ -162,6 +166,8 @@ class _Program:
     name: str
     path: str
     state: ProgramState = "loaded"
+    mode: RunMode | None = None
+    """So lief es zuletzt. ``None``: noch gar nicht."""
     line: int | None = None
     travelled_mm: float = 0.0
 
@@ -193,6 +199,7 @@ class Operations:
         chain: ReleaseChain,
         tools: ToolChanger,
         switches: HomeSwitches,
+        z_holder: ZHolder,
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
         resting_speed: float,
@@ -212,6 +219,7 @@ class Operations:
         self._send = send
         self._jogs = HeldJogs(driver, self._report_deadman)
         self._tool_change = ToolChange(tools, driver.clock)
+        self._dry_run = DryRun(driver, z_holder, tools, self._enter)
         self._probing = Probing(driver, lambda: chain.inputs, self._enter, probe)
         self._probe_would_turn = False
         self._notes = NoteLimit(driver.clock)
@@ -255,7 +263,7 @@ class Operations:
     def activity(self) -> Activity:
         """Nenne, was die Maschine gerade tut."""
         name = self._operation.name if self._operation is not None else None
-        return activity_of(
+        activity = activity_of(
             self._driver.now,
             quiet_ticks=self._driver.quiet_ticks,
             held_ticks=self._driver.held_ticks,
@@ -263,6 +271,14 @@ class Operations:
             jogging=bool(self._jogs),
             program_active=self._run is not None or name == "program.start",
         )
+        # SAFETY: As long as Z is held LinuxCNC is wrong about where she is. Nothing may begin then.
+        return "moving" if activity == "idle" and self._dry_run.is_held else activity
+
+    @property
+    def _tool_in_spindle(self) -> int:
+        """Nenne das Werkzeug, das wirklich steckt. Im Probelauf wechselt niemand."""
+        tool = self._dry_run.tool
+        return readings.tool_in_spindle(self._driver.stat) if tool is None else tool
 
     @property
     def shut_down_complete(self) -> bool:
@@ -271,11 +287,16 @@ class Operations:
 
     def observe(self) -> None:
         """Nimm den frisch gelesenen Status auf. Kommt in jedem Takt zuerst."""
-        shall_turn = readings.spindle_shall_turn(self._driver.stat)
+        # Im Probelauf hält sie der Echtzeitteil zurück.
+        shall_turn = readings.spindle_shall_turn(self._driver.stat) and not self._dry_run.is_held
         if shall_turn != self._spindle_should_turn:
             self._spindle_should_turn = shall_turn
             self._spindle_switched_at = self._driver.clock()
-        confirmed = self._tool_change.observe(readings.tool_in_spindle(self._driver.stat))
+        confirmed = None
+        if self._dry_run.is_on:
+            self._watch_the_dry_run()
+        else:
+            confirmed = self._tool_change.observe(self._tool_in_spindle)
         for text in self._driver.observe(tool_change=self._tool_change.waiting):
             if self._notes.admit():
                 self._event("linuxcnc_message", "info", text)
@@ -302,6 +323,7 @@ class Operations:
         if not self._driver.powered:
             self._aligned = self._alignment_failed = False
             self._typed_modes = None
+            self._dry_run.let_go()
         # SAFETY: The realtime part stops a jog where a contact begins, but the command for a second
         # axis may arrive just after that. It went on along the part with full speed (B-362).
         # LinuxCNC has already said why the first one stands.
@@ -311,6 +333,25 @@ class Operations:
             self._stop_by_itself(
                 f"Der Jog der Achse {disobedient.upper()} endet nicht, alles wird abgebrochen."
             )
+
+    def _watch_the_dry_run(self) -> None:
+        """Achte darauf, dass Z steht, und bestätige jeden Werkzeugwechsel selbst."""
+        fault = self._dry_run.find_fault()
+        if fault is not None:
+            # SAFETY: Whatever is wrong there, the program is going to full depth right now.
+            self._stop_by_itself(f"{fault} Die Maschine wird ausgeschaltet.", switch_off=True)
+            return
+        try:
+            wanted = self._dry_run.pass_tool_change()
+        except OperationError as error:
+            self._stop_by_itself(str(error))
+            return
+        if wanted is not None and self._notes.admit():
+            stays = self._dry_run.tool
+            stays_in = f"T{stays} bleibt in der Spindel" if stays else "die Spindel bleibt leer"
+            what = f"T{wanted}" if wanted else "eine leere Spindel"
+            text = f"Hier verlangt das Programm {what}. Im Probelauf wechselt niemand, {stays_in}."
+            self._event("tool_change_passed", "info", text)
 
     def _watch_the_probe(self, *, shall_turn: bool) -> None:
         """Verfolge die Taster, und dass die Spindel mit einem darin nicht drehen soll.
@@ -322,7 +363,7 @@ class Operations:
         probing.observe()
         if probing.tool is None:
             return
-        in_spindle = readings.tool_in_spindle(self._driver.stat)
+        in_spindle = self._tool_in_spindle
         last_tools = () if is_told else probing.last_tools
         # SAFETY: He puts it in while LinuxCNC still waits. And with „T99“ and then „M6 M3“ the
         # spindle was released for some milliseconds, until somebody here saw the change.
@@ -484,8 +525,11 @@ class Operations:
                 self._driver.linuxcnc,
                 self._driver.stat,
                 offsets,
+                tool=self._tool_in_spindle,
+                spindle_is_held_back=self._dry_run.is_held,
                 spindle_switched_at=self._spindle_switched_at,
             ),
+            "z_lock": self._dry_run.document(),
             "offsets": offsets.as_document(),
             "homed": self._homed(),
             "home_switches": {
@@ -495,6 +539,7 @@ class Operations:
             "finished_command": self._finished_command,
             "program": {
                 "state": program.state if program is not None else "none",
+                "mode": program.mode if program is not None else None,
                 "name": program.name if program is not None else None,
                 "path": program.path if program is not None else None,
                 "line": run.line if run is not None else program.line if program else None,
@@ -626,9 +671,7 @@ class Operations:
             case "program.load":
                 return self._load(params["name"], params["path"])
             case "program.start":
-                return self._start_program(
-                    params["checked_range"], params["tool_confirmed"], params["height_confirmed"]
-                )
+                return self._start_program(params)
             case "program.pause":
                 return self._pause_program()
             case "program.resume":
@@ -700,12 +743,12 @@ class Operations:
         """
         return not self._driver.powered or self._driver.quiet_ticks > 0
 
-    def _stop_by_itself(self, why: str) -> None:
+    def _stop_by_itself(self, why: str, *, switch_off: bool = False) -> None:
         """Halte ohne Kommando an, weil etwas nicht wirkt."""
         self._report_failure(why)
         if self._run is not None:
             self._run.interrupt("failed")
-        self._begin("program.stop", self._conduct(self._halt()))
+        self._begin("program.stop", self._conduct(self._halt(switch_off=switch_off)))
 
     def _stop(
         self, *, switch_off: bool = False, outcome: Literal["aborted", "failed"] = "aborted"
@@ -752,6 +795,14 @@ class Operations:
         Endschalter, die schon ausgelöst sind.
         """
         driver, chain, linuxcnc = self._driver, self._chain, self._driver.linuxcnc
+        if self._dry_run.is_held:
+            # SAFETY: With a spindle command that stands for ever, for one because milltask is dead,
+            # it does not let go. Switched on, LinuxCNC would be wrong about Z.
+            yield from driver.wait_for(
+                lambda: not self._dry_run.is_held,
+                _Z_IS_FREE_WITHIN_SECONDS,
+                "Z ist noch vom Probelauf gesperrt. Bitte die Steuerung neu starten.",
+            )
         driver.send("state", linuxcnc.STATE_ESTOP_RESET)
         yield from driver.wait_for(
             lambda: driver.now.power != "estop", 1.0, _ESTOP_ACTIVE, "estop_active"
@@ -1171,6 +1222,7 @@ class Operations:
         # operator.
         wanted = self._to_restore = self._offsets
         modes = self._typed_modes or PROGRAM_START_CODES
+        tool = self._dry_run.tool
         if not self._aligned:
             # SAFETY: The spindle stands since the abort, but he still believes in the M3 he has
             # read ahead. The next S would have started it (B-207). The speed is just as strange:
@@ -1181,15 +1233,21 @@ class Operations:
             # SAFETY: What M70 has kept outlives its program, the turning spindle included. Then
             # „M72“ in MDI switched it on (B-236).
             yield from self._enter("M71")
+        if tool is not None:
+            # SAFETY: In the dry run nobody has changed it, but he believes so. He would never ask
+            # for the one the next program begins with, and go with its length and another cutter.
+            yield from self._enter(f"M61 Q{tool}")
         for line in wanted.lines_to_restore(modes):
             yield from self._enter(line)
         yield from driver.until_settled()
-        if not wanted.restored(driver.stat, modes):
+        is_right = tool is None or readings.tool_in_spindle(driver.stat) == tool
+        if not is_right or not wanted.restored(driver.stat, modes):
             raise OperationError(
                 "LinuxCNC übernimmt Nullpunkt, Werkzeuglänge oder modale G-Codes nicht wie "
                 "angezeigt. Bitte die Steuerung neu starten."
             )
         self._aligned, self._to_restore, self._typed_modes = True, None, None
+        self._dry_run.tool = None
         self._revision += 1
 
     # ---- Antasten ----------------------------------------------------------------------------
@@ -1226,10 +1284,8 @@ class Operations:
         )
         self._program = _Program(name, path)
 
-    def _start_program(
-        self, checked_range: Mapping[str, Any] | None, tool_confirmed: bool, height_confirmed: bool
-    ) -> Steps:
-        driver, program = self._driver, self._program
+    def _start_program(self, params: Mapping[str, Any]) -> Steps:
+        driver, program, mode = self._driver, self._program, cast(RunMode, params["mode"])
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
         if driver.stat.file != program.path:
@@ -1254,14 +1310,20 @@ class Operations:
                 "Nullpunkt oder Werkzeuglänge haben sich geändert. Bitte neu prüfen.",
                 "check_outdated",
             )
+        before = (program.state, program.mode, program.line)
+        self._run = run = ProgramRun(params["height_confirmed"], mode)
+        program.state, program.mode, program.line = "active", mode, None
+        if mode != "normal":
+            self._accept_early()
+            yield from self._go_to_the_beginning(params["begin_at"])
+        if mode == "z_locked":
+            yield from self._dry_run.begin()
         yield from driver.switch_mode("auto")
-        before = (program.state, program.line)
-        self._run = ProgramRun(height_confirmed)
-        self._checked_range = checked_range
+        run.begins()
+        self._checked_range = params["checked_range"]
         # SAFETY: From here LinuxCNC reads the program, and it may end in inches. Even if it never
         # moves, its G20 is none that the operator has typed.
         self._aligned = False
-        program.state, program.line = "active", None
         # Im Einzelsatz hält LinuxCNC vor der ersten Zeile an.
         linuxcnc = driver.linuxcnc
         driver.run_program(
@@ -1272,10 +1334,31 @@ class Operations:
             # Es ist nie gelaufen, also gilt auch nichts davon. Steht der Fehler weiter hinten,
             # fährt es dagegen bis dorthin.
             self._run, self._to_restore = None, checked
-            program.state, program.line = before
+            program.state, program.mode, program.line = before
             driver.raise_on_error()
-        if tool_confirmed:
+        if params["tool_confirmed"]:
             self._tool_change.settle()
+
+    def _go_to_the_beginning(self, begin_at: Mapping[AxisName, float] | None) -> Steps:
+        """Fahre Z ganz nach oben und dann X und Y dorthin, wo das Programm beginnt.
+
+        SAFETY: One after the other, and Z first. Nobody knows what stands beside the tool.
+        """
+        driver = self._driver
+        yield from self._enter(UP)
+        yield from driver.until_settled()
+        if not self._stands_on_top:
+            raise OperationError("Z ist nicht ganz oben angekommen.")
+        if begin_at is None:
+            return
+        places = {AXES.index(axis): begin_at[axis] for axis in ("x", "y")}
+        yield from self._enter(
+            "G53 G0 " + " ".join(f"{'XYZ'[at]}{code_number(mm)}" for at, mm in places.items())
+        )
+        yield from driver.until_settled()
+        position = readings.commanded_position(driver.stat)
+        if any(abs(position[at] - mm) > _TOLERANCE_MM for at, mm in places.items()):
+            raise OperationError("X und Y sind nicht über dem ersten Schnitt angekommen.")
 
     def _pause_program(self) -> Steps:
         self._driver.run_program(self._driver.linuxcnc.AUTO_PAUSE)
@@ -1306,7 +1389,7 @@ class Operations:
 
     def _load_tool_table(self, tools: Sequence[ToolData], *, length_counts: bool) -> Steps:
         driver = self._driver
-        number = readings.tool_in_spindle(driver.stat)
+        number = self._tool_in_spindle
         before = _tool_with(number, readings.tools_in_use(driver.stat).tools)
         driver.send("load_tool_table")
         yield from driver.wait_at_most(lambda: driver.settled, 2.0)
@@ -1349,7 +1432,7 @@ class Operations:
         SAFETY: Both in one line. After „M61 Q3“ alone the length of the tool before stays in force,
         and the next move went 20 mm too deep.
         """
-        is_new = readings.tool_in_spindle(self._driver.stat) != tool
+        is_new = self._tool_in_spindle != tool
         yield from self._issue(f"M61 Q{tool} " + (f"G43 H{tool}" if tool else "G49"))
         yield from self._driver.until_settled()
         stat = self._driver.stat
@@ -1436,11 +1519,17 @@ class Operations:
     def _settle(self) -> Steps:
         """Warte auf Ruhe, kehre zum Handbetrieb zurück und schließe den Programmlauf ab."""
         driver = self._driver
+        if self._dry_run.tool is not None:
+            # SAFETY: Also without power. Then it waits until after homing, and until then the
+            # status names what is really in.
+            self._to_restore = replace(self._offsets, tool=self._dry_run.tool_offset)
+            self._aligned = False
         # Meldungen von LinuxCNC ändern hier nichts mehr. Der Bediener bekommt sie danach.
         try:
             if driver.powered:
                 yield from driver.until_settled(tolerant=True)
                 yield from self._align_if_possible()
+                yield from self._let_go_of_z()
                 yield from driver.switch_mode("manual")
                 if driver.now.all_homed and not driver.now.teleop:
                     driver.send("teleop_enable", 1)
@@ -1452,6 +1541,27 @@ class Operations:
                 yield from driver.until_settled(tolerant=True)
         finally:
             self._end_run()
+
+    def _let_go_of_z(self) -> Steps:
+        """Beende den Probelauf. Danach stimmt wieder, was LinuxCNC über Z glaubt.
+
+        SAFETY: If that does not work, nobody knows what LinuxCNC thinks. Without power it takes
+        over the real place, so the machine is switched off.
+        """
+        if not self._dry_run.is_open:
+            return
+        try:
+            yield from self._dry_run.end()
+            return
+        except OperationError as error:
+            why = str(error)
+        except self._driver.linuxcnc.error as error:
+            why = str(_not_accepted(error))
+        if self._driver.powered:
+            yield from self._halt(switch_off=True)
+            raise OperationError(
+                f"Z ließ sich nach dem Probelauf nicht freigeben. Die Maschine ist aus. {why}"
+            )
 
     def _align_if_possible(self) -> Steps:
         """Gleiche den Interpreter ab, sobald LinuxCNC MDI-Zeilen annimmt."""
@@ -1484,8 +1594,10 @@ class Operations:
             return
         if interpreter_uses_another_system(driver.stat):
             self._aligned = False
-        untidy = not driver.now.ready_for_the_operator or (
-            driver.now.all_homed and not self._aligned and not self._alignment_failed
+        untidy = (
+            not driver.now.ready_for_the_operator
+            or self._dry_run.is_open
+            or (driver.now.all_homed and not self._aligned and not self._alignment_failed)
         )
         if untidy and driver.clock() >= self._tidy_after:
             self._tidy_after = driver.clock() + _TIDY_AGAIN_SECONDS
@@ -1512,8 +1624,9 @@ class Operations:
             return
         self._run = None
         # SAFETY: Kept when somebody loads another program, and also when one runs to its end that
-        # only warms up the spindle or lifts the cutter by a millimetre. It is still in the part.
-        if run.outcome != "finished" or run.height_confirmed:
+        # only warms up the spindle or lifts the cutter by a millimetre. It is still in the part. A
+        # dry run changes nothing about it, and at the very top it is out anyway.
+        if run.mode != "z_locked" and (run.outcome != "finished" or run.height_confirmed):
             self._run_interrupted = run.outcome != "finished"
         if run.outcome == "finished":
             # SAFETY: Nothing else tells that the operator has seen the whole of it. Stopped before
@@ -1521,7 +1634,7 @@ class Operations:
             self._finished_command = self._start_command
         program.state, program.line = run.outcome, run.line
         program.travelled_mm = run.travelled_mm
-        severity, text = _OUTCOMES[run.outcome]
+        severity, text = (_DRY_OUTCOMES if run.mode == "z_locked" else _OUTCOMES)[run.outcome]
         where = f" in Zeile {run.line}" if run.line is not None else ""
         self._event(
             "program_ended",
@@ -1604,6 +1717,13 @@ _OUTCOMES: Mapping[str, tuple[str, str]] = {
         "error",
         "Programm „{name}“ wurde{where} durch eine Störung beendet. Das Teil ist nicht fertig.",
     ),
+}
+
+
+_DRY_OUTCOMES: Mapping[str, tuple[str, str]] = {
+    "finished": ("info", "Der Probelauf von „{name}“ ist zu Ende. Gefräst ist noch nichts."),
+    "aborted": ("warning", "Der Probelauf von „{name}“ wurde{where} vom Bediener beendet."),
+    "failed": ("error", "Der Probelauf von „{name}“ wurde{where} durch eine Störung beendet."),
 }
 
 

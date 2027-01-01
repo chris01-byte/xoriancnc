@@ -91,6 +91,8 @@ class Rig:
             params.setdefault("checked_range", None)
             params.setdefault("tool_confirmed", False)
             params.setdefault("height_confirmed", False)
+            params.setdefault("mode", "normal")
+            params.setdefault("begin_at", None)
         return self.runtime.request(name, params).result(10.0)
 
     def accept(self, name: str, /, **params: object) -> None:

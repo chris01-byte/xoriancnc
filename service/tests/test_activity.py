@@ -196,7 +196,7 @@ def test_a_pause_waits_for_the_operator_and_for_nothing_else(
 
 
 def test_the_first_reason_for_the_end_counts() -> None:
-    run = ProgramRun()
+    run = _underway()
     assert run.outcome == "finished"
 
     run.interrupt("aborted")
@@ -204,9 +204,16 @@ def test_the_first_reason_for_the_end_counts() -> None:
     assert run.outcome == "aborted"
 
 
+def _underway() -> ProgramRun:
+    """Ein Lauf, in dem LinuxCNC das Programm schon liest."""
+    run = ProgramRun()
+    run.begins()
+    return run
+
+
 def test_a_machine_without_power_never_finishes_a_program() -> None:
     """Ein halbfertiges Teil galt früher als fertig (B-28)."""
-    run = ProgramRun()
+    run = _underway()
     run.observe(replace(IDLE, line=7), (0.0, 0.0, 0.0))
     run.observe(replace(IDLE, power="estop", line=0), (0.0, 0.0, 0.0))
 
@@ -215,7 +222,7 @@ def test_a_machine_without_power_never_finishes_a_program() -> None:
 
 def test_a_run_counts_its_way_from_where_it_begins() -> None:
     """Daran erkennt der Service, im wievielten Durchlauf einer Schleife es ist (B-62)."""
-    run = ProgramRun()
+    run = _underway()
     for position in ((50.0, 0.0, -5.0), (53.0, 4.0, -5.0), (53.0, 4.0, -5.0), (50.0, 0.0, -5.0)):
         run.observe(IDLE, position)
 
@@ -228,7 +235,7 @@ def test_the_line_of_a_tool_change_counts_until_something_moves_again() -> None:
     before = replace(IDLE, line=5)
     waiting = replace(IDLE, line=7, tool_change=True)
     here, there, far = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (9.0, 0.0, 0.0)
-    run = ProgramRun()
+    run = _underway()
     seen = []
     for observation, position in (
         *((before, here), (waiting, here), (before, here), (before, here)),
@@ -246,7 +253,7 @@ def test_the_line_stays_also_when_nobody_has_to_change_anything() -> None:
     Fahrt sieht kein Takt genau."""
     before, rising = replace(IDLE, line=5), replace(IDLE, line=7, clearing=True)
     following = replace(IDLE, line=9)
-    run = ProgramRun()
+    run = _underway()
     seen = []
     for observation, z in (
         *((before, -30.0), (rising, -20.0), (rising, -0.1), (before, 0.0), (before, 0.0)),
@@ -306,3 +313,23 @@ def _ticks(situation: str) -> Iterator[tuple[Observation, int, int, bool]]:
             # So merkt es sich auch der Maschinenprozess, siehe Driver.run_program.
             stepping = row["auto"] == LinuxCncDouble.AUTO_STEP
             step_from = readings.place(stat) if stepping else None
+
+
+def test_the_way_to_the_beginning_does_not_count() -> None:
+    """Vor einem Probelauf und bei „Sicher anfahren“ fährt erst die Steuerung selbst."""
+    run = ProgramRun(mode="safe_approach")
+    for place in (0.0, 30.0, 50.0):
+        run.observe(replace(IDLE, line=4), (place, 0.0, 0.0))
+    assert (run.travelled_mm, run.line) == (0.0, None)
+
+    run.begins()
+    for place in (50.0, 62.0):
+        run.observe(replace(IDLE, line=4), (place, 0.0, 0.0))
+    assert (run.travelled_mm, run.line) == (12.0, 4)
+
+
+def test_without_power_it_fails_also_on_the_way_there() -> None:
+    run = ProgramRun(mode="z_locked")
+    run.observe(replace(IDLE, power="estop"), (0.0, 0.0, 0.0))
+
+    assert run.outcome == "failed"
