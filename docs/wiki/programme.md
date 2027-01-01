@@ -215,6 +215,7 @@ Am häufigsten kommen diese:
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
 | „Sicher anfahren“ oder ein Probelauf geht hier nicht | Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, es tastet an, oder es schneidet nirgends. [Warum das nicht geht](#sicher-anfahren) |
 | Hier fährt das Werkzeug ganz oben über eine Stelle, an der zuletzt „…“ gefräst hat | Höher geht es nicht, und trotzdem reicht das Werkzeug dort in das Teil. Das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren. Ist es schon weg, bestätigen |
+| Hier fährt das Werkzeug ganz oben über das Teil, an dem dieses Programm fräst | Dasselbe mit dem eigenen Teil: Dieses Werkzeug ist zu lang dafür. Ein kürzeres einsetzen oder das Teil tiefer spannen. Im Probelauf geht es um das Werkzeug, das jetzt steckt |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt. Ist er aus Versehen in G55 gelandet, stimmt auch G55 nicht mehr. Dann beide neu setzen |
@@ -275,13 +276,15 @@ fällt damit weg. Was er dann noch fragt, liegt meist mitten im Programm. **„A
 > **Nach oben muss das Werkzeug frei sein.** Z fährt gerade hinauf, gleich was über dem Fräser ist. Steckt etwa ein
 > T-Nutenfräser in seiner Nut, zuerst von Hand herausfahren.
 
-**Ganz oben ist nicht immer hoch genug.** Ein langes Werkzeug reicht vielleicht selbst dort noch in ein hohes Teil. Kennt
-der Service das Teil, fragt der Dialog danach. Spannmittel kennt er nicht: Da hilft nur hinsehen.
+**Ganz oben ist nicht immer hoch genug.** Ein langes Werkzeug reicht vielleicht selbst dort noch in ein hohes Teil,
+vielleicht sogar in das eigene. Kennt der Service das Teil, fragt der Dialog danach. Spannmittel kennt er nicht: Da
+hilft nur hinsehen.
 
 **Nicht immer geht es:**
 
 - Zählt das Programm von dort aus, wo das Werkzeug beim Start steht, fräste es von woanders an einer anderen Stelle.
-  Meist sind das Programme mit `G91`, `G92` oder `G10 L20` am Anfang. Der Dialog sagt es, und man fährt von Hand dorthin.
+  Meist sind das Programme mit `G91`, `G92` oder `G10 L20` am Anfang. Tastet es zuerst genau dort an, etwa auf einer
+  Antastplatte, träfe es sie nicht. Der Dialog sagt es, und man fährt von Hand dorthin.
 - Steckt der Taster in der Spindel, führe er im Eilgang über den Tisch. Erst einen Fräser einsetzen.
 - Schneidet es nirgends oder lässt es sich nicht vorausberechnen, gibt es die Wahl gar nicht.
 

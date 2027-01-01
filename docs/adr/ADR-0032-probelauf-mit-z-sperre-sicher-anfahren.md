@@ -25,6 +25,7 @@ Gemessen an LinuxCNC 2.9.4:
 | Wartet das Programm auf die gesperrte Spindel? | An einer Karte ja, und zwar für immer: Der Vorschub beginnt erst, wenn sie ihre Drehzahl hat |
 | Was bleibt nach einem Werkzeugwechsel, den niemand ausgeführt hat? | LinuxCNC rechnet mit dem falschen Werkzeug weiter und verlangt es beim nächsten Programm nicht mehr. `M61` nennt ihm wieder das richtige, die Länge ändert sich davon nicht. Steht es nicht in der Tabelle, lehnt LinuxCNC ab |
 | Hält „Pause“ auch eine Fahrt an, die nicht aus einem Programm kommt? | Ja, und „Weiter“ führt sie zu Ende. Eine neue Zeile führt LinuxCNC aber trotz der Pause aus |
+| Und wenn sie beim letzten Bremsen kommt? | Dann ist die Fahrt trotzdem zu Ende. Gemerkt hat sich LinuxCNC „liest noch“, auch über einen Wechsel der Betriebsart hinweg. Ein „Weiter“ in Auto liest dann das Programm, ohne dass es jemand gestartet hat |
 | Wirkt der Regler für den Eilgang auf die Achse, die LinuxCNC sich nur vorstellt? | Ja. Auf 10 % kam sie nach 29 s zurück, auf null nie. `M50 P0` nimmt ihn weg, auch im Eilgang |
 
 ## Entscheidung
@@ -68,7 +69,9 @@ SAFETY: Schritt 6 dauert Sekunden, und es fährt nichts. Wer „Stopp“ gedrüc
 warten: Der Bildschirm schickte ihn zum Not-Aus, obwohl alles stand. Der Regler für den Eilgang zählt dabei nicht.
 
 SAFETY: „Pause“ hält auch den Weg zum Programm an, in jeder Laufart und ab dem ersten Augenblick. Das Programm beginnt
-erst nach „Fortsetzen“. Solange jemand pausiert, gibt der Maschinenprozess LinuxCNC keine neue Zeile.
+erst nach „Fortsetzen“. Solange jemand pausiert, gibt der Maschinenprozess LinuxCNC keine neue Zeile, und er wechselt
+auch nicht in die Betriebsart, in der das Programm läuft. Sonst begänne LinuxCNC es mit „Fortsetzen“ von selbst, und im
+Einzelsatz hielte es nicht vor der ersten Zeile.
 
 SAFETY: Löst sich die Sperre nicht, schaltet er die Maschine aus. Einschalten lässt sie sich erst wieder ohne Sperre.
 Solange sie hält, nimmt er kein Kommando an, das etwas bewegt: LinuxCNC weiß dann nicht, wo Z steht.
@@ -131,14 +134,22 @@ Programm. Es ist nichts anderes, als der Bediener von Hand täte, und die Prüfu
 SAFETY: Ein Programm, das dort beginnt, wo das Werkzeug steht, fräste danach an einer anderen Stelle. Deshalb rechnet der
 Service es von beiden Anfängen aus. Liegt ein Schnitt nicht beide Male an derselben Stelle und gleich tief, oder nullt
 das Programm selbst dort, wo es beginnt, lehnt er die Laufart ab. Der erste Schnitt allein genügt nicht: `#1=#5420` und
-`G28.1` merken sich die Stelle vom Start, und ein späterer liegt dort. Verglichen werden die Enden aller Fahrten im
-Vorschub ab dem ersten Schnitt, zusammengefasst in wenigen Summen (`core/preview/cuts.py`).
+`G28.1` merken sich die Stelle vom Start, und ein späterer liegt dort oder beginnt dort. Auch eine Suche mit `G38` gehört
+dazu, selbst vor dem ersten Schnitt: Liegt die Antastplatte unter dem Werkzeug, tastete es danach daneben. Verglichen
+werden alle Fahrten im Vorschub ab dem ersten Schnitt und alle Suchfahrten, zusammengefasst in wenigen Summen
+(`core/preview/cuts.py`). Wo eine beginnt, zählt nur, wenn sie zur Seite führt. Gerade hinab ist gleich, von wie hoch.
 
 SAFETY: Mit dem Taster in der Spindel gibt es auch „Sicher anfahren“ nicht. Das Programm verlangt den Fräser erst danach.
 
 SAFETY: Ganz oben ist nicht überall Platz. Führt der Weg zum ersten Schnitt über ein Teil, das der Service kennt, und
 reicht das Werkzeug selbst dort noch hinein, fragt der Dialog danach. Ein normaler Start rät dann auch nicht zu „Sicher
 anfahren“, sondern außen herum. Dasselbe gilt für Fahrten, die das Programm selbst ganz oben macht.
+
+Auch das eigene Teil zählt dazu: Ein Programm fräst das hohe mit einem kurzen Fräser und fährt dann mit einem langen
+darüber. Oder das Werkzeug, das beim Start steckt, ist länger als alle, die das Programm danach verlangt. Wie hoch das
+Teil ist, sagt sein Nullpunkt. Nur wo der Nullpunkt höher liegt, als eine Spitze dort je hinaufkommt, sagt er nichts: Z
+ist dann noch nie genullt, und er liegt an der Spindelnase. So beginnt jeder im Simulator, und dort fragte der Dialog
+sonst nach einem Teil, das bis zur Spindel reicht.
 
 Die Fragen nach anderen Teilen auf dem Tisch verschwinden damit nicht alle. Es entfallen die zum Weg bis zum ersten
 Schnitt. Was das Programm später zu tief überfährt, fragt die Prüfung weiter.
@@ -162,6 +173,8 @@ Der Probelauf war die letzte gesperrte Funktion. `unavailable_functions` ist dam
 - X und Y fahren wirklich. Was bis zur Spitze in der obersten Stellung reicht, wird getroffen. Nach Teilen, an denen
   ein Programm gefräst oder jemand genullt hat, fragt der Dialog vorher. Spannmittel kennt er nicht. Ob ein längeres
   Werkzeug über sie hinweg passt, zeigt der Probelauf nur mit diesem Werkzeug in der Spindel.
+- Fährt ein Programm am Ende im Vorschub dorthin zurück, wo das Werkzeug beim Start stand, ist „Sicher anfahren“
+  gesperrt, obwohl jeder Schnitt gleich liegt. Im Eilgang stört es nicht.
 - Ganz oben ist es am sichersten, aber nicht überall sicher. Beide Laufarten ziehen das Werkzeug zuerst gerade nach oben
   heraus. Steckt ein T-Nutenfräser in seiner Nut, muss ihn vorher jemand von Hand herausfahren.
 

@@ -54,7 +54,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `tool_length_changed` | Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet |
 | `tool_table_changed` | das Programm ändert Werkzeuglängen |
 | `tool_change_aborted` | der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren |
-| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt. In jeder Laufart auch, wenn das Werkzeug selbst ganz oben noch in ein bekanntes Teil hineinreicht und darüber fährt |
+| `low_start` | das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt. In jeder Laufart auch, wenn ein Werkzeug selbst ganz oben noch in ein bekanntes oder das eigene Teil hineinreicht und darüber fährt |
 | `zero_from_position` | das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht |
 | `slanting_move` | X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann |
 | `slanting_move_in_air` | dasselbe, aber nach den Schnitten davor über dem Werkstück |
@@ -72,7 +72,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |
-| `depends_on_start` | in dieser Laufart geht es nicht: Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, und sei es erst bei einem späteren Schnitt, es steht nicht fest, wo es zum ersten Mal schneidet, oder es tastet an, und im Probelauf berührt der Taster nichts. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start |
+| `depends_on_start` | in dieser Laufart geht es nicht: Das Programm zählt oder tastet von dort aus, wo das Werkzeug beim Start steht, und sei es erst bei einem späteren Schnitt, es steht nicht fest, wo es zum ersten Mal schneidet, oder es tastet an, und im Probelauf berührt der Taster nichts. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start |
 
 ## Ereignisse
 
