@@ -20,11 +20,13 @@ from config.profile import (
     load_profile,
 )
 from core import machine_data
+from core.commissioning.proof import Proof
 from core.machine_data import (
     MachineFacts,
     TakenOver,
     facts_about,
     folder_of,
+    give_another_name,
     measured_with,
     older_data_for,
     take_over,
@@ -75,6 +77,41 @@ def test_the_simulator_never_shares_with_a_real_machine(
     stehen. Nullpunkte vom Ausprobieren lägen dann an der echten Maschine irgendwo."""
     simulator = load_profile(repository_root / "profiles" / "sim.toml")
     assert _named(mill, simulator.machine_name) != folder_of(simulator.identity, Path("/data"))
+
+
+def test_a_machine_keeps_her_data_under_a_new_name(tmp_path: Path) -> None:
+    """Sonst wären nach einer Berichtigung des Namens alle Nachweise noch einmal zu erbringen."""
+    old, new, newest = (MachineIdentity(name, False) for name in ("Alt", "Neu", "Ganz neu"))
+    folder = folder_of(old, tmp_path)
+    folder.mkdir(parents=True)
+    notes = Notes(
+        proofs={"estop": Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen", {"input": 0})}
+    )
+    (folder / NOTES).write_bytes(notes.as_text())
+    assert facts_about(new, folder_of(new, tmp_path)).is_new
+
+    give_another_name(old, new, tmp_path)
+    give_another_name(new, newest, tmp_path)
+
+    # SAFETY: Ein Ordner und keine Kopie. Auch wer zum alten Profil zurückkehrt, findet, was gilt.
+    assert {folder_of(one, tmp_path) for one in (old, new, newest)} == {folder}
+    facts = facts_about(newest, folder_of(newest, tmp_path))
+    assert (facts.name, facts.proofs, facts.is_new) == ("Ganz neu", 1, False)
+    # Den Simulator desselben Namens betrifft es nicht.
+    assert folder_of(MachineIdentity("Neu", True), tmp_path) != folder
+
+
+def test_what_lay_under_the_new_name_is_set_aside(tmp_path: Path) -> None:
+    """Etwa von einem Versuch, der nie startete. Ein leerer Ordner stünde sonst im Weg."""
+    old, new = MachineIdentity("Alt", False), MachineIdentity("Neu", False)
+    in_the_way = folder_of(new, tmp_path)
+    in_the_way.mkdir(parents=True)
+    (in_the_way / "left").touch()
+
+    give_another_name(old, new, tmp_path)
+
+    assert folder_of(new, tmp_path) == folder_of(old, tmp_path)
+    assert (in_the_way.parent / f"{in_the_way.name}.before-1" / "left").exists()
 
 
 def test_a_placeholder_keeps_to_the_machine_it_stands_for(mill: MachineProfile) -> None:

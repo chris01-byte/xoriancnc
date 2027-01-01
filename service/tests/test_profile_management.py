@@ -164,6 +164,7 @@ def test_the_check_says_whose_data_apply(repository_root: Path, tmp_path: Path) 
         "new": False,
         "tools": 17,
         "systems": ["g54", "g55"],
+        "proofs": 0,
     }
     assert document["warnings"] == []
     # Mit einem Fehler darin beschreibt es noch keine.
@@ -186,13 +187,54 @@ def test_another_machine_begins_from_zero_only_after_a_confirmation(
     (warning,) = manager.validate("neu").warnings
     assert (warning.code, warning.path) == ("new_machine", "machine.name")
     assert warning.message == (
-        "Für die Maschine „Simulatro“ gibt es noch keine Nullpunkte und keine Werkzeuge. Bisher "
-        "gilt „Simulator“. Soll es dieselbe bleiben, im Entwurf wieder diesen Namen eintragen."
+        "Für die Maschine „Simulatro“ gibt es noch keine Nullpunkte, keine Werkzeuge und keine "
+        "Nachweise. Bisher gilt „Simulator“."
     )
+    document = manager.validate("neu").as_document()
+    ApiSchemaValidator().validate_profile_validation(document)
+    assert document["warnings"][0]["asks_for_identity"] is True  # type: ignore[index]
     answer = manager.activate("neu", text)
     assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
     assert warning.message in str(answer.message)
     assert manager.activate("neu", text, [warning.id]).status == "accepted"
+    assert activator.renamed == []
+
+
+def test_the_same_machine_takes_her_data_along(repository_root: Path, tmp_path: Path) -> None:
+    """Ob sie es ist, weiß nur der Bediener."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    activator.in_force = MachineFacts("Simulator", is_simulated=True, proofs=12)
+    text = manager.read("sim").replace('name = "Simulator"', 'name = "Fräse"')
+    manager.put("neu", text)
+    (warning,) = manager.validate("neu").warnings
+
+    # SAFETY: Erst die Warnung, dann die Antwort darauf.
+    assert manager.activate("neu", text, is_the_same_machine=True).status == "rejected"
+    assert activator.renamed == []
+    answer = manager.activate("neu", text, [warning.id], is_the_same_machine=True)
+    assert (answer.status, activator.renamed) == ("accepted", ["Fräse"])
+    # Wonach niemand fragt, darauf braucht es keine Antwort.
+    manager.activate("sim", manager.read("sim"), is_the_same_machine=True)
+    assert activator.renamed == ["Fräse"]
+
+
+def test_without_her_data_the_same_machine_does_not_start(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """# SAFETY: Sie stünde bei null, und er hat gesagt, dass sie das nicht soll."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    activator.in_force = MachineFacts("Simulator", is_simulated=True, systems=("g54",))
+    activator.cannot_rename = True
+    text = manager.read("sim").replace('name = "Simulator"', 'name = "Fräse"')
+    manager.put("neu", text)
+    (warning,) = manager.validate("neu").warnings
+
+    with pytest.raises(ProfileStoreError, match="ließen sich nicht mitnehmen"):
+        manager.activate("neu", text, [warning.id], is_the_same_machine=True)
+
+    assert activator.activated is None
 
 
 def test_with_other_axes_nothing_is_lost_without_a_word(
@@ -714,6 +756,17 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             order["confirmed"] = ids
             confirmed = await session.post(f"{base_url}/fraese/activate", json=order)
             assert confirmed.status == 202, await confirmed.text()
+
+            # Und ob es dieselbe Maschine ist.
+            activator.in_force = MachineFacts("Simulator", is_simulated=True, systems=("g54",))
+            renamed = sim_toml.replace('name = "Simulator"', 'name = "Anders"')
+            await session.put(f"{base_url}/anders", data=renamed)
+            checked = await (await session.post(f"{base_url}/anders/validate")).json()
+            order = {"v": 1, "content": renamed, "same_machine": True}
+            order["confirmed"] = [warning["id"] for warning in checked["warnings"]]
+            answer = await session.post(f"{base_url}/anders/activate", json=order)
+            assert answer.status == 202, await answer.text()
+            assert activator.renamed == ["Anders"]
     finally:
         await server.close()
 
@@ -746,6 +799,8 @@ class _Activator:
         self.in_force = MachineFacts("Simulator", is_simulated=True)
         self.already_there: dict[str, MachineFacts] = {}
         """Was an Maschinen schon eingerichtet ist, nach ihrem Namen."""
+        self.renamed: list[str] = []
+        self.cannot_rename = False
 
     def refusal(self) -> None:
         """Die Maschine ist aus."""
@@ -754,6 +809,11 @@ class _Activator:
         name = profile.machine_name
         new = self.already_there.get(name, MachineFacts(name, not profile.has_card))
         return new, self.in_force
+
+    def is_the_same_machine(self, profile: MachineProfile) -> None:
+        if self.cannot_rename:
+            raise OSError(28, "No space left on device")
+        self.renamed.append(profile.machine_name)
 
     def activate_profile(
         self,

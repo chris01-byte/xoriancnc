@@ -18,7 +18,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Callable, Collection, Coroutine, Mapping
+from collections.abc import Callable, Collection, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -45,7 +45,7 @@ from api.status_reader import StatusReader, StatusSource
 from api.stop_memory import Stop, StopMemory
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
-from core.profile_manager import TOO_LONG, ProfileStoreError
+from core.profile_manager import TOO_LONG, ProfileContent, ProfileStoreError
 from core.program_store import ProgramStoreError
 from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
 from core.texts import seconds_text
@@ -203,7 +203,26 @@ class ProfileManager(Protocol):
     def validate(self, name: str) -> object:
         """Validiere ein Profil vollständig."""
 
-    def activate(self, name: str, content: str, confirmed: Collection[str]) -> object:
+    def content(self, name: str) -> ProfileContent:
+        """Nenne, was darin steht und was die Prüfung dazu sagt."""
+
+    def change(
+        self,
+        name: str,
+        source: str | None,
+        based_on: str | None,
+        changes: Sequence[tuple[str, object]],
+    ) -> ProfileContent:
+        """Ändere einzelne Angaben eines Entwurfs oder lege ihn damit an."""
+
+    def activate(
+        self,
+        name: str,
+        content: str,
+        confirmed: Collection[str],
+        *,
+        is_the_same_machine: bool = False,
+    ) -> object:
         """Beginne den kontrollierten Wechsel auf ein Profil mit genau diesem Wortlaut, dessen
         Warnungen bestätigt sind."""
 
@@ -312,6 +331,8 @@ class StatusWebSocketServer:
                 web.get("/api/v1/log", self._get_log),
                 web.get("/api/v1/log/{month}", self._get_log_file),
                 web.get("/api/v1/profiles", self._list_profiles),
+                web.get("/api/v1/profiles/{name:.*}/values", self._get_profile_values),
+                web.post("/api/v1/profiles/{name:.*}/values", self._change_profile_values),
                 web.post("/api/v1/profiles/{name:.*}/validate", self._validate_profile),
                 web.post("/api/v1/profiles/{name:.*}/activate", self._activate_profile),
                 web.post("/api/v1/profiles/{name:.*}/detect", self._detect_controller),
@@ -954,6 +975,56 @@ class StatusWebSocketServer:
             return self._profile_store_error(error)
         return web.Response(text=text, content_type="text/plain", charset="utf-8")
 
+    async def _get_profile_values(self, request: web.Request) -> web.Response:
+        name = request.match_info["name"]
+        return await self._profile_values(request, lambda manager: manager.content(name))
+
+    async def _change_profile_values(self, request: web.Request) -> web.Response:
+        """Ändere einzelne Angaben eines Entwurfs oder lege ihn damit an."""
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
+        try:
+            document = _parse_json(await request.text())
+            self._schema_validator.validate_profile_change_request(document)
+        except (ValueError, web.HTTPRequestEntityTooLarge):
+            return self._profile_error(
+                "invalid_params",
+                "Der Auftrag nennt nicht, was sich ändern soll. Vielleicht ist die Seite älter als "
+                "der Service. Bitte die Seite neu laden.",
+                status=400,
+            )
+        order = cast(Mapping[str, Any], document)
+        name = request.match_info["name"]
+        changes = [(str(one["path"]), one["value"]) for one in order["changes"]]
+        answer = await self._profile_values(
+            request,
+            lambda manager: manager.change(name, order["from"], order["based_on"], changes),
+        )
+        if answer.status == 200:
+            places = [place for place, _ in changes]
+            more = f" und {len(places) - 5} weitere" if len(places) > 5 else ""
+            text = f"Entwurf {name} geändert: {', '.join(places[:5])}{more}."
+            self._log_change("profile", request, text)
+        return answer
+
+    async def _profile_values(
+        self, request: web.Request, work: Callable[[ProfileManager], ProfileContent]
+    ) -> web.Response:
+        denied = self._require_profile_access(request)
+        if denied is not None:
+            return denied
+        manager = self._require_profile_manager()
+        if isinstance(manager, web.Response):
+            return manager
+        try:
+            content = await asyncio.to_thread(work, manager)
+        except ProfileStoreError as error:
+            return self._profile_store_error(error)
+        document = content.as_document()
+        self._schema_validator.validate_profile_values(document)
+        return web.json_response(document)
+
     async def _put_profile(self, request: web.Request) -> web.Response:
         denied = self._require_profile_access(request)
         if denied is not None:
@@ -1026,8 +1097,13 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            content, confirmed = await self._checked_by_the_operator(request)
-            result = manager.activate(request.match_info["name"], content, confirmed)
+            order = await self._checked_by_the_operator(request)
+            result = manager.activate(
+                request.match_info["name"],
+                order["content"],
+                order["confirmed"],
+                is_the_same_machine=order.get("same_machine", False),
+            )
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         document = _as_profile_document(result)
@@ -1044,7 +1120,7 @@ class StatusWebSocketServer:
         status = 202 if document["status"] == "accepted" else 409
         return web.json_response(document, status=status)
 
-    async def _checked_by_the_operator(self, request: web.Request) -> tuple[str, list[str]]:
+    async def _checked_by_the_operator(self, request: web.Request) -> Mapping[str, Any]:
         """Lies, welchen Wortlaut der Bediener geprüft und welche Warnungen er bestätigt hat."""
         try:
             document = await request.json()
@@ -1055,7 +1131,7 @@ class StatusWebSocketServer:
                 "Vielleicht ist die Seite älter als der Service. Bitte die Seite neu laden.",
                 reason="invalid_params",
             ) from error
-        return str(document["content"]), cast(list[str], document["confirmed"])
+        return cast(Mapping[str, Any], document)
 
     async def _detect_controller(self, request: web.Request) -> web.Response:
         denied = self._require_profile_access(request)
@@ -1343,7 +1419,8 @@ class StatusWebSocketServer:
         return self._profile_manager
 
     def _profile_store_error(self, error: ProfileStoreError) -> web.Response:
-        status = {"not_found": 404, "invalid_params": 400, "busy": 409}.get(error.reason, 500)
+        statuses = {"not_found": 404, "invalid_params": 400, "busy": 409, "table_outdated": 409}
+        status = statuses.get(error.reason, 500)
         return self._profile_error(error.reason, str(error), status=status)
 
     def _profile_error(self, reason: str, message: str, *, status: int) -> web.Response:

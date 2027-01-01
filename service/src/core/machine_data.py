@@ -50,12 +50,37 @@ def folder_of(machine: MachineIdentity, root: Path) -> Path:
     SAFETY: The simulator never shares anything with a real machine, not even under the same name.
     Whoever has made his profile from the one of the simulator would start with its zero points.
     """
+    place = _place_of(machine, root)
+    try:
+        return place.with_name(place.readlink().name)
+    except OSError:
+        return place  # Diesen Namen hatte sie immer schon.
+
+
+def _place_of(machine: MachineIdentity, root: Path) -> Path:
     # Zwei Schreibweisen desselben Namens sehen gleich aus und sind es auch.
     name = " ".join(unicodedata.normalize("NFC", machine.name).lower().split())
     kind = "simulator" if machine.is_simulated else "card"
     digest = hashlib.sha256(f"{kind}\n{name}".encode()).hexdigest()[:8]
     readable = re.sub(r"[^a-z0-9]+", "-", name.translate(_SPELLED_OUT))[:40].strip("-")
     return root / _MACHINES / f"{readable or 'maschine'}-{digest}"
+
+
+def give_another_name(known: MachineIdentity, machine: MachineIdentity, root: Path) -> None:
+    """Lass die Daten der bekannten Maschine auch unter dem neuen Namen gelten.
+
+    Der neue Name zeigt auf denselben Ordner, und der alte bleibt gültig.
+
+    SAFETY: Never a copy. Whoever goes back to the old profile would find the zero points of the day
+    on which somebody renamed the machine.
+    """
+    folder, place = folder_of(known, root), _place_of(machine, root)
+    if os.path.lexists(place):
+        place.rename(_free_name(place))  # Eingerichtet ist dort nichts.
+    place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    place.symlink_to(folder.name)
+    with suppress(OSError):  # Nicht jedes Dateisystem kann das.
+        sync_directory(place.parent)
 
 
 def measured_with(profile: MachineProfile) -> str:
@@ -96,11 +121,13 @@ class MachineFacts:
     """In diesen Nullpunktsystemen liegt ein Nullpunkt."""
     measured_with: str | None = None
     """Mit diesen Achswerten, ``None``, wenn das niemand festgehalten hat."""
+    proofs: int = 0
+    """So viele Nachweise der Inbetriebnahme gibt es (ADR-0042)."""
 
     @property
     def is_new(self) -> bool:
         """Melde, ob hier noch niemand etwas eingerichtet hat."""
-        return self.tools == 0 and not self.systems
+        return self.tools == 0 and not self.systems and not self.proofs
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``profile-management.schema.json``."""
@@ -109,6 +136,7 @@ class MachineFacts:
             "new": self.is_new,
             "tools": self.tools,
             "systems": list(self.systems),
+            "proofs": self.proofs,
         }
 
 
@@ -125,8 +153,8 @@ def facts_about(machine: MachineIdentity, folder: Path) -> MachineFacts:
     notes = None
     with suppress(OSError):
         notes = Notes.from_text((folder / NOTES_FILE_NAME).read_bytes())
-    measured = None if notes is None else notes.measured_with
-    return MachineFacts(machine.name, machine.is_simulated, tools, systems, measured)
+    measured, proofs = (None, 0) if notes is None else (notes.measured_with, len(notes.proofs))
+    return MachineFacts(machine.name, machine.is_simulated, tools, systems, measured, proofs)
 
 
 def will_measure_otherwise(profile: MachineProfile, facts: MachineFacts) -> ProfileWarning | None:
@@ -152,17 +180,17 @@ def is_another_machine(new: MachineFacts, in_force: MachineFacts) -> ProfileWarn
     """Warne, wenn ein Profil bei null beginnt, obwohl an der bisherigen etwas eingerichtet ist.
 
     SAFETY: Whoever has only corrected its name would start from zero points at 0 and without a tool
-    (B-30).
+    (B-30). Only a human knows whether it is the same machine (``give_another_name``).
     """
     if not new.is_new or in_force.is_new or new.is_simulated != in_force.is_simulated:
         return None
     return ProfileWarning(
         "new_machine",
         "machine.name",
-        f"Für die Maschine „{new.name}“ gibt es noch keine Nullpunkte und keine Werkzeuge. Bisher "
-        f"gilt „{in_force.name}“. Soll es dieselbe bleiben, im Entwurf wieder diesen Namen "
-        "eintragen.",
+        f"Für die Maschine „{new.name}“ gibt es noch keine Nullpunkte, keine Werkzeuge und keine "
+        f"Nachweise. Bisher gilt „{in_force.name}“.",
         in_force.name,
+        asks_for_identity=True,
     )
 
 

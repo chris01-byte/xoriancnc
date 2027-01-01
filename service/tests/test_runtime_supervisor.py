@@ -854,6 +854,43 @@ def test_nobody_keeps_the_tool_table_of_the_previous_machine(run) -> None:  # ty
     run(scenario)
 
 
+def test_a_renamed_machine_keeps_her_tools(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Und wer zum alten Profil zurückkehrt, findet sie auch, samt jeder Änderung."""
+
+    async def scenario(plant: Plant) -> None:
+        def tools() -> list[int]:
+            store = plant.supervisor._session.commands._required_tool_table_store()
+            return [tool["tool"] for tool in store.snapshot().as_document()["tools"]]  # type: ignore[index, union-attr]
+
+        async def activate(name: str, **answer: bool) -> None:
+            text = plant.store.read(name)
+            confirmed = [one.id for one in plant.manager.validate(name).warnings]
+            assert plant.manager.activate(name, text, confirmed, **answer).status == "accepted"
+            await plant.until(
+                lambda status: (
+                    status["profile_activation"]
+                    == {"name": name, "state": "ready", "message": None}
+                )
+            )
+
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        plant.supervisor._session.commands._required_tool_table_store().replace([_TOOL])
+        plant.add_profile("neu")
+        plant.add_profile("andere")
+
+        await activate("neu", is_the_same_machine=True)
+        assert tools() == [_TOOL["tool"]]
+        second = {**_TOOL, "tool": 2}
+        plant.supervisor._session.commands._required_tool_table_store().replace([second])
+        await activate("sim")
+        assert tools() == [2]
+        # Ohne diese Antwort ist es eine andere, und dort steckt noch nichts.
+        await activate("andere")
+        assert tools() == []
+
+    run(scenario)
+
+
 def test_messages_arrive_even_while_the_status_is_unreadable(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """Gerade dann muss der Bediener erfahren, dass die Freigabekette abgeschaltet hat."""
 

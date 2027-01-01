@@ -258,7 +258,7 @@ def test_the_address_of_the_computer_gives_no_right(tmp_path: Path, secret: str)
                 assert json.loads(await websocket.recv())["role"] == "operator"
             async with ClientSession() as http:
                 base = f"http://127.0.0.1:{server.bound_port}/api/v1"
-                for path in ("programs", "profiles", "log", "loaded-program"):
+                for path in ("programs", "profiles", "profiles/a/values", "log", "loaded-program"):
                     assert (await http.get(f"{base}/{path}")).status == 403
 
     asyncio.run(scenario())

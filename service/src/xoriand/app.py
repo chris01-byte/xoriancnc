@@ -46,6 +46,7 @@ from core.machine_data import (
     TakenOver,
     facts_about,
     folder_of,
+    give_another_name,
     older_data_for,
     take_over,
 )
@@ -776,6 +777,13 @@ class RuntimeSupervisor:
         now = self._session.profile
         return self._facts_about(profile), self._facts_about(now)
 
+    def is_the_same_machine(self, profile: MachineProfile) -> None:
+        """Lass die Daten der jetzigen Maschine auch unter dem Namen aus dem Profil gelten."""
+        known, new = self._session.profile.identity, profile.identity
+        give_another_name(known, new, self._data_root)
+        text = f"Die Maschine „{known.name}“ heißt jetzt „{new.name}“. Ihre Daten gelten weiter."
+        record("profile", "info", text, before=known.name, after=new.name)
+
     def _facts_about(self, profile: MachineProfile) -> MachineFacts:
         folder = self._data_directory_for(profile)
         old = self._runtime_directory_for(profile), self._configured_runtime_directory
@@ -838,7 +846,11 @@ class RuntimeSupervisor:
         # SAFETY: One folder for each machine, whatever the profile is called. With one for each
         # profile a copy with another speed began without zero points and tools (B-30), with one for
         # all it had those of another machine (B-231).
-        return folder_of(profile.identity, self._configured_runtime_directory or _data_root())
+        return folder_of(profile.identity, self._data_root)
+
+    @property
+    def _data_root(self) -> Path:
+        return self._configured_runtime_directory or _data_root()
 
 
 async def _in_own_thread(work: Callable[[], _Result]) -> _Result:
@@ -896,6 +908,7 @@ _ACTIVITY_NAMES = {
     "homing": "Referenzfahrt",
     "probing": "Antasten",
     "jogging": "Joggen",
+    "setup": "Einrichtbetrieb",
     "program_paused": "Pause",
     "program": "Programm läuft",
     "moving": "Vorgang läuft",

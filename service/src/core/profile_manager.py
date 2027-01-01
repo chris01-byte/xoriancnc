@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 import stat
@@ -17,7 +18,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
-from typing import Any, Final, Literal, Protocol, TypeVar
+from typing import Any, Final, Literal, Protocol, TypeVar, cast
 
 from config.cards import CARDS, is_card_address
 from config.issues import ProfileIssue
@@ -26,8 +27,11 @@ from config.profile import (
     MachineProfile,
     ProfileValidationError,
     ProfileWarning,
+    checked_profile,
     load_profile,
+    still_marked,
 )
+from config.profile_text import EMPTY_PROFILE, ProfileTextError, changed, given
 from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
@@ -63,6 +67,7 @@ ProfileReason = Literal[
     "profile_invalid",
     "confirmation_required",
     "busy",
+    "table_outdated",
     "internal_error",
 ]
 
@@ -107,6 +112,8 @@ class ProfileValidationResult:
     warnings: tuple[ProfileWarning, ...] = ()
     machine: MachineFacts | None = None
     """Deren Nullpunkte und Werkzeuge danach gelten."""
+    confirmed: Collection[str] = ()
+    """Diese Warnungen hat jemand für das geltende Profil derselben Maschine schon bestätigt."""
 
     @property
     def valid(self) -> bool:
@@ -129,10 +136,38 @@ class ProfileValidationResult:
                 for issue in self.errors
             ],
             "warnings": [
-                {"id": warning.id, "path": warning.path, "message": warning.message}
+                {
+                    "id": warning.id,
+                    "path": warning.path,
+                    "message": warning.message,
+                    "confirmed": warning.id in self.confirmed,
+                    **({"asks_for_identity": True} if warning.asks_for_identity else {}),
+                }
                 for warning in self.warnings
             ],
             "machine": None if self.machine is None else self.machine.as_document(),
+        }
+
+
+@dataclass(frozen=True)
+class ProfileContent:
+    """Der Inhalt eines Profils, wie ihn die Seiten unter „Konfiguration“ zeigen (ADR-0042)."""
+
+    descriptor: ProfileDescriptor
+    sha256: str
+    validation: ProfileValidationResult
+    values: Mapping[str, object]
+    unreadable: str | None = None
+
+    def as_document(self) -> dict[str, object]:
+        """Liefere die Form aus ``profile-management.schema.json``."""
+        return {
+            "v": 1,
+            "profile": self.descriptor.as_document(),
+            "sha256": self.sha256,
+            "values": _without_what_json_lacks(self.values),
+            "unreadable": self.unreadable,
+            "validation": self.validation.as_document(),
         }
 
 
@@ -171,6 +206,9 @@ class ProfileActivator(Protocol):
 
     def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
         """Nenne die Maschine, die das Profil beschreibt, und die, die gerade gilt."""
+
+    def is_the_same_machine(self, profile: MachineProfile) -> None:
+        """Das Profil beschreibt die, die gerade gilt, nur unter einem neuen Namen."""
 
     def activate_profile(
         self,
@@ -626,6 +664,16 @@ class ProfileStore:
             )
         return text
 
+    def confirmed_for(self, machine: MachineIdentity) -> Collection[str]:
+        """Nenne die Warnungen, die jemand für das geltende Profil bestätigt hat.
+
+        SAFETY: Only for the same machine. What somebody accepts at one he may not want at another.
+        """
+        in_force = self._state()["in_force"]
+        if not isinstance(in_force, Mapping) or self.machine_in_force != machine:
+            return ()
+        return cast(Collection[str], in_force["confirmed"])
+
     @property
     def machine_in_force(self) -> MachineIdentity | None:
         """Nenne die Maschine, für die zuletzt ein Profil galt, soweit bekannt.
@@ -752,6 +800,10 @@ class ProfileStore:
                 "Es ist kein aktives Profil registriert.", reason="internal_error"
             )
         return active
+
+    def exists(self, name: str) -> bool:
+        """Melde, ob es ein Profil dieses Namens gibt."""
+        return self._path_for(name).exists() or name in self._state()["drafts"]
 
     def path_for(self, name: str) -> Path:
         """Gib den vorhandenen sicheren TOML-Pfad eines Profilnamens zurück."""
@@ -962,11 +1014,70 @@ class ProfileManager:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""
         path = self._store.path_for(name)
         try:
-            profile = load_profile(path)
+            return self._found(name, load_profile(path))
         except ProfileValidationError as error:
             return ProfileValidationResult(name, errors=error.issues)
+
+    def _found(self, name: str, profile: MachineProfile) -> ProfileValidationResult:
         machine, warnings = self._what_follows(profile)
-        return ProfileValidationResult(name, warnings=warnings, machine=machine)
+        return ProfileValidationResult(
+            name,
+            warnings=warnings,
+            machine=machine,
+            confirmed=self._store.confirmed_for(profile.identity),
+        )
+
+    def content(self, name: str) -> ProfileContent:
+        """Nenne, was in einem Profil steht, auch wenn noch etwas fehlt, und was die Prüfung sagt.
+
+        SAFETY: What stands next to a TODO is left out, here and for the check. It is only an
+        example, and the check names the field as missing.
+        """
+        text, descriptor = self._store.read(name), self._store.descriptor(name)
+        digest = _sha256(text.encode("utf-8"))
+        try:
+            found = given(text)
+        except ProfileTextError as error:
+            return ProfileContent(descriptor, digest, self.validate(name), {}, str(error))
+        marked = (still_marked(found.marked_lines),) if found.marked_lines else ()
+        try:
+            checked = self._found(name, checked_profile(found.values, self._store.path_for(name)))
+            if marked:
+                checked = ProfileValidationResult(name, errors=marked)
+        except ProfileValidationError as error:
+            checked = ProfileValidationResult(name, errors=(*marked, *error.issues))
+        return ProfileContent(descriptor, digest, checked, found.values)
+
+    def change(
+        self,
+        name: str,
+        source: str | None,
+        based_on: str | None,
+        changes: Sequence[tuple[str, object]],
+    ) -> ProfileContent:
+        """Trage einzelne Angaben in einen Entwurf ein oder lege ihn damit an.
+
+        ``source`` ist das Profil, von dem es losgeht, ``None`` ein leeres. ``based_on`` ist die
+        Prüfsumme, die der Bediener von ihm vor sich hatte.
+        """
+        with self._writing:
+            if source != name and self._store.exists(name):
+                raise ProfileStoreError(
+                    f"„{name}“ gibt es schon. Bitte einen anderen Namen wählen.",
+                    reason="invalid_params",
+                )
+            text = EMPTY_PROFILE if source is None else self._store.read(source)
+            if source is not None and _sha256(text.encode("utf-8")) != based_on:
+                # SAFETY: Somebody else has changed it meanwhile, and nobody would have read that.
+                raise ProfileStoreError(
+                    f"„{source}“ lautet inzwischen anders. Bitte neu laden und noch einmal ändern.",
+                    reason="table_outdated",
+                )
+            try:
+                self.put(name, changed(text, changes))
+            except ProfileTextError as error:
+                raise ProfileStoreError(str(error), reason="invalid_params") from error
+            return self.content(name)
 
     def _what_follows(
         self, profile: MachineProfile
@@ -977,12 +1088,18 @@ class ProfileManager:
         return machine, (*(one for one in found if one is not None), *profile.warnings)
 
     def activate(
-        self, name: str, content: str, confirmed: Collection[str] = ()
+        self,
+        name: str,
+        content: str,
+        confirmed: Collection[str] = (),
+        *,
+        is_the_same_machine: bool = False,
     ) -> ProfileActivationResult:
         """Beginne den Wechsel auf ein vollständiges Profil, dessen Warnungen bestätigt sind.
 
         ``content`` ist der Wortlaut, den der Bediener geprüft hat. Als aktiv gilt es erst, wenn die
-        Steuerung damit wirklich läuft.
+        Steuerung damit wirklich läuft. ``is_the_same_machine`` ist seine Antwort auf die Warnung,
+        dass es zu ihrem Namen noch keine Daten gibt.
         """
         # SAFETY: First of all. What follows reads and writes, and with a disk that hangs nobody got
         # a „Stopp“ through for 8 s (B-273). While the machine is off, nothing moves meanwhile.
@@ -994,12 +1111,12 @@ class ProfileManager:
         if not self._writing.acquire(blocking=False):
             raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
         try:
-            return self._activate(name, content, confirmed)
+            return self._activate(name, content, confirmed, is_the_same_machine)
         finally:
             self._writing.release()
 
     def _activate(
-        self, name: str, content: str, confirmed: Collection[str]
+        self, name: str, content: str, confirmed: Collection[str], is_the_same_machine: bool
     ) -> ProfileActivationResult:
         path = self._store.path_for(name)
         corrected = self._store.corrected_file
@@ -1041,6 +1158,15 @@ class ProfileManager:
                 reason="confirmation_required",
                 message=_unread(unseen),
             )
+        if is_the_same_machine and any(one.asks_for_identity for one in warnings):
+            try:
+                self._activator.is_the_same_machine(profile)
+            except OSError as error:
+                # SAFETY: Without them it would start at zero, and he has said that it must not.
+                raise ProfileStoreError(
+                    f"Die Daten der Maschine ließen sich nicht mitnehmen. {plain_reason(error)}",
+                    reason="internal_error",
+                ) from error
         is_accepted = False
         stand = _stand_of(content.encode("utf-8"), profile.warnings)
         self._store.begin_activation(name)
@@ -1160,6 +1286,19 @@ def _digest_of_values(content: bytes) -> str:
         values = _with_plain_numbers(tomllib.loads(content.decode("utf-8")))
         content = json.dumps(values, sort_keys=True, default=str).encode()
     return _sha256(content)
+
+
+def _without_what_json_lacks(value: Any) -> Any:
+    """In TOML gibt es auch ein Datum und Unendlich. Beides passt in kein Feld, und die Prüfung
+    nennt es."""
+    if isinstance(value, Mapping):
+        plain = {name: _without_what_json_lacks(one) for name, one in value.items()}
+        return {name: one for name, one in plain.items() if one is not None}
+    if isinstance(value, list):
+        return [_without_what_json_lacks(one) for one in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value if isinstance(value, str | int | float) else None
 
 
 def _sha256(content: bytes) -> str:

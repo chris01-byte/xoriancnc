@@ -110,6 +110,16 @@ class ApiSchemaValidator:
         """Validiere die Antwort auf das Löschen eines Entwurfs."""
         self._validate_definition(document, "profile-management.schema.json", "profile_delete")
 
+    def validate_profile_values(self, document: object) -> None:
+        """Prüfe den Inhalt eines Profils."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_values")
+
+    def validate_profile_change_request(self, document: object) -> None:
+        """Prüfe den Auftrag, einzelne Angaben zu ändern."""
+        self._validate_definition(
+            document, "profile-management.schema.json", "profile_change_request"
+        )
+
     def validate_profile_validation(self, document: object) -> None:
         """Validiere strukturierte Fehler eines vollständigen Profilchecks."""
         self._validate_definition(document, "profile-management.schema.json", "profile_validation")
@@ -145,6 +155,10 @@ class ApiSchemaValidator:
     def validate_zero_history(self, document: object) -> None:
         """Prüfe den Verlauf der Nullpunkte."""
         self._validate_definition(document, "zero.schema.json", "zero_history")
+
+    def validate_commissioning(self, document: object) -> None:
+        """Prüfe die Antwortdaten von ``commissioning.get``."""
+        self._validate_definition(document, "commissioning.schema.json", "document")
 
     def validate_preview(self, document: object) -> None:
         """Validiere eine serverseitig erzeugte Vorschau-Geometrie."""

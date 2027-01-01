@@ -10,6 +10,7 @@ jeweiligen Lizenztexte und Copyright-Hinweise der Distributionen.
 | Python | Service-Laufzeit und Standardbibliothek | PSF-2.0 |
 | aiohttp | HTTP- und WebSocket-Server | Apache-2.0 |
 | jsonschema, referencing | JSON-Schema-Prüfung | MIT |
+| tomlkit | Einzelne Werte im Maschinenprofil ändern, ohne seine Kommentare zu verlieren | MIT |
 | websockets | Diagnoseprogramme unter `tools/`, Tests des Vertrags | BSD-3-Clause |
 | pymodbus, pyserial | rein lesende Modbus-RTU-Telemetrie | BSD-3-Clause |
 | OpenSSL | Verschlüsselung und Zertifikat für das Zusehen im Netz, aus der Distribution | Apache-2.0 |
