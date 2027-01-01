@@ -30,6 +30,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Diagnose                 | `diagnostics`       | Reine Anzeige kuratierter I/O-, Link- und Ereignisinformationen. |
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
 | Eigene HAL-Zeilen        | `custom_hal`        | Zusätzliche Verdrahtung aus `/etc/xoriancnc/custom.hal`. Nur root kann sie ändern (ADR-0028). |
+| Erster Schnitt           | `first_cut`         | Die Stelle, an der ein Programm zum ersten Mal schneidet, soweit man es seiner Bahn ansieht (ADR-0032). |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
@@ -41,7 +42,6 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Netzfreigabe             | `network_access`, `lan_access` | Andere Geräte dürfen zusehen. Eingerichtet wird sie auf dem Rechner in `/etc/xoriancnc/lan-access.toml`, nicht im Profil (ADR-0028). |
 | Freigabekette            | `release`           | Schaltung im Echtzeitteil, die Achsen und Spindel nur bei laufendem Lebenszeichen freigibt (ADR-0024). |
 | Geprüfter Bereich        | `checked_range`     | Fahrbereich aus der Startprüfung. Verlässt eine Achse ihn im Lauf, hält das Programm an (ADR-0025). |
-| Gesperrte Funktion       | `unavailable_functions` | Funktion, die der Service wegen eines bekannten Sicherheitsmangels in jedem Zustand ablehnt. |
 | Handrad                  | `mpg` / `pendant`   | Manuelles Jog-Rad, via HAL angebunden. |
 | HAL                      | `hal`               | Hardware Abstraction Layer von LinuxCNC (Signalverdrahtung). |
 | HostMot2                 | `hostmot2`          | LinuxCNC-Treiberfamilie für Mesa-FPGA-Karten. |
@@ -55,6 +55,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
 | Kiosk                    | `kiosk`             | Vollbild-Bedienoberfläche am lokalen Maschinenrechner. |
+| Laufart                  | `run_mode`, `mode`  | Wie ein Programm läuft: normal, als Probelauf oder mit „Sicher anfahren“ (ADR-0032). Jeder Start nennt sie ausdrücklich. |
 | Laufkopie                | `run_copy`          | Unveränderliche Kopie eines Programms, angelegt beim Laden. Nur sie öffnet LinuxCNC (ADR-0026). |
 | Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
 | Lebenszeichen            | `heartbeat`         | Wechselndes Signal des Maschinenprozesses, alle 20 ms, nur nach einem gelungenen Takt. |
@@ -78,7 +79,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Original                 | `source`            | Gespeichertes Programm, aus dem eine Laufkopie entstand. Es darf sich danach ändern. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Programm                 | `program`           | G-Code-Datei. |
-| Probelauf                | `dry_run`, `z_locked` | Bewusst gewählter Programmlauf mit festgehaltener Z-Achse und gesperrter Spindel. Bis LP-12 gesperrt. |
+| Probelauf                | `dry_run`, `z_locked` | Laufart, bei der Z ganz oben festgehalten ist. X und Y fahren, Spindel und Kühlmittel bleiben aus, und niemand wechselt Werkzeuge (ADR-0032). |
 | Rahmen                   | `frame`             | Was in jeder Ansicht an derselben Stelle steht: Kopfzeile, Istwerte, Tastenreihen (ADR-0035). |
 | Protokoll                | `log`               | Aufzeichnung von Kommandos, Zustandswechseln, Meldungen und Störungen, eine Datei je Monat. |
 | Beobachten               | `observer`          | Rolle im Netz: Status, Meldungen und das geladene Programm sehen, sonst nichts, auch nicht anhalten (ADR-0028). |
@@ -88,6 +89,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Satz / Zeile             | `line`              | Einzelne G-Code-Zeile. |
 | Schließer                | `normally_open`     | Kontakt, der erst beim Auslösen leitet. Ein abgerissener Draht bleibt unbemerkt. |
 | Schrittweite             | `step`              | So weit fährt ein Druck beim Joggen: 0,01, 0,1 oder 1 mm. |
+| Sicher anfahren          | `safe_approach`     | Laufart, bei der Z zuerst ganz nach oben fährt und X und Y dann über den ersten Schnitt. Erst dort beginnt das Programm (ADR-0032). |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
@@ -95,6 +97,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Auslauf                  | `at_rest: false`    | Die Spindel ist ausgeschaltet und dreht noch. |
 | Störungsmeldung          | `fault`             | Signal eines Antriebs oder des Umrichters, dass er nicht mehr kann. Es hält alle Achsen an. |
 | Warnung zum Profil       | `profile_warning`   | Erlaubte Angabe mit Folgen, die der Bediener vor dem Aktivieren einzeln bestätigt. |
+| Z-Sperre                 | `z_lock`            | Baustein im Echtzeitteil, der Z im Probelauf festhält. Sie löst sich erst, wenn LinuxCNC die Achse wieder dort vermutet, wo sie steht, und die Spindel aus ist (ADR-0032). |
 | Zweifelhaftes Werkzeug   | `doubtful_numbers`  | Steckt nach einem abgebrochenen Wechsel vielleicht schon, obwohl LinuxCNC noch mit dem vorigen rechnet. |
 | Referenzschalter         | `home` / `on_switch` | Schalter, an dem eine Achse ihre Maschinenposition findet. `on_switch` nennt Achsen, die nach Augenschein darauf stehen. |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |

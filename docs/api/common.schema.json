@@ -125,9 +125,24 @@
       "required": ["granted", "heartbeat", "card", "drives", "estop_chain"],
       "additionalProperties": false
     },
-    "unavailable_function": {
-      "enum": ["dry_run"],
-      "description": "Gesperrte Funktion: dry_run = Probelauf."
+    "z_lock": {
+      "description": "Probelauf: Der Echtzeitteil hält Z gerade fest, und nichts im Programm bewegt es (ADR-0032). Kommt direkt vom Signal dieser Sperre. position und dtg nennen in Z dann, was das Programm verlangt, nicht, wo die Achse steht. Spindel und Kühlmittel sind so lange gesperrt. null: Z fährt wirklich.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "machine_mm": { "type": "number", "description": "Dort steht Z wirklich, in Maschinenkoordinaten." },
+            "program_tool": { "type": "integer", "minimum": 0, "description": "Mit diesem Werkzeug rechnet das Programm gerade, 0 = keines. Gewechselt wird im Probelauf nicht, in der Spindel bleibt tool.number." }
+          },
+          "required": ["machine_mm", "program_tool"],
+          "additionalProperties": false
+        },
+        { "type": "null" }
+      ]
+    },
+    "run_mode": {
+      "enum": ["normal", "z_locked", "safe_approach"],
+      "description": "Laufart eines Programms (ADR-0032). normal = es beginnt, wo die Achsen stehen; z_locked = Probelauf: Z fährt zuerst ganz nach oben und wird dort festgehalten, Spindel und Kühlmittel bleiben aus, X und Y fahren; safe_approach = „Sicher anfahren“: Z fährt zuerst ganz nach oben, dann fahren X und Y über den ersten Schnitt, und erst dort beginnt es."
     }
   }
 }

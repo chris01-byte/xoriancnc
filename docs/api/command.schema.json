@@ -146,7 +146,7 @@
         },
         {
           "if": { "properties": { "action": { "const": "program.check" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.check" } } }
         },
         {
           "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
@@ -420,6 +420,17 @@
       "required": ["enabled"],
       "additionalProperties": false
     },
+    "params.program.check": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "common.schema.json#/$defs/run_mode",
+          "description": "So soll es laufen. Davon hängt ab, wo es beginnt und wonach die Prüfung fragt."
+        }
+      },
+      "required": ["mode"],
+      "additionalProperties": false
+    },
     "params.program.start": {
       "type": "object",
       "description": "Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Bestätigungen stehen in jedem Start ausdrücklich, nie still aus einer UI-Voreinstellung.",
@@ -429,8 +440,8 @@
           "description": "Kennung aus program_check. Sie verfällt, sobald sich Lage, Nullpunkt, Werkzeug oder Programm ändern können."
         },
         "mode": {
-          "enum": ["normal", "z_locked"],
-          "description": "z_locked = Probelauf mit festgehaltener Z-Achse, bis LP-12 immer not_available."
+          "$ref": "common.schema.json#/$defs/run_mode",
+          "description": "Muss dieselbe sein wie bei der Prüfung, sonst folgt check_outdated."
         },
         "confirmed": {
           "type": "array",

@@ -29,6 +29,7 @@
           { "anyOf": [{ "required": ["mode"] }, { "properties": { "invalid": { "contains": { "const": "mode" } } } }] },
           { "anyOf": [{ "required": ["homed"] }, { "properties": { "invalid": { "contains": { "const": "homed" } } } }] },
           { "anyOf": [{ "required": ["position"] }, { "properties": { "invalid": { "contains": { "const": "position" } } } }] },
+          { "anyOf": [{ "required": ["z_lock"] }, { "properties": { "invalid": { "contains": { "const": "z_lock" } } } }] },
           { "anyOf": [{ "required": ["active_wcs"] }, { "properties": { "invalid": { "contains": { "const": "active_wcs" } } } }] },
           { "anyOf": [{ "required": ["origins"] }, { "properties": { "invalid": { "contains": { "const": "origins" } } } }] },
           { "anyOf": [{ "required": ["tool"] }, { "properties": { "invalid": { "contains": { "const": "tool" } } } }] },
@@ -47,7 +48,6 @@
           { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
           { "anyOf": [{ "required": ["tool_table_checksum"] }, { "properties": { "invalid": { "contains": { "const": "tool_table_checksum" } } } }] },
           { "anyOf": [{ "required": ["profile_activation"] }, { "properties": { "invalid": { "contains": { "const": "profile_activation" } } } }] },
-          { "anyOf": [{ "required": ["unavailable_functions"] }, { "properties": { "invalid": { "contains": { "const": "unavailable_functions" } } } }] },
           { "anyOf": [{ "required": ["axes"] }, { "properties": { "invalid": { "contains": { "const": "axes" } } } }] }
         ]
       }
@@ -107,6 +107,9 @@
           "required": ["machine", "work", "dtg", "shifted", "z_doubt", "measured", "measured_from"],
           "additionalProperties": false
         },
+        "z_lock": {
+          "$ref": "common.schema.json#/$defs/z_lock"
+        },
         "origins": {
           "$ref": "zero.schema.json#/$defs/origins",
           "description": "Benutzte Nullpunktsysteme mit ihrer Null, und eine Prüfsumme des Verlaufs."
@@ -116,7 +119,7 @@
           "type": "object",
           "description": "Was LinuxCNC über das Werkzeug in der Spindel weiß.",
           "properties": {
-            "number": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 = keines." },
+            "number": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 = keines. Im Probelauf bleibt es das von vorher, siehe z_lock.program_tool." },
             "length_offset_active": { "type": "boolean", "description": "true, wenn eine Längenkorrektur gilt (G43)." },
             "length_offset_mm": {
               "type": "number",
@@ -148,7 +151,7 @@
           "properties": {
             "direction": {
               "$ref": "common.schema.json#/$defs/spindle_direction",
-              "description": "Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest."
+              "description": "Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest. Im Probelauf immer stopped: Der Echtzeitteil hält sie zurück, auch wenn das Programm sie einschaltet."
             },
             "at_rest": {
               "type": ["boolean", "null"],
@@ -190,6 +193,10 @@
           "description": "Das geladene Programm.",
           "properties": {
             "state": { "$ref": "common.schema.json#/$defs/program_state" },
+            "mode": {
+              "description": "Laufart des jetzigen oder letzten Laufs. Mit z_locked war es ein Probelauf, und finished heißt dann nicht, dass das Teil fertig ist. null, solange das geladene Programm noch nicht gelaufen ist.",
+              "anyOf": [{ "$ref": "common.schema.json#/$defs/run_mode" }, { "type": "null" }]
+            },
             "name": {
               "description": "Dateiname, null ohne Programm.",
               "anyOf": [
@@ -233,7 +240,7 @@
             }
           },
           "required": [
-            "state", "name", "line", "total_lines", "progress", "path_index", "single_block",
+            "state", "mode", "name", "line", "total_lines", "progress", "path_index", "single_block",
             "remaining_seconds", "remaining_paused", "checksum", "loaded_at", "source"
           ],
           "additionalProperties": false
@@ -306,12 +313,6 @@
           "type": ["string", "null"],
           "pattern": "^[0-9a-f]{64}$",
           "description": "SHA-256 der geltenden Werkzeugtabelle. Ändert sie sich, lädt die UI die Tabelle neu, auch nach einem Profilwechsel; null ohne Tabelle."
-        },
-        "unavailable_functions": {
-          "type": "array",
-          "items": { "$ref": "common.schema.json#/$defs/unavailable_function" },
-          "uniqueItems": true,
-          "description": "Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service."
         },
         "axes": {
           "type": "object",

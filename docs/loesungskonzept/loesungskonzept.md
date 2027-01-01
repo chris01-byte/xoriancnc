@@ -108,14 +108,14 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | **Einstellung im Profil,** 29.12.2026 |
 | E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt | offen |
 | E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
-| E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | offen |
+| E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | **ja,** 01.01.2027 |
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk | **ja,** 26.12.2026 |
 | E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen | offen, bisher so gebaut |
 | E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist | erledigt, nur noch einzuschalten |
 | E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
-| E14 | Soll die Steuerung auf Knopfdruck selbst über das Teil fahren, bevor ein Programm beginnt? | ja, mit einem Knopf „Sicher anfahren“ im Startdialog | Z geht ganz nach oben, dann über den ersten Schnitt, und erst dort beginnt das Programm. Bei Programmen, die mit `G0 Z5` beginnen, entfällt damit rund die Hälfte der Fragen nach anderen Teilen | Der Bediener fährt weiter selbst dorthin oder ändert den Anfang des Programms | offen |
+| E14 | Soll die Steuerung auf Knopfdruck selbst über das Teil fahren, bevor ein Programm beginnt? | ja, mit einem Knopf „Sicher anfahren“ im Startdialog | Z geht ganz nach oben, dann über den ersten Schnitt, und erst dort beginnt das Programm. Bei Programmen, die mit `G0 Z5` beginnen, entfällt damit rund die Hälfte der Fragen nach anderen Teilen | Der Bediener fährt weiter selbst dorthin oder ändert den Anfang des Programms | **ja,** 01.01.2027 |
 
-E7 braucht es vor Etappe 3, E9 vor LP-12, E13 vor LP-16. Sagt der Betreiber zu E14 ja, gehört das zu LP-12.
+E7 braucht es vor Etappe 3, E13 vor LP-16. E9 und E14 gehören beide zu LP-12.
 
 **E1 bis E6 sind seit dem 29.12.2026 keine Entscheidungen für diese eine Maschine mehr.** Die Software soll frei
 verfügbar sein und zu verschiedenen Maschinen passen. Karte, Kontaktart, Schalter, Störungsmeldungen und Ansteuerung

@@ -539,14 +539,24 @@ SAFETY: Wer etwas berührt, steht in `probing.touching`. So lange lehnt der Serv
 getippte Zeile ab, die eine Achse bewegt (`not_available`): LinuxCNC hält eine Fahrt nur an, wo eine Berührung beginnt.
 Ausgenommen sind `G53 G0 Z0`, also ganz nach oben, und ein Werkzeugwechsel, der dasselbe tut.
 
-## Meilenstein 11: Probelauf und Restzeit
+## Laufart und Restzeit
 
-**Der Probelauf ist derzeit gesperrt**, siehe „Gesperrte Funktionen".
+Grundlage ist ADR-0032. `program.check` und `program.start` verlangen ausdrücklich dieselbe Laufart `mode`:
 
-`program.start` verlangt die ausdrückliche Laufart `mode`: `normal` oder `z_locked` für
-den Probelauf mit festgehaltener Z-Achse. Der `program`-Status enthält
-`remaining_seconds` und `remaining_paused`; beide werden ausschließlich vom Service
-bestimmt.
+| `mode` | Bevor das Programm beginnt | Danach |
+|---|---|---|
+| `normal` | nichts | Es läuft, wie es geschrieben ist |
+| `z_locked` | Z fährt ganz nach oben und wird dort gesperrt | X und Y fahren, Z steht, Spindel und Kühlmittel bleiben aus, Werkzeuge wechselt niemand. Am Ende holt die Steuerung die gedachte Achse nach oben, und die Sperre löst sich |
+| `safe_approach` | Z fährt ganz nach oben, dann fahren X und Y über den ersten Schnitt (`first_cut`) | Es läuft, wie es geschrieben ist |
+
+Bei den letzten beiden antwortet der Service auf `program.start`, sobald die erste Fahrt beginnt. Scheitert danach etwas,
+folgt eine Meldung mit `severity: "error"`. `program.state` ist von da an `active`.
+
+SAFETY: Ob gerade ein Probelauf läuft, sagt allein `z_lock`. Es kommt vom Echtzeitteil und gilt auch noch, wenn das
+Programm zu Ende ist und Z für LinuxCNC noch nicht wieder oben steht. So lange ist die Maschine nicht `idle`, und
+`position` nennt in Z die programmierte Höhe. `program.mode` nennt dagegen auch einen Lauf, der vorbei ist.
+
+`program.remaining_seconds` und `remaining_paused` bestimmt ausschließlich der Service.
 
 ## Zugang
 
@@ -664,23 +674,6 @@ bleibt. Von einer Verbindung ohne Bedienrecht steht nur der erste Versuch darin,
 ohne seinen Inhalt. Lange Einzelheiten werden gekürzt (`shortened`). Ist die Datei
 eines Monats 100 MiB groß, nimmt nur noch das Systemjournal Neues auf.
 
-## Gesperrte Funktionen
-
-Funktionen, die nachweislich gefährlich arbeiten, lehnt der Service in jedem
-Maschinenzustand mit `reason: "not_available"` ab. Er nennt sie im Statusfeld
-`unavailable_functions`. Die UI graut die Stellteile aus und zeigt den Grund.
-Ein Eintrag fällt erst weg, wenn die Funktion neu gebaut und am echten
-LinuxCNC geprüft ist.
-
-| Wert | Abgelehnt wird | Grund | Wieder verfügbar mit |
-|---|---|---|---|
-| `dry_run` | `program.start` mit `mode: "z_locked"` | Z fährt auf volle Tiefe (B-01) | LP-12 |
-
-Für `program.start` mit `mode: "normal"` gilt
-unverändert die normale Zulässigkeitsprüfung. Der Befund B-01 steht im
-[Prüfbericht](../../audit/2026-12-23/pruefbericht.md), die Pakete im
-[Lösungskonzept](../loesungskonzept/loesungskonzept.md).
-
 ## Regeln
 
 1. **Schema zuerst.** Neue Nachrichten oder Felder werden erst hier
@@ -705,7 +698,8 @@ unverändert die normale Zulässigkeitsprüfung. Der Befund B-01 steht im
    `mode` und `confirmed`. LP-5 hat `sent_at` und `invalid` ergänzt, die Ereignisse `error`,
    `warning` und `info` zu `message` zusammengelegt und `tool_change_request` und
    `tool_table_changed` durch Felder des Status ersetzt. LP-6 hat `event.ack` durch
-   `tool_change.confirm` ersetzt. `v` bleibt 1.
+   `tool_change.confirm` ersetzt. LP-12 hat `unavailable_functions` entfernt, denn keine Funktion ist mehr
+   gesperrt, und `program.check` verlangt seither `mode`. `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 

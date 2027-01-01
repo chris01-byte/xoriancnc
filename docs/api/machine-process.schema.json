@@ -345,9 +345,22 @@
         "height_confirmed": {
           "type": "boolean",
           "description": "Der Bediener hat bestätigt, dass der Fräser in dieser Höhe frei ist (low_start). Läuft das Programm zu Ende, ist run_interrupted danach false."
+        },
+        "mode": { "$ref": "common.schema.json#/$defs/run_mode" },
+        "begin_at": {
+          "description": "Nur bei safe_approach: Über dieser Stelle beginnt das Programm, in Maschinenkoordinaten von X und Y. Sonst null, und es beginnt, wo die beiden stehen.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
+              "required": ["x", "y"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
         }
       },
-      "required": ["revision", "checked_range", "tool_confirmed", "height_confirmed"],
+      "required": ["revision", "checked_range", "tool_confirmed", "height_confirmed", "mode", "begin_at"],
       "additionalProperties": false
     },
     "checked_range": {
@@ -517,6 +530,9 @@
           "required": ["machine", "work", "dtg", "shifted"],
           "additionalProperties": false
         },
+        "z_lock": {
+          "$ref": "common.schema.json#/$defs/z_lock"
+        },
         "commanded_position": {
           "$ref": "common.schema.json#/$defs/position",
           "description": "Solllage der Achsen in Maschinenkoordinaten. Von hier beginnt ein Programm; position.machine nennt die gemessene Lage."
@@ -541,7 +557,11 @@
         "tool": {
           "type": "object",
           "properties": {
-            "number": { "type": "integer", "minimum": 0 },
+            "number": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Was in der Spindel steckt. Im Probelauf und bis zum Abgleich danach ist es das von vorher, auch wenn LinuxCNC gerade mit einem anderen rechnet."
+            },
             "length_offset_active": { "type": "boolean" },
             "length_offset_mm": { "type": "number" }
           },
@@ -570,7 +590,14 @@
         "program": {
           "type": "object",
           "properties": {
-            "state": { "$ref": "common.schema.json#/$defs/program_state" },
+            "state": {
+              "$ref": "common.schema.json#/$defs/program_state",
+              "description": "active auch schon, während Z für einen Probelauf oder safe_approach nach oben fährt."
+            },
+            "mode": {
+              "description": "Laufart des jetzigen oder letzten Laufs dieses Programms; null, solange es noch nicht gelaufen ist.",
+              "anyOf": [{ "$ref": "common.schema.json#/$defs/run_mode" }, { "type": "null" }]
+            },
             "name": {
               "anyOf": [{ "$ref": "common.schema.json#/$defs/program_name" }, { "type": "null" }]
             },
@@ -586,11 +613,11 @@
               "description": "Weg, den die Achsen seit dem letzten Programmstart gefahren sind. Daran erkennt der Service, im wievielten Durchlauf einer Schleife das Programm ist."
             }
           },
-          "required": ["state", "name", "path", "line", "single_block", "travelled_mm"],
+          "required": ["state", "mode", "name", "path", "line", "single_block", "travelled_mm"],
           "additionalProperties": false
         },
         "tool_change": {
-          "description": "Offene Anforderung, solange activity tool_change ist, sonst null.",
+          "description": "Offene Anforderung, solange activity tool_change ist, sonst null. Im Probelauf immer null: Dort bestätigt der Maschinenprozess jede selbst, und niemand wechselt.",
           "anyOf": [{ "$ref": "#/$defs/tool_change" }, { "type": "null" }]
         },
         "aborted_change": {
@@ -625,7 +652,7 @@
         "feed_rate_set": { "type": "number", "minimum": 0 }
       },
       "required": [
-        "machine_state", "mode", "homed", "home_switches", "position", "commanded_position", "active_wcs",
+        "machine_state", "mode", "homed", "home_switches", "position", "z_lock", "commanded_position", "active_wcs",
         "tool_offset", "offsets", "revision", "finished_command",
         "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "probing", "active_gcodes",
         "active_mcodes", "feed_rate_set"
