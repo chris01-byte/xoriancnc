@@ -25,6 +25,11 @@ pytestmark = [
 ]
 
 
+_SPINDLE_AND_COOLANT = 1 << 16 | 1 << 17 | 0b1111
+"""``SPINENA``, ``SPINDIR`` und die ersten vier Ausgänge. Die Freigaben der Achsen liegen weiter
+hinten."""
+
+
 @pytest.mark.parametrize("board", BOARDS)
 def test_the_driver_takes_what_the_generator_writes(tmp_path: Path, board: str) -> None:
     """Jeder Name, jede Einheit und jedes Vorzeichen: Was ankommt, sagt hier die Karte selbst."""
@@ -54,6 +59,34 @@ def test_the_driver_takes_what_the_generator_writes(tmp_path: Path, board: str) 
         mill.accept("machine.disable")
         mill.wait(lambda: world.outputs == 0, "alles aus", 2.0)
         assert world.analog == 0
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_in_a_dry_run_not_one_step_reaches_z(tmp_path: Path, board: str) -> None:
+    """# SAFETY: P13. Gezählt wird, was an den Klemmen der Karte ankommt: kein Schritt für Z, und
+    weder Spindel noch Kühlmittel schalten je ein. Ohne „Drehzahl erreicht“ wartet sonst jeder
+    Vorschub, hier nicht (ADR-0032)."""
+    with DriverRig(tmp_path, board) as mill:
+        mill.make_ready()
+        mill.move("G53 G0 X10 Y10 Z-12")
+        mill.load_program("M3 S6000\nM8\nG0 X20 Y20 Z-20\nG1 Z-25 F900\nG1 X40 F1500\nM2\n")
+        mill.accept("program.start", mode="z_locked")
+        mill.wait(lambda: mill.machine["z_lock"] is not None, "gesperrt", 10.0)
+        seen, began_at = [], time.monotonic()
+        while mill.activity != "idle":
+            seen.append((mill.place(0), mill.place(2), mill.world.outputs & _SPINDLE_AND_COOLANT))
+            time.sleep(0.002)
+            assert time.monotonic() < began_at + 30.0, "Das Programm kommt nicht voran."
+
+        across, up, outputs = zip(*seen, strict=True)
+        assert set(up) == {up[0]}
+        assert up[0] == pytest.approx(0.0, abs=0.01)
+        assert max(across) == pytest.approx(40.0, abs=0.05)
+        assert set(outputs) == {0}
+        assert mill.machine["program"]["state"] == "finished"  # type: ignore[index]
+
+        mill.move("G53 G0 Z-5")
+        assert mill.place(2) == pytest.approx(-5.0, abs=0.01)
 
 
 def test_inputs_reach_the_control_the_right_way_round(tmp_path: Path) -> None:

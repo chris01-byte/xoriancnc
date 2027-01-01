@@ -24,6 +24,7 @@ from tests.hal.observer import (
     Sample,
 )
 from tests.hal.rig import ESTOP_CHAIN, Rig, halcmd
+from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -254,6 +255,66 @@ def test_without_power_the_tool_comes_right_after_homing(rig: Rig, observer: Obs
     rig.make_ready()
     assert halcmd("getp", "iocontrol.0.tool-number") == "1"
     assert rig.runtime.machine["offsets"]["tool"]["z"] == pytest.approx(10.0)  # type: ignore[index]
+
+
+# ---- Vom Startdialog aus -------------------------------------------------------------------------
+
+_HIGH = "G54\nG43 H1\nM3 S3000\nG0 X0 Y0\nG0 Z5\nG1 Z-2 F900\nG1 X30\nG0 Z10\nM2\n"
+_FLAT = "G55\nG43 H1\nM3 S3000\nG0 Z5\nG0 X5 Y5\nG1 Z-2 F900\nG1 X30\nG0 Z5\nM2\n"
+
+
+def test_beside_a_high_part_the_safe_approach_leaves_no_question(
+    rig: Rig, observer: Observer
+) -> None:
+    """Der Fall, für den es gedacht ist: Das erste Programm endet über dem hohen Teil, und das
+    zweite beginnt mit „G0 Z5“ am flachen. Ohne „Sicher anfahren“ führe es 30 mm tief hinein."""
+    rig.move("G10 L2 P1 X60 Y60 Z-60 R0")
+    rig.move("G10 L2 P2 X200 Y60 Z-95 R0")
+    with Workplace(rig) as workplace:
+        workplace.forget()
+        assert workplace.run_to_the_end(_HIGH) == "finished"
+        workplace.load(_FLAT)
+        assert codes(workplace.check()) == ["low_start"]
+        check = workplace.check("safe_approach")
+        assert codes(check) == []
+        assert check["first_cut"] == {"x_mm": pytest.approx(5.0), "y_mm": pytest.approx(5.0)}
+
+        begin = time.monotonic()
+        assert workplace.start(check)["status"] == "accepted"
+        assert workplace.finish() == "finished"
+        assert workplace.program["mode"] == "safe_approach"
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    beside = [sample for sample in samples if sample.x < 204.0]
+    assert beside and min(sample.pins[REAL_Z] for sample in beside[20:]) > -50.0
+    assert min(sample.pins[REAL_Z] for sample in samples) == pytest.approx(-87.0, abs=0.1)
+
+
+def test_a_dry_run_asks_for_no_length_and_remembers_nothing(rig: Rig) -> None:
+    """Danach kommen die Fragen zum echten Start noch alle."""
+    with Workplace(rig) as workplace:
+        workplace.forget()
+        text = "G49\nM3 S3000\nG0 X20 Y20 Z-20\nG1 Z-40 F900\nG1 X60\nM2\n"
+        workplace.load(text)
+        asked = codes(workplace.check())
+        assert "tool_length_unused" in asked
+        assert codes(workplace.check("z_locked")) == []
+        places = rig.runtime.notes.now.places
+
+        assert workplace.run_to_the_end(text, mode="z_locked") == "finished"
+        assert rig.runtime.notes.now.places == places
+        assert codes(workplace.check()) == asked
+
+
+def test_who_starts_a_dry_run_from_half_way_up_is_told_why_it_cannot(rig: Rig) -> None:
+    """# SAFETY: „G10 L20 Z0“ legte den Nullpunkt sonst ganz nach oben, und dort bliebe er."""
+    with Workplace(rig) as workplace:
+        workplace.load("G10 L20 P1 Z0\nG0 X20 Y20\nG1 Z-5 F900\nG1 X60\nM2\n")
+        for mode in ("z_locked", "safe_approach"):
+            check = workplace.check(mode)  # type: ignore[arg-type]
+            assert codes(check)[0] == "depends_on_start"
+            assert check["findings"][0]["line"] == 1
+            assert workplace.start(check, *codes(check))["reason"] == "start_blocked"
+        assert "depends_on_start" not in codes(workplace.check())
 
 
 # ---- Sicher anfahren -----------------------------------------------------------------------------

@@ -511,3 +511,34 @@ def test_an_outdated_check_moves_nothing(mode: str) -> None:
     bench.run_for(0.5)
     assert bench.machine.lines == []
     assert bench.program["mode"] is None
+
+
+@pytest.mark.parametrize("mode", ["z_locked", "safe_approach"])
+def test_the_range_of_the_program_before_does_not_count_on_the_way(mode: str) -> None:
+    """# SAFETY: Der geprüfte Bereich gilt erst, wenn das Programm beginnt, und nur für dieses. Der
+    vom letzten hielt die Maschine auf dem Weg nach oben an, am echten LinuxCNC gefunden."""
+    bench = _ready([Move(1, 30.0), End(2)], z_mm=-40.0)
+    narrow = {"min": {"x": 0.0, "y": 0.0, "z": -40.0}, "max": {"x": 30.0, "y": 0.0, "z": -40.0}}
+    assert bench.request("program.start", checked_range=narrow)["status"] == "accepted"
+    bench.run_until("idle")
+    assert bench.program["state"] == "finished"
+
+    wide = {"min": {"x": 30.0, "y": 0.0, "z": 0.0}, "max": {"x": 90.0, "y": 50.0, "z": 0.0}}
+    place = {"x": 90.0, "y": 50.0} if mode == "safe_approach" else None
+    bench.request("program.start", mode=mode, begin_at=place, checked_range=wide)
+    bench.run_for(0.1)
+    bench.run_until("idle")
+    assert bench.events("sequence_failed") == []
+    assert bench.program["state"] == "finished"
+
+
+def test_in_a_dry_run_the_checked_range_counts_as_well() -> None:
+    """Auch Z: LinuxCNC rechnet sie ganz, und was die Prüfung nicht kennt, soll auffallen."""
+    bench = _ready([Move(1, 30.0, z=-30.0), End(2)])
+    checked = {"min": {"x": 0.0, "y": 0.0, "z": -10.0}, "max": {"x": 30.0, "y": 0.0, "z": 0.0}}
+    bench.request("program.start", mode="z_locked", checked_range=checked)
+    bench.wait(lambda: _is_over(bench))
+
+    assert bench.program["state"] == "failed"
+    (text,) = bench.events("sequence_failed")
+    assert str(text).startswith("Achse Z verlässt den geprüften Bereich")

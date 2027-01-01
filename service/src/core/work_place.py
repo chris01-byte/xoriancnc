@@ -801,13 +801,18 @@ class Whereabouts:
     """Hier fräst es, ein Eintrag je Nullpunkt."""
     meetings: tuple[Meeting, ...] = ()
     """Danach fragt der Startdialog, der Reihe nach."""
+    first_cut: Point | None = None
+    """Hier schneidet es zum ersten Mal: Dort steht die Spindel in X und Y, wenn es hinabgeht, und
+    so tief kommt die Spitze dort. ``None``: Es schneidet nirgends."""
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> Whereabouts:
         """Lies es aus JSON."""
+        first_cut = document["first_cut"]
         return cls(
             tuple(map(WorkPlace.from_document, document["places"])),
             tuple(map(Meeting.from_document, document["meetings"])),
+            None if first_cut is None else _point_from(first_cut),
         )
 
 

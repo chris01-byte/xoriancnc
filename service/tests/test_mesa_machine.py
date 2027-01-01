@@ -47,6 +47,35 @@ def test_every_card_starts_homes_and_drives(tmp_path: Path, board: str) -> None:
         assert (mill.release["granted"], mill.io["estop_feedback"]) == (True, True)
 
 
+@pytest.mark.parametrize("board", BOARDS)
+def test_a_dry_run_holds_z_behind_every_card(tmp_path: Path, board: str) -> None:
+    """# SAFETY: P13, auch mit einem Not-Aus mitten im Lauf. Danach glaubt LinuxCNC wieder, was der
+    Antrieb meldet, und nichts springt (ADR-0032)."""
+    with MesaRig(tmp_path, board) as mill:
+        mill.make_ready()
+        mill.move("G53 G0 X10 Y10 Z-12")
+        mill.load_program("M3 S6000\nM8\nG0 X20 Y20 Z-20\nG1 X60 F900\nM2\n")
+        mill.accept("program.start", mode="z_locked")
+        mill.wait(lambda: mill.machine["z_lock"] is not None, "gesperrt", 10.0)
+        top = mill.place(2)
+        assert top == pytest.approx(0.0, abs=0.01)
+        mill.wait(lambda: mill.place(0) > 25.0, "X fährt, ohne auf die Spindel zu warten", 15.0)
+        assert mill.place(2) == pytest.approx(top, abs=1e-6)
+        assert float(halcmd("getp", "joint.2.pos-cmd")) == pytest.approx(-20.0, abs=0.01)
+        assert halcmd("getp", "xorian-flood.and") == "FALSE"
+        assert halcmd("getp", SPINDLE_OUTPUT) == "FALSE"
+
+        mill.tear_wire(ESTOP)
+        mill.until("estop", 5.0)
+        mill.wait(lambda: halcmd("getp", "xorian-z-lock.or") == "FALSE", "frei", 1.0)
+        assert mill.place(2) == pytest.approx(top, abs=1e-4)
+        mill.tear_wire(ESTOP, torn=False)
+        mill.accept("machine.enable")
+        time.sleep(0.2)
+        assert mill.place(2) == pytest.approx(top, abs=1e-4)
+        mill.make_ready()
+
+
 # ---- Was alle Achsen anhält ----------------------------------------------------------------------
 
 

@@ -46,6 +46,7 @@ from core.program_check import (
 )
 from core.program_store import ProgramStore
 from core.route import Route, RouteTracker
+from core.run_beginning import at_the_beginning, why_not_from_there
 from core.run_copy import RunCopies, RunCopy, SourceWatch
 from core.state_machine import (
     AXES,
@@ -53,6 +54,7 @@ from core.state_machine import (
     Activity,
     AxisName,
     MachineState,
+    RunMode,
     check_command,
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
@@ -174,6 +176,20 @@ class _Checked:
     shortened: tuple[OtherLength, ...] = ()
     """Mit diesen Werkzeugen rechnet LinuxCNC kürzer als beim Nullen, und er bestätigt es."""
 
+    @property
+    def is_real(self) -> bool:
+        """Melde, ob dabei gefräst wird. Sonst merkt sich der Service nichts davon."""
+        return self.check.mode != "z_locked"
+
+    @property
+    def confirmed_by_running(self) -> Confirmed:
+        """Nenne, was der Bediener weiß, wenn es bis zu seinem Ende läuft.
+
+        SAFETY: After a dry run only what stood in the dialog. He has not seen how deep it goes.
+        """
+        confirmed = self.confirmed
+        return confirmed if self.is_real else replace(confirmed, learned=confirmed.until_then)
+
 
 @dataclass
 class _Run:
@@ -265,8 +281,10 @@ class ProgramRunner:
             self._checks.clear()
             self._new_preview()
 
-    async def check(self, basis: MachineBasis, stored: Iterable[ToolData]) -> dict[str, object]:
-        """Prüfe das geladene Programm von diesem Stand der Maschine aus.
+    async def check(
+        self, basis: MachineBasis, stored: Iterable[ToolData], mode: RunMode
+    ) -> dict[str, object]:
+        """Prüfe das geladene Programm von diesem Stand der Maschine aus, so wie es laufen soll.
 
         ``stored`` sind die Werkzeuge, wie sie in der Werkzeugtabelle stehen.
         """
@@ -282,6 +300,13 @@ class ProgramRunner:
         known = self._machine.zero_points.look(zero, basis.finished_command)
         job = self._job(copy.name, copy.content, basis)
         result: Summary | PreviewError
+        from_here: Summary | PreviewError | None = None
+        if mode != "normal":
+            # SAFETY: Everything below counts from where LinuxCNC will begin to read it.
+            from_here = await self._look_at(job)
+            start = at_the_beginning(basis.start, mode, from_here)
+            basis = replace(basis, start=start, run_interrupted=False)
+            job = self._job(copy.name, copy.content, basis)
         route: Route | None = None
         try:
             preview = await self._previews.render(job, "check")
@@ -324,6 +349,7 @@ class ProgramRunner:
         if any(finding.code.startswith("shift_") for finding in about_zero_points):
             self._machine.zero_points.tells_about_shifts(zero)
         work = result.whereabouts if isinstance(result, Summary) else None
+        origin = self._origin(zero, uses)
         probe = None if self._profile.probe is None else self._profile.probe.tool
         zeroed_with = self._machine.notes.now.zeroed_with
         shorter = shortened(zeroed_with, zero, basis.tools, [use.system for use in uses])
@@ -336,6 +362,10 @@ class ProgramRunner:
                 self._profile.axes,
                 basis.tools,
                 Situation(
+                    mode=mode,
+                    about_the_beginning=None
+                    if from_here is None
+                    else why_not_from_there(mode, from_here, result),
                     about_zero_points=tuple(about_zero_points),
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
@@ -359,11 +389,15 @@ class ProgramRunner:
                     else SpindleUse(),
                 ),
             ),
-            origin=self._origin(zero, uses),
+            origin=origin,
             axes=self._profile.axes,
+            mode=mode,
+            first_cut=None
+            if work is None or work.first_cut is None
+            else origin.in_the_program(*work.first_cut[:2]),
             extents=result.extents if isinstance(result, Summary) else None,
             tools=tools_of(result, basis.tools),
-            tool_changes=result.tool_changes if isinstance(result, Summary) else None,
+            tool_changes=_changes_in(result, mode),
             seconds=seconds_of(
                 result, basis.overrides["feed"] / 100.0, basis.overrides["rapid"] / 100.0
             ),
@@ -391,6 +425,15 @@ class ProgramRunner:
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    async def _look_at(self, job: PreviewJob) -> Summary | PreviewError:
+        """Rechne die Vorschau von hier aus, auch wenn das Programm woanders beginnen wird."""
+        try:
+            return (await self._previews.render(job, "check")).summary
+        except PreviewError as error:
+            return error
+        except PreviewOutdatedError:
+            raise CommandRejectedError("check_outdated") from None
 
     async def _what_matters(
         self, job: PreviewJob, result: Summary | PreviewError, zero: ZeroPoints, known: Known
@@ -486,6 +529,11 @@ class ProgramRunner:
             # Verbindlich vergleicht der Maschinenprozess. Hier geht es um die richtige Antwort:
             # Ein Befund von vorhin sagt nichts mehr.
             raise CommandRejectedError("check_outdated")
+        mode = checked.check.mode
+        if params["mode"] != mode:
+            # SAFETY: Somebody has looked at the findings of a dry run, and the questions about the
+            # depth are not among them.
+            raise CommandRejectedError("check_outdated", "Geprüft ist eine andere Laufart.")
         # SAFETY: The interface greys out the button, but this is what keeps the program from
         # starting.
         blocking = checked.check.blocking
@@ -501,18 +549,23 @@ class ProgramRunner:
             "checked_range": checked.check.checked_range,
             "tool_confirmed": "tool_change_aborted" in confirmed,
             "height_confirmed": "low_start" in confirmed,
+            "mode": mode,
+            "begin_at": None
+            if mode != "safe_approach"
+            else dict(zip("xy", checked.job.start.position_mm, strict=False)),
         }
         # SAFETY: Before it is sent. Even if the answer gets lost, the program may run, and what it
         # changes then is not the doing of the operator.
         zero_points, history = self._machine.zero_points, self._machine.zero_history
         name = checked.check.program
-        zero_points.program_begins(checked.confirmed)
+        zero_points.program_begins(checked.confirmed_by_running)
         history.begins(Cause("program", name))
         notes = self._machine.notes
         places = notes.now.places
-        program = Program.of(name, checked.job.program)
-        has_looked = has_asked_about_the_table(checked.check.findings)
-        notes.change(places=places.with_begun(checked.work, program, has_looked=has_looked))
+        if checked.is_real:
+            program = Program.of(name, checked.job.program)
+            has_looked = has_asked_about_the_table(checked.check.findings)
+            notes.change(places=places.with_begun(checked.work, program, has_looked=has_looked))
         try:
             answer = await self._send("program.start", order, sent_at)
         except CommandRejectedError as error:
@@ -523,7 +576,8 @@ class ProgramRunner:
             raise
         self._checks.clear()
         zero_points.accepted(answer.id)
-        notes.remember_program(name, checked.cuts_in)
+        if checked.is_real:
+            notes.remember_program(name, checked.cuts_in)
         if self._shown_jobs - {checked.job.key}:
             # Mindestens ein Bediengerät zeigt eine Bahn von woanders.
             self._new_preview()
@@ -674,7 +728,7 @@ class ProgramRunner:
             run.progress = run.tracker.progress
         if self._running and not active:
             self._running = False
-            if run is not None and program["state"] == "finished":
+            if run is not None and run.checked.is_real and program["state"] == "finished":
                 self._came_to_its_end(run.checked)
         if not active and activity not in _CHANGING:
             # Im Lauf gilt weiter die Vorschau vom Start: Sie beginnt am Programmanfang. Nach einem
@@ -764,7 +818,14 @@ _NOTHING_LOADED: Final[Mapping[str, object]] = {
 
 
 def _line_and_state(program: Mapping[str, object]) -> dict[str, object]:
-    return {name: program[name] for name in ("state", "name", "line", "single_block")}
+    return {name: program[name] for name in ("state", "mode", "name", "line", "single_block")}
+
+
+def _changes_in(result: Summary | PreviewError, mode: RunMode) -> int | None:
+    """Zähle, wie oft jemand ein Werkzeug wechseln muss, im Probelauf nie."""
+    if isinstance(result, PreviewError):
+        return None
+    return 0 if mode == "z_locked" else result.tool_changes
 
 
 def _rounded(seconds: float | None) -> float | None:

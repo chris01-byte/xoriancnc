@@ -12,6 +12,7 @@ from api.schemas import ApiSchemaValidator
 from core.commands import MachineCommandService
 from core.preview.service import PreviewService
 from core.program_store import ProgramStore
+from core.state_machine import RunMode
 from core.work_place import WorkPlaces
 from core.zero_points import Known
 from tests.fakes import let_him_know, validate_snapshot
@@ -117,9 +118,9 @@ class Workplace:
         self.accept("program.load", name=name)
         self._switches_by_hand = _TURNS_THE_SPINDLE_ON.search(text) is None
 
-    def check(self) -> dict[str, Any]:
+    def check(self, mode: RunMode = "normal") -> dict[str, Any]:
         """Prüfe das geladene Programm und liefere das Ergebnis."""
-        check = self.accept("program.check")["data"]
+        check = self.accept("program.check", mode=mode)["data"]
         _VALIDATOR.validate_program_check(check)
         assert isinstance(check, dict)
         if self._switches_by_hand and "spindle_off" in codes(check):
@@ -136,15 +137,17 @@ class Workplace:
         return self.request(
             "program.start",
             check_id=check["check_id"],
-            mode="normal",
+            mode=check["mode"],
             confirmed=sorted({*confirmed, *({"spindle_off"} if answered else ())}),
         )
 
-    def run_to_the_end(self, text: str, *confirmed: str, seconds: float = 30.0) -> str:
+    def run_to_the_end(
+        self, text: str, *confirmed: str, seconds: float = 30.0, mode: RunMode = "normal"
+    ) -> str:
         """Lade, prüfe und starte ein Programm. Zurück kommt, wie es ausging."""
         self.load(text)
         self.rig.runtime.drain_events()
-        response = self.start(self.check(), *confirmed)
+        response = self.start(self.check(mode), *confirmed)
         assert response["status"] == "accepted", response
         return self.finish(seconds)
 

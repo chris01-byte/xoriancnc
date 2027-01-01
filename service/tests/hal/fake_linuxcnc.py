@@ -171,6 +171,7 @@ def status(activity: str) -> dict[str, object]:
             "homed": {"x": False, "y": False, "z": False},
             "position": {"machine": nowhere, "work": nowhere, "dtg": nowhere, "shifted": False},
             "active_wcs": "g54",
+            "z_lock": None,
             "commanded_position": nowhere,
             "tool_offset": nowhere,
             "offsets": {
@@ -193,6 +194,7 @@ def status(activity: str) -> dict[str, object]:
             "home_switches": {"x": False, "y": False, "z": False},
             "program": {
                 "state": "none",
+                "mode": None,
                 "name": None,
                 "path": None,
                 "line": None,

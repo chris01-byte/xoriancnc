@@ -297,6 +297,7 @@ class Recorder:
         """Der Nullpunkt, der jetzt gilt. ``None``: Er hat sich geändert."""
         self._start = start.position_mm
         self._zero_line: int | None = None
+        self._zero_height_line: int | None = None
         self._system = self._first_system_in_force = start.offsets.system
         """Von hier aus zählt jetzt, was das Programm an Stellen nennt."""
         self._chooses_system = False
@@ -390,6 +391,7 @@ class Recorder:
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             whereabouts=self._trace.result(),
             zero_from_start_line=self._zero_line,
+            height_from_start_line=self._zero_height_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
             lasting_shift=self._lasting_shift(),
             systems=self._systems_used(),
@@ -698,6 +700,8 @@ class Recorder:
                 counts = self._zero_height.stands_as_at_start  # Auch ein paar Schritte daneben.
             if counts and block.has(letter):
                 self._zero_line = self._zero_line or self.line
+                if letter == "z":
+                    self._zero_height_line = self._zero_height_line or self.line
 
     def _follow_zero(self, block: Block) -> None:
         """Rechne mit, woher die Null in Z nach diesem Satz kommt."""

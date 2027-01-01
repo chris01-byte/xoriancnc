@@ -44,12 +44,11 @@ from core.state_machine import (
     COORDINATE_SYSTEMS,
     PROBING_ACTIONS,
     STOPPING_ACTIONS,
-    UNAVAILABLE_FUNCTIONS,
     AxisName,
     ControlState,
     MachineState,
     RejectionReason,
-    check_availability,
+    RunMode,
     check_command,
     check_control,
 )
@@ -249,15 +248,14 @@ class MachineCommandService:
         client_id: str,
         arrived_at: float | None,
     ) -> Mapping[str, object] | None:
-        # SAFETY: Locked functions are rejected before anything touches the machine.
-        _raise_if(check_availability(action, params))
         if action == "tool.table.get":
             return self._tool_table_document()
         if action == "wcs.history.get":
             changes = self._control.zero_history.as_document()
             return {"changes": changes, "problem": self._control.zero_problem}
         if action == "program.check":
-            return await self.programs.check(self._control.basis(), self._stored_tools())
+            mode = cast(RunMode, params["mode"])
+            return await self.programs.check(self._control.basis(), self._stored_tools(), mode)
         if action in STOPPING_ACTIONS:
             # SAFETY: Stopping asks for no state. It only fails if nobody can receive it.
             _raise_if(check_control(self._control.control_state))
@@ -320,7 +318,6 @@ class MachineCommandService:
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
         elif action == "program.start":
-            # Die Laufart ist geprüft. Bis LP-12 gibt es nur den normalen Lauf.
             async with self._alone():
                 await self.programs.start(params, arrived_at)
         elif action == "tool.table.update":
@@ -1083,7 +1080,6 @@ class MachineCommandService:
             "length_reference": lambda: (
                 None if notes.length_reference is None else notes.length_reference.as_document()
             ),
-            "unavailable_functions": lambda: list(UNAVAILABLE_FUNCTIONS),
             "axes": lambda: _axes_document(self._profile),
         }
         for name, read in fields.items():

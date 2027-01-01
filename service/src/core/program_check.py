@@ -5,6 +5,7 @@ Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
@@ -26,7 +27,7 @@ from core.preview.job import (
 )
 from core.preview.program_text import SpindleUse
 from core.preview.spindle_watch import MOST_PLACES
-from core.state_machine import AXES, COORDINATE_SYSTEMS, AxisName
+from core.state_machine import AXES, COORDINATE_SYSTEMS, AxisName, RunMode
 from core.texts import decimal_text, timestamp
 from core.tool_data import (
     SAY_WHAT_IS_IN_IT,
@@ -71,6 +72,7 @@ FindingCode = Literal[
     "unset_parameter",
     "preview_failed",
     "corners_rounded",
+    "depends_on_start",
 ]
 FindingSeverity = Literal["block", "confirm", "note"]
 
@@ -102,6 +104,26 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
 )
 _ONLY_TO_READ: Final[frozenset[FindingCode]] = frozenset(
     {"slanting_move_in_air", "corners_rounded", "shift_ignored"}
+)
+# Das zählt nur, wenn Z wirklich hinabfährt und etwas schneidet. Im Probelauf tut es das nicht.
+_ONLY_WHILE_CUTTING: Final[frozenset[FindingCode]] = frozenset(
+    {
+        "tool_length_zero",
+        "tool_length_mismatch",
+        "tool_length_unused",
+        "tool_data_differs",
+        "tool_length_changed",
+        "tool_change_aborted",
+        "low_start",
+        "slanting_move",
+        "slanting_move_in_air",
+        "tapping",
+        "tapping_cycle",
+        "spindle_off",
+        "spindle_speed_unset",
+        "spindle_speed_limited",
+        "corners_rounded",
+    }
 )
 _ORDER: Final[tuple[FindingSeverity, ...]] = ("block", "confirm", "note")
 # Damit steht nicht fest, wohin die Achsen wirklich fahren.
@@ -188,9 +210,20 @@ SPINDLE_NEVER_REVERSES: Final = (
     "Hier soll die Spindel links herum laufen (M4). Das Profil nennt dafür keinen Ausgang "
     "(spindle.reverse), sie bliebe stehen."
 )
+SPINDLE_STANDS_IN_A_DRY_RUN: Final = (
+    "Hier fährt die Achse im Takt der Spindel (G33, G33.1, G76 oder G95). Im Probelauf steht die "
+    "Spindel, und die Achse wartete ohne Ende auf sie."
+)
 SPINDLE_COUNTS_NO_TURNS: Final = (
     "Hier fährt die Achse im Takt der Spindel (G33, G33.1, G76 oder G95). Dafür müsste LinuxCNC "
     "ihre Umdrehungen zählen, und einen Drehgeber kennt das Profil nicht. Die Achse bliebe stehen."
+)
+_PROBES: Final = (
+    "Das Programm tastet an. Wohin es danach fährt, hängt vom Messwert ab und ist nicht geprüft."
+)
+_TOUCHES_NOTHING: Final = (
+    "Das Programm tastet an. Im Probelauf berührt der Taster nichts: Mit G38.2 und G38.4 endet der "
+    "Lauf dort, nach G38.3 und G38.5 rechnet das Programm mit dem Ende des Suchwegs weiter."
 )
 # Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
 _MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
@@ -269,6 +302,15 @@ class Origin:
     rotation_deg: float
     last_change: Change | None
 
+    def in_the_program(self, x_mm: float, y_mm: float) -> tuple[float, float]:
+        """Rechne eine Stelle der Maschine so um, wie sie im Programm stünde."""
+        angle = math.radians(self.rotation_deg)
+        x, y = x_mm - self.position["x"], y_mm - self.position["y"]
+        return (
+            x * math.cos(angle) + y * math.sin(angle),
+            y * math.cos(angle) - x * math.sin(angle),
+        )
+
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``program.schema.json``."""
         return {
@@ -286,6 +328,11 @@ class Origin:
 class Situation:
     """Womit das Programm begänne."""
 
+    mode: RunMode = "normal"
+    """So soll es laufen. Im Probelauf steht Z, und niemand fräst. Was nur dafür zählt, fragt erst
+    der echte Start."""
+    about_the_beginning: Finding | None = None
+    """Warum es in dieser Laufart nicht geht, siehe :mod:`core.run_beginning`."""
     about_zero_points: tuple[Finding, ...] = ()
     """Was gilt anders, als der Bediener es kennt, und kommt es darauf an? Siehe
     :mod:`core.zero_questions`."""
@@ -338,6 +385,9 @@ class ProgramCheck:
     tools: tuple[tuple[int, float | None], ...] = ()
     tool_changes: int | None = None
     seconds: float | None = None
+    mode: RunMode = "normal"
+    first_cut: tuple[float, float] | None = None
+    """Hier schneidet es zum ersten Mal, in X und Y des Nullpunkts aus ``origin``."""
     check_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
@@ -371,6 +421,10 @@ class ProgramCheck:
         return {
             "check_id": self.check_id,
             "program": self.program,
+            "mode": self.mode,
+            "first_cut": None
+            if self.first_cut is None
+            else {"x_mm": round(self.first_cut[0], 4), "y_mm": round(self.first_cut[1], 4)},
             "findings": [finding.as_document() for finding in self.findings],
             "axes": self._ranges(),
             "tools": [{"tool": number, "length_mm": length} for number, length in self.tools],
@@ -420,7 +474,7 @@ def find_problems(
         findings.extend(_unsupported(preview))
         findings.extend(_beyond_the_spindle(preview, situation))
         findings.extend(_with_the_probe(preview, situation))
-        findings.extend(_travel(preview.extents, axes))
+        findings.extend(_travel(preview.extents, axes, situation.mode))
         findings.extend(_missing(_missing_tools(preview, tools)))
         findings.extend(_lengths(preview, tools, situation.in_spindle, situation.last_tools))
         if preview.tool_table_line is not None:
@@ -448,14 +502,8 @@ def find_problems(
         if preview.slanting_move_in_air is not None:
             findings.append(_slanting_in_air(preview.slanting_move_in_air))
         if preview.probing_line is not None:
-            findings.append(
-                Finding(
-                    "probing",
-                    "Das Programm tastet an. Wohin es danach fährt, hängt vom Messwert ab und ist "
-                    "nicht geprüft.",
-                    preview.probing_line,
-                )
-            )
+            touches = _TOUCHES_NOTHING if situation.mode == "z_locked" else _PROBES
+            findings.append(Finding("probing", touches, preview.probing_line))
         if preview.tapping_line is not None:
             findings.append(
                 Finding(
@@ -492,6 +540,12 @@ def find_problems(
     findings.extend(map(_zeroed_with_a_longer_one, situation.shortened))
     if situation.aborted is not None:
         findings.extend(_doubtful_tool(preview, situation.aborted))
+    if situation.mode == "z_locked":
+        findings = [finding for finding in findings if finding.code not in _ONLY_WHILE_CUTTING]
+        if isinstance(preview, Summary) and preview.sideways_offset is not None:
+            findings.append(_pushed_sideways(preview.sideways_offset))  # Das betrifft X und Y.
+    if situation.about_the_beginning is not None:
+        findings.append(situation.about_the_beginning)
     findings.extend(situation.about_zero_points)
     return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
@@ -551,8 +605,11 @@ def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> 
                 "Ausgang (spindle.reverse).",
                 preview.tapping_cycle_line,
             )
-    if not situation.spindle.counts_turns and preview.synchronized_line is not None:
-        yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
+    if preview.synchronized_line is not None:
+        if situation.mode == "z_locked":
+            yield Finding("spindle_unable", SPINDLE_STANDS_IN_A_DRY_RUN, preview.synchronized_line)
+        elif not situation.spindle.counts_turns:
+            yield Finding("spindle_unable", SPINDLE_COUNTS_NO_TURNS, preview.synchronized_line)
     if preview.surface_speed_line is not None:
         yield Finding("spindle_unable", SPINDLE_FOLLOWS_X, preview.surface_speed_line)
     if preview.orient_line is not None:
@@ -967,6 +1024,8 @@ def _without_preview(error: PreviewError, situation: Situation) -> Finding:
     message = (
         "Verfahrweg, Werkzeuge und Spindel sind nicht geprüft, und auch nicht, ob das Werkzeug "
         f"beim Losfahren in ein höheres Teil fährt. {error}"
+        if situation.mode != "z_locked"
+        else f"Verfahrweg und Werkzeuge sind nicht geprüft. {error}"
     )
     if situation.may_hold_the_probe:
         maybe = "" if situation.in_spindle == situation.probe_tool else "vielleicht "
@@ -975,7 +1034,7 @@ def _without_preview(error: PreviewError, situation: Situation) -> Finding:
 
 
 def _travel(
-    extents: tuple[Extent, Extent, Extent], axes: Mapping[AxisName, AxisProfile]
+    extents: tuple[Extent, Extent, Extent], axes: Mapping[AxisName, AxisProfile], mode: RunMode
 ) -> Iterator[Finding]:
     """Finde Achsen, die ihren Verfahrweg verlassen."""
     # SAFETY: Whatever passes here LinuxCNC has to accept, too. Its limits have the same margin.
@@ -990,10 +1049,12 @@ def _travel(
         )
         for reached, line, outside in ends:
             if outside and line is not None:
+                is_above = axis == "z" and reached > high and mode != "normal"
+                hint = " In dieser Laufart steht Z schon am Anfang ganz oben." if is_above else ""
                 yield Finding(
                     "travel_exceeded",
                     f"Achse {axis.upper()} fährt bis {decimal_text(reached)} mm. Erlaubt sind "
-                    f"{decimal_text(low)} bis {decimal_text(high)} mm.",
+                    f"{decimal_text(low)} bis {decimal_text(high)} mm.{hint}",
                     line,
                 )
 

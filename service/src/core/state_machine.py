@@ -56,7 +56,6 @@ RejectionReason = Literal[
     "internal_error",
 ]
 ControlState = Literal["starting", "connected", "failed"]
-UnavailableFunction = Literal["dry_run"]
 
 AXES: tuple[AxisName, ...] = ("x", "y", "z")
 # In der Reihenfolge, in der LinuxCNC sie ab 1 zählt.
@@ -71,10 +70,6 @@ COORDINATE_SYSTEMS = ("g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2"
 PROGRAM_START_CODES = "G8 G17 G21 G40 G64 P0.05 Q0 G80 G90 G91.1 G94 G97 G98"
 # LinuxCNC überspringt Sätze mit einem Schrägstrich am Anfang, die Vorschau ebenso.
 SKIPS_OPTIONAL_BLOCKS = True
-
-# SAFETY: The dry run moves Z to full depth (finding B-01, audit/2026-12-23). It stays locked until
-# LP-12 has built it anew. Never unlock it by configuration.
-UNAVAILABLE_FUNCTIONS: tuple[UnavailableFunction, ...] = ("dry_run",)
 
 # SAFETY: Allowed in every state, so they never depend on being able to read the state (B-13).
 STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop"})
@@ -210,12 +205,6 @@ _WITHOUT_MACHINE: Mapping[str, RejectionReason] = {
     "off": "not_enabled",
 }
 _BELONGS_TO_A_RUN = frozenset({"program.pause", "program.resume", "tool_change.confirm"})
-
-
-def check_availability(action: str, params: Mapping[str, object]) -> RejectionReason | None:
-    """Lehne Kommandos gesperrter Funktionen unabhängig vom Maschinenzustand ab."""
-    is_dry_run = action == "program.start" and params.get("mode") == "z_locked"
-    return "not_available" if is_dry_run and "dry_run" in UNAVAILABLE_FUNCTIONS else None
 
 
 def check_control(control: ControlState) -> RejectionReason | None:

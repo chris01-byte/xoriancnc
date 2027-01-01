@@ -27,7 +27,6 @@ from core.state_machine import (  # noqa: E402
     COMMAND_RULES,
     KEEPS_THE_CHECK_VALID,
     STOPPING_ACTIONS,
-    check_availability,
 )
 
 Schema = Mapping[str, Any]
@@ -173,8 +172,6 @@ def _commands(contract: Contract, root: Path) -> str:
         name = "params.empty" if f"params.{action}" not in definitions else f"params.{action}"
         effect = effects.get(action)
         lines += ["", f"## `{action}`", ""]
-        if check_availability(action, {}) is not None:
-            lines += ["**Gesperrt.** Der Service lehnt es immer mit `not_available` ab.", ""]
         if effect is not None:
             lines += [f"{effect[0]}.", "", f"Angenommen heißt: {effect[1]}.", ""]
         if description := definitions[name].get("description"):
@@ -231,8 +228,6 @@ def _rule(action: str) -> tuple[str, str, str, str]:
         "wcs.history.get": "immer",
     }
     rule = COMMAND_RULES.get(action)
-    if check_availability(action, {}) is not None:
-        return "nie, gesperrt", NOTHING, NOTHING, NOTHING
     if rule is None:
         keeps = "gilt weiter" if action.endswith(".get") else "verfällt"
         return special[action], "nein", "nein", keeps

@@ -352,6 +352,8 @@ class Summary:
     """Wo es fräst, und woran es dabei zu tief vorbeifährt."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
+    height_from_start_line: int | None = None
+    """Und hier den in Z."""
     zeroed_otherwise: tuple[OtherZero, ...] = ()
     lasting_shift: LastingShift | None = None
     """Es nullt selbst, oder es lässt am Ende eine Verschiebung stehen, mit der es nicht fuhr."""
@@ -454,6 +456,7 @@ class Summary:
             low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
             whereabouts=Whereabouts.from_document(document["whereabouts"]),  # type: ignore[arg-type]
             zero_from_start_line=document["zero_from_start_line"],  # type: ignore[arg-type]
+            height_from_start_line=document["height_from_start_line"],  # type: ignore[arg-type]
             zeroed_otherwise=tuple(
                 OtherZero(**other)
                 for other in document["zeroed_otherwise"]  # type: ignore[attr-defined]

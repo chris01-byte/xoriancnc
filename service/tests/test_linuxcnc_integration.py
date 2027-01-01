@@ -525,7 +525,7 @@ async def _send_accepted(
 
 async def _check_and_start(websocket: ClientConnection, state: dict[str, object]) -> None:
     """Prüfe das geladene Programm und starte es, so wie der Startdialog."""
-    response = await _send(websocket, state, "check", "program.check", {})
+    response = await _send(websocket, state, "check", "program.check", {"mode": "normal"})
     check = response["data"]
     assert isinstance(check, dict), response
     ApiSchemaValidator().validate_program_check(check)

@@ -224,7 +224,7 @@ class Trace:
         if kind == "feed":
             if patch is None:
                 patch = _Patch(self._nth, self._has_arrived, self._unmeasured, entry_mm)
-                patch.line = line
+                patch.line, patch.begins_at = line, begin
                 patch.crossed_mm, patch.came_mm = self._crossed_mm, self._came_mm
                 patch.came_with, patch.came_named_mm = self._crossed_since, self._crossed_mm
                 patch.shown_mm = begin[2] if had_chosen_height and falls else math.inf
@@ -454,7 +454,8 @@ class Trace:
         # So hoch fuhr es auch nach dem letzten Schnitt. Ob dort Luft bleibt, sagt das nicht.
         self._level_mm = level_mm = max(self._level_mm, self._air_mm)
         sites = [site for site in self._sites.values() if site.cuts(level_mm)]
-        own = [(site, patch) for site in sites for patch in site.cuts(level_mm) if patch.is_named]
+        own_cuts = [(site, patch) for site in sites for patch in site.cuts(level_mm)]
+        own = [(site, patch) for site, patch in own_cuts if patch.is_named]
         found = [
             *self._meets_others(own),
             *self._meets_left_parts(own),
@@ -464,7 +465,7 @@ class Trace:
         ]
         found.sort(key=lambda one: one[0])
         places = tuple(site.as_place(level_mm) for site in sites)
-        return Whereabouts(places, tuple(meeting for _, meeting in found))
+        return Whereabouts(places, tuple(meeting for _, meeting in found), _first_of(own_cuts))
 
     def _meets_others(self, own: Sequence[tuple[_Site, _Patch]]) -> Iterator[tuple[int, Meeting]]:
         shown = self._shown_before(own)
@@ -684,6 +685,23 @@ class Trace:
             is_early=nth <= min(self._arrived_at, self._parked_at),
             is_done=is_done,
         )
+
+
+def _first_of(cuts: Sequence[tuple[_Site, _Patch]]) -> Point | None:
+    """Nenne, wo es zum ersten Mal schneidet, und wie tief es an dieser Stelle je kommt.
+
+    Auch eine Stelle, an die der Bediener das Werkzeug gestellt hat. Ob das Programm sie selbst
+    nennt, zeigt sich erst, wenn man es von woanders beginnen lässt (:mod:`core.run_beginning`).
+    Manches kommt im Vorschub herunter und taucht dann weiter ein. Steht es dabei schon über der
+    Stelle, sind das zwei Schnitte, sonst nur einer. So tief wie der tiefste ist es in beiden
+    Fällen.
+    """
+    if not cuts:
+        return None
+    _, first = min(cuts, key=lambda one: one[1].since)
+    x, y, _ = first.begins_at
+    here = [patch.lowest_mm for _, patch in cuts if patch.area.has((x, y))]
+    return x, y, min([first.lowest_mm, *here])
 
 
 class _Spot(NamedTuple):
@@ -1101,6 +1119,7 @@ class _Patch:
         "_x",
         "_y",
         "air_mm",
+        "begins_at",
         "begun_mm",
         "came_mm",
         "came_named_mm",
@@ -1123,6 +1142,8 @@ class _Patch:
     def __init__(self, since: int, is_named: bool, tool: int | None, passed_mm: float) -> None:
         self.since = self.settled_since = since
         self.line = 0
+        self.begins_at: Point = (0.0, 0.0, 0.0)
+        """Hier beginnt es hinabzugehen."""
         self.is_named = is_named
         """An einer Stelle, die es selbst nennt. Wo der Bediener das Werkzeug hingestellt hat, zählt
         nicht."""
@@ -1369,6 +1390,8 @@ class _Patch:
         self._cut_before_mm = max(self.first_cut_mm, other.first_cut_mm)
         self._highest_mm = _NONE_YET
         self.leads_deeper = self.leads_deeper and other.leads_deeper
+        if other.since < self.since:
+            self.begins_at = other.begins_at
         self.since = min(self.since, other.since)
         self.settled_since = min(self.settled_since, other.settled_since)
 

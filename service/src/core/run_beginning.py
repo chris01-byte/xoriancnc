@@ -1,0 +1,95 @@
+"""Wo ein Programm beginnt: hier, ganz oben oder über seinem ersten Schnitt (ADR-0032).
+
+Reine Rechnung. Wer dorthin fährt, ist der Maschinenprozess.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import replace
+from typing import Final
+
+from core.preview.job import PreviewError, StartState, Summary
+from core.program_check import Finding
+from core.state_machine import RunMode
+from core.work_place import Point
+
+_SAME_PLACE_MM: Final = 0.01
+_COUNTS_FROM_HERE: Final = "von dort aus, wo das Werkzeug beim Start steht (G91, G92 oder G10 L20)"
+
+
+def at_the_beginning(
+    start: StartState, mode: RunMode, from_here: Summary | PreviewError
+) -> StartState:
+    """Nenne den Stand der Maschine, bei dem LinuxCNC das Programm zu lesen beginnt.
+
+    ``from_here`` ist die Vorschau, wenn es gleich von hier aus begänne. Steht darin nicht, wo es
+    zum ersten Mal schneidet, bleiben X und Y, wo sie sind.
+    """
+    if mode == "normal":
+        return start
+    x, y, _ = start.position_mm
+    first_cut = _first_cut(from_here)
+    if mode == "safe_approach" and first_cut is not None:
+        x, y, _ = first_cut
+    return replace(start, position_mm=(x, y, 0.0))
+
+
+def why_not_from_there(
+    mode: RunMode, from_here: Summary | PreviewError, from_there: Summary | PreviewError
+) -> Finding | None:
+    """Nenne, warum das Programm in dieser Laufart nicht beginnen darf.
+
+    SAFETY: A program that counts from wherever the tool is mills somewhere else when it begins
+    somewhere else. Following single words through it is not enough, for a place may be calculated.
+    So it is read from both beginnings, and its first cut has to be the same one. In a dry run only
+    the height is another one, but „G10 L20 Z0“ would leave the zero point at the very top.
+    """
+    if mode == "normal":
+        return None
+    here, there = _first_cut(from_here), _first_cut(from_there)
+    if mode == "z_locked":
+        if isinstance(from_there, PreviewError):
+            return None  # X und Y zeigt er trotzdem, und Z steht.
+        # Nur von hier aus: Ganz oben stünde Z auch, wenn ein Programm selbst dorthin fährt.
+        line = None if isinstance(from_here, PreviewError) else from_here.height_from_start_line
+        if line is None and _is_same(here, there):
+            return None
+        return Finding(
+            "depends_on_start",
+            f"Ein Probelauf geht hier nicht: Das Programm zählt seine Höhe {_COUNTS_FROM_HERE}. Im "
+            "Probelauf steht es ganz oben, und dort läge danach vielleicht auch der Nullpunkt.",
+            line,
+        )
+    if isinstance(from_here, PreviewError) or isinstance(from_there, PreviewError):
+        return Finding(
+            "depends_on_start",
+            "„Sicher anfahren“ geht hier nicht: Ohne Vorschau steht nicht fest, wo das Programm "
+            "zum ersten Mal schneidet.",
+        )
+    if here is None:
+        return Finding(
+            "depends_on_start",
+            "„Sicher anfahren“ geht hier nicht: Das Programm schneidet nirgends, und so steht "
+            "nicht fest, wohin es zuerst will.",
+        )
+    line = from_here.zero_from_start_line
+    if line is None and _is_same(here, there):
+        return None
+    return Finding(
+        "depends_on_start",
+        f"„Sicher anfahren“ geht hier nicht: Das Programm zählt {_COUNTS_FROM_HERE}. Von woanders "
+        "fräste es an einer anderen Stelle. Bitte das Werkzeug von Hand dorthin fahren, wo es "
+        "beginnen soll, und normal starten.",
+        line,
+    )
+
+
+def _first_cut(preview: Summary | PreviewError) -> Point | None:
+    return None if isinstance(preview, PreviewError) else preview.whereabouts.first_cut
+
+
+def _is_same(one: Point | None, other: Point | None) -> bool:
+    if one is None or other is None:
+        return one is other
+    return math.dist(one, other) <= _SAME_PLACE_MM

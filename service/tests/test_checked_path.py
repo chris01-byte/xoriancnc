@@ -32,6 +32,7 @@ from core.preview.job import (
 )
 from core.preview.service import PreviewService
 from core.simulator import linuxcnc_available
+from core.state_machine import RunMode
 from core.tool_data import ToolData
 from core.zero_points import (
     NUMBERS,
@@ -44,7 +45,7 @@ from core.zero_points import (
     suspended_number,
 )
 from tests.arc_bench import LOST, ArcBench
-from tests.hal.observer import POSITIONS, Observer
+from tests.hal.observer import POSITIONS, REAL_Z, Z_LOCK, Observer, Sample
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
 from tests.test_operator_model import random_programs
@@ -621,15 +622,42 @@ def test_unusual_programs_run_as_checked(
     """# SAFETY: Was niemand vorhergesehen hat, findet am ehesten der Zufall. In den ersten beiden
     stand die Achse nach einem Wechsel der Einheit bis zu 13 mm neben der gezeigten Bahn. Die
     anderen ließen sich nicht prüfen, und dann läuft ein Programm ohne die Überwachung."""
+    _runs_as_checked(workplace, observer, program, "normal")
+
+
+@pytest.mark.parametrize("mode", ["z_locked", "safe_approach"])
+@pytest.mark.parametrize("program", _RANDOM_PROGRAMS, ids=["first", "second"])
+def test_they_do_so_in_every_mode(
+    workplace: Workplace, observer: Observer, program: dict, mode: RunMode
+) -> None:
+    """# SAFETY: Ein Probelauf und „Sicher anfahren“ beginnen woanders, und von dort hat die Prüfung
+    gerechnet. Im Probelauf fährt LinuxCNC denselben Weg wie sonst, nur die Achse Z nicht."""
+    samples = _runs_as_checked(workplace, observer, program, mode)
+
+    locked = [sample for sample in samples if sample.pins[Z_LOCK]]
+    assert bool(locked) is (mode == "z_locked")
+    places = [sample.pins[REAL_Z] for sample in locked or samples]
+    assert (max(places) - min(places) < 0.001) is (mode == "z_locked")
+
+
+def _runs_as_checked(
+    workplace: Workplace, observer: Observer, program: dict, mode: RunMode
+) -> list[Sample]:
+    """Lass es laufen und vergleiche, wie weit jede Achse kam."""
     for number, (x, y, z, rotation) in program["origins"].items():
         workplace.rig.move(f"G10 L2 P{number} X{x} Y{y} Z{z} R{rotation}")
     workplace.rig.move("G53 G0 X150 Y120 Z-5")
     workplace.load(program["text"])
-    check = workplace.check()
+    check = workplace.check(mode)
     assert "preview_failed" not in codes(check)
 
     begin = time.monotonic()
     assert workplace.start(check, *codes(check))["status"] == "accepted"
+    if mode == "safe_approach":
+        # Der Weg dorthin gehört nicht zum Programm.
+        rig = workplace.rig
+        rig.wait(lambda: rig.machine["mode"] == "auto", "das Programm beginnt", 20.0)
+        begin = time.monotonic()
     while workplace.rig.activity != "idle":
         change = workplace.rig.runtime.tool_change
         if change is not None:
@@ -639,11 +667,15 @@ def test_unusual_programs_run_as_checked(
 
     assert workplace.program["state"] == "finished"
     time.sleep(0.05)
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    if mode == "z_locked":  # Gesperrt wird ganz oben, und dort beginnt es.
+        samples = [sample for sample in samples if sample.pins[Z_LOCK]]
     for name, pin in zip("xyz", POSITIONS, strict=True):
-        places = [sample.pins[pin] for sample in observer.samples() if sample.time >= begin]
+        places = [sample.pins[pin] for sample in samples]
         extent = check["axes"][name]
         assert min(places) == pytest.approx(extent["min_mm"], abs=0.05), name
         assert max(places) == pytest.approx(extent["max_mm"], abs=0.05), name
+    return samples
 
 
 def test_a_circle_right_after_zeroing_runs_to_the_end(workplace: Workplace) -> None:

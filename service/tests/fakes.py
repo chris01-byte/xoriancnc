@@ -41,6 +41,7 @@ from core.state_machine import (
     ControlState,
     MachineState,
     ProgramState,
+    RunMode,
 )
 from core.status_fields import spindle_field
 from core.tool_data import AbortedChange, ToolsInUse, tools_from
@@ -88,6 +89,7 @@ class FakeMachineControl:
         self.homed: dict[AxisName, bool] = {"x": homed, "y": homed, "z": homed}
         self.program: dict[str, object] = {
             "state": program_state,
+            "mode": None,
             "name": "part.ngc" if program_state != "none" else None,
             "path": "/run/programs/part.ngc" if program_state != "none" else None,
             "line": None,
@@ -135,6 +137,8 @@ class FakeMachineControl:
         self.tool_change: Mapping[str, int] | None = None
         self.aborted_change: AbortedChange | None = None
         self.run_interrupted = False
+        self.z_lock: dict[str, float] | None = None
+        """Was die Z-Sperre des Probelaufs meldet."""
         self.probing: dict[str, Any] = {
             "number": 0,
             "running": None,
@@ -240,7 +244,7 @@ class FakeMachineControl:
             name: status[name]
             for name in (
                 *("machine_state", "mode", "homed", "position", "active_wcs", "overrides"),
-                *("program", "active_gcodes", "active_mcodes", "feed_rate_set"),
+                *("program", "active_gcodes", "active_mcodes", "feed_rate_set", "z_lock"),
             )
         } | {
             "spindle": {
@@ -362,6 +366,7 @@ class FakeMachineControl:
                 "dtg": {"x": 0.0, "y": 0.0, "z": 0.0},
                 "shifted": any(self.g92),
             },
+            "z_lock": self.z_lock,
             "active_wcs": self.active_wcs,
             "tool": {
                 "number": self.tool_number,
@@ -487,14 +492,14 @@ class FakeMachineControl:
             if place == self.active_wcs:
                 self.origin = {axis: values[axis] for axis in ("x", "y", "z")}
         elif name == "program.load":
-            self.program.update(state="loaded", **params, line=None, travelled_mm=0.0)
+            self.program.update(state="loaded", mode=None, **params, line=None, travelled_mm=0.0)
         elif name == "program.set_single_block":
             self.program["single_block"] = params["enabled"]
         elif name in {"program.start", "program.resume"}:
             self.activity = "program"
             self.program["state"] = "active"
             if name == "program.start":
-                self.program.update(line=None, travelled_mm=0.0)
+                self.program.update(mode=params["mode"], line=None, travelled_mm=0.0)
         elif name == "program.pause":
             self.activity = "program_paused"
         elif name == "program.stop" and self.program["state"] == "active":
@@ -693,10 +698,10 @@ def stored_programs(directory: Path, *names: str, lines: int = 8) -> ProgramStor
 
 
 async def start_program(
-    service: MachineCommandService, confirmed: Sequence[str] = ()
+    service: MachineCommandService, confirmed: Sequence[str] = (), mode: RunMode = "normal"
 ) -> dict[str, object]:
     """Prüfe und starte das geladene Programm."""
-    checked = await execute(service, "program.check")
+    checked = await execute(service, "program.check", {"mode": mode})
     assert checked["status"] == "accepted", checked
     return await execute(service, "program.start", start_params(checked, confirmed))
 
@@ -705,7 +710,7 @@ def start_params(checked: Mapping[str, object], confirmed: Sequence[str] = ()) -
     """Baue aus der Antwort auf ``program.check`` die Parameter für den Start."""
     check = checked["data"]
     assert isinstance(check, dict)
-    return {"check_id": check["check_id"], "mode": "normal", "confirmed": list(confirmed)}
+    return {"check_id": check["check_id"], "mode": check["mode"], "confirmed": list(confirmed)}
 
 
 async def execute(
@@ -721,6 +726,8 @@ async def execute(
     """
     if action == "tool.table.update":
         params = {"based_on": service.snapshot()["tool_table_checksum"], **(params or {})}
+    elif action == "program.check":
+        params = {"mode": "normal", **(params or {})}
     command = {
         "v": 1,
         "type": "command",

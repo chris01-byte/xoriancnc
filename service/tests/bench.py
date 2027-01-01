@@ -189,6 +189,16 @@ class Bench:
         self.go(z=0.0)
         self.go(*offsets.origin[:2])
 
+    def approach(self, look: Look) -> bool:
+        """Lass die Steuerung „Sicher anfahren“: ganz nach oben, dann über den ersten Schnitt.
+        ``False``: Wo der ist, steht nicht fest."""
+        first_cut = look.work.first_cut
+        if first_cut is None:
+            return False
+        self.go(z=0.0)
+        self.go(*first_cut[:2])
+        return True
+
     def touch(self, x: float, y: float, z: float) -> None:
         """Fahre die Spitze dorthin."""
         self.axes = x, y, z + self.tool.length_mm

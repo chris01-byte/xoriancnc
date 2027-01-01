@@ -1312,6 +1312,8 @@ class Operations:
             )
         before = (program.state, program.mode, program.line)
         self._run = run = ProgramRun(params["height_confirmed"], mode)
+        # SAFETY: On the way there the range of the last program still counted. It ends with it.
+        self._checked_range = None
         program.state, program.mode, program.line = "active", mode, None
         if mode != "normal":
             self._accept_early()
