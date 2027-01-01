@@ -126,8 +126,8 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Startdialog: Fahrbereich und Erlaubtes vertauscht',
-        '              return range === undefined ? null : (\n',
-        '              if (range !== undefined)\n                [range.min_mm, range.max_mm, range.travel_min_mm, range.travel_max_mm] = [\n                  range.travel_min_mm,\n                  range.travel_max_mm,\n                  range.min_mm,\n                  range.max_mm,\n                ];\n              return range === undefined ? null : (\n',
+        '              const range = check.axes?.[axis];\n',
+        '              const real = check.axes?.[axis];\n              const range = real && {\n                min_mm: real.travel_min_mm,\n                max_mm: real.travel_max_mm,\n                travel_min_mm: real.min_mm,\n                travel_max_mm: real.max_mm,\n              };\n',
       ],
     ],
   },
