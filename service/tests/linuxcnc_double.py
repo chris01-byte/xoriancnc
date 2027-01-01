@@ -10,7 +10,9 @@ darauf baut:
 * Ein Fehler im Programm schaltet die Spindel nicht aus.
 * Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
 * „Pause" hält auch eine MDI-Zeile an, und „Weiter" führt sie zu Ende. Wer dazwischen eine neue
-  eingibt, lässt die Maschine trotz der Pause fahren (LP-12).
+  eingibt, lässt die Maschine trotz der Pause fahren (LP-12). Kommt die Pause beim letzten Bremsen,
+  ist die Zeile trotzdem fertig. Gemerkt ist dann „liest noch", auch über einen Moduswechsel hinweg,
+  und „Weiter" liest in Auto das Programm.
 * Der Interpreter liest voraus und rechnet nach einem Abbruch mit anderen Versätzen, als der Status
   nennt. ``G55`` übergeht er, wenn er selbst schon damit rechnet.
 * Eine Suchfahrt mit ``G38.3`` merkt sich, wo der Taster auslöste, und bremst dann nur mit halber
@@ -164,6 +166,14 @@ class Joint:
         """Der untere und der obere Endschalter, wie LinuxCNC sie sieht."""
         lower, upper = self.position <= self.lower_limit, self.position >= self.upper_limit
         return (lower or upper,) * 2 if self.shares_limits else (lower, upper)
+
+    @property
+    def arrives_while_braking(self) -> bool:
+        """Melde, ob es auch dann noch ankommt, wenn es ab jetzt bremst."""
+        if self.travel is None:
+            return True
+        braking_mm = self.travel.speed**2 / (2 * self.acceleration)
+        return abs(self.travel.target - self.position) <= braking_mm
 
     def brake(self, *, share: float = 1.0) -> None:
         """Beginne mit diesem Anteil der Beschleunigung zu bremsen, wenn es das nicht schon tut."""
@@ -541,7 +551,7 @@ class LinuxCncDouble:
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
             self._take_tool(now)
         stands = all(axis.travel is None for axis in self.axes)
-        is_done = stands and self._interp != self.INTERP_PAUSED
+        is_done = stands and not self._way_left
         if self._mdi_moving and is_done and self.requested_tool is None:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
@@ -1084,12 +1094,18 @@ class CommandDouble:
         elif how == machine.AUTO_PAUSE:
             machine._pause()
             self._hold()
+        elif how == machine.AUTO_RESUME and machine._resumes_reading and not machine._blocks:
+            self._open(stepping=False)
         elif how == machine.AUTO_RESUME:
             machine._reads_on = machine._resumes_reading and not paused
             machine._interp, machine.task_paused = machine.INTERP_WAITING, 0
             machine._stepping = machine._motion_step = False
-        elif how == machine.AUTO_RUN or machine._interp == machine.INTERP_IDLE:
+        elif machine._interp == machine.INTERP_IDLE:
             self._open(stepping=how == machine.AUTO_STEP)
+        elif how == machine.AUTO_RUN:
+            machine.report(
+                "can't do that (EMC_TASK_PLAN_RUN) in auto mode with the interpreter waiting"
+            )
         else:
             machine._stepping, machine.task_paused = True, 1
             if paused and machine._block_until is not None:
@@ -1110,14 +1126,19 @@ class CommandDouble:
         """Halte eine MDI-Zeile an. Ohne eine bleibt der Interpreter dabei, dass nichts ansteht."""
         machine = self.machine
         machine.task_paused = 1
-        if machine._mdi_moving and machine._interp != machine.INTERP_PAUSED:
-            machine._way_left = {
-                index: (axis.travel.target, axis.travel.speed)
-                for index, axis in enumerate(machine.axes)
-                if axis.travel is not None
-            }
-            machine._interp = machine.INTERP_PAUSED
-            self._hold()
+        if machine._interp == machine.INTERP_PAUSED:
+            return
+        machine._resumes_reading = machine._mdi_moving
+        if not machine._mdi_moving:
+            return
+        machine._interp = machine.INTERP_PAUSED
+        on_their_way = [(at, axis) for at, axis in enumerate(machine.axes) if axis.travel]
+        if all(axis.arrives_while_braking for _, axis in on_their_way):
+            return
+        machine._way_left = {
+            at: (axis.travel.target, axis.travel.speed) for at, axis in on_their_way if axis.travel
+        }
+        self._hold()
 
     def _go_on_with_the_line(self) -> None:
         machine = self.machine

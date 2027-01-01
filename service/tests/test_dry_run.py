@@ -52,6 +52,11 @@ def _machine(bench: Bench) -> Mapping[str, object]:
     return cast(Mapping[str, object], bench.status["machine"])
 
 
+def _program_in(status: Mapping[str, object]) -> Mapping[str, object]:
+    machine = cast(Mapping[str, object], status["machine"])
+    return cast(Mapping[str, object], machine["program"])
+
+
 def _spindle(bench: Bench) -> Mapping[str, object]:
     """Was der Status über sie sagt, außer der zuletzt genannten Drehzahl."""
     spindle = cast(Mapping[str, object], _machine(bench)["spindle"])
@@ -685,7 +690,14 @@ def test_pause_right_after_start_holds_as_well(mode: str) -> None:
         pause = bench.request("program.pause")
         assert pause["status"] == "accepted", (mode, ticks, pause)
         # Auch der Start ist angenommen. Sonst hieße es nach 10 s, die Steuerung sei ausgefallen.
-        assert bench.answer(start)["status"] == "accepted", (mode, ticks)
+        answer = bench.answer(start)
+        assert answer["status"] == "accepted", (mode, ticks)
+        # Und der Status davor nennt den Lauf schon. Sonst hielte der Service ihn für beendet, und
+        # danach fehlten Fortschritt und Restzeit (B-401).
+        messages = bench.channel.messages
+        before = messages[: messages.index(answer)]
+        last = next(one for one in reversed(before) if one["type"] == "status")
+        assert _program_in(last)["state"] == "active", (mode, ticks)
         bench.run_until("program_paused")
         place_then = [one.position for one in bench.machine.axes]
         # Mehr als bremsen darf danach keine Achse, auch nicht mit der nächsten Zeile.
@@ -697,6 +709,43 @@ def test_pause_right_after_start_holds_as_well(mode: str) -> None:
         bench.run_until("idle")
         assert bench.program["state"] == "finished", (mode, ticks)
         assert bench.events("sequence_failed") == []
+
+
+@pytest.mark.parametrize("single_block", [False, True], ids=["in einem Zug", "Einzelsatz"])
+@pytest.mark.parametrize("mode", ["normal", "z_locked", "safe_approach"])
+def test_only_the_control_begins_the_program(mode: str, single_block: bool) -> None:
+    """# SAFETY: Kam „Pause“ beim letzten Bremsen, war die Fahrt dabei zu Ende, und „Fortsetzen“
+    hieß für LinuxCNC: das Programm lesen. Im Einzelsatz drehte die Spindel, und es fräste los,
+    statt vor der ersten Zeile zu halten (B-397). Gedrückt wird hier in jedem Takt davor."""
+    place = {"x": 130.0, "y": 0.0} if mode == "safe_approach" else None
+    for ticks in range(1, 200):
+        bench = _ready([Move(1, 150.0), End(2)], z_mm=-5.0)
+        machine = bench.machine
+        machine.axes[0].position = 120.0
+        bench.request("program.set_single_block", enabled=single_block)
+        begins = ("auto", machine.AUTO_STEP) if single_block else ("auto", machine.AUTO_RUN, 0)
+        bench.send("program.start", mode=mode, begin_at=place)
+        bench.run_for(0.02 * ticks)
+        if begins in machine.calls:
+            break
+        assert bench.request("program.pause")["status"] == "accepted", ticks
+        bench.run_until("program_paused")
+        bench.run_for(0.5)
+        assert begins not in machine.calls, ticks
+        assert bench.request("program.resume")["status"] == "accepted", ticks
+        if single_block:
+            bench.wait(lambda: begins in machine.calls)  # noqa: B023
+            bench.run_for(2.0)
+            stood_at = {"safe_approach": 130.0}.get(mode, 120.0)
+            assert (bench.activity, machine.axes[0].position) == ("program_paused", stood_at), ticks
+            for _ in range(3):  # Bis vor den Satz, der Satz und das Ende.
+                assert bench.request("program.resume")["status"] == "accepted"
+                bench.run_for(2.0)
+        bench.run_until("idle")
+        assert (bench.program["state"], machine.axes[0].position) == ("finished", 150.0), ticks
+        assert machine.calls.count(("auto", machine.AUTO_RUN, 0)) == (not single_block), ticks
+        assert bench.events("sequence_failed") == [], ticks
+    assert ticks > {"normal": 3, "z_locked": 15, "safe_approach": 30}[mode]
 
 
 @pytest.mark.parametrize("ends", ["program.stop", "machine.disable", "estop"])

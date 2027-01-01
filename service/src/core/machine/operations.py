@@ -666,9 +666,11 @@ class Operations:
         """
         driver, linuxcnc = self._driver, self._driver.linuxcnc
         start.is_on_hold = hold
+        if self._run is None:
+            return  # Noch gleicht es nur ab. Bevor etwas fährt, wartet es.
         # Wer es gestartet hat, wartet noch auf die Antwort, und die Pause dauert vielleicht lange.
         self._accept_early()
-        if hold and driver.now.mode != "manual":  # Vorher fährt noch nichts.
+        if hold:
             start.is_held_by_linuxcnc = True
             driver.run_program(linuxcnc.AUTO_PAUSE)
         elif not hold and start.is_held_by_linuxcnc:
@@ -676,9 +678,14 @@ class Operations:
             start.is_held_by_linuxcnc = False
             driver.run_program(linuxcnc.AUTO_RESUME)
 
+    @property
+    def _is_on_hold(self) -> bool:
+        """Melde, ob der Bediener die Fahrt zum Anfang des Programms angehalten hat."""
+        return self._run is not None and self._operation is not None and self._operation.is_on_hold
+
     def _while_on_hold(self) -> Steps:
         """Warte, bis der Bediener „Fortsetzen“ sagt."""
-        while self._operation is not None and self._operation.is_on_hold:
+        while self._is_on_hold:
             yield
 
     def _jog_speed(self, wanted_mm_min: float) -> float:
@@ -1366,11 +1373,18 @@ class Operations:
         # SAFETY: On the way there the range of the last program still counted. It ends with it.
         self._checked_range = None
         program.state, program.mode, program.line = "active", mode, None
-        if mode != "normal":
+        # Erst jetzt: Wer die Antwort bekommt, rechnet damit, dass ein Programm läuft (B-401).
+        if mode != "normal" or self._is_on_hold:
             self._accept_early()
+        if mode != "normal":
             yield from self._go_to_the_beginning(params["begin_at"])
         if mode == "z_locked":
             yield from self._dry_run.begin()
+        # SAFETY: Before the mode changes. With „resume“ LinuxCNC takes up again what it did at the
+        # pause, and that was reading, namely the typed line. It keeps this in mind beyond a change
+        # of its mode, and in auto it would read the program. The spindle would turn before anybody
+        # has started it (B-397).
+        yield from self._while_on_hold()
         yield from driver.switch_mode("auto")
         yield from self._while_on_hold()
         run.begins()
