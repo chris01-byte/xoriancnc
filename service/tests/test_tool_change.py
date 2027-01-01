@@ -411,6 +411,9 @@ def test_nobody_zeroes_z_with_the_length_of_the_tool_before(workplace: Workplace
     """# SAFETY: Das nächste Programm verlangt T1. Er setzt es ein und drückt erst dann „Stopp“,
     weil Z noch nicht genullt ist. LinuxCNC rechnet weiter mit den 30 mm von T3. Damit genullt, fuhr
     T1 um 20 mm zu tief, ohne eine Frage."""
+    # Ganz oben läge die Oberseite des Teils an der Spindelnase, und T1 führe dort immer hinein.
+    workplace.type("G10 L2 P1 Z-40")
+    workplace.forget()
     workplace.type("M61 Q3")
     workplace.type("G43 H3")
     _start(workplace, "G21 G90\nT1 M6\nG43 H1\nG0 X0 Y0\nG1 Z-15 F3000\nM2\n")
