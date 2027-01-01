@@ -121,7 +121,10 @@ def test_what_a_line_hides_may_be_a_shift(line: str) -> None:
         ("G92 Z0", False),
         ("G92.1", False),
         ("G52 X0", False),
-        ("G43.1 Z50", False),
+        # Diese Zahlen verbraucht der Befehl nicht, oder nicht allein, und LinuxCNC fährt dorthin.
+        ("G92.1 X5", True),
+        ("G43.2 Z50", True),
+        ("G0 G43.1 Z50", True),
         ("T1 M6 G43", False),
         ("M3 S1000", False),
         ("G4 P1 (X10)", False),

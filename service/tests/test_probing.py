@@ -1129,12 +1129,16 @@ def test_a_second_axis_never_goes_on_with_full_speed(direction: str) -> None:
         ("G2 I5", True),
         ("G28", True),
         ("G38.5 Z-20 F100", True),
+        # Beides braucht die Zahl nicht selbst, also fährt LinuxCNC dorthin.
+        ("G92.1 X5", True),
+        ("G43.2 X5", True),
         ("G53 G0 Z0", False),
         ("G53 G1 Z0.000 F500", False),
         ("T1 M6", False),
         ("G55", False),
         ("G10 L2 P1 X5", False),
         ("G52 X0 Y0", False),
+        ("G92 Z0", False),
         ("M5", False),
     ],
 )

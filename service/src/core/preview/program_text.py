@@ -110,8 +110,8 @@ _COMPUTED_SPEED: Final = re.compile(rb"(?<![a-z])s" + _COMPUTED)
 _POLAR: Final = re.compile(rb"[@^]")
 # Wer davon etwas nennt, fährt. Steht kein G dabei, gilt das letzte.
 _ANY_PLACE: Final = re.compile(rb"(?<![a-z])[xyzijk](?!or)|[@^]")
-# Hier sind es nur Zahlen, und nichts bewegt sich.
-_SETS_NUMBERS: Final = re.compile(rb"g0*(?:10|43\.[12]|52|92(?:\.\d)?)(?![\d.])")
+# Hier sind es nur Zahlen, und nichts bewegt sich. Bei G92.1 fährt LinuxCNC dorthin.
+_SETS_NUMBERS: Final = re.compile(rb"g0*(?:10|52|92)(?![\d.])")
 # Hier liest LinuxCNC vor, wo die Achsen gerade stehen.
 _READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:abs_)?[xyzabcuvw]>)")
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")

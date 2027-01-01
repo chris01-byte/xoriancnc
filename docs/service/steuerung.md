@@ -535,6 +535,7 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_known_zero_points.py` | ob der Dialog fragt, wenn ein Programm oder eine MDI-Zeile Nullpunkte verstellt hat, und sonst nicht |
 | `test_operator_model.py` | dasselbe ohne LinuxCNC mit gewürfelten Abläufen, gegen ein Modell dessen, was der Bediener meint |
 | `test_probing_live.py` | jeder Antastablauf gegen ein Teil, dessen Lage feststeht, Joggen und Referenzfahrt am Teil, gerissene Kabel, neue Werkzeuglängen |
+| `test_typed_line_truth.py` | welche getippten Zeilen eine Achse bewegen, verglichen mit LinuxCNCs eigenem Interpreter |
 | `test_contact_model.py` | ohne LinuxCNC: eine Hand, die am Teil drückt, ohne nachzudenken, und wie weit der Taster dabei hineinkommt |
 | `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |

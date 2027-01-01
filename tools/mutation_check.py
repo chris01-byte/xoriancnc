@@ -15098,6 +15098,18 @@ FAULTS: tuple[Mutation, ...] = (
         ":",
     ),
     Mutation(
+        "G92.1 mit einer Stelle dahinter gilt nicht als Fahrt",
+        PROGRAM_TEXT,
+        "(?:10|52|92)(?![\\d.])",
+        "(?:10|52|92)(?!\\d)",
+    ),
+    Mutation(
+        "Eine dynamische Länge und eine Fahrt in einer Zeile gelten nicht als Fahrt",
+        PROGRAM_TEXT,
+        "(?:10|52|92)(?![\\d.])",
+        "(?:10|43\\.[12]|52|92)(?![\\d.])",
+    ),
+    Mutation(
         "Ein Kreis ohne X und Y fällt nicht als Fahrt auf",
         PROGRAM_TEXT,
         "[xyzijk](?!or)|[@^]",
