@@ -509,7 +509,7 @@ for (const [name, size] of Object.entries(screens)) {
 
     test('SAFETY: Vor „Sicher anfahren“ steht ganz da, was frei sein muss', async ({ page }) => {
       // Auf einem quer gehaltenen Telefon lag der Satz halb unter dem gelben Streifen (B-387).
-      await covers['Sicher anfahren'](page);
+      await covers['Sicher anfahren']!(page);
       const told = page.locator('.approach p');
       await expect(told).toContainText(/^Nach oben muss das Werkzeug jetzt frei sein\./);
       const covering = await told.evaluate((element) => {
@@ -520,7 +520,7 @@ for (const [name, size] of Object.entries(screens)) {
           [
             [left + 1, top + 2],
             [right - 1, bottom - 2],
-          ].flatMap(([x, y]) => {
+          ].flatMap(([x = 0, y = 0]) => {
             const hit = document.elementFromPoint(x, y);
             return element.contains(hit) ? [] : [hit?.className ?? 'außerhalb'];
           }),
