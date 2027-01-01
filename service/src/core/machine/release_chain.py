@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -75,6 +76,15 @@ def logic_line(names: Mapping[str, int]) -> str:
     """Lade alle logischen Glieder auf einmal."""
     kinds = ",".join(f"{personality:#x}" for personality in names.values())
     return f"loadrt logic names={','.join(names)} personality={kinds}"
+
+
+def part_lines(*parts: Mapping[str, Sequence[str]]) -> list[str]:
+    """Lade Bausteine, nach ihrer Art zusammengefasst: Ein zweites Mal lädt LinuxCNC keine."""
+    names = defaultdict[str, list[str]](list)
+    for one in parts:
+        for kind, some in one.items():
+            names[kind] += some
+    return [f"loadrt {kind} names={','.join(some)}" for kind, some in names.items()]
 
 
 def load_lines(pulses: Sequence[str] = ()) -> list[str]:

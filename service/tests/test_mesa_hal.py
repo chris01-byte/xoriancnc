@@ -115,10 +115,14 @@ def test_every_step_channel_gets_all_its_times(tmp_path: Path, board: str) -> No
         assert wiring.signal_at(f"{channel}.enable") == wiring.signal_at(
             f"joint.{joint}.amp-enable-out"
         )
-        assert wiring.signal_at(f"{channel}.position-cmd") == wiring.signal_at(
-            f"joint.{joint}.motor-pos-cmd"
-        )
-        assert wiring.source_of(f"joint.{joint}.motor-pos-fb") == f"{channel}.position-fb"
+        # Bei Z liegt in beide Richtungen die Sperre des Probelaufs dazwischen (ADR-0032).
+        there, back = f"{channel}.position-cmd", f"joint.{joint}.motor-pos-fb"
+        if joint == 2:
+            assert wiring.signal_at(there) == wiring.signal_at("xorian-z-to-drive.out")
+            assert wiring.signal_at(back) == wiring.signal_at("xorian-z-to-linuxcnc.out")
+            there, back = "xorian-z-to-drive.in0", "xorian-z-to-linuxcnc.in0"
+        assert wiring.signal_at(there) == wiring.signal_at(f"joint.{joint}.motor-pos-cmd")
+        assert wiring.source_of(back) == f"{channel}.position-fb"
     # Nichts davon bleibt, wie der Treiber es vorgibt.
     assert DRIVER_DEFAULTS["steplen"] == 163830
 
@@ -166,6 +170,7 @@ def test_everything_happens_in_one_cycle_in_the_right_order(tmp_path: Path, boar
 _ORDER = (
     "xorian-drives",
     "xorian-card",
+    "xorian-z-to-linuxcnc",
     "motion-command-handler",
     "motion-controller",
     "xorian-spindle-turns",
@@ -178,6 +183,12 @@ _ORDER = (
     "xorian-coasting",
     "xorian-coasting-there",
     "xorian-speed",
+    "xorian-not-on",
+    "xorian-z-way",
+    "xorian-z-lock",
+    "xorian-z-unlocked",
+    "xorian-z-to-drive",
+    "xorian-flood",
 )
 
 
@@ -445,12 +456,14 @@ def test_drives_may_share_an_inverted_enable(tmp_path: Path) -> None:
 def test_coolant_reaches_its_outputs(tmp_path: Path) -> None:
     wiring = _wiring(tmp_path)
     for name, number in (("flood", 2), ("mist", 3)):
-        assert wiring.pins[f"coolant-{name}"] == [
-            f"iocontrol.0.coolant-{name}",
-            f"hm2_7i76e.0.7i76.0.0.output-{number:02d}",
-        ]
+        output = f"hm2_7i76e.0.7i76.0.0.output-{number:02d}"
+        # Der Probelauf hält es zurück. Dass er es wirklich tut, prüft ``test_z_lock.py``.
+        gate = f"xorian-{name}"
+        assert wiring.signal_at(f"iocontrol.0.coolant-{name}") == wiring.signal_at(f"{gate}.in-00")
+        assert wiring.signal_at("xorian-z-unlocked.nand") == wiring.signal_at(f"{gate}.in-01")
+        assert wiring.pins[gate] == [f"{gate}.and", output]
     dry = _wiring(tmp_path, coolant=None)
-    assert not any("coolant" in line for line in dry.lines)
+    assert not any("coolant" in line or "xorian-flood" in line for line in dry.lines)
 
 
 def test_own_lines_come_last_in_a_file_of_their_own(tmp_path: Path) -> None:

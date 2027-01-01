@@ -63,7 +63,7 @@ class SimulatedPart:
         self.toolsetter: str | None = None
         if profile.probe is None and profile.toolsetter is None:
             return
-        self._find_the_tip()
+        self._find_the_tip(list(profile.axes).index("z"))
         if profile.probe is not None:
             corner = [profile.axes[axis].travel_min_mm for axis in "xy"]
             self.probe = self._build_the_plate(profile.probe, corner[0], corner[1])
@@ -75,28 +75,36 @@ class SimulatedPart:
         """Nenne die logischen Glieder, siehe ``release_chain.gates``."""
         return self._gates
 
+    @property
+    def parts(self) -> dict[str, list[str]]:
+        """Nenne die übrigen Bausteine nach ihrer Art, siehe ``release_chain.part_lines``."""
+        return self._loads
+
     def lines(self) -> list[str]:
-        """Lade, rechne und verdrahte alles, außer die logischen Glieder zu laden."""
+        """Rechne und verdrahte alles. Laden muss es der Generator."""
         if not self._functions:
             return []
         return [
             "",
             "# An imaginary plate on the table and a tool setter, see core/simulated_part.py.",
-            *(f"loadrt {kind} names={','.join(names)}" for kind, names in self._loads.items()),
             *(f"addf {name} servo-thread" for name in self._functions),
             *self._wires,
         ]
 
-    def _find_the_tip(self) -> None:
+    def _find_the_tip(self, joint: int) -> None:
         number = self._part("conv_s32_float", "number")
-        tip = self._part("sum2", "tip")
+        height, tip = self._part("sum2", "height"), self._part("sum2", "tip")
         self._wires += [
             "net xorian-sim-x joint.0.pos-fb",
             "net xorian-sim-y joint.1.pos-fb",
             f"net xorian-sim-tool iocontrol.0.tool-number => {number}.in",
             f"net xorian-sim-number {number}.out => {tip}.in1",
+            "# Where Z really is. In the dry run LinuxCNC believes it to be somewhere else.",
+            f"net J{joint}:pos-fb => {height}.in0",
+            f"net xorian-sim-offset joint.{joint}.motor-offset => {height}.in1",
+            f"setp {height}.gain1 -1",
             "# The longer the tool, the lower its tip.",
-            f"net xorian-sim-z joint.2.pos-fb => {tip}.in0",
+            f"net xorian-sim-z {height}.out => {tip}.in0",
             f"setp {tip}.gain1 {number_text(-_LONGER_PER_NUMBER_MM)}",
             f"setp {tip}.offset {number_text(-_SHORTEST_TOOL_MM)}",
             f"net xorian-sim-tip {tip}.out",

@@ -272,8 +272,8 @@ def test_the_request_of_linuxcnc_clears_the_confirmation(
     # Karte und Antriebe sind zwei weitere Bedingungen der Freigabe.
     assert gates["xorian-gate"] == ("0x102" if controller == "sim" else "0x104")
     # Die Spindel einer Karte braucht außerdem eine Drehzahl, die des Simulators eine Spindel ohne
-    # Taster. An diesen Karten hängt keiner.
-    assert gates["xorian-spindle"] == "0x104"
+    # Taster. An diesen Karten hängt keiner. Und im Probelauf dreht keine.
+    assert gates["xorian-spindle"] == "0x105"
     assert gates["xorian-echo"] == "0x101"
     assert gates["xorian-no-tool-change"] == "0x801"
     for line in (

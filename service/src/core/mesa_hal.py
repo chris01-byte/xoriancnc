@@ -23,6 +23,7 @@ from config.profile_check import STEP_RATE_RESERVE
 from core.machine import release_chain
 from core.machine.probe_signal import ProbeSignal
 from core.machine.release_chain import AND, NAND, NOR, OR, Timing
+from core.machine.z_lock import WHILE_Z_IS_FREE, Z_IS_HELD, ZLock
 from core.mesa_cards import CARD_PINS, CardPins
 
 _LIMIT_PINS: Final = {"min": "neg-lim-sw-in", "max": "pos-lim-sw-in"}
@@ -35,7 +36,7 @@ _HAS_SPEED: Final = "xorian-spindle-has-speed"
 """Dieses Signal sagt, dass die Spindel eine Drehzahl hat, in einer Richtung, in die sie kann."""
 
 
-FEED_GATES: Final[Mapping[str, int]] = {"xorian-not-on": NAND | 1, "xorian-may-feed": OR | 2}
+FEED_GATES: Final[Mapping[str, int]] = {"xorian-not-on": NAND | 1, "xorian-may-feed": OR | 3}
 
 
 def number_text(value: float) -> str:
@@ -55,6 +56,7 @@ def feed_wiring_lines(reached: str) -> list[str]:
         f"net {reached} => xorian-may-feed.in-00",
         "net xorian-spindle-on => xorian-not-on.in-00",
         "net xorian-spindle-not-on xorian-not-on.nand => xorian-may-feed.in-01",
+        f"net {Z_IS_HELD} => xorian-may-feed.in-02",
         "net xorian-feed-allowed xorian-may-feed.or => spindle.0.at-speed",
     ]
 
@@ -75,7 +77,12 @@ class MesaHal:
         """Und das danach, noch vor der Freigabekette."""
         self._last: list[str] = []
         """Und das hinter ihr: Erst jetzt steht fest, was die Spindel wirklich bekommt."""
+        self._at_the_end: list[str] = []
+        """Und das zuletzt, kurz vor der Karte."""
         self._wires: list[str] = []
+        joint = list(profile.axes).index("z")
+        self.lock: Final = ZLock(joint, "z-position", "z-feedback", "xorian-axes-enabled")
+        """Sie hält Z im Probelauf fest."""
         self._sources: dict[int, str] = {}
         """Je Eingang das Signal, das er speist."""
         self.watched: dict[str, str] = {}
@@ -102,7 +109,7 @@ class MesaHal:
         self._spindle()
         self._coolant()
         feeler = self._probes()
-        for_the_spindle = [_HAS_SPEED, *feeler.spindle_conditions]
+        for_the_spindle = [_HAS_SPEED, WHILE_Z_IS_FREE, *feeler.spindle_conditions]
 
         gates = {
             **release_chain.gates(conditions, for_the_spindle),
@@ -128,6 +135,7 @@ class MesaHal:
             *self._after,
             *release_chain.function_lines(),
             *self._last,
+            *self._at_the_end,
             f"addf {card.prefix}.write servo-thread",
             "",
             "# The card watches the computer, and the release chain watches the card.",
@@ -303,10 +311,26 @@ class MesaHal:
         )
         self._wires += [
             f"setp {channel}.control-type 0",
-            f"net {name}-position joint.{joint}.motor-pos-cmd => {channel}.position-cmd",
-            f"net {name}-feedback {channel}.position-fb => joint.{joint}.motor-pos-fb",
+            f"net {name}-position joint.{joint}.motor-pos-cmd",
+            f"net {name}-feedback {channel}.position-fb",
             f"net {name}-enable joint.{joint}.amp-enable-out => {channel}.enable",
         ]
+        if name == "z":
+            self._through_the_lock(f"{channel}.position-cmd")
+            return
+        self._wires += [
+            f"net {name}-position => {channel}.position-cmd",
+            f"net {name}-feedback => joint.{joint}.motor-pos-fb",
+        ]
+
+    def _through_the_lock(self, drive: str) -> None:
+        """Führe Z über die Sperre des Probelaufs zum Antrieb und zurück."""
+        lock = self.lock
+        self._loads += release_chain.part_lines(lock.parts)
+        self._gates |= lock.gates
+        self._before.append(f"addf {lock.to_linuxcnc} servo-thread")
+        self._at_the_end += [f"addf {name} servo-thread" for name in (*lock.decides, lock.to_drive)]
+        self._wires += lock.wires(drive)
 
     def _step_generator(
         self,
@@ -471,11 +495,18 @@ class MesaHal:
         ]
 
     def _coolant(self) -> None:
+        """Schalte die Pumpen. Im Probelauf fräst niemand, und wer zusieht, steht dicht davor."""
         coolant = self._profile.coolant
         for name, terminal in (("flood", coolant.flood), ("mist", coolant.mist)):
             if terminal is not None:
-                pin = self._card.output(terminal)
-                self._wires.append(f"net coolant-{name} iocontrol.0.coolant-{name} => {pin}")
+                gate = f"xorian-{name}"
+                self._gates[gate] = AND | 2
+                self._at_the_end.append(f"addf {gate} servo-thread")
+                self._wires += [
+                    f"net coolant-{name} iocontrol.0.coolant-{name} => {gate}.in-00",
+                    f"net {WHILE_Z_IS_FREE} => {gate}.in-01",
+                    f"net {gate} {gate}.and => {self._card.output(terminal)}",
+                ]
 
     # ---- Gemeinsames ---------------------------------------------------------------------------
 

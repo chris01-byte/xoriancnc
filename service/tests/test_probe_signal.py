@@ -382,7 +382,11 @@ def test_the_imaginary_part_is_where_the_description_says(
             for tip in (TOOLSETTER_TOP_MM + 0.01, TOOLSETTER_TOP_MM - 0.01, TOP_MM - 0.01):
                 hal["iocontrol.0.tool-number"] = number
                 hal["joint.0.pos-fb"], hal["joint.1.pos-fb"] = x, y
-                hal["joint.2.pos-fb"] = tip + tool_length_mm(number)
+                # Es zählt, wo die Achse wirklich steht. Im Probelauf glaubt LinuxCNC etwas anderes.
+                offset = dice.uniform(-3, 3)
+                hal["joint.2.pos-fb"] = 0.0
+                hal["joint.2.motor-offset"] = offset
+                hal["xorian-sim-height.in0"] = tip + tool_length_mm(number) + offset
                 hal.run()
                 found = {n for n in ("probe", "toolsetter") if hal[f"xorian-sim-{n}.and"]}
                 assert found == _touches(profile, number, x, y, tip), (x, y, number, tip)

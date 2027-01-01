@@ -16,7 +16,7 @@ from pathlib import Path
 CYCLE_SECONDS = 0.001
 _PLAIN = {
     *("limit2", "near", "mux2", "flipflop", "timedelay"),
-    *("wcomp", "comp", "sum2", "mult2", "conv_s32_float"),
+    *("wcomp", "comp", "sum2", "mult2", "conv_s32_float", "mux4"),
 }
 
 
@@ -108,6 +108,10 @@ class Netlist:
 
     def _mux2(self, name: str) -> None:
         self[f"{name}.out"] = self[f"{name}.in1" if self[f"{name}.sel"] else f"{name}.in0"]
+
+    def _mux4(self, name: str) -> None:
+        chosen = (self[f"{name}.sel0"] != 0) + 2 * (self[f"{name}.sel1"] != 0)
+        self[f"{name}.out"] = self[f"{name}.in{chosen}"]
 
     def _flipflop(self, name: str) -> None:
         clock = self[f"{name}.clk"]
