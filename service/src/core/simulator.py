@@ -15,6 +15,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import cast
 
+from config.inputs import uses_by_input
 from config.profile import MachineProfile, SwitchHoming
 from core.configuration import (
     PARAMETER_DIRECTORY,
@@ -74,6 +75,7 @@ _PLACEHOLDER: Mapping[str, object] = {
     "homed": {axis: False for axis in AXES},
     "position": {"machine": _NOWHERE, "work": _NOWHERE, "dtg": _NOWHERE, "shifted": False},
     "z_lock": None,
+    "setup": None,
     "active_wcs": "g54",
     "tool": {"number": 0, "length_offset_active": False, "length_offset_mm": 0.0},
     "overrides": {"feed": 100.0, "rapid": 100.0, "spindle": 100.0},
@@ -482,7 +484,35 @@ class SimulatorRuntime:
             "estop_feedback": estop_closed,
             "spindle_enable": spindle_on,
             "warnings": [warning.message for warning in self._profile.warnings],
+            "terminals": self._terminals(inputs, estop_closed=estop_closed),
         }
+
+    def _terminals(
+        self, inputs: Mapping[str, bool], *, estop_closed: bool
+    ) -> list[dict[str, object]] | None:
+        """Nenne jede Eingangsklemme der Karte: ob Strom fließt und was daran hängen soll."""
+        if not self._profile.has_card or self._profile.obstacle is not None:
+            return None
+        uses, found = uses_by_input(self._profile), []
+        for number in range(self._profile.card.inputs):
+            here = uses.get(number, [])
+            is_closed = here[0].signal.is_normally_closed if here else None
+            if not here:
+                current = inputs.get(f"input-{number:02d}", False)
+            elif here[0].kind == "estop":
+                current = estop_closed
+            else:
+                # Ausgelöst heißt beim Öffner: kein Strom. Ohne Steuerung ist nichts bekannt.
+                is_tripped = inputs.get(here[0].name)
+                current = is_tripped is not None and is_tripped != is_closed
+            found.append(
+                {
+                    "current": current,
+                    "uses": [use.name for use in here],
+                    "normally_closed": is_closed,
+                }
+            )
+        return found
 
     def _read_probing(
         self, machine: Mapping[str, object], status: Mapping[str, object] | None

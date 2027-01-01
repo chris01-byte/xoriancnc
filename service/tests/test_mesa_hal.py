@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from config.cards import CARDS as TERMINALS
+from config.inputs import uses_by_input
 from config.profile import MachineProfile
 from core.configuration import generate_machine_configuration
 from core.mesa_cards import CARD_PINS
@@ -282,13 +283,33 @@ def test_the_machine_process_can_read_every_input(tmp_path: Path, board: str) ->
         if line.startswith("INPUT = ")
     )
     sides = ("min", "max", "home", "fault")
-    assert set(notes) == {
+    unused = {name for name in notes if name.startswith("input-")}
+    assert set(notes) - unused == {
         *(f"{axis}-{side}" for axis in "xyz" for side in sides),
         *("spindle-fault", "at-speed", "probe", "toolsetter"),
     }
     assert set(notes.values()) <= set(wiring.pins)
     assert wiring.signal_at("joint.1.home-sw-in") == notes["y-home"]
     assert wiring.signal_at("joint.2.amp-fault-in") == notes["z-fault"]
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_no_terminal_stays_out_of_sight(tmp_path: Path, board: str) -> None:
+    """Ein Schalter an der falschen Klemme fällt nur auf, wenn jemand auch sie sieht (ADR-0042)."""
+    profile = load(tmp_path, board)
+    wiring, pins = Wiring(profile, tmp_path), CARD_PINS[board]
+    taken = set(uses_by_input(profile))
+    connected = {pin for pins_of_signal in wiring.pins.values() for pin in pins_of_signal}
+
+    for number in range(profile.card.inputs):
+        pin = f"{pins.prefix}.{pins.input_name(number)}"
+        free = f"xorian-input-{number:02d}"
+        if number in taken:
+            assert free not in wiring.pins
+            assert {pin, f"{pin}-not"} & connected, number
+        else:
+            # Ohne Aufgabe führt sie auch nirgends hin.
+            assert wiring.pins[free] == [pin]
 
 
 # ---- Referenzfahrt -------------------------------------------------------------------------------

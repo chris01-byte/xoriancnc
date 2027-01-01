@@ -215,7 +215,7 @@ def test_an_axis_leaves_her_limit_switch_only_while_the_machine_is_off(
 
     if reason is None:
         assert response["status"] == "accepted"
-        assert control.requests == [("axis.leave_limit", params)]
+        assert control.requests == [("axis.leave_limit", {**params, "is_proven": True})]
     else:
         assert (response["status"], response["reason"]) == ("rejected", reason)
         assert control.requests == []
@@ -327,6 +327,8 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "tool.table.update": {"tools": []},
     "tool.set_in_spindle": {"tool": 0},
     "tool.length_reference.set": {"tool": 0},
+    "setup.step": {"axis": "x", "direction": "plus", "distance_mm": 0.1},
+    "spindle.try": {"direction": "cw", "rpm": 6000.0},
     "probe.edge": {"axis": "x", "direction": "plus"},
     "probe.corner_outside": {"x_direction": "plus", "y_direction": "plus", "distance_mm": 20.0},
     "probe.corner_inside": {"x_direction": "plus", "y_direction": "plus"},
@@ -338,7 +340,10 @@ EXAMPLES: dict[str, dict[str, object]] = {
 NEEDS_THE_MACHINE = sorted(
     set(COMMAND_RULES)
     - STOPPING_ACTIONS
-    - {"machine.enable", "axis.leave_limit", "program.load", "tool.table.update"}
+    - {
+        *("machine.enable", "axis.leave_limit", "program.load", "tool.table.update"),
+        "setup.leave",
+    }
 )
 
 
@@ -379,6 +384,7 @@ def test_a_refusal_of_the_machine_process_reaches_the_operator(
         "program.pause": "program",
         "program.resume": "program_paused",
         "axis.leave_limit": "off",
+        "setup.step": "setup",
     }.get(action, "idle")
     control = FakeMachineControl()
     service = command_service(control, profile, stored_programs(tmp_path, "part.ngc"))
@@ -1156,18 +1162,21 @@ def test_the_status_tells_what_the_profile_fixes_for_each_axis(profile: MachineP
             "travel_max_mm": 400.0,
             "max_velocity_mm_min": 3000.0,
             "homing": {"method": "switch", "sequence": 1, "direction": "minus"},
+            "holds_without_power": None,
         },
         "y": {
             "travel_min_mm": 0.0,
             "travel_max_mm": 250.0,
             "max_velocity_mm_min": 1200.0,
             "homing": {"method": "switch", "sequence": 2, "direction": "plus"},
+            "holds_without_power": None,
         },
         "z": {
             "travel_min_mm": -120.0,
             "travel_max_mm": 0.0,
             "max_velocity_mm_min": 1500.0,
             "homing": {"method": "switch", "sequence": 0, "direction": "plus"},
+            "holds_without_power": None,
         },
     }
 

@@ -39,6 +39,8 @@ from core.probe_cycles import ProbeCycles, Result
 from core.program_runner import ProgramMachine, ProgramRunner, without_own_delay
 from core.program_store import ProgramStore, ProgramStoreError
 from core.run_copy import RunCopies
+from core.setup_commands import ACTIONS as SETUP_ACTIONS
+from core.setup_commands import SetupCommands
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
@@ -189,8 +191,15 @@ class MachineCommandService:
         self._tool_table_store = tool_table_store
         self._replacing_tool_table = asyncio.Lock()
         self._setting = asyncio.Lock()
+        self.setup = SetupCommands(control, profile, self._send, self._limit_reason)
         self.programs = ProgramRunner(
-            control, profile, program_store, control.run_copies, previews, self._send
+            control,
+            profile,
+            program_store,
+            control.run_copies,
+            previews,
+            self._send,
+            lambda: self.setup.proofs.missing_for_programs,
         )
         self._probing = ProbeCycles(control, profile)
         self._running_program: tuple[str, object] | None = None
@@ -254,6 +263,9 @@ class MachineCommandService:
         if action == "wcs.history.get":
             changes = self._control.zero_history.as_document()
             return {"changes": changes, "problem": self._control.zero_problem}
+        if action.startswith("commissioning."):
+            what = action.removeprefix("commissioning.")
+            return self.setup.commission(what, params, client_id)
         if action == "program.check":
             mode = cast(RunMode, params["mode"])
             return await self.programs.check(self._control.basis(), self._stored_tools(), mode)
@@ -277,10 +289,10 @@ class MachineCommandService:
         client_id: str,
         arrived_at: float | None,
     ) -> Mapping[str, object] | None:
-        if action == "axis.home":
+        if action in SETUP_ACTIONS:
+            await self.setup.execute(action, params, client_id, arrived_at)
+        elif action == "axis.home":
             await self._home(params, arrived_at)
-        elif action == "axis.leave_limit":
-            await self._send(action, params, arrived_at)
         elif action == "jog.start":
             axis, direction, velocity = _jog_start_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity))
@@ -441,6 +453,7 @@ class MachineCommandService:
     async def _home(self, params: Mapping[str, object], sent_at: float | None) -> None:
         """Beginne eine Referenzfahrt, sofern jede Achse dorthin fährt, wo sie jemand erwartet."""
         moving = _home_target(params)
+        self.setup.proofs.require_directions(moving)
         confirmed = cast(Sequence[str], params.get("on_switch", ()))
         at_mark = cast(Sequence[str], params.get("at_mark", ()))
         io = cast(Mapping[str, object] | None, self._control.snapshot().get("io"))
@@ -842,14 +855,17 @@ class MachineCommandService:
         return _Setting("probe.apply", order, act, Cause("probe"), applies=result)
 
     async def client_disconnected(self, client_id: str) -> None:
-        """Beende die Jogs eines getrennten Clients sofort, ohne auf den Totmann zu warten."""
-        try:
-            await self._send("jog.stop", {"owner": client_id})
-        except ControlUnavailableError:
-            return  # Ohne Steuerung läuft auch kein Jog.
-        except CommandRejectedError as error:
-            # SAFETY: Then the deadman in the machine process stops them.
-            _LOGGER.error("Die Jogs eines getrennten Clients ließen sich nicht beenden: %s", error)
+        """Beende Jogs und Einrichtbetrieb eines getrennten Clients sofort, ohne auf den Totmann zu
+        warten."""
+        ends = ["jog.stop", *(["setup.leave"] if self.setup.forget(client_id) else [])]
+        for name in ends:
+            try:
+                await self._send(name, {"owner": client_id})
+            except ControlUnavailableError:
+                return  # Ohne Steuerung läuft auch kein Jog.
+            except CommandRejectedError as error:
+                # SAFETY: Then the deadman in the machine process stops the jogs.
+                _LOGGER.error("%s für einen getrennten Client ist gescheitert: %s", name, error)
 
     # ---- Ereignisse --------------------------------------------------------------------------
 
@@ -868,6 +884,10 @@ class MachineCommandService:
         except Exception as error:
             # Ein unlesbarer Status darf keine Meldung aufhalten, die schon vorliegt.
             self._faults.report("Der Programmlauf ließ sich nicht beobachten", error)
+        try:
+            self.setup.observe()
+        except Exception as error:
+            self._faults.report("Die Inbetriebnahme ließ sich nicht beobachten", error)
         events = [*self._events, *self._control.drain_telemetry_events()]
         self._events.clear()
         return events
@@ -1082,6 +1102,7 @@ class MachineCommandService:
                 None if notes.length_reference is None else notes.length_reference.as_document()
             ),
             "axes": lambda: _axes_document(self._profile),
+            **self.setup.fields(),
         }
         for name, read in fields.items():
             add_field(snapshot, name, read, self._faults)
@@ -1334,6 +1355,7 @@ def _axes_document(profile: MachineProfile) -> dict[str, object]:
             }
             if isinstance(axis.homing, SwitchHoming)
             else {"method": "manual", "sequence": profile.manual_sequence, "direction": None},
+            "holds_without_power": axis.holds_without_power,
         }
         for name, axis in profile.axes.items()
     }

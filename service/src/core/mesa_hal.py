@@ -109,6 +109,7 @@ class MesaHal:
         self._spindle()
         self._coolant()
         feeler = self._probes()
+        self._free_terminals()
         for_the_spindle = [_HAS_SPEED, WHILE_Z_IS_FREE, *feeler.spindle_conditions]
 
         gates = {
@@ -292,6 +293,21 @@ class MesaHal:
             self._before += way.functions()
             self._wires += way.wires()
         return way
+
+    def _free_terminals(self) -> None:
+        """Zeige auch die Klemmen, an denen laut Profil nichts hängt.
+
+        Sitzt ein Schalter an der falschen, sieht man es nur so (ADR-0042).
+        """
+        estop = self._profile.estop_feedback
+        taken = {*self._sources, *(() if estop is None else (estop.input,))}
+        free = [number for number in range(self._profile.card.inputs) if number not in taken]
+        if free:
+            self._comment("Terminals without a task, only for looking at them")
+        for number in free:
+            name, pin = f"input-{number:02d}", self._card.input_name(number)
+            self.watched[name] = f"xorian-{name}"
+            self._wires.append(f"net xorian-{name} {self._card.prefix}.{pin}")
 
     # ---- Achsen --------------------------------------------------------------------------------
 

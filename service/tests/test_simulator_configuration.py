@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from configparser import ConfigParser
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -338,6 +339,7 @@ def test_the_simulator_shows_only_what_it_has(repository_root: Path, tmp_path: P
     assert (io["spindle_fault"], io["spindle_at_speed"]) == (None, None)
     assert (link["linuxcnc"], link["linuxcnc_failure"]) == ("connected", None)
     assert link["hostmot2"] == "sim"
+    assert io["terminals"] is None
     released = {**status, "release": {**status["release"], "granted": False}}
     assert runtime._read_io(released)["spindle_enable"] is False
 
@@ -403,6 +405,38 @@ def test_a_card_shows_every_wired_input(tmp_path: Path, board: str) -> None:
     assert io["warnings"] == [warning.message for warning in profile.warnings] != []
     assert link["hostmot2"] == "connected"
     assert runtime._links("failed", None)["hostmot2"] == "disconnected"
+
+
+def test_every_terminal_says_whether_current_flows(tmp_path: Path) -> None:
+    """Beim Öffner heißt „ausgelöst“, dass keiner fließt, beim Schließer umgekehrt (ADR-0042)."""
+    opened = mesa_profiles.opened
+    profile = mesa_profiles.load(
+        tmp_path, axes__y__switches__max=opened(6), axes__x__switches__max=mesa_profiles.closed(1)
+    )
+    runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
+    inputs = {name: False for name in ("x-min", "x-max", "x-home", "y-min", "y-max", "y-home")}
+    status = {
+        "machine": {
+            "spindle": {"direction": "stopped"},
+            "home_switches": {"x": False, "y": False, "z": False},
+        },
+        "release": {"granted": False, "card": True, "drives": False, "estop_chain": True},
+        "inputs": {**inputs, "x-home": True, "y-max": True, "input-02": True, "input-20": False},
+    }
+
+    terminals = cast(list[dict[str, object]], runtime._read_io(status)["terminals"])
+
+    def says(number: int) -> tuple[object, object, object]:
+        found = terminals[number]
+        return found["current"], found["uses"], found["normally_closed"]
+
+    assert len(terminals) == profile.card.inputs == 32
+    assert says(0) == (True, ["estop"], True)
+    assert says(1) == (True, ["x-min", "x-max"], True)
+    assert says(2) == (True, [], None), "Hier hängt etwas, das im Profil nicht steht."
+    assert says(3) == (False, ["x-home"], True)
+    assert says(6) == (True, ["y-max"], False)
+    assert says(20) == (False, [], None)
 
 
 @pytest.mark.parametrize(

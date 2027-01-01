@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, astuple, dataclass, field, replace
 from typing import Any, Final
 
+from core.commissioning.proof import Proof
 from core.texts import decimal_text
 from core.tool_data import ToolData
 from core.work_place import WorkPlaces
@@ -109,6 +110,8 @@ class Notes:
     """Was auf dem Tisch steht."""
     zeroed_with: tuple[ZeroedWith, ...] = ()
     """Womit Z genullt ist, das Neueste vorn."""
+    proofs: Mapping[str, Proof] = field(default_factory=dict)
+    """Was bei der Inbetriebnahme nachgewiesen ist (ADR-0042)."""
     is_from_older: bool = False
     """Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gilt, was sie hinterließ."""
 
@@ -168,6 +171,10 @@ class Notes:
             # Die erste Fassung hielt nur das letzte Teil fest, als Liste.
             WorkPlaces.from_document(places) if isinstance(places, Mapping) else WorkPlaces(),
             tuple(map(ZeroedWith.from_document, document.get("zeroed_with", ()))),
+            {
+                str(name): Proof.from_document(proof)
+                for name, proof in document.get("proofs", {}).items()
+            },
             document.get("is_from_older") is True,
         )
 

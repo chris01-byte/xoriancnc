@@ -238,7 +238,10 @@ class ProgramRunner:
         copies: RunCopies,
         previews: PreviewService,
         send: Send,
+        missing_proofs: Callable[[], tuple[str, ...]] = tuple,
     ) -> None:
+        """``missing_proofs`` nennt die Seiten der Inbetriebnahme, auf denen noch etwas fehlt."""
+        self._missing_proofs = missing_proofs
         self._machine = machine
         self._profile = profile
         self._programs = programs
@@ -391,6 +394,7 @@ class ProgramRunner:
                     run_interrupted=basis.run_interrupted,
                     shortened=shorter,
                     meetings=meetings,
+                    missing_proofs=self._missing_proofs(),
                     way_out=helps,
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,

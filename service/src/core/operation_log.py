@@ -23,7 +23,17 @@ from typing import IO, Literal, cast
 
 from core.errors import plain_reason
 
-Kind = Literal["command", "state", "message", "control", "profile", "program", "access", "fault"]
+Kind = Literal[
+    "command",
+    "state",
+    "message",
+    "control",
+    "profile",
+    "program",
+    "commissioning",
+    "access",
+    "fault",
+]
 Severity = Literal["info", "warning", "error"]
 
 LOGGER_NAME = "xoriand"

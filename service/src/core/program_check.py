@@ -63,6 +63,7 @@ FindingCode = Literal[
     "shift_ignored",
     "shift_changed",
     "origin_changed",
+    "commissioning_open",
     "probing",
     "tapping",
     "tapping_cycle",
@@ -92,6 +93,7 @@ _TO_CONFIRM: Final[frozenset[FindingCode]] = frozenset(
         "wcs_changed",
         "shift_changed",
         "origin_changed",
+        "commissioning_open",
         "probing",
         "tapping",
         "tapping_cycle",
@@ -390,6 +392,8 @@ class Situation:
     """Dieses Werkzeug ist der Taster (ADR-0031)."""
     brake_line: int | None = None
     """Hier schaltet das Programm mit ``M53 P0`` die geregelte Bremse der Freigabekette ab."""
+    missing_proofs: tuple[str, ...] = ()
+    """Auf diesen Seiten der Inbetriebnahme fehlt noch etwas (ADR-0042)."""
     way_out: WayOut = "drive"
     """Das hilft, wenn das Werkzeug für den Beginn zu tief steht."""
 
@@ -579,6 +583,15 @@ def find_problems(
     if situation.about_the_beginning is not None:
         findings.append(situation.about_the_beginning)
     findings.extend(situation.about_zero_points)
+    if situation.missing_proofs:
+        # SAFETY: Whether an axis goes where the preview shows her, and as far, hangs on exactly
+        # these. Nobody has seen it yet.
+        missing = ", ".join(situation.missing_proofs)
+        text = (
+            f"Die Inbetriebnahme ist nicht fertig. Es fehlt: {missing}. Ob die Achsen wirklich so "
+            "fahren wie in der Vorschau, hat damit noch niemand gesehen."
+        )
+        findings.append(Finding("commissioning_open", text))
     return tuple(sorted(findings, key=lambda finding: _ORDER.index(finding.severity)))
 
 

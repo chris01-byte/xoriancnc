@@ -15,6 +15,8 @@ from typing import Any, cast
 from api.schemas import ApiSchemaValidator
 from config.profile import MachineProfile, load_profile
 from core.commands import MachineCommandService
+from core.commissioning.items import items_of
+from core.commissioning.proof import Proof
 from core.machine.control import Answer, ControlFailure, ControlUnavailableError
 from core.machine.offsets import Offsets
 from core.machine_notes import MachineNotes
@@ -138,6 +140,10 @@ class FakeMachineControl:
         self.aborted_change: AbortedChange | None = None
         self.run_interrupted = False
         self.z_lock: dict[str, float] | None = None
+        self.setup: dict[str, object] | None = None
+        self.terminals: list[dict[str, object]] | None = None
+        """Die Eingangsklemmen einer Karte. Im Simulator gibt es keine."""
+        self.estop_closed = True
         """Was die Z-Sperre des Probelaufs meldet."""
         self.probing: dict[str, Any] = {
             "number": 0,
@@ -245,6 +251,7 @@ class FakeMachineControl:
             for name in (
                 *("machine_state", "mode", "homed", "position", "active_wcs", "overrides"),
                 *("program", "active_gcodes", "active_mcodes", "feed_rate_set", "z_lock"),
+                "setup",
             )
         } | {
             "spindle": {
@@ -367,6 +374,7 @@ class FakeMachineControl:
                 "shifted": any(self.g92),
             },
             "z_lock": self.z_lock,
+            "setup": self.setup,
             "active_wcs": self.active_wcs,
             "tool": {
                 "number": self.tool_number,
@@ -402,9 +410,10 @@ class FakeMachineControl:
                 "drive_faults": {"x": None, "y": None, "z": None},
                 "spindle_fault": None,
                 "spindle_at_speed": None,
-                "estop_feedback": True,
+                "estop_feedback": self.estop_closed,
                 "spindle_enable": False,
                 "warnings": [],
+                "terminals": copy.deepcopy(self.terminals),
             },
             "probing": {
                 "running": self.probing["running"],
@@ -464,8 +473,13 @@ class FakeMachineControl:
     def _take_effect(self, name: str, params: Mapping[str, object]) -> None:
         if name == "machine.enable" and self.activity in {"off", "estop"}:
             self.activity = "idle"
-        elif name == "machine.disable":
+        elif name in {"machine.disable", "machine.park_and_disable"}:
             self.activity = "off"
+        elif name == "setup.enter":
+            self.activity = "setup"
+            self.setup = {"moving": None, "moved_mm": {"x": 0.0, "y": 0.0, "z": 0.0}}
+        elif name == "setup.leave" and self.setup is not None:
+            self.activity, self.setup = "idle", None
         elif name == "axis.home":
             self.homed = {"x": True, "y": True, "z": True}
         elif name == "jog.start":
@@ -602,6 +616,14 @@ def _rounded(values: Iterable[float]) -> tuple[float, ...]:
     return tuple(round(value, 3) for value in values)
 
 
+def all_proofs(profile: MachineProfile) -> dict[str, Proof]:
+    """An dieser Maschine ist alles nachgewiesen."""
+    return {
+        item.id: Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen", item.basis)
+        for item in items_of(profile)
+    }
+
+
 def command_service(
     control: FakeMachineControl,
     profile: MachineProfile | None = None,
@@ -609,8 +631,14 @@ def command_service(
     *,
     previews: FakePreviews | None = None,
     tools: ToolTableStore | None = None,
+    proven: bool = True,
 ) -> MachineCommandService:
-    """Baue den Kommandodienst über einer nachgebildeten Maschine."""
+    """Baue den Kommandodienst über einer nachgebildeten Maschine.
+
+    Mit ``proven`` ist an einer Karte die Inbetriebnahme schon fertig, wie im Betrieb (ADR-0042).
+    """
+    if proven and profile is not None:
+        control.notes.change(proofs=all_proofs(profile))
     return MachineCommandService(
         control,
         profile or load_profile(_SIM_PROFILE),
