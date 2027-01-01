@@ -15516,6 +15516,12 @@ FAULTS: tuple[Mutation, ...] = (
         "            pass\n        elif not hold",
     ),
     Mutation(
+        "Wer gleich nach „Start“ pausiert, bekommt auf den Start keine Antwort",
+        OPERATIONS,
+        "        self._accept_early()\n        if hold and driver.now.mode",
+        "        if hold and driver.now.mode",
+    ),
+    Mutation(
         "Trotz „Pause“ fährt die nächste Zeile auf dem Weg zum Programm los",
         OPERATIONS,
         "        yield from self._while_on_hold()\n        self._driver.send",

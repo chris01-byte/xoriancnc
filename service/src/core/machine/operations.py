@@ -666,6 +666,8 @@ class Operations:
         """
         driver, linuxcnc = self._driver, self._driver.linuxcnc
         start.is_on_hold = hold
+        # Wer es gestartet hat, wartet noch auf die Antwort, und die Pause dauert vielleicht lange.
+        self._accept_early()
         if hold and driver.now.mode != "manual":  # Vorher fährt noch nichts.
             start.is_held_by_linuxcnc = True
             driver.run_program(linuxcnc.AUTO_PAUSE)

@@ -679,11 +679,13 @@ def test_pause_right_after_start_holds_as_well(mode: str) -> None:
     for ticks in range(0, 40, 3):
         bench = _ready([Move(1, 150.0), End(2)], z_mm=-60.0)
         place = _THERE if mode == "safe_approach" else None
-        bench.send("program.start", mode=mode, begin_at=place)
+        start = bench.send("program.start", mode=mode, begin_at=place)
         bench.run_for(0.02 * (ticks + 1))
         pressed_at = [one.position for one in bench.machine.axes]
         pause = bench.request("program.pause")
         assert pause["status"] == "accepted", (mode, ticks, pause)
+        # Auch der Start ist angenommen. Sonst hieße es nach 10 s, die Steuerung sei ausgefallen.
+        assert bench.answer(start)["status"] == "accepted", (mode, ticks)
         bench.run_until("program_paused")
         place_then = [one.position for one in bench.machine.axes]
         # Mehr als bremsen darf danach keine Achse, auch nicht mit der nächsten Zeile.
