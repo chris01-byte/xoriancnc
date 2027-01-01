@@ -9,6 +9,8 @@ darauf baut:
   dem Programmende weiter.
 * Ein Fehler im Programm schaltet die Spindel nicht aus.
 * Ein Moduswechsel nach MDI oder Auto bricht ab. Der Abbruch eines Jogs bremst.
+* „Pause" hält auch eine MDI-Zeile an, und „Weiter" führt sie zu Ende. Wer dazwischen eine neue
+  eingibt, lässt die Maschine trotz der Pause fahren (LP-12).
 * Der Interpreter liest voraus und rechnet nach einem Abbruch mit anderen Versätzen, als der Status
   nennt. ``G55`` übergeht er, wenn er selbst schon damit rechnet.
 * Eine Suchfahrt mit ``G38.3`` merkt sich, wo der Taster auslöste, und bremst dann nur mit halber
@@ -351,6 +353,9 @@ class LinuxCncDouble:
         self._step_at = 0.0
         self._motion_step = False
         self._mdi_moving = False
+        self._way_left: dict[int, tuple[float, float]] = {}
+        """So geht eine angehaltene MDI-Zeile weiter: Ziel und Geschwindigkeit je Achse."""
+        self._last_read_line = 0
         self._homing_until: dict[int, float] = {}
 
     # ---- Modul ---------------------------------------------------------------------------------
@@ -534,7 +539,8 @@ class LinuxCncDouble:
         if self._mdi_moving and self.requested_tool is not None and self.tool_confirmed:
             self._take_tool(now)
         stands = all(axis.travel is None for axis in self.axes)
-        if self._mdi_moving and stands and self.requested_tool is None:
+        is_done = stands and self._interp != self.INTERP_PAUSED
+        if self._mdi_moving and is_done and self.requested_tool is None:
             self._mdi_moving, self._interp = False, self.INTERP_IDLE
         if self.task_state == self.STATE_ON:
             self._run_blocks(now)
@@ -707,11 +713,14 @@ class LinuxCncDouble:
 
     @property
     def read_line(self) -> int:
-        """Bis wohin er vorausgelesen hat: bis zum nächsten Werkzeugwechsel oder bis zum Ende."""
+        """Bis wohin er vorausgelesen hat: bis zum nächsten Werkzeugwechsel oder bis zum Ende.
+
+        Das nennt er auch noch lange nach dem Programm, während eine MDI-Zeile fährt.
+        """
         for block in self._blocks:
             if isinstance(block, ToolChange):
                 return block.line
-        return self._blocks[-1].line if self._blocks else 0
+        return self._blocks[-1].line if self._blocks else self._last_read_line
 
     def abort_everything(self) -> None:
         self.abort_motion()
@@ -731,7 +740,7 @@ class LinuxCncDouble:
             else:
                 axis.brake(share=share)
         self._blocks.clear()
-        self._block_until, self._mdi_moving = None, False
+        self._block_until, self._mdi_moving, self._way_left = None, False, {}
         self._interp, self.task_paused = self.INTERP_IDLE, 0
         self.requested_tool, self.tool_confirmed = None, False
         self._stepping = self._motion_step = self._searching = False
@@ -895,6 +904,8 @@ class CommandDouble:
         if machine.interpreter.modes[15] == 70:
             # LinuxCNC halbiert jedes X schon beim Lesen, auch wenn in derselben Zeile G8 steht.
             line = re.sub(r"\bX(-?[\d.]+)", lambda x: f"X{float(x[1]) / 2.0:.9f}", line)
+        if machine.task_mode == machine.MODE_MDI and "M48" in line:
+            machine.feed_override_enabled = True
         if machine.task_mode != machine.MODE_MDI:
             machine.report("Must be in MDI mode to issue MDI command")
         elif machine.block_delete and line.lstrip().startswith("/"):
@@ -977,6 +988,10 @@ class CommandDouble:
         machine = self.machine
         targets = {"XYZ".index(axis): float(value) for axis, value in words.items()}
         speed = RAPID_MM_PER_SECOND
+        if code == "G53 G0":
+            # ``M50 P0`` nimmt auch den Regler für den Eilgang weg.
+            speed *= machine.rapidrate_value if machine.feed_override_enabled else 1.0
+            machine.current_line = -1
         if code == "G38.3":
             assert feed is not None and len(targets) == 3
             assert machine.interpreter.modes[5] == 210 and machine.interpreter.modes[6] == 900
@@ -1055,7 +1070,12 @@ class CommandDouble:
     def _do_auto(self, how: int, *_line: int) -> None:
         machine = self.machine
         paused = machine._interp == machine.INTERP_PAUSED
-        if how == machine.AUTO_PAUSE:
+        in_mdi = machine.task_mode == machine.MODE_MDI
+        if in_mdi and how == machine.AUTO_PAUSE:
+            self._hold_the_line()
+        elif in_mdi and how == machine.AUTO_RESUME:
+            self._go_on_with_the_line()
+        elif how == machine.AUTO_PAUSE:
             machine._pause()
             self._hold()
         elif how == machine.AUTO_RESUME:
@@ -1080,6 +1100,28 @@ class CommandDouble:
         for axis in machine.axes:
             axis.brake(share=machine.braking_share)
 
+    def _hold_the_line(self) -> None:
+        """Halte eine MDI-Zeile an. Ohne eine bleibt der Interpreter dabei, dass nichts ansteht."""
+        machine = self.machine
+        machine.task_paused = 1
+        if machine._mdi_moving and machine._interp != machine.INTERP_PAUSED:
+            machine._way_left = {
+                index: (axis.travel.target, axis.travel.speed)
+                for index, axis in enumerate(machine.axes)
+                if axis.travel is not None
+            }
+            machine._interp = machine.INTERP_PAUSED
+            self._hold()
+
+    def _go_on_with_the_line(self) -> None:
+        machine = self.machine
+        machine.task_paused = 0
+        if machine._interp == machine.INTERP_PAUSED:
+            machine._interp = machine.INTERP_READING
+            for index, (target, speed) in machine._way_left.items():
+                machine.axes[index].travel = Travel(target, speed)
+            machine._way_left = {}
+
     def _open(self, *, stepping: bool) -> None:
         machine = self.machine
         blocks = machine.programs.get(machine.file)
@@ -1092,6 +1134,7 @@ class CommandDouble:
                 for word in block.after:
                     machine.interpreter.set_mode(word)
         machine._blocks, machine._block_until = list(blocks), None
+        machine._last_read_line = blocks[-1].line if blocks else 0
         machine._stepping, machine._motion_step = stepping, False
         machine.current_line = 0
         # Ein Start im Einzelsatz merkt sich „liest noch“. Das gilt, bis wieder jemand anhält.

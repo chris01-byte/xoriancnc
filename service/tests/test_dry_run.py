@@ -112,11 +112,19 @@ def test_the_status_says_what_really_happens() -> None:
     tasks = [status["activity"] for status in bench.sent("status")[first : last + 1]]
     assert "idle" not in tasks, "Solange sie hält, nimmt die Maschine nichts Neues an."
     # Das Programm ist da schon zu Ende: Jetzt holt die Steuerung die gedachte Achse herauf.
-    assert bench.sent("status")[last]["machine"]["program"]["state"] == "active"  # type: ignore[index]
+    assert tasks[-1] == "moving"
+    assert _machine_of(bench.sent("status")[last])["program"] == {
+        **bench.program,
+        "state": "finished",
+    }
 
 
 def _lock_of(status: Mapping[str, object]) -> object:
-    return cast(Mapping[str, object], status["machine"])["z_lock"]
+    return _machine_of(status)["z_lock"]
+
+
+def _machine_of(status: Mapping[str, object]) -> Mapping[str, object]:
+    return cast(Mapping[str, object], status["machine"])
 
 
 def test_the_way_up_is_no_part_of_the_program() -> None:
@@ -167,6 +175,7 @@ def test_a_stop_ends_it_and_leaves_z_on_top(when: str) -> None:
     if when != "going up":
         assert bench.z_axis.z_place_mm == pytest.approx(real_before)
         assert bench.machine.axes[2].position == 0.0
+    assert bench.machine.feed_override_enabled, "Auch wenn der Stopp kam, als er nicht zählte."
     assert bench.machine.spindle_speed == 0.0
     assert bench.events("sequence_failed") == []
 
@@ -258,8 +267,8 @@ def test_nobody_has_to_change_a_tool() -> None:
     while_held = [status for status in bench.sent("status") if _lock_of(status) is not None]
     assert {_tool_of(status) for status in while_held} == {3}
     assert bench.events("tool_change_passed") == [
-        "Hier verlangt das Programm T5. Im Probelauf wechselt niemand, T3 bleibt in der Spindel.",
-        "Hier verlangt das Programm T6. Im Probelauf wechselt niemand, T3 bleibt in der Spindel.",
+        "Nicht wechseln: Im Probelauf bleibt T3 in der Spindel. Hier verlangt das Programm T5.",
+        "Nicht wechseln: Im Probelauf bleibt T3 in der Spindel. Hier verlangt das Programm T6.",
     ]
     assert bench.machine.tool_in_spindle == 3
     assert Offsets.of(bench.machine).tool == (0.0, 0.0, 20.0)
@@ -314,7 +323,7 @@ def test_an_empty_spindle_stays_empty() -> None:
 
     assert bench.machine.tool_in_spindle == 0
     assert bench.events("tool_change_passed") == [
-        "Hier verlangt das Programm T5. Im Probelauf wechselt niemand, die Spindel bleibt leer."
+        "Nicht wechseln: Im Probelauf bleibt die Spindel leer. Hier verlangt das Programm T5."
     ]
 
 
@@ -502,6 +511,180 @@ def test_right_after_tidying_up_a_lock_counts_as_well() -> None:
 
     assert bench.activity == "moving"
     assert bench.request("mdi.execute", line="G0 Z-5")["reason"] == "busy"
+
+
+@pytest.mark.parametrize("rapid", [0, 10])
+def test_a_stop_is_confirmed_as_soon_as_everything_stands(rapid: int) -> None:
+    """# SAFETY: Bis dahin stand „Stopp nicht bestätigt, Not-Aus benutzen!“ da: Die gedachte Achse
+    kam im Eilgang zurück, und den hatte der Bediener fast auf null gestellt (B-381)."""
+    bench = _ready([Move(2, 20.0, z=-20.0), Move(3, 60.0, z=-90.0), Move(4, 90.0), End(9)])
+    bench.request("program.start", mode="z_locked")
+    bench.wait(lambda: bench.machine.axes[2].position < -60.0)
+    assert bench.request("override.set", target="rapid", value=rapid)["status"] == "accepted"
+    began_at = bench.clock.now
+
+    assert bench.request("program.stop")["status"] == "accepted"
+    assert bench.clock.now - began_at < 1.0
+    assert bench.machine.axes[0].velocity == 0.0
+    assert _lock(bench) is not None, "Die gedachte Achse ist noch unterwegs."
+    assert bench.activity == "moving", "Kein Programm mehr, und nichts darf beginnen."
+    # Der Lauf ist da schon zu Ende, und er nennt die Zeile, in der er hielt.
+    assert (bench.program["state"], bench.program["line"]) == ("aborted", 3)
+    travelled = bench.program["travelled_mm"]
+    # Auch wer noch einmal drückt, muss nicht warten.
+    bench.run_for(0.2)
+    began_at = bench.clock.now
+    assert bench.request("program.stop")["status"] == "accepted"
+    assert bench.clock.now - began_at < 1.0
+
+    bench.wait(lambda: _is_over(bench))
+    assert bench.clock.now - began_at < 6.0, "Der Regler für den Eilgang zählt dabei nicht."
+    assert bench.machine.feed_override_enabled, "Danach zählt er wieder."
+    assert (bench.program["line"], bench.program["travelled_mm"]) == (3, travelled)
+    assert bench.events("program_ended") == [
+        "Der Probelauf von „part.ngc“ wurde in Zeile 3 vom Bediener beendet."
+    ]
+
+
+# ---- Pause auf dem Weg zum Programm --------------------------------------------------------------
+
+_THERE = {"x": 130.0, "y": 85.5}
+_ON_THE_WAY: Mapping[str, tuple[str, int]] = {
+    "dry run, going up": ("z_locked", 2),
+    "approach, going up": ("safe_approach", 2),
+    "approach, going over": ("safe_approach", 0),
+}
+
+
+def _going(when: str) -> tuple[Bench, int]:
+    """Ein Start, der seine Achse gerade zum Anfang des Programms fährt."""
+    mode, axis = _ON_THE_WAY[when]
+    bench = _ready([Move(1, 150.0), End(2)], z_mm=-60.0)
+    place = _THERE if mode == "safe_approach" else None
+    assert bench.request("program.start", mode=mode, begin_at=place)["status"] == "accepted"
+    bench.wait(lambda: abs(bench.machine.axes[axis].velocity) > 0.0)
+    bench.run_for(0.2)
+    return bench, axis
+
+
+@pytest.mark.parametrize("when", _ON_THE_WAY)
+def test_pause_holds_the_way_to_the_program(when: str) -> None:
+    """# SAFETY: Dort war „Pause“ abgelehnt. 3 s später drehte die Spindel und fräste (B-382)."""
+    bench, axis = _going(when)
+    assert bench.request("program.pause")["status"] == "accepted"
+    bench.run_until("program_paused")
+    place = [one.position for one in bench.machine.axes]
+    bench.run_for(5.0)
+
+    assert [one.position for one in bench.machine.axes] == place
+    assert bench.activity == "program_paused"
+    assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls
+    assert bench.program["state"] == "active"
+
+    assert bench.request("program.resume")["status"] == "accepted"
+    bench.run_for(0.1)
+    assert bench.machine.axes[axis].velocity != 0.0
+    bench.run_until("idle")
+    assert bench.program["state"] == "finished"
+    assert bench.machine.axes[0].position == 150.0
+    assert bench.events("sequence_failed") == []
+
+
+@pytest.mark.parametrize("mode", ["normal", "z_locked", "safe_approach"])
+def test_pause_right_after_start_holds_as_well(mode: str) -> None:
+    """Da gleicht die Steuerung noch ab. Nichts fährt los, bis jemand „Fortsetzen“ sagt."""
+    for ticks in range(0, 40, 3):
+        bench = _ready([Move(1, 150.0), End(2)], z_mm=-60.0)
+        place = _THERE if mode == "safe_approach" else None
+        bench.send("program.start", mode=mode, begin_at=place)
+        bench.run_for(0.02 * (ticks + 1))
+        pressed_at = [one.position for one in bench.machine.axes]
+        pause = bench.request("program.pause")
+        assert pause["status"] == "accepted", (mode, ticks, pause)
+        bench.run_until("program_paused")
+        place_then = [one.position for one in bench.machine.axes]
+        # Mehr als bremsen darf danach keine Achse, auch nicht mit der nächsten Zeile.
+        assert place_then == pytest.approx(pressed_at, abs=3.0), (mode, ticks)
+        bench.run_for(3.0)
+        assert [one.position for one in bench.machine.axes] == place_then, (mode, ticks)
+        assert bench.activity == "program_paused"
+        assert bench.request("program.resume")["status"] == "accepted"
+        bench.run_until("idle")
+        assert bench.program["state"] == "finished", (mode, ticks)
+        assert bench.events("sequence_failed") == []
+
+
+@pytest.mark.parametrize("ends", ["program.stop", "machine.disable", "estop"])
+@pytest.mark.parametrize("when", _ON_THE_WAY)
+def test_a_held_way_can_be_given_up(when: str, ends: str) -> None:
+    bench, _ = _going(when)
+    bench.request("program.pause")
+    bench.run_until("program_paused")
+    if ends == "estop":
+        bench.machine.estop_chain_closed = lambda: False
+        bench.run_until("estop")
+    else:
+        assert bench.request(ends)["status"] == "accepted"
+        bench.run_until("idle" if ends == "program.stop" else "off")
+    bench.run_for(1.0)
+
+    assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls
+    assert bench.program["state"] == ("failed" if ends == "estop" else "aborted")
+    assert all(one.velocity == 0.0 for one in bench.machine.axes)
+    assert _lock(bench) is None
+
+
+def test_an_error_while_held_ends_it_without_waiting() -> None:
+    """# SAFETY: Niemand muss zuerst „Fortsetzen“ drücken, damit die Maschine wieder bereit wird."""
+    bench, _ = _going("approach, going up")
+    bench.request("program.pause")
+    bench.run_until("program_paused")
+    bench.machine.report("joint 0 following error")
+    bench.run_until("idle")
+
+    assert bench.program["state"] == "failed"
+    assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls
+
+
+def test_single_block_can_be_chosen_while_the_way_is_held() -> None:
+    """Die Taste ist in jeder Pause bedienbar. Dann hält das Programm vor seiner ersten Zeile."""
+    bench, _ = _going("approach, going up")
+    bench.request("program.pause")
+    bench.run_until("program_paused")
+    assert bench.request("program.set_single_block", enabled=True)["status"] == "accepted"
+    assert bench.request("program.resume")["status"] == "accepted"
+    bench.wait(lambda: ("auto", bench.machine.AUTO_STEP) in bench.machine.calls)
+    bench.run_until("program_paused")
+    assert bench.machine.axes[0].position == 130.0
+
+
+def test_a_run_that_is_active_names_its_kind_from_the_first_moment() -> None:
+    """Davor gleicht die Steuerung noch ab, und das gehört zu keinem Lauf. Die Oberfläche hält sich
+    daran: Erst mit ``active`` nennt sie ihn (B-388)."""
+    bench = _ready([Move(1, 30.0), End(2)], z_mm=-60.0)
+    for mode in ("normal", "z_locked"):
+        bench.channel.messages.clear()
+        bench.request("program.start", mode=mode)
+        bench.run_until("idle")
+        seen = [
+            (program["state"], program["mode"])
+            for status in bench.sent("status")
+            if status["activity"] == "program"
+            for program in [cast(Mapping[str, object], _machine_of(status)["program"])]
+        ]
+        assert ("active", mode) in seen
+        assert {kind for state, kind in seen if state == "active"} == {mode}
+
+
+def test_a_start_that_is_refused_leaves_the_last_run_as_it_was() -> None:
+    bench = _ready([Move(1, 30.0), End(2)])
+    bench.request("program.start")
+    bench.run_until("idle")
+    outdated = cast(int, bench.revision) - 1
+    bench.request("program.start", mode="z_locked", revision=outdated)
+    bench.run_for(0.5)
+
+    assert (bench.program["state"], bench.program["mode"]) == ("finished", "normal")
 
 
 # ---- Sicher anfahren -----------------------------------------------------------------------------

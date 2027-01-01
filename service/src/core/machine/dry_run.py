@@ -101,9 +101,14 @@ class DryRun:
 
         SAFETY: This only asks. Whether nothing can jump or start any more is decided by the
         realtime part (``core.machine.z_lock``), and nobody goes on before it has let go.
+
+        Der Regler für den Eilgang zählt dabei nicht: Es fährt nichts, und auf null gestellt käme
+        die gedachte Achse nie an.
         """
+        yield from self._enter("M50 P0")
         yield from self._enter(UP)
         yield from self._driver.until_settled()
+        yield from self._enter("M50 P1")
         self.let_go()
         yield from self._driver.wait_for(
             lambda: not self.is_held, _LOCK_TIMEOUT_SECONDS, "Die Z-Sperre löst sich nicht."

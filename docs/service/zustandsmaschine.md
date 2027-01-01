@@ -22,7 +22,7 @@ Das Statusfeld `activity` hat immer genau einen Wert. Die erste zutreffende Zeil
 | `homing` | Referenzfahrt | ein Gelenk referenziert, oder der Ablauf ist noch offen |
 | `probing` | Antasten | ein Antastablauf ist offen (ADR-0031) |
 | `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch. Steht seine Achse, ist er zu Ende |
-| `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten |
+| `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten. Oder der Bediener hat die Fahrt zum Anfang des Programms angehalten, und alles steht |
 | `program` | Programm läuft | gestartet, und das Ende ist noch nicht festgestellt |
 | `moving` | Vorgang läuft | Interpreter, Ausführung, Warteschlange, Position oder Geschwindigkeit sagen „noch nicht fertig", oder ein Ablauf ist offen |
 | `idle` | Bereit | nichts davon, seit drei Takten, Betriebsart Manuell |
@@ -82,7 +82,9 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 `machine.enable` hat bei eingeschalteter Maschine keine Wirkung, die Oberfläche bietet es dann
 nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbindung. Solange ein
 Vorgang offen ist, etwa das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten,
-`override.set`, `jog.renew` und `tool_change.confirm`.
+`override.set`, `jog.renew` und `tool_change.confirm`. Neben dem Start eines Programms gehen auch
+`program.pause`, `program.resume` und `program.set_single_block`, denn er fährt vielleicht erst
+dorthin, wo es beginnt.
 
 Drei Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
 der Tabelle und `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`).
@@ -117,7 +119,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 |---|---|---|
 | `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung oder ist Z noch vom Probelauf gesperrt, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
-| `program.stop` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
+| `program.stop` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus. Im Probelauf ist Z dann noch gesperrt, bis LinuxCNC sie wieder oben vermutet |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Ist Taster oder Messtaster ausgelöst, und eine Achse führe zur Seite oder nach unten, bevor Z oben ist, muss `untouched` ihn nennen, sonst `confirmation_required` (ADR-0031). Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
 | `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
@@ -132,8 +134,8 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie von dort aus prüfen, wo sie in der genannten Laufart beginnt, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
 | `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, je nach Laufart zum Anfang fahren, dann das Programm von vorn, im Einzelsatz zuerst angehalten. Solange Taster oder Messtaster ausgelöst ist, lehnt er mit `not_available` ab (ADR-0031) | Es läuft, oder die Fahrt zu seinem Anfang beginnt |
-| `program.pause` | Das Programm hält an, die Spindel dreht weiter | LinuxCNC hat das Kommando |
-| `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
+| `program.pause` | Das Programm hält an, die Spindel dreht weiter. Fährt die Maschine erst dorthin, wo es beginnt, hält sie dort an, und es beginnt nicht | LinuxCNC hat das Kommando |
+| `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz. Auf dem Weg zu seinem Anfang geht dieser weiter | LinuxCNC hat das Kommando |
 | `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
 | `tool.table.get` | Werkzeugtabelle lesen | Sie steht in `data` |
 | `tool.table.update` | Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet. Hat das Werkzeug in der Spindel danach eine andere Länge, gilt sie sofort, außer sie ist kürzer und die Spitze stünde damit vielleicht tiefer, als Z anzeigt (ADR-0031) | LinuxCNC rechnet mit ihr |

@@ -102,10 +102,12 @@ def activity_of(
     sequence: str | None,
     jogging: bool,
     program_active: bool,
+    on_hold: bool = False,
 ) -> Activity:
     """Nenne die Tätigkeit. Die erste zutreffende Zeile aus ``zustandsmaschine.md`` gilt.
 
     ``quiet_ticks`` und ``held_ticks`` sagen, seit wie vielen Takten ``quiet`` und ``held`` gelten.
+    ``on_hold``: Der Bediener hat die Fahrt zum Anfang des Programms angehalten.
     """
     if observation.power != "on":
         return "estop" if observation.power == "estop" else "off"
@@ -121,6 +123,8 @@ def activity_of(
     if program_active:
         # SAFETY: Right after a step nothing moves yet, but it is about to. That is no pause.
         paused = held_ticks >= QUIET_TICKS and sequence is None
+        # Auf dem Weg dorthin steht vielleicht alles, ohne dass LinuxCNC etwas anzuhalten hatte.
+        paused = paused or (on_hold and max(held_ticks, quiet_ticks) >= QUIET_TICKS)
         return "program_paused" if paused else "program"
     settled = quiet_ticks >= QUIET_TICKS and observation.ready_for_the_operator
     return "idle" if settled and sequence is None else "moving"

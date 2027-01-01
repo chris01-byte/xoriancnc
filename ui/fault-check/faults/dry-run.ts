@@ -28,6 +28,26 @@ export const dryRunFaults: readonly FaultyFile[] = [
       ],
       ['Im Probelauf fehlt, was die Spindel tut', "    case 'dry_run':\n", ''],
       [
+        'Ist der Probelauf zu Ende, scheint es schon, als führe Z',
+        "  if (activity === 'moving' && status.z_lock) return 'dry_run';\n",
+        '',
+      ],
+      [
+        'Steht im Probelauf alles, heißt es trotzdem „X und Y fahren“',
+        "return status.activity === 'moving' ?",
+        "return status.activity === 'idle' ?",
+      ],
+      [
+        'In der Pause fehlt, dass Z gesperrt ist',
+        "  if (kind === 'program_paused') return de.axesHeld.paused;\n",
+        '',
+      ],
+      [
+        '„Programm läuft“ steht da, bevor es beginnt',
+        "  if (program !== undefined && program.state !== 'active') return 'moving';\n",
+        '',
+      ],
+      [
         'Dass sich die Sperre nicht lesen lässt, sieht aus wie ein Programmlauf',
         "return program?.mode === 'z_locked' ||",
         "return (program?.mode === 'z_locked' && z_lock === null) ||",
@@ -111,6 +131,11 @@ export const dryRunFaults: readonly FaultyFile[] = [
         "mode !== null && state === 'finished'",
       ],
       [
+        'Auf dem Telefon steht nach dem Lauf nicht, wie er ausging',
+        "remaining_seconds == null ? 'state' : 'remaining'",
+        "remaining_seconds === undefined ? 'state' : 'remaining'",
+      ],
+      [
         'Ein abgebrochener Probelauf heißt „Nur geprobt“',
         "mode === 'z_locked' && state === 'finished'",
         "mode === 'z_locked' && state !== 'active'",
@@ -125,6 +150,11 @@ export const dryRunFaults: readonly FaultyFile[] = [
         'Die Kopfzeile erfährt nichts von der Sperre',
         'isDryRun={machine?.z_lock != null}',
         'isDryRun={machine === undefined}',
+      ],
+      [
+        'In der Pause sagt die Kopfzeile nicht mehr, dass es ein Probelauf ist',
+        'isDryRun={machine?.z_lock != null}',
+        "isDryRun={machine?.z_lock != null && machine.activity === 'program'}",
       ],
     ],
   },

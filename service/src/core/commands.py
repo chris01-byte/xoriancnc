@@ -193,7 +193,8 @@ class MachineCommandService:
             control, profile, program_store, control.run_copies, previews, self._send
         )
         self._probing = ProbeCycles(control, profile)
-        self._running_program: str | None = None
+        self._running_program: tuple[str, object] | None = None
+        """Name und Laufart."""
         self._pending_tool_change: _PendingToolChange | None = None
         self._refused_tool_request: int | None = None
         self._measured_from: Vector | None = None
@@ -874,10 +875,7 @@ class MachineCommandService:
     def last_events(self) -> list[dict[str, object]]:
         """Liefere, was nach dem Ende der Steuerung noch zu melden ist."""
         events = self.drain_events()
-        if self._running_program is not None:
-            why = f"Programm „{self._running_program}“ endete mit der Steuerung."
-            events.append(self._interrupted_program(self._running_program, why))
-            self._running_program = None
+        events.extend(self._interrupted_program("endete mit der Steuerung"))
         return events
 
     def _translate(self, event: Mapping[str, object]) -> list[dict[str, object]]:
@@ -890,13 +888,9 @@ class MachineCommandService:
             ended["total_lines"] = self._total_lines(str(ended["program"]))
             return [new_event("program_ended", severity, message, ended)]
         if name == "control_failed":
-            events = [new_event("control_failed", severity, message)]
-            if self._running_program is not None:
-                # Der Maschinenprozess kam selbst nicht mehr dazu.
-                why = f"Programm „{self._running_program}“ wurde durch einen Ausfall beendet."
-                events.insert(0, self._interrupted_program(self._running_program, why))
-                self._running_program = None
-            return events
+            # Der Maschinenprozess kam selbst nicht mehr dazu.
+            ended_run = self._interrupted_program("wurde durch einen Ausfall beendet")
+            return [*ended_run, new_event("control_failed", severity, message)]
         if name == "deadman_stop":
             return [new_event(name, severity, message)]
         if name != "linuxcnc_message":
@@ -906,15 +900,22 @@ class MachineCommandService:
             return [new_event("message", severity, message, sender="linuxcnc")]
         return [new_event("message", severity, german, sender="linuxcnc", original=message)]
 
-    def _interrupted_program(self, name: str, why: str) -> dict[str, object]:
-        message = f"{why} Das Teil ist nicht fertig."
+    def _interrupted_program(self, how: str) -> list[dict[str, object]]:
+        """Melde den Lauf, den es mit der Steuerung nicht mehr gibt, falls es einen gab."""
+        if self._running_program is None:
+            return []
+        name, mode = self._running_program
+        self._running_program = None
+        message = f"Programm „{name}“ {how}. Das Teil ist nicht fertig."
+        if mode == "z_locked":
+            message = f"Der Probelauf von „{name}“ {how}."
         data = {
             "program": name,
             "outcome": "failed",
             "line": None,
             "total_lines": self._total_lines(name),
         }
-        return new_event("program_ended", "error", message, data)
+        return [new_event("program_ended", "error", message, data)]
 
     def _total_lines(self, name: str) -> int:
         loaded = self.programs.copy
@@ -930,9 +931,9 @@ class MachineCommandService:
             # SAFETY: After the next homing the same place has other coordinates.
             self._measured_from = None
         self.programs.observe(machine, now.activity)
-        state = cast(Mapping[str, object], machine["program"])["state"]
-        if loaded is not None and state == "active":
-            self._running_program = loaded.name
+        program = cast(Mapping[str, object], machine["program"])
+        if loaded is not None and program["state"] == "active":
+            self._running_program = loaded.name, program["mode"]
 
     def _observe_tool_change(self) -> None:
         """Mache aus jeder Anforderung von LinuxCNC genau eine offene Bestätigung."""

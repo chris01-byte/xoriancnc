@@ -117,6 +117,8 @@ _SETS_THE_ZERO_POINT = frozenset(
     {"wcs.zero_axis", "wcs.set_active", "wcs.take_back", "probe.apply"}
 )
 _JOGS = frozenset({"jog.start", "jog.increment"})
+# Auf dem Weg zum Anfang eines Programms halten sie die Fahrt dorthin an, nicht das Programm.
+_PAUSES = frozenset({"program.pause", "program.resume"})
 # Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
 _BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
 
@@ -183,6 +185,12 @@ class _Operation:
     needs_power: bool = False
     line: object = None
     """Kennung des Kommandos, falls es eine MDI-Zeile ist. Beantwortet ist sie vor ihrem Ende."""
+    is_on_hold: bool = False
+    """Der Bediener hat die Fahrt zum Anfang des Programms angehalten."""
+    is_held_by_linuxcnc: bool = False
+    """Und LinuxCNC weiß davon. Nur dann lässt es sich auch wieder weiterfahren."""
+    has_stopped: bool = False
+    """Alles steht, und was er noch tut, bewegt nichts mehr. Ein Stopp ist damit schon erfüllt."""
 
     @property
     def cannot_be_undone(self) -> bool:
@@ -270,6 +278,7 @@ class Operations:
             sequence=name,
             jogging=bool(self._jogs),
             program_active=self._run is not None or name == "program.start",
+            on_hold=self._operation is not None and self._operation.is_on_hold,
         )
         # SAFETY: As long as Z is held LinuxCNC is wrong about where she is. Nothing may begin then.
         return "moving" if activity == "idle" and self._dry_run.is_held else activity
@@ -347,10 +356,11 @@ class Operations:
             self._stop_by_itself(str(error))
             return
         if wanted is not None and self._notes.admit():
+            # SAFETY: First what to do. On a phone nobody reads farther than this.
             stays = self._dry_run.tool
-            stays_in = f"T{stays} bleibt in der Spindel" if stays else "die Spindel bleibt leer"
+            stays_in = f"bleibt T{stays} in der Spindel" if stays else "bleibt die Spindel leer"
             what = f"T{wanted}" if wanted else "eine leere Spindel"
-            text = f"Hier verlangt das Programm {what}. Im Probelauf wechselt niemand, {stays_in}."
+            text = f"Nicht wechseln: Im Probelauf {stays_in}. Hier verlangt das Programm {what}."
             self._event("tool_change_passed", "info", text)
 
     def _watch_the_probe(self, *, shall_turn: bool) -> None:
@@ -596,6 +606,8 @@ class Operations:
             homed=self._homed(),
             program_state=self._program.state if self._program is not None else "none",
             occupied=self._operation is not None,
+            starts_a_program=self._operation is not None
+            and self._operation.name == "program.start",
         )
 
     # ---- Kommandos ---------------------------------------------------------------------------
@@ -609,7 +621,10 @@ class Operations:
         if running is not None and name in _ALREADY_COVERED_BY.get(running.name, ()):
             # SAFETY: Pressing stop again and again must not start the ladder anew each time. Its
             # last steps would never come.
-            running.waiting.append(command_id)
+            if running.has_stopped and name == "program.stop":
+                self._respond(command_id, None)
+            else:
+                running.waiting.append(command_id)
             return
         if name == "machine.enable" and self._driver.powered and self._chain.released:
             pass  # Schon ein. Ein laufendes Programm bleibt unberührt.
@@ -628,6 +643,8 @@ class Operations:
             if self._tool_change.confirm(params["request"], params["tool"], command_id):
                 return  # Die Antwort folgt, sobald LinuxCNC die Bestätigung genommen hat.
             reason = "wrong_program_state"
+        elif name in _PAUSES and running is not None:
+            self._hold_the_way(running, name == "program.pause")
         else:
             if name == "program.start":
                 self._start_command = command_id
@@ -639,6 +656,28 @@ class Operations:
                 self._operation.line = command_id
             return
         self._respond(command_id, reason)
+
+    def _hold_the_way(self, start: _Operation, hold: bool) -> None:
+        """Halte die Fahrt zum Anfang des Programms an, oder lass sie weitergehen.
+
+        SAFETY: Whoever presses „Pause“ wants the machine to stand, whether it is the program that
+        moves her or still the way there (B-382). LinuxCNC pauses a typed line as well, but it
+        executes the next one in spite of that. So the next one waits in ``_enter``.
+        """
+        driver, linuxcnc = self._driver, self._driver.linuxcnc
+        start.is_on_hold = hold
+        if hold and driver.now.mode != "manual":  # Vorher fährt noch nichts.
+            start.is_held_by_linuxcnc = True
+            driver.run_program(linuxcnc.AUTO_PAUSE)
+        elif not hold and start.is_held_by_linuxcnc:
+            # SAFETY: Never without the pause before. It would go on as at some earlier one.
+            start.is_held_by_linuxcnc = False
+            driver.run_program(linuxcnc.AUTO_RESUME)
+
+    def _while_on_hold(self) -> Steps:
+        """Warte, bis der Bediener „Fortsetzen“ sagt."""
+        while self._operation is not None and self._operation.is_on_hold:
+            yield
 
     def _jog_speed(self, wanted_mm_min: float) -> float:
         """Nenne die Geschwindigkeit eines Jogs in mm/s. Mit dem Taster ist sie begrenzt."""
@@ -700,6 +739,9 @@ class Operations:
         """Stopp-Leiter ab Stufe 2: abbrechen, ausschalten, Freigabe nehmen lassen."""
         driver = self._driver
         self._jogs.forget()
+        if self._operation is not None:
+            # Ab hier wartet niemand mehr auf „Fortsetzen“. Der Abbruch hebt auch die Pause auf.
+            self._operation.is_on_hold = self._operation.is_held_by_linuxcnc = False
         # SAFETY: Only now the net has done its work. After an error LinuxCNC goes on moving up to
         # the faulty line, and without the net nobody would watch that.
         self._checked_range = None
@@ -1203,6 +1245,8 @@ class Operations:
 
     def _enter(self, line: str) -> Steps:
         yield from self._driver.switch_mode("mdi")
+        # SAFETY: Last of all. In a pause LinuxCNC would execute it nevertheless, and the axes move.
+        yield from self._while_on_hold()
         self._driver.send("mdi", line)
         yield
         self._driver.raise_on_error()
@@ -1321,6 +1365,7 @@ class Operations:
         if mode == "z_locked":
             yield from self._dry_run.begin()
         yield from driver.switch_mode("auto")
+        yield from self._while_on_hold()
         run.begins()
         self._checked_range = params["checked_range"]
         # SAFETY: From here LinuxCNC reads the program, and it may end in inches. Even if it never
@@ -1531,6 +1576,13 @@ class Operations:
             if driver.powered:
                 yield from driver.until_settled(tolerant=True)
                 yield from self._align_if_possible()
+                if self._dry_run.is_open and self._operation is not None:
+                    # SAFETY: Everything stands, and only the axis LinuxCNC imagines is still on
+                    # her way. That takes seconds. Whoever has pressed „Stopp“ must not be sent to
+                    # the E-stop because of her (B-381), and she is no line of the program (B-383).
+                    self._end_run()
+                    self._accept_early()
+                    self._operation.has_stopped = True
                 yield from self._let_go_of_z()
                 yield from driver.switch_mode("manual")
                 if driver.now.all_homed and not driver.now.teleop:

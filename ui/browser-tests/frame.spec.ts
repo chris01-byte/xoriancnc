@@ -467,7 +467,7 @@ for (const [name, size] of Object.entries(screens)) {
     });
 
     test('SAFETY: Was im Probelauf gilt, ist ganz zu lesen', async ({ page }) => {
-      await FakeService.open(page, rehearsing);
+      const service = await FakeService.open(page, rehearsing);
       await openView(page, 'Ausführen');
       const bar = page.locator('.program-bar');
       for (const told of [
@@ -493,6 +493,40 @@ for (const [name, size] of Object.entries(screens)) {
       expect(name.width).toBeGreaterThan(60);
       expect(await bar.evaluate((box) => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
       await expectNothingSticksOut(page);
+
+      // Danach steht überall, wie es ausging. Auf dem Telefon blieb nur „12 / 12“ (B-384).
+      const over = { ...rehearsing.program, progress: 1, remaining_seconds: null };
+      for (const [state, told] of [
+        ['finished', 'Nur geprobt'],
+        ['aborted', 'Abgebrochen'],
+      ] as const) {
+        service.show({ activity: 'idle', z_lock: null, program: { ...over, state } });
+        await expectToRead(bar.getByText(told, { exact: true }));
+        expect((await bar.locator('.program-bar__name').boundingBox())!.width).toBeGreaterThan(40);
+        expect(await bar.evaluate((box) => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
+      }
+    });
+
+    test('SAFETY: Vor „Sicher anfahren“ steht ganz da, was frei sein muss', async ({ page }) => {
+      // Auf einem quer gehaltenen Telefon lag der Satz halb unter dem gelben Streifen (B-387).
+      await covers['Sicher anfahren'](page);
+      const told = page.locator('.approach p');
+      await expect(told).toContainText(/^Nach oben muss das Werkzeug jetzt frei sein\./);
+      const covering = await told.evaluate((element) => {
+        const range = document.createRange();
+        range.setStart(element.firstChild!, 0);
+        range.setEnd(element.firstChild!, 'Nach oben muss das Werkzeug jetzt frei sein.'.length);
+        return [...range.getClientRects()].flatMap(({ bottom, left, right, top }) =>
+          [
+            [left + 1, top + 2],
+            [right - 1, bottom - 2],
+          ].flatMap(([x, y]) => {
+            const hit = document.elementFromPoint(x, y);
+            return element.contains(hit) ? [] : [hit?.className ?? 'außerhalb'];
+          }),
+        );
+      });
+      expect(covering).toEqual([]);
     });
 
     test('Stopp ist in jedem Zustand ganz zu sehen und zu treffen', async ({ page }) => {
@@ -581,6 +615,18 @@ const sentences: readonly [
     'X und Y fahren, Spindel aus oder im Auslauf',
     { machine_mm: 0, program_tool: 1 },
   ],
+  [
+    'program_paused',
+    { at_rest: null },
+    'Z gesperrt, Spindel aus oder im Auslauf',
+    { machine_mm: 0, program_tool: 1 },
+  ],
+  [
+    'moving',
+    { at_rest: null },
+    'Z wird entsperrt, Spindel aus oder im Auslauf',
+    { machine_mm: 0, program_tool: 1 },
+  ],
   ['off', { at_rest: false }, 'Vorsicht, die Spindel dreht noch'],
   ['off', {}, 'Unter „Einrichten“ einschalten'],
 ];
@@ -612,6 +658,8 @@ function stateOf(activity: Activity) {
     };
     return { activity, link: { ...link, linuxcnc: 'failed' as const, linuxcnc_failure } };
   }
+  if (activity === 'program')
+    return { activity, link, program: { ...loaded.program, state: 'active' as const } };
   return { activity, link };
 }
 

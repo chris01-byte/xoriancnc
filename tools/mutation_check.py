@@ -3342,8 +3342,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Neben der Sperre wegen einer Verschiebung steht noch die Frage nach der Höhe",
         PROGRAM_RUNNER,
-        "meetings=() if is_blocked or work is None else work.meetings,",
-        "meetings=() if work is None else work.meetings,",
+        "meetings = () if is_blocked or work is None else work.meetings\n",
+        "meetings = () if work is None else work.meetings\n",
     ),
     Mutation(
         "Die Vorschau erfährt nicht, was auf dem Tisch steht",
@@ -7369,8 +7369,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zwei Vorgänge gleichzeitig erlaubt",
         STATE_MACHINE,
-        "    if state.occupied and action not in _ALONGSIDE:\n",
+        "    if state.occupied and action not in alongside:\n",
         "    if False:\n",
+    ),
+    Mutation(
+        "Auf dem Weg zum Programm ist „Pause“ abgelehnt",
+        STATE_MACHINE,
+        "_ALONGSIDE_A_START if state.starts_a_program else _ALONGSIDE\n",
+        "_ALONGSIDE\n",
+    ),
+    Mutation(
+        "„Fortsetzen“ geht neben jedem Vorgang",
+        STATE_MACHINE,
+        "_ALONGSIDE_A_START if state.starts_a_program else _ALONGSIDE\n",
+        "_ALONGSIDE_A_START\n",
     ),
     Mutation(
         "Programm fortsetzen im Not-Aus erlaubt",
@@ -7914,8 +7926,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ausfall im Programm bleibt ohne Programmende",
         COMMANDS,
-        "            if self._running_program is not None:\n",
-        "            if False:\n",
+        '            ended_run = self._interrupted_program("wurde durch einen Ausfall beendet")\n',
+        "            ended_run: list[dict[str, object]] = []\n",
+    ),
+    Mutation(
+        "Nach einem Ausfall im Probelauf heißt es, das Teil sei nicht fertig",
+        COMMANDS,
+        '        if mode == "z_locked":\n            message = f"Der Probelauf',
+        '        if False:\n            message = f"Der Probelauf',
     ),
     Mutation(
         "Beobachter darf bedienen",
@@ -15473,10 +15491,74 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach dem Probelauf bleibt die gedachte Achse in der Tiefe",
         DRY_RUN,
-        "        yield from self._enter(UP)\n"
-        "        yield from self._driver.until_settled()\n"
-        "        self.let_go()\n",
-        "        yield\n        self.let_go()\n",
+        "        yield from self._enter(UP)\n",
+        "        yield\n",
+    ),
+    Mutation(
+        "Steht der Eilgang auf null, kommt die gedachte Achse nach dem Probelauf nie an",
+        DRY_RUN,
+        '        yield from self._enter("M50 P0")\n',
+        "        yield\n",
+    ),
+    Mutation(
+        "Nach dem Probelauf wirken die Regler des Bedieners nicht mehr",
+        DRY_RUN,
+        '        yield from self._enter("M50 P1")\n',
+        "        yield\n",
+    ),
+    Mutation(
+        "„Pause“ auf dem Weg zum Programm hält nur die nächste Zeile auf",
+        OPERATIONS,
+        "            driver.run_program(linuxcnc.AUTO_PAUSE)\n        elif not hold",
+        "            pass\n        elif not hold",
+    ),
+    Mutation(
+        "Trotz „Pause“ fährt die nächste Zeile auf dem Weg zum Programm los",
+        OPERATIONS,
+        "        yield from self._while_on_hold()\n        self._driver.send",
+        "        self._driver.send",
+    ),
+    Mutation(
+        "Trotz „Pause“ beginnt nach dem Anfahren das Programm",
+        OPERATIONS,
+        "        yield from self._while_on_hold()\n        run.begins()\n",
+        "        run.begins()\n",
+    ),
+    Mutation(
+        "„Fortsetzen“ auf dem Weg zum Programm erreicht LinuxCNC nicht",
+        OPERATIONS,
+        "            driver.run_program(linuxcnc.AUTO_RESUME)\n\n    def _while_on_hold",
+        "\n    def _while_on_hold",
+    ),
+    Mutation(
+        "Nach einer Störung in der Pause wird die Maschine nicht wieder bereit",
+        OPERATIONS,
+        "            self._operation.is_on_hold = self._operation.is_held_by_linuxcnc = False\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Auf dem Weg zum Programm angehalten, sagt der Status trotzdem „Programm läuft“",
+        ACTIVITY,
+        "        paused = paused or (on_hold and ",
+        "        paused = paused or (False and ",
+    ),
+    Mutation(
+        "„Stopp“ im Probelauf gilt erst als erfüllt, wenn die gedachte Achse oben ist",
+        OPERATIONS,
+        "                    self._accept_early()\n                    self._operation.has_stopped",
+        "                    self._operation.has_stopped",
+    ),
+    Mutation(
+        "Ein zweiter Druck auf „Stopp“ wartet im Probelauf auf die gedachte Achse",
+        OPERATIONS,
+        "            if running.has_stopped and name",
+        "            if False and name",
+    ),
+    Mutation(
+        "Nach „Stopp“ im Probelauf steht die zuletzt gelesene Zeile da, nicht die, in der er hielt",
+        OPERATIONS,
+        "                    self._end_run()\n                    self._accept_early()\n",
+        "                    self._accept_early()\n",
     ),
     Mutation(
         "Auch ohne Sperre bestätigt sich ein Werkzeugwechsel von selbst",
@@ -15772,9 +15854,34 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Der Startdialog schickt den Bediener von Hand hin, obwohl es einen Knopf gibt",
+        PROGRAM_RUNNER,
+        '            mode == "normal"\n            and isinstance(from_here, Summary)\n',
+        '            mode == "z_locked"\n            and isinstance(from_here, Summary)\n',
+    ),
+    Mutation(
+        "Der Startdialog rät zu „Sicher anfahren“, und dort ist der Start gesperrt",
+        RUN_BEGINNING,
+        '    return "by_hand" if counts_from_here else "drive"\n',
+        '    return "approach"\n',
+    ),
+    Mutation(
+        "Wer von dort aus zählt, wo das Werkzeug steht, soll Z ganz nach oben fahren",
+        RUN_BEGINNING,
+        '    return "by_hand" if counts_from_here else "drive"\n',
+        '    return "drive"\n',
+    ),
+    Mutation(
+        "Jede Startprüfung rechnet die Vorschau zweimal",
+        PROGRAM_RUNNER,
+        "            and asks_about_the_height(from_here, meetings, "
+        "run_interrupted=basis.run_interrupted)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem abgebrochenen Lauf fehlt der Rat zu „Sicher anfahren“",
         PROGRAM_CHECK,
-        'can_approach = situation.mode == "normal" and ',
-        'can_approach = situation.mode == "z_locked" and ',
+        "    leaves = run_interrupted and preview.low_start_line_after_a_stop is not None\n",
+        "    leaves = False\n",
     ),
     Mutation(
         "Im Probelauf fährt der Taster mit, auch wenn das Programm mit dem Fräser beginnt",

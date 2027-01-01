@@ -149,7 +149,9 @@ describe('Der Startdialog', () => {
     expect(key('Sicher anfahren')).toHaveAttribute('aria-pressed', 'true');
     // SAFETY: Was zuerst fährt und wohin, steht da, bevor jemand startet.
     expect(
-      screen.getByText(/^Zuerst fährt Z ganz nach oben, dann .* bei X 12,5, Y -3\. Erst dort /),
+      screen.getByText(
+        /^Nach oben muss das Werkzeug jetzt frei sein\. Zuerst fährt Z .* bei X 12,5, Y -3\. Erst dort /,
+      ),
     ).toBeInTheDocument();
 
     await press('Anfahren und starten');
@@ -287,6 +289,14 @@ describe('Was gerade gilt', () => {
     for (const line of [null, 3]) {
       expect(see(during(null, { line })).title).toBe('Vorgang läuft');
     }
+    // Nach dem Programm hält sie noch, bis LinuxCNC die Achse wieder oben vermutet. Da fährt nichts.
+    for (const state of ['finished', 'aborted'] as const) {
+      expect(see(during(onTop, { state }, { activity: 'moving' }))).toMatchObject({
+        kind: 'dry_run',
+        title: 'Probelauf',
+        detail: 'Z wird entsperrt, Spindel steht',
+      });
+    }
     // Was läuft, sagt allein die Sperre, auch wenn sonst nichts davon zu lesen ist.
     expect(see({ ...withoutField('program', during(onTop)) }).kind).toBe('dry_run');
     expect(see(during(onTop, { mode: 'normal' })).kind).toBe('dry_run');
@@ -295,6 +305,17 @@ describe('Was gerade gilt', () => {
   it('SAFETY: sagt, wenn sich die Sperre nicht lesen lässt', () => {
     const view = see(withoutField('z_lock', during(onTop)));
     expect(view).toMatchObject({ kind: 'moving', detail: 'Nicht lesbar: Z-Sperre' });
+  });
+
+  it('sagt „Programm läuft“ erst, wenn es läuft', () => {
+    // Nach dem Druck auf „Start“ gleicht die Steuerung erst ab, und der Status nennt noch den Lauf
+    // von vorhin.
+    for (const mode of [null, 'normal', 'z_locked'] as const) {
+      const before = { mode, state: 'finished', line: 12 } as const;
+      expect(see(during(null, before)).title).toBe('Vorgang läuft');
+    }
+    // Ist das Programm nicht zu lesen, zählt, was die Maschine tut.
+    expect(see(withoutField('program', during(null))).kind).toBe('program');
   });
 
   it('sagt „Programm läuft“ erst, wenn „Sicher anfahren“ dort ist', () => {
@@ -306,7 +327,10 @@ describe('Was gerade gilt', () => {
 
   it('nennt in der Pause die Pause, und „Probelauf“ steht weiter beim Programm', () => {
     const paused = during(onTop, {}, { activity: 'program_paused' });
-    expect(see(paused).title).toBe('Pause');
+    // SAFETY: Steht auch hier nichts von der Sperre, glaubt jemand, Z könne gleich losfahren.
+    expect(see(paused)).toMatchObject({ title: 'Pause', detail: 'Z gesperrt, Spindel steht' });
+    const held = during(null, {}, { activity: 'program_paused' });
+    expect(see(held)).toMatchObject({ title: 'Pause', detail: 'Achsen stehen, Spindel steht' });
     const bar = () => document.querySelector('.program-bar')!;
     const { rerender } = render(<ProgramBar isDryRun program={paused.program} />);
     expect(bar()).toHaveTextContent(/^part\.ngcProbelauf/);
@@ -326,7 +350,12 @@ describe('Was gerade gilt', () => {
         openView(view);
         expect(bar()).toHaveTextContent('Probelauf');
       }
-      service.receive(statusDelta(2, { z_lock: null }));
+      // Auch in der Pause und bis zum letzten Augenblick nach dem Programm.
+      for (const activity of ['program_paused', 'moving'] as const) {
+        service.receive(statusDelta(activity === 'moving' ? 3 : 2, { activity }));
+        expect(bar()).toHaveTextContent('Probelauf');
+      }
+      service.receive(statusDelta(4, { z_lock: null }));
       expect(bar()).not.toHaveTextContent('Probelauf');
     } finally {
       service.restore();
@@ -345,6 +374,19 @@ describe('Was gerade gilt', () => {
     for (const mode of ['normal', 'safe_approach'] as const) {
       expect(said({ mode, state: 'finished' })).toBe('StandFertig');
     }
+  });
+
+  it('sagt auf einem kleinen Bildschirm statt einer fehlenden Restzeit, wie es steht', () => {
+    // Auf dem Telefon stand nach einem Probelauf nur „12 / 12“ da (B-384).
+    const facts = (program: Partial<StatusFields['program']>) => {
+      render(<ProgramBar program={withProgram(program).program} />);
+      const list = document.querySelector('.program-bar dl')!;
+      const shown = list.getAttribute('data-short');
+      cleanup();
+      return shown;
+    };
+    expect(facts({ mode: 'z_locked', state: 'finished', remaining_seconds: null })).toBe('state');
+    expect(facts({ state: 'active', remaining_seconds: 75 })).toBe('remaining');
   });
 
   it.each(['work', 'machine'] as const)(

@@ -80,6 +80,9 @@ OUTDATED_AFTER_SECONDS: Final = 2.0
 
 # Was auch neben einem offenen Vorgang geht. Auch eine MDI-Zeile kann auf ein Werkzeug warten.
 _ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
+# SAFETY: The start of a program may first move the machine to where it begins. Whoever presses
+# „Pause“ then wants her to stand (B-382).
+_ALONGSIDE_A_START = _ALONGSIDE | {"program.pause", "program.resume", "program.set_single_block"}
 
 _EVERY = frozenset(
     {
@@ -110,6 +113,8 @@ class MachineState:
     program_state: ProgramState = "none"
     occupied: bool = False
     """Ein Vorgang ist offen. Bei ausgeschalteter Maschine sagt das die Tätigkeit nicht."""
+    starts_a_program: bool = False
+    """Und zwar der Start eines Programms, vielleicht mit einer Fahrt zu seinem Anfang."""
 
     @property
     def all_homed(self) -> bool:
@@ -235,7 +240,8 @@ def check_command(action: str, state: MachineState) -> RejectionReason | None:
         return "not_found"
     if state.activity not in rule.allowed:
         return _refusal(action, state.activity)
-    if state.occupied and action not in _ALONGSIDE:
+    alongside = _ALONGSIDE_A_START if state.starts_a_program else _ALONGSIDE
+    if state.occupied and action not in alongside:
         return "busy"
     if rule.requires_homed and not state.all_homed:
         return "not_homed"

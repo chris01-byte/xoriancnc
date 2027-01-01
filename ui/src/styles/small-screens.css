@@ -57,7 +57,7 @@
 
   .program-bar {
     gap: 14px;
-    padding: 0 12px;
+    padding: 0 12px 5px;
   }
 
   .program-bar__name {
@@ -73,8 +73,10 @@
     line-height: 1;
   }
 
-  /* Probelauf und Einzelsatz zugleich: Wie weit es ist, zeigt auch der Balken darunter. */
-  .program-bar:has(.program-bar__mode + .program-bar__mode) dl > div:nth-child(4) {
+  /* Probelauf oder Einzelsatz: Wie weit es ist, zeigt auch der Balken darunter. Und dass es keine
+     Restzeit gibt, muss niemand lesen. */
+  .program-bar:has(.program-bar__mode) dl > div:nth-child(4),
+  .program-bar:has(.program-bar__mode) dl[data-short='state'] > div:nth-child(3) {
     display: none;
   }
 
@@ -214,7 +216,9 @@
     display: none;
   }
 
-  .program-bar dl > div:not(:nth-child(2), :nth-child(3)) {
+  /* Ohne Restzeit steht dort, wie es um das Programm steht: „Nur geprobt“, „Abgebrochen“. */
+  .program-bar dl[data-short='state'] > div:not(:nth-child(1), :nth-child(2)),
+  .program-bar dl[data-short='remaining'] > div:not(:nth-child(2), :nth-child(3)) {
     display: none;
   }
 
@@ -229,7 +233,8 @@
   }
 
   /* Sonst bliebe für den Namen des Programms nichts übrig. */
-  .program-bar:has(.program-bar__mode + .program-bar__mode) dl {
+  .program-bar:has(.program-bar__mode + .program-bar__mode) dl,
+  .program-bar:has(.program-bar__mode) dl[data-short='state'] > div:nth-child(2) {
     display: none;
   }
 

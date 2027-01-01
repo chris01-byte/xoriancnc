@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from itertools import product
 from pathlib import Path
 from typing import get_args
@@ -26,6 +27,8 @@ ACTIVITIES: tuple[str, ...] = get_args(Activity)
 WITHOUT_MACHINE = {"starting", "failed", "estop", "off"}
 # Diese gehen auch neben einem offenen Vorgang.
 ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
+# Und diese neben dem Start eines Programms, der vielleicht erst dorthin fährt, wo es beginnt.
+ALONGSIDE_A_START = ALONGSIDE | {"program.pause", "program.resume", "program.set_single_block"}
 
 
 @pytest.fixture(scope="module")
@@ -57,13 +60,17 @@ def test_every_combination_gives_the_documented_answer(document: str) -> None:
     matrix = {row[0]: row[1:] for row in _table(document, "## Was wann erlaubt ist")}
     reasons = dict(_table(document, "### Ablehnungsgründe"))
     checked = 0
-    for action, activity, homed, program, occupied in product(
-        matrix, ACTIVITIES, (True, False), get_args(ProgramState), (True, False)
+    for action, activity, homed, program, (occupied, starts) in product(
+        matrix,
+        ACTIVITIES,
+        (True, False),
+        get_args(ProgramState),
+        ((False, False), (True, False), (True, True)),
     ):
         allowed, needs_homed, needs_program = matrix[action]
         if activity not in _allowed(allowed):
             expected = reasons.get(activity) or _otherwise(action)
-        elif occupied and action not in ALONGSIDE:
+        elif occupied and action not in (ALONGSIDE_A_START if starts else ALONGSIDE):
             expected = "busy"
         elif needs_homed == "ja" and not homed:
             expected = "not_homed"
@@ -71,10 +78,19 @@ def test_every_combination_gives_the_documented_answer(document: str) -> None:
             expected = "program_not_loaded"
         else:
             expected = None
-        state = MachineState(activity, dict.fromkeys("xyz", homed), program, occupied)
+        state = MachineState(activity, dict.fromkeys("xyz", homed), program, occupied, starts)
         assert check_command(action, state) == expected, (action, state)
         checked += 1
     assert checked > 4000
+
+
+def test_what_goes_alongside_is_documented(document: str) -> None:
+    """Der Satz darüber steht neben der Tabelle, deshalb rechnet ihn sonst niemand nach."""
+    (sentence,) = re.findall(r"Vorgang offen ist, etwa.*?\.\n\n", document, re.DOTALL)
+    always, at_a_start = sentence.split("Neben dem Start eines Programms")
+    named = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", always))
+    assert named == ALONGSIDE - STOPPING_ACTIONS
+    assert set(re.findall(r"`([a-z_.]+)`", at_a_start)) == ALONGSIDE_A_START - ALONGSIDE
 
 
 def test_one_axis_without_reference_is_enough_to_refuse() -> None:

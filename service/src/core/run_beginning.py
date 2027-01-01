@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Final
 
 from core.preview.job import PreviewError, StartState, Summary
-from core.program_check import Finding
+from core.program_check import Finding, WayOut
 from core.state_machine import RunMode
 from core.work_place import Point
 
@@ -83,6 +83,17 @@ def why_not_from_there(
         "beginnen soll, und normal starten.",
         line,
     )
+
+
+def way_out(from_here: Summary, from_there: Summary | PreviewError) -> WayOut:
+    """Sage, was hilft, wenn das Werkzeug für ein Programm zu tief steht.
+
+    „Sicher anfahren“ nur, wo es auch geht. Sonst schickte der Dialog dort wieder zurück.
+    """
+    if why_not_from_there("safe_approach", from_here, from_there) is None:
+        return "approach"
+    counts_from_here = _first_cut(from_here) is not None and isinstance(from_there, Summary)
+    return "by_hand" if counts_from_here else "drive"
 
 
 def _first_cut(preview: Summary | PreviewError) -> Point | None:

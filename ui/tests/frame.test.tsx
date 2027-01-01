@@ -31,8 +31,12 @@ import { openView, pass, ServiceStub } from './service';
 afterEach(cleanup);
 
 describe('Zustandsfeld', () => {
-  const see = (status: Partial<StatusFields>, change: Partial<MachineStoreState> = {}) =>
-    describeMachine(storeState({ status: { ...baseStatus, ...status }, ...change }));
+  /** Läuft eines, nennt es auch der Status aktiv. Davor beginnt der Start erst. */
+  const { program } = withProgram({ state: 'active' });
+  const see = (status: Partial<StatusFields>, change: Partial<MachineStoreState> = {}) => {
+    const all = { ...baseStatus, ...(status.activity === 'program' ? { program } : {}), ...status };
+    return describeMachine(storeState({ status: all, ...change }));
+  };
   const notHomed = { x: true, y: false, z: false };
 
   /** Was ADR-0035 für jede Tätigkeit verlangt. */
@@ -88,7 +92,7 @@ describe('Zustandsfeld', () => {
       tone: 'caution',
       detail: 'Nicht lesbar: Werkzeug',
     });
-    const running = { ...withoutField('tool'), activity: 'program' as const };
+    const running = { ...withoutField('tool'), program, activity: 'program' as const };
     expect(describeMachine(storeState({ status: running }))).toMatchObject({
       kind: 'program',
       tone: 'running',

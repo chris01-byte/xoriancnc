@@ -38,6 +38,8 @@ from core.program_check import (
     Origin,
     ProgramCheck,
     Situation,
+    WayOut,
+    asks_about_the_height,
     find_problems,
     has_asked_about_the_table,
     seconds_of,
@@ -46,7 +48,7 @@ from core.program_check import (
 )
 from core.program_store import ProgramStore
 from core.route import Route, RouteTracker
-from core.run_beginning import at_the_beginning, why_not_from_there
+from core.run_beginning import at_the_beginning, way_out, why_not_from_there
 from core.run_copy import RunCopies, RunCopy, SourceWatch
 from core.state_machine import (
     AXES,
@@ -59,7 +61,7 @@ from core.state_machine import (
 )
 from core.tool_data import AbortedChange, ToolData, ToolsInUse, wrong_axes
 from core.unsafe_code import first_unsafe_line
-from core.work_place import Program, Whereabouts, is_beside_an_edge, zero_in
+from core.work_place import Meeting, Program, Whereabouts, is_beside_an_edge, zero_in
 from core.zero_history import Cause, Change, ZeroHistory
 from core.zero_points import (
     Confirmed,
@@ -322,6 +324,11 @@ class ProgramRunner:
             asked, is_compared = await self._what_matters(job, result, zero, known)
         else:  # Erst muss sie weg. Was sonst anders ist, fragt die nächste Prüfung.
             asked, is_compared = [], False
+        work = result.whereabouts if isinstance(result, Summary) else None
+        # Mit einer Verschiebung, die erst weg muss, startet es nicht, und ohne sie fährt es
+        # woanders.
+        meetings = () if is_blocked or work is None else work.meetings
+        helps = await self._way_out(copy, basis, mode, result, meetings)
         if self._copy is not copy:
             raise CommandRejectedError("check_outdated", "Inzwischen ist ein Programm neu geladen.")
         is_guess = isinstance(result, PreviewError)
@@ -348,7 +355,6 @@ class ProgramRunner:
             about_zero_points = [about_shift, *(() if is_blocked else about_zero_points)]
         if any(finding.code.startswith("shift_") for finding in about_zero_points):
             self._machine.zero_points.tells_about_shifts(zero)
-        work = result.whereabouts if isinstance(result, Summary) else None
         origin = self._origin(zero, uses)
         probe = None if self._profile.probe is None else self._profile.probe.tool
         zeroed_with = self._machine.notes.now.zeroed_with
@@ -376,9 +382,8 @@ class ProgramRunner:
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
                     shortened=shorter,
-                    # Mit einer Verschiebung, die erst weg muss, startet es nicht, und ohne sie
-                    # fährt es woanders.
-                    meetings=() if is_blocked or work is None else work.meetings,
+                    meetings=meetings,
+                    way_out=helps,
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
@@ -425,6 +430,31 @@ class ProgramRunner:
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    async def _way_out(
+        self,
+        copy: RunCopy,
+        basis: MachineBasis,
+        mode: RunMode,
+        from_here: Summary | PreviewError,
+        meetings: Sequence[Meeting],
+    ) -> WayOut:
+        """Finde, was hilft, wenn das Werkzeug zu tief steht. Gerechnet wird nur, wenn es das tut.
+
+        Wer danach „Sicher anfahren“ wählt, bekommt dieselbe Vorschau gleich.
+        """
+        asks = (
+            mode == "normal"
+            and isinstance(from_here, Summary)
+            and asks_about_the_height(from_here, meetings, run_interrupted=basis.run_interrupted)
+        )
+        if not asks or isinstance(from_here, PreviewError):
+            return "drive"
+        if from_here.whereabouts.first_cut is None:
+            return "drive"
+        start = at_the_beginning(basis.start, "safe_approach", from_here)
+        job = self._job(copy.name, copy.content, replace(basis, start=start))
+        return way_out(from_here, await self._look_at(job))
 
     async def _look_at(self, job: PreviewJob) -> Summary | PreviewError:
         """Rechne die Vorschau von hier aus, auch wenn das Programm woanders beginnen wird."""

@@ -6,9 +6,10 @@ An einer nachgebildeten Karte prüfen es ``test_mesa_machine.py`` und ``test_mes
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -189,6 +190,41 @@ def test_a_stop_lets_go_without_a_jump(rig: Rig, observer: Observer) -> None:
     )
 
 
+@pytest.mark.parametrize("rapid", [0, 10])
+def test_a_stop_is_confirmed_as_soon_as_everything_stands(
+    rig: Rig, observer: Observer, rapid: int
+) -> None:
+    """# SAFETY: Die gedachte Achse kam im Eilgang zurück. Hatte der Bediener ihn heruntergestellt,
+    hieß es nach 5 s „Not-Aus benutzen!“, und bei null kam sie nie an (B-381)."""
+    begin = _deep_in(rig, observer)
+    rig.accept("override.set", target="rapid", value=rapid)
+    try:
+        pressed = time.monotonic()
+        rig.accept("program.stop")
+        confirmed = time.monotonic()
+        assert confirmed - pressed < 1.5
+        assert rig.activity == "moving"
+        rig.accept("program.stop")
+        assert time.monotonic() - confirmed < 0.5, "Auch der zweite Druck gilt als erfüllt."
+        rig.until("idle", 6.0)
+        seen = _held(observer, begin)
+        assert seen.z_moved_mm < STANDS_WITHIN_MM
+        after = [sample for sample in observer.samples() if sample.time > confirmed]
+        assert max(s.x for s in after) - min(s.x for s in after) < STANDS_WITHIN_MM
+        assert rig.runtime.machine is not None
+        program = cast(Mapping[str, object], rig.runtime.machine["program"])
+        assert (program["state"], program["line"]) == ("aborted", 3)
+
+        # Für den Bediener zählt der Regler danach wieder.
+        rig.accept("override.set", target="rapid", value=10)
+        began = time.monotonic()
+        rig.accept("mdi.execute", line="G53 G0 Z-10")
+        rig.until("idle", 20.0)
+        assert time.monotonic() - began > 1.5
+    finally:
+        rig.accept("override.set", target="rapid", value=100)
+
+
 @pytest.mark.parametrize("how", ["estop", "switched off", "the chain"])
 def test_without_power_it_lets_go_by_itself(rig: Rig, observer: Observer, how: str) -> None:
     """# SAFETY: LinuxCNC nimmt dann keine Zeile mehr an. Es muss die wirkliche Lage von selbst
@@ -240,7 +276,7 @@ def test_nobody_changes_a_tool_and_the_right_one_is_named_afterwards(rig: Rig) -
     assert machine["offsets"]["tool"]["z"] == pytest.approx(10.0)  # type: ignore[index]
     passed = [event["message"] for event in rig.events() if event["name"] == "tool_change_passed"]
     assert len(passed) == 2
-    assert "T1 bleibt in der Spindel" in str(passed[0])
+    assert str(passed[0]).startswith("Nicht wechseln: Im Probelauf bleibt T1 in der Spindel.")
 
 
 def test_without_power_the_tool_comes_right_after_homing(rig: Rig, observer: Observer) -> None:
@@ -335,6 +371,59 @@ def test_first_up_then_across_and_only_then_the_program(rig: Rig, observer: Obse
     assert not any(sample.pins[SPINDLE_COMMAND] for sample in across)
     assert min(sample.pins[REAL_Z] for sample in samples) < top - 15.0
     assert not any(sample.pins[Z_LOCK] for sample in samples)
+
+
+@pytest.mark.parametrize("mode", ["z_locked", "safe_approach"])
+@pytest.mark.parametrize("after_seconds", [0.0, 0.1, 0.4, 0.8, 1.6, 2.4])
+def test_pause_holds_wherever_the_start_just_is(
+    rig: Rig, observer: Observer, mode: str, after_seconds: float
+) -> None:
+    """# SAFETY: Auf dem Weg zum Programm war „Pause“ abgelehnt, und 3 s später fräste es (B-382).
+    LinuxCNC hält auch eine MDI-Zeile an, führt aber jede weitere trotzdem aus."""
+    rig.load_program("M3 S3000\nG0 X120 Y90 Z-20\nG1 Z-30 F900\nG1 X130\nM2\n")
+    place = {"x": 120.0, "y": 90.0} if mode == "safe_approach" else None
+    begin = time.monotonic()
+    rig.accept("program.start", mode=mode, begin_at=place)
+    time.sleep(after_seconds)
+    rig.accept("program.pause")
+    rig.until("program_paused")
+    paused = time.monotonic()
+    time.sleep(1.0)
+    resumed = time.monotonic()
+    assert rig.activity == "program_paused"
+    rig.accept("program.resume")
+    rig.until("idle", 30.0)
+
+    samples = [sample for sample in observer.samples() if sample.time >= begin]
+    still = [sample for sample in samples if paused <= sample.time <= resumed]
+    for pin in (REAL_Z, *POSITIONS):
+        places = [sample.pins[pin] for sample in still]
+        assert max(places) - min(places) < STANDS_WITHIN_MM, pin
+    assert samples[-1].x == pytest.approx(130.0, abs=0.01)
+    assert rig.runtime.machine is not None
+    assert rig.runtime.machine["program"]["state"] == "finished"  # type: ignore[index]
+    assert [event["message"] for event in rig.events() if event["severity"] == "error"] == []
+
+
+def test_a_held_way_ends_with_a_stop_and_the_next_start_is_as_always(
+    rig: Rig, observer: Observer
+) -> None:
+    rig.load_program("M3 S3000\nG0 X120 Y90 Z-20\nG1 X130 F900\nM2\n")
+    there = {"x": 120.0, "y": 90.0}
+    rig.accept("program.start", mode="safe_approach", begin_at=there)
+    observer.wait_for(lambda sample: sample.x > 30.0, "X unterwegs")
+    rig.accept("program.pause")
+    rig.until("program_paused")
+    rig.accept("program.stop")
+    rig.until("idle")
+    assert rig.runtime.machine is not None
+    assert rig.runtime.machine["program"]["state"] == "aborted"  # type: ignore[index]
+    assert observer.samples()[-1].x < 119.0
+
+    rig.accept("program.start", mode="safe_approach", begin_at=there)
+    rig.until("idle", 30.0)
+    assert rig.runtime.machine["program"]["state"] == "finished"  # type: ignore[index]
+    assert observer.samples()[-1].x == pytest.approx(130.0, abs=0.01)
 
 
 _CASES: dict[str, Callable[[Rig], None]] = {

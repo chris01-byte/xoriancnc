@@ -249,6 +249,10 @@ _APPROACH_SAFELY: Final = (
     "Dann „Sicher anfahren“ wählen: Z fährt ganz nach oben, danach fahren X und Y über das Teil "
     "dieses Programms."
 )
+_BEGIN_THERE_BY_HAND: Final = (
+    "Dann abbrechen, das Werkzeug nach oben und danach von Hand dorthin fahren, wo es beginnen "
+    "soll, und neu prüfen. Dieses Programm zählt von dort aus, wo das Werkzeug beim Start steht."
+)
 _LIFT_IN_THE_PROGRAM: Final = (
     "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren oder im "
     "CAM eine größere Sicherheitshöhe einstellen."
@@ -329,6 +333,15 @@ class Origin:
         }
 
 
+WayOut = Literal["approach", "by_hand", "drive"]
+"""„Sicher anfahren“, von Hand dorthin fahren, wo es beginnen soll, oder einfach nach oben."""
+
+_ADVICE: Final[Mapping[WayOut, str]] = {
+    "approach": _APPROACH_SAFELY,
+    "by_hand": _BEGIN_THERE_BY_HAND,
+}
+
+
 @dataclass(frozen=True)
 class Situation:
     """Womit das Programm begänne."""
@@ -368,6 +381,8 @@ class Situation:
     """Dieses Werkzeug ist der Taster (ADR-0031)."""
     brake_line: int | None = None
     """Hier schaltet das Programm mit ``M53 P0`` die geregelte Bremse der Freigabekette ab."""
+    way_out: WayOut = "drive"
+    """Das hilft, wenn das Werkzeug für den Beginn zu tief steht."""
 
     @property
     def may_hold_the_probe(self) -> bool:
@@ -880,10 +895,18 @@ def _zeroed_with_a_longer_one(found: OtherLength) -> Finding:
     )
 
 
+def asks_about_the_height(
+    preview: Summary, meetings: Sequence[Meeting], *, run_interrupted: bool
+) -> bool:
+    """Melde, ob :func:`_low_start` etwas fragt. Erst dann lohnt es, einen Ausweg auszurechnen."""
+    leaves = run_interrupted and preview.low_start_line_after_a_stop is not None
+    return bool(meetings) or leaves or preview.low_start_line is not None
+
+
 def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """Frage, ob das Werkzeug überall frei ist, wo das Programm entlangfährt."""
-    can_approach = situation.mode == "normal" and preview.whereabouts.first_cut is not None
-    over_this_part = _APPROACH_SAFELY if can_approach else _GO_OVER_THIS_PART
+    always = _ADVICE.get(situation.way_out)
+    over_this_part = always or _GO_OVER_THIS_PART
     if situation.mode == "safe_approach":
         over_this_part = _LIFT_IN_THE_PROGRAM  # Dort beginnt es schon.
     meetings = _that_matter(situation.meetings, preview.zero_from_start_line)
@@ -892,7 +915,7 @@ def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
         later = [meeting for meeting in meetings if not meeting.is_early]
-        is_about_the_top = not can_approach and len(later) == len(meetings)
+        is_about_the_top = always is None and len(later) == len(meetings)
         advice = _GO_TO_THE_TOP if is_about_the_top else over_this_part
         yield Finding("low_start", f"{_INTERRUPTED} {_MAYBE_STUCK} {advice}", leaves)
         if later:
@@ -906,7 +929,7 @@ def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
             "low_start",
             "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht, "
             "und erst danach nach oben. Steht der Fräser noch im Werkstück, zieht er quer "
-            f"hindurch. {_APPROACH_SAFELY if can_approach else _GO_UP}",
+            f"hindurch. {always or _GO_UP}",
             preview.low_start_line,
         )
 

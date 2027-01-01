@@ -116,6 +116,9 @@ def test_only_the_velocity_proves_a_jog() -> None:
 # ---- Die Reihenfolge der Tabelle -----------------------------------------------------------------
 
 
+_HELD: dict[str, object] = {"program_active": True, "sequence": "program.start", "on_hold": True}
+
+
 @pytest.mark.parametrize(
     ("changes", "arguments", "expected"),
     [
@@ -134,6 +137,12 @@ def test_only_the_velocity_proves_a_jog() -> None:
             "program",
         ),
         ({}, {"program_active": True}, "program"),
+        # Auf dem Weg zum Anfang angehalten: mitten in einer Fahrt oder zwischen zweien.
+        ({}, _HELD | {"held_ticks": QUIET_TICKS, "quiet_ticks": 0}, "program_paused"),
+        ({}, _HELD | {"quiet_ticks": QUIET_TICKS}, "program_paused"),
+        ({}, _HELD | {"quiet_ticks": QUIET_TICKS - 1}, "program"),
+        ({"moving": True}, _HELD | {"quiet_ticks": 0}, "program"),
+        ({}, _HELD | {"on_hold": False}, "program"),
         ({}, {"sequence": "mdi.execute"}, "moving"),
         ({}, {"quiet_ticks": QUIET_TICKS - 1}, "moving"),
         ({"mode": "auto"}, {}, "moving"),
@@ -276,6 +285,7 @@ def _activity(
     sequence: str | None = None,
     jogging: bool = False,
     program_active: bool = False,
+    on_hold: bool = False,
 ) -> str:
     return activity_of(
         observation,
@@ -284,6 +294,7 @@ def _activity(
         sequence=sequence,
         jogging=jogging,
         program_active=program_active,
+        on_hold=on_hold,
     )
 
 

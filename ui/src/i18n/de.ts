@@ -70,6 +70,11 @@ export const de = {
     jogging: 'Achse fährt, {spindle}',
     moving: 'Achsen fahren, {spindle}',
   },
+  /** Dasselbe, solange Z im Probelauf gesperrt ist, aber gerade kein Programm fährt. */
+  axesHeld: {
+    paused: 'Z gesperrt, {spindle}',
+    releasing: 'Z wird entsperrt, {spindle}',
+  },
   /** Erst, wie sie eingeschaltet ist, dann, was der Umrichter misst. */
   spindleState: {
     on: { turning: 'Spindel dreht', atRest: 'Spindel ein, aber steht', unmeasured: 'Spindel ein' },
@@ -748,7 +753,7 @@ export const de = {
     approachText: {
       normal: 'Das Programm beginnt dort, wo das Werkzeug jetzt steht.',
       safe_approach:
-        'Zuerst fährt Z ganz nach oben, dann fahren X und Y über den ersten Schnitt{place}. Erst dort beginnt das Programm. Nach oben muss das Werkzeug jetzt frei sein.',
+        'Nach oben muss das Werkzeug jetzt frei sein. Zuerst fährt Z ganz nach oben, dann fahren X und Y über den ersten Schnitt{place}. Erst dort beginnt das Programm.',
     },
     approachPlace: ' bei X {x}, Y {y}',
     checking:

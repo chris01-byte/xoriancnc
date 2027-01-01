@@ -168,7 +168,8 @@
   gap: 20px;
   align-items: center;
   min-width: 0;
-  padding: 0 16px;
+  /* Unten liegt der Balken für den Fortschritt. */
+  padding: 0 16px 5px;
 }
 
 .program-bar__name {

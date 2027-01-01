@@ -30,7 +30,7 @@ from core.tool_data import AbortedChange, ToolData, ToolsInUse
 from core.work_place import Area, Leg, Meeting, Point, Program, Whereabouts, WorkPlace
 from core.zero_points import SystemUse
 from core.zeroed_with import ZeroedWith
-from tests.fakes import start_params, start_program, validate_snapshot
+from tests.fakes import process_event, start_params, start_program, validate_snapshot
 from tests.test_program_runner import Shop
 
 INSIDE = (Extent(0.0, 200.0), Extent(0.0, 200.0), Extent(-60.0, 0.0))
@@ -257,6 +257,75 @@ def test_the_question_names_the_way_out_that_helps(shop: Shop) -> None:
         for at, advice in ((FIRST, by_button), (None, by_hand)):
             shop.previews.whereabouts = _always(at)
             assert advice in _message(_check(shop, "normal"))
+
+
+@pytest.mark.parametrize("zeroes_itself", [False, True])
+def test_who_counts_from_here_is_not_sent_in_a_circle(shop: Shop, zeroes_itself: bool) -> None:
+    """Der normale Start riet zu „Sicher anfahren“, und dort hieß es „normal starten“ (B-385)."""
+    part = WorkPlace(1, (10.0, 20.0, -60.0, 0.0), (Area((0.0, 9.0), (0.0, 9.0)),), -50.0)
+    meeting = Meeting(Leg(3, (0.0, 0.0, -9.0), (9.0, 9.0, -9.0)), part, 5.0, is_early=True)
+    look = _always() if zeroes_itself else _from_here
+    shop.previews.whereabouts = lambda job: replace(look(job), places=(part,), meetings=(meeting,))
+    for interrupted, low_line in ((False, None), (True, None), (False, 3)):
+        shop.control.run_interrupted = interrupted
+        shop.previews.summary = Summary(
+            INSIDE,
+            low_start_line=low_line,
+            low_start_line_after_a_stop=3,
+            zero_from_start_line=3 if zeroes_itself else None,
+        )
+        assert "depends_on_start" in _codes(_check(shop, ABOVE))
+        check = _check(shop, "normal")
+        (text,) = [
+            finding["message"]
+            for finding in check["findings"]  # type: ignore[attr-defined]
+            if finding["code"] == "low_start"
+        ]
+        assert "Sicher anfahren" not in text
+        assert "von Hand dorthin fahren, wo es beginnen soll" in text
+
+
+def test_a_way_out_is_calculated_only_for_who_needs_one(shop: Shop) -> None:
+    """Es kostet eine zweite Vorschau, und bei einem großen Programm dauert die."""
+    for summary, interrupted, previews in (
+        (Summary(INSIDE, low_start_line_after_a_stop=3), False, 1),
+        (Summary(INSIDE, low_start_line_after_a_stop=3), True, 2),
+        (Summary(INSIDE, low_start_line=3), False, 2),
+    ):
+        shop.previews.summary, shop.control.run_interrupted = summary, interrupted
+        shop.previews.jobs.clear()
+        _check(shop, "normal")
+        assert [job.start.position_mm for job in shop.previews.jobs] == [
+            (100.0, 100.0, -50.0),
+            (130.0, 85.5, 0.0),
+        ][:previews]
+
+
+@pytest.mark.parametrize("how", ["fails", "ends"])
+def test_a_control_that_is_gone_takes_the_right_run_with_it(shop: Shop, how: str) -> None:
+    """Nach einem Probelauf hieß es „Das Teil ist nicht fertig“. Gefräst war gar nichts (B-388)."""
+    texts = {
+        "fails": "wurde durch einen Ausfall beendet.",
+        "ends": "endete mit der Steuerung.",
+    }
+    for mode, subject, part in (
+        (DRY, "Der Probelauf von", ""),
+        ("normal", "Programm", " Das Teil ist nicht fertig."),
+    ):
+        assert _start(shop, mode)["status"] == "accepted"  # type: ignore[arg-type]
+        shop.service.drain_events()
+        shop.control.control_state = "failed"
+        if how == "fails":
+            shop.control.events.append(process_event("control_failed", "Weg."))
+            events = shop.service.drain_events()
+        else:
+            events = shop.service.last_events()
+        ended = [event for event in events if event["name"] == "program_ended"]
+        assert [event["message"] for event in ended] == [
+            f"{subject} „{shop.program['name']}“ {texts[how]}{part}"
+        ]
+        shop.control.control_state = "connected"
+        _ends(shop, "failed")
 
 
 # ---- Wonach ein Probelauf fragt ------------------------------------------------------------------

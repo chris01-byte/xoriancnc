@@ -23,7 +23,8 @@ export function ProgramBar({ isDryRun = false, program }: ProgramBarProps) {
         <span className="program-bar__mode">{de.execute.singleBlock}</span>
       ) : null}
       {program === null || name == null ? null : (
-        <dl>
+        // Auf dem Telefon ist nur für zwei Angaben Platz: die Zeile und das hier.
+        <dl data-short={remaining_seconds == null ? 'state' : 'remaining'}>
           <div>
             <dt>{de.execute.state}</dt>
             <dd>{stateText(program)}</dd>

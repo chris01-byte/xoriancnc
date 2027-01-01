@@ -113,6 +113,8 @@ function kindOf(state: MachineStoreState, status: StatusData | null): MachineKin
   // nobody knows whether the values are measured at all.
   if (activity === undefined || link === undefined) return 'unreadable';
   if (activity === 'program') return runOf(status);
+  // SAFETY: The program is over, but until the lock lets go LinuxCNC is wrong about Z.
+  if (activity === 'moving' && status.z_lock) return 'dry_run';
   if (activity !== 'idle') return activity;
   if (homed === undefined) return 'unknown_reference';
   return axes.every((axis) => homed[axis]) ? 'idle' : 'not_homed';
@@ -123,9 +125,11 @@ function kindOf(state: MachineStoreState, status: StatusData | null): MachineKin
  *
  * SAFETY: „Probelauf“ comes from the lock itself and from nothing else. Before it holds, and once it
  * is gone, Z really moves. That is no line of the program either, nor is the way to the first cut.
+ * And right after „Start“ the status still tells of the run before.
  */
 function runOf({ program, z_lock }: StatusData): MachineKind {
   if (z_lock) return 'dry_run';
+  if (program !== undefined && program.state !== 'active') return 'moving';
   const isOnTheWay = program?.mode === 'safe_approach' && program.line === null;
   return program?.mode === 'z_locked' || isOnTheWay ? 'moving' : 'program';
 }
@@ -134,6 +138,13 @@ function runOf({ program, z_lock }: StatusData): MachineKind {
 function onLimitText(status: StatusData | null): string | null {
   const names = axesOnLimit(status?.io).map(({ axis }) => de.axis[axis]);
   return names.length === 0 ? null : interpolate(de.onLimit, { axes: names.join(', ') });
+}
+
+/** Was die Achsen tun. Solange Z gesperrt ist, sagt es auch das. */
+function axesText(kind: keyof typeof de.axesToo, status: StatusData | null): string {
+  if (!status?.z_lock) return de.axesToo[kind];
+  if (kind === 'program_paused') return de.axesHeld.paused;
+  return status.activity === 'moving' ? de.axesHeld.releasing : de.axesToo[kind];
 }
 
 function detailOf(kind: MachineKind, status: StatusData | null): string | null {
@@ -171,7 +182,7 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
         de.spindleState[spindle.direction === 'stopped' ? 'off' : 'on'];
       const text =
         spindle.at_rest === null ? unmeasured : spindle.at_rest === true ? atRest : turning;
-      return interpolate(de.axesToo[kind], { spindle: text });
+      return interpolate(axesText(kind, status), { spindle: text });
     }
     default:
       return null;

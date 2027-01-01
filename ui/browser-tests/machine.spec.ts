@@ -565,9 +565,18 @@ test('SAFETY: „Stopp“ beendet auch einen Probelauf, und Z gehört danach wie
   await openStart(page, 'Probelauf');
   await confirmAndStart(page, 'Probelauf starten');
   await expect(page.locator('.blocks [aria-current]')).toContainText('G1 X60', { timeout: slow });
+  // Den Eilgang stellt man beim ersten Lauf herunter. Die gedachte Achse kam dann in 30 s zurück, und
+  // so lange stand da „Stopp nicht bestätigt, Not-Aus benutzen!“ (B-381).
+  const rapid = page.getByRole('slider', { name: 'Eilgang' });
+  await rapid.focus();
+  await rapid.press('Home');
   await expectShortWay(page, 'X', 600, () => stopButton(page).click());
-  await expect(state(page)).toContainText('Bereit', { timeout: slow });
+  await expect(stopButton(page)).not.toContainText('Hält an', { timeout: 2000 });
   await expect(page.locator('.program-bar')).toContainText('Abgebrochen');
+  await expect(state(page)).toContainText('Bereit', { timeout: 6000 });
+  await expect(page.getByText('Not-Aus benutzen')).toHaveCount(0);
+  await rapid.focus();
+  await rapid.press('End');
   await goTo(page, 20, 20, -20);
 });
 
@@ -601,6 +610,15 @@ test('SAFETY: „Sicher anfahren“ fährt zuerst nach oben und dann über den e
     .toBeLessThan(190);
   // Sobald X losfährt, ist Z oben.
   expect(seen.at(-1)![1]).toBeCloseTo(0, 1);
+
+  // „Pause“ hält auch diesen Weg an. Abgelehnt, drehte 3 s später die Spindel (B-382).
+  await expectShortWay(page, 'X', 3000, () => button(page, 'Pause').click());
+  await expect(state(page)).toContainText('Pause');
+  await expectStandstill(page);
+  expect(await read(page, 'X')).toBeGreaterThan(10);
+  await hold(page, page.getByRole('button', { name: /^Fortsetzen/ }), () =>
+    expect(state(page)).toContainText('Vorgang läuft', { timeout: 5000 }),
+  );
 
   await confirmToolChange(page);
   await expect(page.locator('.program-bar')).toContainText('Fertig', { timeout: 60_000 });
