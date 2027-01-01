@@ -18,7 +18,7 @@ from typing import Any, Final, Literal, Protocol
 
 from core.preview.approach import Approach
 from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
-from core.preview.cuts import Cuts, cuts_since
+from core.preview.cuts import Cuts, cuts_since, leads_sideways
 from core.preview.job import (
     Dynamics,
     Extent,
@@ -346,6 +346,8 @@ class Recorder:
         """Mit diesen Werkzeugen dreht sich die Spindel, je das erste Mal."""
         self._feeding: dict[int, UsedTool] = {}
         """Mit diesen fährt es im Vorschub, je das erste Mal."""
+        self._searches = array("d")
+        """Dorthin führt jede Suchfahrt, und wenn sie zur Seite geht, auch, wo sie beginnt."""
         self._probes_with: set[int] = set()
         self._starts_turning = 0
         """In dieser Zeile steht zuletzt ``M3`` oder ``M4``."""
@@ -854,7 +856,9 @@ class Recorder:
         self._probes_with.add(self._number_in_the_spindle)
         # SAFETY: This is no cut, even if the search goes below the zero point. And where it ends,
         # no zero point has put the tool.
-        self._straight("feed", self._machine_position((x * _MM, y * _MM, z * _MM)), is_probe=True)
+        start, end = self._tip, self._machine_position((x * _MM, y * _MM, z * _MM))
+        self._straight("feed", end, is_probe=True)
+        self._searches.extend((*start, *end) if leads_sideways(start, end) else end)
         self._stands_on_its_own(axis for axis in range(3) if self._names_axis(axis))
 
     @_remembering
@@ -1064,21 +1068,27 @@ class Recorder:
         )
 
     def _cuts(self) -> Cuts | None:
-        """Fasse zusammen, wohin es ab dem ersten Schnitt im Vorschub fährt."""
-        since, paths = self._trace.first_cut_at, self.paths
+        """Fasse zusammen, wohin es ab dem ersten Schnitt im Vorschub fährt und wonach es tastet."""
+        since, paths, points = self._trace.first_cut_at, self.paths, self.points
         if since is None:
             return None
         first = max(0, bisect_right(paths, since, key=lambda path: path.first_point) - 1)
-        ends = [path.first_point for path in paths[first + 1 :]] + [len(self.points) // 3]
-        # Die erste Stelle eines Pfads ist die, an der das Werkzeug schon steht.
-        feeds = [
-            (max(path.first_point + 1, since), end)
-            for path, end in zip(paths[first:], ends, strict=True)
-            if path.motion == "feed"
-        ]
+        ends = [path.first_point for path in paths[first + 1 :]] + [len(points) // 3]
+        feeds, before = [], "feed"  # Wo der erste Schnitt beginnt, darf verschieden sein.
+        for path, end in zip(paths[first:], ends, strict=True):
+            if path.motion == "feed":
+                # Die erste Stelle eines Pfads ist die, an der das Werkzeug schon steht.
+                begin = max(path.first_point + 1, since)
+                here, there = 3 * begin - 3, 3 * begin
+                if before != "feed" and leads_sideways(
+                    points[here:there], points[there : there + 3]
+                ):
+                    begin -= 1
+                feeds.append((begin, end))
+            before = path.motion
         begins = since if paths[first].first_point == since else since - 1
-        x, y = self.points[3 * begins : 3 * begins + 2]
-        return cuts_since(self.points, feeds, (x, y))
+        x, y = points[3 * begins : 3 * begins + 2]
+        return cuts_since(points, feeds, (x, y), self._searches)
 
     @property
     def _zero_in_force(self) -> Zero:

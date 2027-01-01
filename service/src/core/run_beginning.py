@@ -15,7 +15,9 @@ from core.state_machine import RunMode
 from core.work_place import Point
 
 _SAME_PLACE_MM: Final = 0.01
-_COUNTS_FROM_HERE: Final = "von dort aus, wo das Werkzeug beim Start steht (G91, G92 oder G10 L20)"
+_COUNTS_FROM_HERE: Final = (
+    "von dort aus, wo das Werkzeug beim Start steht (etwa mit G91, G92, G10 L20 oder G38)"
+)
 
 
 def at_the_beginning(
@@ -97,8 +99,8 @@ def why_not_from_there(
     return Finding(
         "depends_on_start",
         f"„Sicher anfahren“ geht hier nicht: Das Programm zählt {_COUNTS_FROM_HERE}. Von woanders "
-        "fräste es an einer anderen Stelle. Bitte das Werkzeug von Hand dorthin fahren, wo es "
-        "beginnen soll, und normal starten.",
+        "fräste oder tastete es an einer anderen Stelle. Bitte das Werkzeug von Hand dorthin "
+        "fahren, wo es beginnen soll, und normal starten.",
         line,
     )
 
@@ -116,6 +118,8 @@ def way_out(from_here: Summary, from_there: Summary | PreviewError) -> WayOut:
             for meeting in from_there.whereabouts.meetings
             if meeting.is_at_the_top and not meeting.leg.line
         ]
+        if any(meeting.is_own for meeting in on_the_way):
+            return "shorter"  # Dorthin muss es ja.
         return "around" if on_the_way else "approach"
     counts_from_here = _first_cut(from_here) is not None and isinstance(from_there, Summary)
     return "by_hand" if counts_from_here else "drive"

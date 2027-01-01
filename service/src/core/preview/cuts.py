@@ -1,12 +1,14 @@
 """Fräst ein Programm dasselbe, gleich wo es beginnt? (ADR-0032)
 
 SAFETY: The first cut alone says too little. „#1=#5420“ and „G28.1“ keep the place where the tool
-stood, and a later cut goes there (B-391). Two whole ways are too much for a summary, so all moves
-with a feed go into a few sums. One that lies elsewhere changes them.
+stood, and a later cut goes there (B-391) or begins there (B-399). And a search with G38 goes down
+right under the tool (B-398). Two whole ways are too much for a summary, so all moves with a feed go
+into a few sums. One that lies elsewhere changes them.
 """
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -23,7 +25,7 @@ _MOST_FIRST: Final = 8
 
 @dataclass(frozen=True)
 class Cuts:
-    """Alle Enden von Vorschubfahrten ab dem ersten Schnitt, in wenigen Zahlen."""
+    """Wohin es ab dem ersten Schnitt im Vorschub fährt und wonach es tastet, in wenigen Zahlen."""
 
     place: tuple[float, float]
     """Über dieser Stelle geht es zum ersten Schnitt hinab."""
@@ -80,15 +82,26 @@ class Cuts:
         return found
 
 
+def leads_sideways(begin: Sequence[float], end: Sequence[float]) -> bool:
+    """Melde, ob es auch darauf ankommt, wo eine Fahrt beginnt. Geht es gerade hinab, sagt ihr Ende
+    alles."""
+    return math.dist(begin[:2], end[:2]) > _SAME_MM
+
+
 def cuts_since(
-    points: array[float], feeds: Sequence[tuple[int, int]], place: tuple[float, float]
+    points: array[float],
+    feeds: Sequence[tuple[int, int]],
+    place: tuple[float, float],
+    searches: Sequence[float] = (),
 ) -> Cuts:
-    """Sammle die Enden aller Vorschubfahrten. ``feeds`` nennt je Fahrt die erste Stelle und die
-    nach der letzten, gezählt in ``points``."""
-    ends = array("d")
+    """Sammle die Stellen aller Vorschubfahrten. ``feeds`` nennt je Fahrt die erste und die nach der
+    letzten, gezählt in ``points``. ``searches`` sind X, Y und Z der Suchfahrten, auch derer vor dem
+    ersten Schnitt."""
+    places = array("d")
     for begin, end in feeds:
-        ends.extend(points[3 * begin : 3 * end])
-    return Cuts.of(place, ends)
+        places.extend(points[3 * begin : 3 * end])
+    places.extend(searches)
+    return Cuts.of(place, places)
 
 
 def _are_close(one: tuple[float, ...], other: tuple[float, ...], count: int) -> bool:

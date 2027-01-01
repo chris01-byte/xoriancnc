@@ -102,6 +102,18 @@ def test_only_moves_with_a_feed_count() -> None:
     assert cuts == _cuts([(3.0, 4.0, 5.0), (6.0, 7.0, 8.0), (18.0, 19.0, 20.0)])
 
 
+@pytest.mark.parametrize("n", range(6))
+def test_where_it_searches_counts_as_well(n: int) -> None:
+    """Auch davor, und wo eine Suche zur Seite beginnt (B-398)."""
+    points = array("d", [float(value) for value in range(24)])
+    searches = [1.0, 2.0, 3.0, 7.0, 2.0, 3.0]
+    cuts = cuts_since(points, [(1, 3)], P, searches)
+    assert cuts.are_same_as(cuts_since(points, [(1, 3)], P, searches))
+    assert not cuts.are_same_as(cuts_since(points, [(1, 3)], P))
+    searches[n] += 0.05
+    assert not cuts.are_same_as(cuts_since(points, [(1, 3)], P, searches))
+
+
 def test_nothing_is_lost_on_the_way_to_the_service() -> None:
     cuts = _cuts(SHAPE * 3)
     assert len(cuts.first) < cuts.count, "Die vielen anderen stecken nur in den Summen."
