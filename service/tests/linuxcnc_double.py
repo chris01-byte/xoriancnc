@@ -338,6 +338,8 @@ class LinuxCncDouble:
         self.tool_file: Sequence[ToolEntry] = ()
         """Was in der Datei steht. Gelesen wird sie erst mit ``load_tool_table``."""
         self.tool_table: tuple[ToolEntry, ...] = (ToolEntry(),)
+        self.keeps_its_tool = False
+        """``M61`` ändert nichts, und niemand sagt etwas dazu."""
         self.requested_tool: int | None = None
         self.tool_confirmed = False
         self.tools_taken: list[int] = []
@@ -948,7 +950,11 @@ class CommandDouble:
             machine.tool_offset = interpreter.tool_offset
         elif match := re.fullmatch(r"M61 Q(\d+)", line):
             # Die Korrektur in der Länge ändert das nicht.
-            machine.tool_in_spindle = int(match[1])
+            number = int(match[1])
+            if number and number not in {tool.id for tool in machine.tool_table[1:]}:
+                machine.report(f"Requested tool {number} not found in the tool table")
+            elif not machine.keeps_its_tool:
+                machine.tool_in_spindle = number
         elif match := re.fullmatch(r"G43 H(\d+)", line):
             length = next(one.zoffset for one in machine.tool_table if one.id == int(match[1]))
             machine.interpreter.tool_offset = (0.0, 0.0, length, *(0.0,) * 6)

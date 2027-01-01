@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from core.preview.cuts import Cuts
 from core.preview.job import (
     Extent,
     PreviewError,
@@ -161,6 +162,39 @@ def test_a_program_that_counts_from_the_tool_begins_only_where_it_stands(shop: S
         assert _start(shop, mode)["reason"] == "start_blocked"
 
 
+@pytest.mark.parametrize("mode", [DRY, ABOVE])
+@pytest.mark.parametrize(("aside_mm", "is_same"), [(0.5, False), (1e-7, True)])
+def test_half_a_millimetre_is_another_place(
+    shop: Shop, mode: RunMode, aside_mm: float, is_same: bool
+) -> None:
+    """Gerechnet ist beides gleich genau. Was nicht nur Rundung ist, kommt vom Anfang."""
+
+    def cuts(job: PreviewJob) -> Whereabouts:
+        x, y, z = FIRST
+        is_here = job.start.position_mm[2] != 0.0
+        return Whereabouts(first_cut=(x + aside_mm if is_here else x, y, z))
+
+    shop.previews.whereabouts = cuts
+    assert ("depends_on_start" not in _codes(_check(shop, mode))) is is_same
+
+
+@pytest.mark.parametrize("mode", [DRY, ABOVE])
+def test_every_cut_has_to_be_the_same_one_not_only_the_first(shop: Shop, mode: RunMode) -> None:
+    """# SAFETY: „#1=#5420“ merkt sich, wo das Werkzeug beim Start stand, und ein späterer Schnitt
+    liegt dort (B-391)."""
+    render, here = shop.previews.render, Cuts.of((1.0, 2.0), [1.0, 2.0, -3.0, 9.0, 2.0, -3.0])
+    there = Cuts.of((1.0, 2.0), [1.0, 2.0, -3.0, 5.0, 2.0, -3.0])
+    for other, is_same in ((here, True), (there, False), (None, False)):
+
+        async def sees(job: PreviewJob, purpose: object, other: Cuts | None = other) -> object:
+            is_here = job.start.position_mm[2] != 0.0
+            shop.previews.summary = Summary(INSIDE, cuts=here if is_here else other)
+            return await render(job, purpose)  # type: ignore[arg-type]
+
+        shop.previews.render = sees  # type: ignore[assignment, method-assign]
+        assert ("depends_on_start" not in _codes(_check(shop, mode))) is is_same
+
+
 @pytest.mark.parametrize(
     ("line", "height_line", "dry", "above"), [(4, 4, False, False), (4, None, True, False)]
 )
@@ -285,6 +319,55 @@ def test_who_counts_from_here_is_not_sent_in_a_circle(shop: Shop, zeroes_itself:
         assert "von Hand dorthin fahren, wo es beginnen soll" in text
 
 
+def _at_the_top(line: int, name: str | None = "high.ngc") -> Meeting:
+    """Ein hohes Teil, in das die Spitze selbst ganz oben 20 mm tief hineinreicht."""
+    program = None if name is None else Program(name, "1f")
+    part = WorkPlace(
+        1, (10.0, 20.0, -40.0, 0.0), (Area((0.0, 9.0), (0.0, 9.0)),), -35.0, program=program
+    )
+    leg = Leg(line, (0.0, 0.0, -55.0), (9.0, 9.0, -55.0))
+    return Meeting(leg, part, 20.0, is_early=False, is_at_the_top=True)
+
+
+@pytest.mark.parametrize("mode", ["normal", DRY, ABOVE])
+@pytest.mark.parametrize("line", [0, 7])
+def test_what_reaches_up_to_the_very_top_is_asked_in_every_mode(
+    shop: Shop, mode: RunMode, line: int
+) -> None:
+    """# SAFETY: Wer „Z ganz nach oben“ liest, glaubt, dort könne nichts im Weg sein. Der Service
+    kannte das Teil und seine Höhe und riet trotzdem dazu (B-392)."""
+    meetings = (_at_the_top(line), _at_the_top(9, None))
+    shop.previews.whereabouts = lambda _job: Whereabouts((), meetings, FIRST)
+    check = _check(shop, mode)
+    (finding,) = [one for one in check["findings"] if one["code"] == "low_start"]  # type: ignore[attr-defined]
+    assert (finding["severity"], finding["line"]) == ("confirm", line or None)
+    text = finding["message"]
+    begins = "Hier fährt" if line else "Auf dem Weg zum ersten Schnitt fährt"
+    assert text.startswith(f"{begins} das Werkzeug ganz oben")
+    assert "„high.ngc“ gefräst hat (G54)" in text and "20 mm tiefer" in text
+    assert "Ebenso an einer weiteren Stelle." in text
+    assert "kürzeres Werkzeug" in text and "nach oben" not in text
+    assert _start(shop, mode)["reason"] == "confirmation_required"
+    assert _start(shop, mode, "low_start")["status"] == "accepted"
+
+
+def test_nobody_is_sent_over_a_part_that_reaches_up_there(shop: Shop) -> None:
+    """Auch von hier aus gefragt: „Sicher anfahren“ führte mitten hindurch, also hilft nur außen
+    herum."""
+    render = shop.previews.render
+
+    async def sees(job: PreviewJob, purpose: object) -> object:
+        meetings = () if job.start.came_from_mm is None else (_at_the_top(0),)
+        shop.previews.whereabouts = lambda _job: Whereabouts((), meetings, FIRST)
+        return await render(job, purpose)  # type: ignore[arg-type]
+
+    shop.previews.render = sees  # type: ignore[assignment, method-assign]
+    shop.previews.summary = Summary(INSIDE, low_start_line=3)
+    text = _message(_check(shop, "normal"))
+    assert "außen um das höhere Teil herum" in text
+    assert "Sicher anfahren" not in text
+
+
 def test_a_way_out_is_calculated_only_for_who_needs_one(shop: Shop) -> None:
     """Es kostet eine zweite Vorschau, und bei einem großen Programm dauert die."""
     for summary, interrupted, previews in (
@@ -366,6 +449,20 @@ def test_what_only_counts_while_cutting_is_asked_at_the_real_start(shop: Shop) -
     }
 
 
+def test_whether_it_zeroes_here_shows_only_from_here(shop: Shop) -> None:
+    """Ein „G92 X0“ mitten im Programm: Steht Y dann noch da, wo es über dem ersten Schnitt begann,
+    sähe das aus wie ein Nullen an der Startstelle."""
+    render = shop.previews.render
+
+    async def sees(job: PreviewJob, purpose: object) -> object:
+        is_above = job.start.position_mm == (*FIRST[:2], 0.0)
+        shop.previews.summary = Summary(INSIDE, zero_from_start_line=9 if is_above else None)
+        return await render(job, purpose)  # type: ignore[arg-type]
+
+    shop.previews.render = sees  # type: ignore[assignment, method-assign]
+    assert _codes(_check(shop, ABOVE)) == []
+
+
 def test_what_concerns_the_way_of_x_and_y_is_asked_in_a_dry_run_too(shop: Shop) -> None:
     shop.previews.summary = Summary(
         INSIDE, zero_from_start_line=2, sideways_offset=SidewaysOffset(3, 12.0, 0.0)
@@ -434,10 +531,69 @@ def test_the_probe_never_rides_along(
     assert "probe_in_spindle" not in _codes(_check(shop, "normal"))
 
 
-def test_who_looks_for_a_contact_finds_none(shop: Shop) -> None:
-    shop.previews.summary = Summary(INSIDE, probing_line=6)
-    assert "berührt der Taster nichts" in _message(_check(shop, DRY))
-    assert "hängt vom Messwert ab" in _message(_check(shop, "normal"))
+@pytest.mark.parametrize("has_preview", [True, False])
+def test_who_looks_for_a_contact_gets_no_dry_run(shop: Shop, has_preview: bool) -> None:
+    """# SAFETY: Mit „G38.3“ endet die Suche auch ohne Berührung, und „G10 L20 Z0“ machte daraus
+    einen Nullpunkt. Er blieb danach stehen, und die Spitze fuhr 15 mm in das Teil (B-393)."""
+    shop.store.put("part.ngc", "G21 G90\nG38.3 Z-20 F100\nG10 L20 P1 Z0\nG0 Z5\nM2\n")
+    shop.load()
+    shop.previews.summary = Summary(INSIDE, probing_line=2)
+    if not has_preview:
+        shop.previews.error = PreviewError("Zu groß.")
+    dry = _check(shop, DRY)
+    (finding,) = [one for one in dry["findings"] if one["code"] == "depends_on_start"]  # type: ignore[attr-defined]
+    assert (finding["severity"], finding["line"]) == ("block", 2)
+    assert "berührt der Taster nichts" in finding["message"]
+    assert "probing" not in _codes(dry), "Einmal genügt."
+    assert _start(shop, DRY, *_codes(dry))["reason"] == "start_blocked"
+    for mode in ("normal", ABOVE):
+        codes = _codes(_check(shop, mode))  # type: ignore[arg-type]
+        assert ("probing" in codes) is has_preview
+
+
+@pytest.mark.parametrize("has_preview", [True, False])
+@pytest.mark.parametrize(
+    ("in_spindle", "told", "says"),
+    [(99, True, "steckt T99, der Taster"), (5, False, "vielleicht noch T99, der Taster")],
+)
+def test_the_probe_does_not_travel_over_the_first_cut_either(
+    shop: Shop, has_preview: bool, in_spindle: int, told: bool, says: str
+) -> None:
+    """# SAFETY: Das Programm verlangt zuerst den Fräser. Mit „Sicher anfahren“ fuhr X davor 255 mm
+    mit dem Taster, schneller, als er joggen darf (B-390). Der normale Start fährt da noch nicht."""
+    shop.control.tools = ToolsInUse((ToolData(5, 50.0, 6.0), ToolData(99, 80.0, 4.0)))
+    shop.control.tool_number, shop.control.tool_told = in_spindle, told
+    shop.control.notes.change(tool_in_spindle=99, probe_tool=99)
+    shop.previews.summary = Summary(INSIDE, tools=(UsedTool(5, 1),), low_start_line=3)
+    if not has_preview:
+        shop.previews.error = PreviewError("Zu groß.", reason="preview_limit")
+    blocking = [one for one in _check(shop, ABOVE)["findings"] if one["severity"] == "block"]  # type: ignore[attr-defined]
+    found = [one for one in blocking if one["code"] == "probe_in_spindle"]
+    assert len(found) == 1
+    assert says in found[0]["message"] and "„Sicher anfahren“" in found[0]["message"]
+    assert _start(shop, ABOVE, "preview_failed", "low_start")["reason"] == "start_blocked"
+    # Dann rät der Dialog auch nicht dazu.
+    normal = _check(shop, "normal")
+    assert "probe_in_spindle" not in _codes(normal)
+    assert all("Sicher anfahren" not in one["message"] for one in normal["findings"])  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("has_preview", [True, False])
+def test_the_tool_that_is_in_has_to_be_in_the_table(shop: Shop, has_preview: bool) -> None:
+    """Nach dem Lauf nennt die Steuerung es LinuxCNC wieder, und das nimmt nur, was in der Tabelle
+    steht (B-394)."""
+    shop.control.tools = ToolsInUse((ToolData(6, 40.0, 6.0),))
+    shop.control.tool_number = 5
+    if not has_preview:
+        shop.previews.error = PreviewError("Zu groß.")
+    blocking = [one for one in _check(shop, DRY)["findings"] if one["severity"] == "block"]  # type: ignore[attr-defined]
+    assert [one["code"] for one in blocking] == ["tool_missing"]
+    assert "steckt T5" in blocking[0]["message"]
+    for mode in ("normal", ABOVE):
+        assert "tool_missing" not in _codes(_check(shop, mode))  # type: ignore[arg-type]
+    for number in (0, 6):
+        shop.control.tool_number = number
+        assert "tool_missing" not in _codes(_check(shop, DRY))
 
 
 def test_above_the_end_the_text_says_why(shop: Shop) -> None:
@@ -537,5 +693,16 @@ def test_replacing_nothing_else_in_the_start_state(shop: Shop) -> None:
     first, *others = jobs
 
     for job in others:
-        start = replace(job.start, position_mm=first.start.position_mm)
+        start = replace(
+            job.start,
+            position_mm=first.start.position_mm,
+            came_from_mm=None,
+            is_z_held=False,
+        )
         assert replace(job, start=start) == first
+    # Woher die Steuerung dorthin fährt und dass Z stehen bleibt, zählt für die Teile am Weg.
+    assert [(job.start.came_from_mm, job.start.is_z_held) for job in jobs] == [
+        (None, False),
+        (None, True),
+        ((100.0, 100.0), False),
+    ]

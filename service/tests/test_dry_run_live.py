@@ -33,17 +33,21 @@ pytestmark = [
 ]
 
 STANDS_WITHIN_MM = 0.001
-TOOLS = [
-    {
+
+
+def _tool(number: int, length_mm: float) -> dict[str, object]:
+    return {
         "tool": number,
         "pocket": number,
         "type": "end_mill",
-        "length_mm": 10.0 * number,
+        "length_mm": length_mm,
         "diameter_mm": 6.0,
         "comment": "",
     }
-    for number in (1, 2, 3)
-]
+
+
+TOOLS = [*(_tool(number, 10.0 * number) for number in (1, 2, 3)), _tool(4, 60.0), _tool(99, 40.0)]
+"""T4 ist so lang, dass es selbst ganz oben noch in ein hohes Teil reicht. T99 ist der Taster."""
 
 
 @pytest.fixture(scope="module")
@@ -293,6 +297,50 @@ def test_without_power_the_tool_comes_right_after_homing(rig: Rig, observer: Obs
     assert rig.runtime.machine["offsets"]["tool"]["z"] == pytest.approx(10.0)  # type: ignore[index]
 
 
+@pytest.mark.parametrize("how", ["estop", "switched off"])
+def test_a_length_measured_while_it_is_off_counts_after_homing(rig: Rig, how: str) -> None:
+    """# SAFETY: „So rechnet die Steuerung ab sofort“, hieß es, und nach der Referenzfahrt galt
+    wieder die alte Länge. Die Spitze stand 15 mm zu tief (B-389)."""
+    with Workplace(rig) as workplace:
+        _dry(rig, "T2 M6\nG43 H2\nM3 S3000\nG0 Z-40\nG1 X200 F1500\nM2\n")
+        rig.wait(lambda: float(halcmd("getp", "joint.0.pos-fb")) > 30.0, "X unterwegs")
+        rig.press_estop() if how == "estop" else rig.accept("machine.disable")
+        rig.wait(lambda: rig.activity in {"off", "estop"}, "aus")
+        workplace.accept("tool.table.update", tools=[_tool(1, 25.0), *TOOLS[1:]])
+        try:
+            rig.make_ready()
+            rig.move("G90 G54 G0 Z-60")
+            assert float(halcmd("getp", "joint.2.pos-fb")) == pytest.approx(-35.0, abs=0.01)
+        finally:
+            workplace.accept("tool.table.update", tools=TOOLS)
+
+
+def test_a_tool_that_is_not_in_the_table_gets_no_dry_run_and_leaves_no_dead_end(rig: Rig) -> None:
+    """# SAFETY: LinuxCNC nennt nur eines aus seiner Tabelle. Danach scheiterte jede Zeile, das
+    Nullen und sogar „Was steckt?“ (B-394)."""
+    text = "T2 M6\nG43 H2\nM3 S3000\nG0 Z-40\nG1 X200 F1500\nM2\n"
+    with Workplace(rig) as workplace:
+        workplace.load(text)
+        workplace.accept("tool.table.update", tools=TOOLS[1:])
+        try:
+            assert codes(workplace.check("z_locked"))[0] == "tool_missing"
+            assert "tool_missing" not in codes(workplace.check())
+            workplace.accept("tool.table.update", tools=TOOLS)
+
+            # Verschwindet es erst danach, gilt die Spindel als leer.
+            assert workplace.start(workplace.check("z_locked"))["status"] == "accepted"
+            rig.wait(lambda: float(halcmd("getp", "joint.0.pos-fb")) > 30.0, "X unterwegs")
+            rig.accept("machine.disable")
+            workplace.accept("tool.table.update", tools=TOOLS[1:])
+            rig.make_ready()
+            assert halcmd("getp", "iocontrol.0.tool-number") == "0"
+            rig.move("G53 G0 Z-5")
+            workplace.accept("tool.set_in_spindle", tool=2)
+            assert halcmd("getp", "iocontrol.0.tool-number") == "2"
+        finally:
+            workplace.accept("tool.table.update", tools=TOOLS)
+
+
 # ---- Vom Startdialog aus -------------------------------------------------------------------------
 
 _HIGH = "G54\nG43 H1\nM3 S3000\nG0 X0 Y0\nG0 Z5\nG1 Z-2 F900\nG1 X30\nG0 Z10\nM2\n"
@@ -353,6 +401,82 @@ def test_who_starts_a_dry_run_from_half_way_up_is_told_why_it_cannot(rig: Rig) -
         assert "depends_on_start" not in codes(workplace.check())
 
 
+_SECOND_CUT = (
+    "G54\nG43 H1\nM3 S3000\nG0 Z5\nG0 X50 Y50\nG1 Z-2 F900\nG1 X60\nG0 Z5\n{0}"
+    "G1 Z-2\nG91 G1 X8\nG90\nG0 Z5\nM2\n"
+)
+_KEEPS_THE_START = {
+    "#5420": ("#1=#5420\n#2=#5421\n", "G0 X#1 Y#2\n"),
+    "G28.1": ("G28.1\n", "G28 X60 Y50\nG0 Z5\n"),
+    "G30.1": ("G30.1\n", "G30 X60 Y50\nG0 Z5\n"),
+    "G10 L2": ("#1=#5420\nG10 L2 P3 X#1 Y0 Z-60\n", "G56\nG0 X5 Y5\nG0 Z5\n"),
+}
+
+
+@pytest.mark.parametrize("keeps", _KEEPS_THE_START)
+def test_a_later_cut_at_the_place_of_the_start_refuses_the_approach(rig: Rig, keeps: str) -> None:
+    """# SAFETY: Verglichen war nur der erste Schnitt, und der zweite lag 90 mm daneben (B-391)."""
+    begin, later = _KEEPS_THE_START[keeps]
+    rig.move("G10 L2 P1 X10 Y10 Z-60 R0")
+    rig.move("G53 G0 X150 Y120")
+    with Workplace(rig) as workplace:
+        workplace.forget()
+        workplace.load(begin + _SECOND_CUT.format(later))
+        check = workplace.check("safe_approach")
+        assert codes(check)[0] == "depends_on_start"
+        assert workplace.start(check, *codes(check))["reason"] == "start_blocked"
+        # Und ohne den Anfang, der sich die Stelle merkt, geht es.
+        workplace.load(_SECOND_CUT.format("G0 X80 Y50\n"))
+        assert "depends_on_start" not in codes(workplace.check("safe_approach"))
+
+
+def test_where_the_very_top_is_not_high_enough_the_dialog_asks(rig: Rig) -> None:
+    """# SAFETY: Der Service kannte das Teil und seine Höhe, riet zu „Sicher anfahren“, und die
+    Spitze fuhr 20 mm unter der Oberkante hindurch (B-392)."""
+    rig.move("G10 L2 P1 X60 Y60 Z-40 R0")
+    rig.move("G10 L2 P2 X250 Y60 Z-95 R0")
+    with Workplace(rig) as workplace:
+        workplace.forget()
+        rig.move("G53 G0 Z0")
+        assert workplace.run_to_the_end(_HIGH) == "finished"
+        rig.move("G53 G0 Z0")
+        rig.move("G53 G0 X10 Y60")
+        rig.move("M61 Q4 G43 H4")
+        workplace.load(_FLAT.replace("H1", "H4"))
+        for mode, line in (("safe_approach", None), ("z_locked", 5)):
+            check = workplace.check(mode)  # type: ignore[arg-type]
+            (finding,) = [one for one in check["findings"] if one["code"] == "low_start"]
+            assert finding["line"] == line
+            assert "ganz oben" in finding["message"] and "gefräst hat (G54)" in finding["message"]
+            assert workplace.start(check)["reason"] == "confirmation_required"
+        normal = workplace.check()
+        assert all("„Sicher anfahren“" not in one["message"] for one in normal["findings"])
+        # Mit dem kurzen ist nichts zu fragen.
+        rig.move("M61 Q1 G43 H1")
+        workplace.load(_FLAT)
+        assert codes(workplace.check("safe_approach")) == []
+
+
+def test_neither_a_search_nor_the_probe_itself_gets_there(rig: Rig) -> None:
+    """# SAFETY: „G38.3“ endet auch ohne Berührung, und „G10 L20 Z0“ machte daraus einen Nullpunkt
+    (B-393). Und mit dem Taster fährt auch „Sicher anfahren“ nicht über den Tisch (B-390)."""
+    rig.move("G10 L2 P1 X10 Y10 Z-60 R0")
+    with Workplace(rig) as workplace:
+        workplace.load("G38.3 Z-20 F200\nG10 L20 P1 Z0\nG0 Z5\nM2\n")
+        check = workplace.check("z_locked")
+        assert codes(check)[0] == "depends_on_start"
+        assert check["findings"][0]["line"] == 1
+        assert workplace.start(check, *codes(check))["reason"] == "start_blocked"
+
+        rig.move("M61 Q99 G43 H99")
+        workplace.load("T1 M6\nG43 H1\nM3 S3000\nG0 Z5\nG0 X250 Y200\nG1 Z-2 F600\nG1 X260\nM2\n")
+        assert "probe_in_spindle" not in codes(workplace.check())
+        for mode in ("z_locked", "safe_approach"):
+            check = workplace.check(mode)  # type: ignore[arg-type]
+            assert codes(check)[0] == "probe_in_spindle"
+            assert workplace.start(check, *codes(check))["reason"] == "start_blocked"
+
+
 # ---- Sicher anfahren -----------------------------------------------------------------------------
 
 
@@ -385,6 +509,7 @@ def test_pause_holds_wherever_the_start_just_is(
     begin = time.monotonic()
     rig.accept("program.start", mode=mode, begin_at=place)
     time.sleep(after_seconds)
+    pressed = time.monotonic()
     rig.accept("program.pause")
     rig.until("program_paused")
     paused = time.monotonic()
@@ -399,6 +524,9 @@ def test_pause_holds_wherever_the_start_just_is(
     for pin in (REAL_Z, *POSITIONS):
         places = [sample.pins[pin] for sample in still]
         assert max(places) - min(places) < STANDS_WITHIN_MM, pin
+        # Und seit dem Druck auf „Pause“ hat jede Achse höchstens noch gebremst.
+        before = next(sample.pins[pin] for sample in samples if sample.time >= pressed)
+        assert abs(places[0] - before) < 15.0, pin
     assert samples[-1].x == pytest.approx(130.0, abs=0.01)
     assert rig.runtime.machine is not None
     assert rig.runtime.machine["program"]["state"] == "finished"  # type: ignore[index]

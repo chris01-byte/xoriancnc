@@ -221,10 +221,6 @@ SPINDLE_COUNTS_NO_TURNS: Final = (
 _PROBES: Final = (
     "Das Programm tastet an. Wohin es danach fährt, hängt vom Messwert ab und ist nicht geprüft."
 )
-_TOUCHES_NOTHING: Final = (
-    "Das Programm tastet an. Im Probelauf berührt der Taster nichts: Mit G38.2 und G38.4 endet der "
-    "Lauf dort, nach G38.3 und G38.5 rechnet das Programm mit dem Ende des Suchwegs weiter."
-)
 # Ergebnisse von G38 und M66. In der Vorschau steht dort das Ende des Suchwegs oder ein alter Wert.
 _MEASURED: Final = re.compile(r"#(?:50(?:6\d|70)|5399)")
 _NO_LENGTH: Final = (
@@ -248,6 +244,11 @@ _GO_OVER_THIS_PART: Final = (
 _APPROACH_SAFELY: Final = (
     "Dann „Sicher anfahren“ wählen: Z fährt ganz nach oben, danach fahren X und Y über das Teil "
     "dieses Programms."
+)
+_GO_AROUND: Final = (
+    "Dann abbrechen, Z ganz nach oben fahren, das Werkzeug von Hand außen um das höhere Teil herum "
+    "über das Teil dieses Programms fahren und neu prüfen. Darüber hinweg geht es nicht: Selbst "
+    "ganz oben reicht es noch hinein."
 )
 _BEGIN_THERE_BY_HAND: Final = (
     "Dann abbrechen, das Werkzeug nach oben und danach von Hand dorthin fahren, wo es beginnen "
@@ -333,12 +334,14 @@ class Origin:
         }
 
 
-WayOut = Literal["approach", "by_hand", "drive"]
-"""„Sicher anfahren“, von Hand dorthin fahren, wo es beginnen soll, oder einfach nach oben."""
+WayOut = Literal["approach", "by_hand", "around", "drive"]
+"""„Sicher anfahren“, von Hand dorthin fahren, wo es beginnen soll, außen um ein Teil herum, das bis
+zu ganz oben hinaufreicht, oder einfach nach oben."""
 
 _ADVICE: Final[Mapping[WayOut, str]] = {
     "approach": _APPROACH_SAFELY,
     "by_hand": _BEGIN_THERE_BY_HAND,
+    "around": _GO_AROUND,
 }
 
 
@@ -521,9 +524,8 @@ def find_problems(
             findings.append(_slanting(preview.slanting_move))
         if preview.slanting_move_in_air is not None:
             findings.append(_slanting_in_air(preview.slanting_move_in_air))
-        if preview.probing_line is not None:
-            touches = _TOUCHES_NOTHING if situation.mode == "z_locked" else _PROBES
-            findings.append(Finding("probing", touches, preview.probing_line))
+        if preview.probing_line is not None and situation.mode != "z_locked":
+            findings.append(Finding("probing", _PROBES, preview.probing_line))
         if preview.tapping_line is not None:
             findings.append(
                 Finding(
@@ -560,12 +562,14 @@ def find_problems(
     findings.extend(map(_zeroed_with_a_longer_one, situation.shortened))
     if situation.aborted is not None:
         findings.extend(_doubtful_tool(preview, situation.aborted))
+    if situation.mode != "normal" and all(one.code != "probe_in_spindle" for one in findings):
+        findings.extend(_with_the_probe_on_the_way(situation))
     if situation.mode == "z_locked":
         findings = [finding for finding in findings if finding.code not in _ONLY_WHILE_CUTTING]
-        if all(finding.code != "probe_in_spindle" for finding in findings):
-            findings.extend(_with_the_probe_all_the_way(situation))
+        findings.extend(_nobody_can_name_it_again(situation.in_spindle, tools))
         if isinstance(preview, Summary) and preview.sideways_offset is not None:
             findings.append(_pushed_sideways(preview.sideways_offset))  # Das betrifft X und Y.
+    findings.extend(_at_the_very_top(situation))
     if situation.about_the_beginning is not None:
         findings.append(situation.about_the_beginning)
     findings.extend(situation.about_zero_points)
@@ -611,16 +615,22 @@ def _with_the_probe(preview: Summary, situation: Situation) -> Iterator[Finding]
             )
 
 
-def _with_the_probe_all_the_way(situation: Situation) -> Iterator[Finding]:
-    """Sperre einen Probelauf, solange der Taster steckt oder stecken kann.
+def _with_the_probe_on_the_way(situation: Situation) -> Iterator[Finding]:
+    """Sperre Probelauf und „Sicher anfahren“, solange der Taster steckt oder stecken kann.
 
-    SAFETY: Nobody changes tools there, even if the program begins with the cutter. X and Y went
-    past every clamp as fast as always, and the probe with them.
+    SAFETY: Even if the program begins with the cutter. In a dry run nobody changes tools, and the
+    way to the first cut comes before the first change. X and Y went past every clamp as fast as
+    always, and the probe with them. It may not even be jogged like that (B-390).
     """
     if not situation.may_hold_the_probe:
         return
     probe = situation.probe_tool
-    danger = "Im Probelauf wechselt niemand, und X und Y führen mit ihm so schnell wie sonst."
+    danger = (
+        "Im Probelauf wechselt niemand, und X und Y führen mit ihm so schnell wie sonst."
+        if situation.mode == "z_locked"
+        else "Bei „Sicher anfahren“ führen X und Y im Eilgang mit ihm über den Tisch, bevor das "
+        "Programm ein Werkzeug verlangt."
+    )
     if situation.in_spindle == probe:
         text = f"In der Spindel steckt T{probe}, der Taster. {danger} Vorher muss er heraus."
     else:
@@ -905,11 +915,13 @@ def asks_about_the_height(
 
 def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """Frage, ob das Werkzeug überall frei ist, wo das Programm entlangfährt."""
-    always = _ADVICE.get(situation.way_out)
+    # Mit dem Taster darin ginge auch „Sicher anfahren“ nicht.
+    always = None if situation.may_hold_the_probe else _ADVICE.get(situation.way_out)
     over_this_part = always or _GO_OVER_THIS_PART
     if situation.mode == "safe_approach":
         over_this_part = _LIFT_IN_THE_PROGRAM  # Dort beginnt es schon.
-    meetings = _that_matter(situation.meetings, preview.zero_from_start_line)
+    below_the_top = [meeting for meeting in situation.meetings if not meeting.is_at_the_top]
+    meetings = _that_matter(below_the_top, preview.zero_from_start_line)
     leaves = preview.low_start_line_after_a_stop
     if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
@@ -932,6 +944,32 @@ def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
             f"hindurch. {always or _GO_UP}",
             preview.low_start_line,
         )
+
+
+def _at_the_very_top(situation: Situation) -> Iterator[Finding]:
+    """Frage, ob ein hohes Teil noch dasteht, in das ein Werkzeug selbst ganz oben hineinreicht.
+
+    SAFETY: Who reads „Z ganz nach oben“ believes that nothing can be in the way. And in a dry run
+    the whole program goes there, with whatever tool is in (B-392).
+    """
+    met = [meeting for meeting in situation.meetings if meeting.is_at_the_top]
+    if not met:
+        return
+    first = met[0]
+    assert first.place is not None and first.deeper_mm is not None
+    place, line = first.place, first.leg.line or None
+    way = "Hier fährt das Werkzeug" if line else "Auf dem Weg zum ersten Schnitt fährt das Werkzeug"
+    wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
+    who = "jemand genullt" if place.program is None else f"„{place.program.name}“ gefräst"
+    also = f" Ebenso an {_count(len(met) - 1)}." if len(met) > 1 else ""
+    yield Finding(
+        "low_start",
+        f"{way} ganz oben über eine Stelle, an der zuletzt {who} hat ({wcs}). Höher geht es nicht, "
+        f"und trotzdem kommt die Spitze dort {decimal_text(round(first.deeper_mm, 1))} mm tiefer, "
+        f"als Luft war. Steht das Teil noch da, fährt es vielleicht hinein.{also} Dann abbrechen "
+        "und das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren.",
+        line,
+    )
 
 
 def _that_matter(meetings: Iterable[Meeting], zeroed_from_start: int | None) -> list[Meeting]:
@@ -1075,6 +1113,20 @@ def _missing(tools: Iterable[UsedTool]) -> Iterator[Finding]:
     for tool in tools:
         text = f"Werkzeug T{tool.number} steht nicht in der Werkzeugtabelle."
         yield Finding("tool_missing", text, tool.line)
+
+
+def _nobody_can_name_it_again(in_spindle: int, tools: Mapping[int, ToolData]) -> Iterator[Finding]:
+    """Sperre einen Probelauf mit einem Werkzeug, das nicht in der Tabelle steht.
+
+    LinuxCNC glaubt danach, es stecke ein anderes, und nimmt nur eines aus der Tabelle zurück.
+    """
+    if in_spindle and in_spindle not in tools:
+        yield Finding(
+            "tool_missing",
+            f"In der Spindel steckt T{in_spindle}, und das steht nicht in der Werkzeugtabelle. "
+            "Nach einem Probelauf könnte die Steuerung nicht mehr sagen, was steckt. Bitte dort "
+            f"eintragen, oder {SAY_WHAT_IS_IN_IT}.",
+        )
 
 
 def _without_preview(error: PreviewError, situation: Situation) -> Finding:

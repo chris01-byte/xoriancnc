@@ -64,8 +64,10 @@ class Trace:
     somewhere, and the next part may lie behind another one (B-306).
     """
 
-    def __init__(self, known: WorkPlaces | None = None) -> None:
+    def __init__(self, known: WorkPlaces | None = None, held: ToolData | None = None) -> None:
+        """``held``: Im Probelauf steht Z ganz oben, und dieses Werkzeug steckt die ganze Zeit."""
         self._known = WorkPlaces(is_complete=True) if known is None else known
+        self._held = held
         self._others = [_Other(place) for place in self._known.known]
         self._watched = list(self._others)
         """Ohne die, von denen nichts mehr dasteht, weil es dort selbst gefräst hat."""
@@ -115,6 +117,8 @@ class Trace:
         self._parked_at: float = math.inf
         """Mit dieser Fahrt ging es zum ersten Mal an einen Platz der Maschine. Wo es begann, ist
         danach gleich."""
+        self.first_cut_at: int | None = None
+        """So viele Stellen der Bahn liegen vor dem ersten Schnitt. Fest steht das am Ende."""
 
     # ---- Beobachten --------------------------------------------------------------------------
 
@@ -139,8 +143,10 @@ class Trace:
         names: Callable[[], tuple[bool, bool] | None],
         names_height: Callable[[], bool],
         goes_by_machine: bool,
+        at: int = 0,
     ) -> None:
-        """Verfolge eine Fahrt. Alle Lagen sind die der wirklichen Spitze.
+        """Verfolge eine Fahrt. Alle Lagen sind die der wirklichen Spitze. ``at``: So viele Stellen
+        der Bahn sind davor aufgezeichnet.
 
         ``names`` sagt, ob sie X und Y an eine Stelle fährt, für die der Nullpunkt zählt, oder
         ``None``, wenn für sie keiner zählt, ``names_height``, ob sie selbst sagt, wie hoch sie
@@ -148,6 +154,10 @@ class Trace:
         """
         self._nth += 1
         end = points[-1]
+        if is_sideways and self._held is not None:
+            self.cross_at_the_top(line, begin, points, self._held)
+        elif is_sideways and begins_on_top and ends_on_top:
+            self.cross_at_the_top(line, begin, points, tool)
         if kind == "feed" and begins_on_top and ends_on_top:
             kind = "rapid"  # Ganz oben fräst niemand.
         stays_down = is_sideways and end[2] <= begin[2] + _SAME_MM
@@ -224,7 +234,7 @@ class Trace:
         if kind == "feed":
             if patch is None:
                 patch = _Patch(self._nth, self._has_arrived, self._unmeasured, entry_mm)
-                patch.line, patch.begins_at = line, begin
+                patch.line, patch.begins_at, patch.at = line, begin, at
                 patch.crossed_mm, patch.came_mm = self._crossed_mm, self._came_mm
                 patch.came_with, patch.came_named_mm = self._crossed_since, self._crossed_mm
                 patch.shown_mm = begin[2] if had_chosen_height and falls else math.inf
@@ -249,6 +259,26 @@ class Trace:
             lowest_mm = min(begin[2], lowest_mm)
             leads_to = patch if kind == "feed" else None if is_sideways else descent
             self._look_around(line, begin, points, lowest_mm, is_cut=is_cut, leads_to=leads_to)
+
+    def cross_at_the_top(
+        self, line: int, begin: Point, points: Sequence[Point], tool: ToolData
+    ) -> None:
+        """Halte eine Fahrt zur Seite gegen die bekannten Teile, während Z ganz oben steht.
+
+        SAFETY: There is nothing higher to go to, and nobody asked. But a long tool still reaches
+        down into a high part. „Sicher anfahren“ led it 20 mm deep through one that had just been
+        milled (B-392). What stands there and is unknown nobody can tell, so only known ones count.
+
+        Ohne Länge weiß niemand, wo die Spitze steht. Dann gilt sie als die der leeren Spindel, und
+        so hoch reicht kein Teil.
+        """
+        here = (*begin[:2], -tool.length_mm)
+        for x, y, *_ in points:
+            there = (x, y, -tool.length_mm)
+            leg = Leg(line, here, there, tool.diameter_mm / 2)
+            for other in self._others:
+                other.is_crossed_at_the_top(self._nth, leg)
+            here = there
 
     def _keep(self, legs: _Legs, line: int, begin: Point, points: Sequence[Point]) -> None:
         here = begin
@@ -462,9 +492,13 @@ class Trace:
             *self._meets_own(own),
             *self._meets_an_edge(own),
             *self._meets_unknown(_ground_of(own)),
+            *self._meets_at_the_top(own),
         ]
         found.sort(key=lambda one: one[0])
         places = tuple(site.as_place(level_mm) for site in sites)
+        self.first_cut_at = min(
+            ((patch.since, patch.at) for _, patch in own_cuts), default=(0, None)
+        )[1]
         return Whereabouts(places, tuple(meeting for _, meeting in found), _first_of(own_cuts))
 
     def _meets_others(self, own: Sequence[tuple[_Site, _Patch]]) -> Iterator[tuple[int, Meeting]]:
@@ -514,6 +548,29 @@ class Trace:
                     deeper_mm = max(deeper_mm, beside_mm)
                 if deeper_mm > LOWER_MM:
                     yield nth, self._meeting(nth, leg, place, deeper_mm)
+
+    def _meets_at_the_top(
+        self, own: Sequence[tuple[_Site, _Patch]]
+    ) -> Iterator[tuple[int, Meeting]]:
+        """Nenne die Teile, die bis zu einer Spitze hinaufreichen, die ganz oben daran vorbeifährt.
+
+        Im Probelauf fräst niemand, und so steht dort die ganze Zeit dasselbe.
+        """
+        for other in self._others:
+            if other.crossed_at_the_top is None:
+                continue
+            nth, leg = other.crossed_at_the_top
+            place = other.place.clear_of(self._ground_since(other.place, own, has_overrun=False))
+            is_replaced = self._held is None and any(
+                patch.since <= nth and other.place.without(patch.place) is not other.place
+                for _, patch in own
+            )
+            if place is None or is_replaced or self._known.is_free(leg):
+                continue
+            height_mm = other.place.height_mm
+            assert height_mm is not None
+            deeper_mm = height_mm - leg.lowest_mm
+            yield nth, Meeting(leg, place, deeper_mm, is_early=False, is_at_the_top=True)
 
     def _shown_before(self, own: Sequence[tuple[_Site, _Patch]]) -> _Ground:
         """Nenne, wo an seinen Nullpunkten schon ein Programm vor ihm gefräst hat. Auch dort steht
@@ -953,6 +1010,9 @@ class _Other:
         """Was von :attr:`stands` ein Fräser mit diesem Werkzeug trifft."""
         self.reach = self.outline = _NOWHERE
         """Hier kommt eine Fahrt ihm vielleicht zu nahe, und hier ein Schnitt."""
+        self.crossed_at_the_top: tuple[int, Leg] | None = None
+        """Mit dieser Fahrt kommt ihm zum ersten Mal eine Spitze zu nahe, obwohl Z ganz oben
+        steht."""
 
     def is_passed_with(self, radius_mm: float, unmeasured: int | None) -> None:
         """Ab jetzt fährt es mit diesem Werkzeug."""
@@ -960,6 +1020,17 @@ class _Other:
         self._look_at(self._beside)
         air_mm = self.place.free_above_mm if self.place.tool == unmeasured else None
         self.alert_mm = math.inf if air_mm is None else air_mm - LOWER_MM
+
+    def is_crossed_at_the_top(self, nth: int, leg: Leg) -> None:
+        """Merke dir, ob dieses Stück Weg ganz oben trotzdem tiefer liegt als das Teil."""
+        place, height_mm = self.place, self.place.height_mm
+        if self.crossed_at_the_top is not None or height_mm is None or place.tool is not None:
+            return
+        if leg.lowest_mm >= height_mm - LOWER_MM:
+            return
+        over = leg.within(place.reach(leg.radius_mm))
+        if over is not None:
+            self.crossed_at_the_top = nth, over
 
     def is_touched_at(self, at: Point) -> bool:
         """Melde, ob genau hier eben jemand genullt hat, ohne dass schon ein Programm dort war."""
@@ -1119,6 +1190,7 @@ class _Patch:
         "_x",
         "_y",
         "air_mm",
+        "at",
         "begins_at",
         "begun_mm",
         "came_mm",
@@ -1144,6 +1216,8 @@ class _Patch:
         self.line = 0
         self.begins_at: Point = (0.0, 0.0, 0.0)
         """Hier beginnt es hinabzugehen."""
+        self.at = 0
+        """So viele Stellen der Bahn liegen davor."""
         self.is_named = is_named
         """An einer Stelle, die es selbst nennt. Wo der Bediener das Werkzeug hingestellt hat, zählt
         nicht."""

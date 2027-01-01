@@ -13,6 +13,7 @@ import pytest
 
 from core.machine.dry_run import DryRun
 from core.machine.offsets import Offsets
+from core.tool_data import ToolData, tool_documents
 from tests.linuxcnc_double import Block, Dwell, End, Fault, Length, Move, Spindle, Stop, ToolChange
 from tests.linuxcnc_double import ToolEntry as Tool
 from tests.machine_bench import Bench
@@ -315,6 +316,88 @@ def test_without_power_the_real_tool_waits_until_after_homing() -> None:
     assert bench.machine.lines.index("M61 Q3") < bench.machine.lines.index(
         "G43.1 X0.000000000 Y0.000000000 Z20.000000000"
     )
+
+
+def _new_table(bench: Bench, *tools: Tool) -> None:
+    """Schreibe die Werkzeugtabelle wie der Service und lass sie laden."""
+    bench.machine.tool_file = tools
+    entries = tuple(ToolData(tool.id, tool.zoffset, tool.diameter) for tool in tools)
+    answer = bench.request("tool.table.update", tools=tool_documents(entries), length_counts=True)
+    assert answer["status"] == "accepted", answer
+
+
+@pytest.mark.parametrize("ends", ["machine.disable", "program.stop", "by itself"])
+def test_a_length_measured_after_the_run_counts(ends: str) -> None:
+    """# SAFETY: „So rechnet die Steuerung ab sofort“, hieß es, und nach der Referenzfahrt galt
+    wieder die alte. Die Spitze stand 15 mm zu tief (B-389)."""
+    bench = _with_a_tool()
+    bench.request("program.start", mode="z_locked")
+    bench.wait(lambda: bench.machine.axes[0].position > 30.0)
+    if ends != "by itself":
+        bench.request(ends)
+    bench.run_until("off" if ends == "machine.disable" else "idle")
+    # T6 hat auch eine neue. Die zählt nicht, denn es steckt nicht.
+    _new_table(bench, Tool(3, 35.0), Tool(5, 50.0), Tool(6, 31.0))
+    if ends == "machine.disable":
+        bench.request("machine.enable")
+        bench.request("axis.home", axis="all")
+        bench.run_until("idle")
+    bench.run_for(0.5)
+
+    assert _tool(bench) == {"number": 3, "length_offset_active": True, "length_offset_mm": 35.0}
+    assert Offsets.of(bench.machine).tool == (0.0, 0.0, 35.0)
+    assert bench.machine.tool_in_spindle == 3
+
+
+def test_an_offset_to_the_side_comes_back_as_well() -> None:
+    """Ein Halter kann auch seitlich versetzt sein. Ohne das bohrte das nächste Programm daneben."""
+    bench = _with_a_tool()
+    offset = (1.5, -2.0, 20.0, *(0.0,) * 6)
+    bench.machine.tool_offset = bench.machine.interpreter.tool_offset = offset
+    bench.request("program.start", mode="z_locked")
+    bench.run_until("idle")
+
+    assert Offsets.of(bench.machine).tool == (1.5, -2.0, 20.0)
+
+
+def test_if_linuxcnc_keeps_the_other_tool_nobody_goes_on() -> None:
+    """# SAFETY: Glaubte man ihm das Kommando einfach, führe das nächste Programm mit der Länge von
+    T6 und dem Fräser T3, und niemand fragte danach."""
+    bench = _with_a_tool()
+    bench.request("program.start", mode="z_locked")
+    bench.wait(lambda: bench.machine.axes[0].position > 30.0)
+    bench.machine.keeps_its_tool = True
+    bench.run_for(3.0)
+
+    assert _tool(bench)["number"] == 3, "So lange nennt der Status das wirkliche."
+    assert any("nicht wie angezeigt" in str(text) for text in bench.events("sequence_failed"))
+    refused = bench.request("program.start")
+    assert refused["status"] == "rejected"
+    assert ("auto", bench.machine.AUTO_RUN, 0) not in bench.machine.calls[-3:]
+
+
+@pytest.mark.parametrize("when", ["before homing", "at once"])
+def test_a_tool_that_left_the_table_ends_as_an_empty_spindle(when: str) -> None:
+    """# SAFETY: LinuxCNC nennt kein Werkzeug, das nicht in seiner Tabelle steht. Danach scheiterte
+    alles, MDI, Nullen und sogar „Was steckt?“ (B-394). Mit leerer Spindel verlangt es jedes."""
+    bench = _with_a_tool()
+    bench.request("program.start", mode="z_locked")
+    bench.wait(lambda: bench.machine.axes[0].position > 30.0)
+    if when == "before homing":
+        bench.request("machine.disable")
+        bench.run_until("off")
+        _new_table(bench, Tool(5, 50.0), Tool(6, 30.0))
+        bench.request("machine.enable")
+        bench.request("axis.home", axis="all")
+    else:  # Es fehlte schon vorher, und trotzdem lief der Probelauf.
+        bench.machine.tool_table = bench.machine.tool_table[2:]
+    bench.run_until("idle")
+
+    assert bench.events("sequence_failed") == []
+    assert bench.machine.tool_in_spindle == 0
+    assert _machine(bench)["tool_told"] is False, "Was steckt, muss wieder jemand sagen."
+    assert bench.request("tool.set_in_spindle", tool=5, length_mm=50.0)["status"] == "accepted"
+    assert _tool(bench) == {"number": 5, "length_offset_active": True, "length_offset_mm": 50.0}
 
 
 def test_an_empty_spindle_stays_empty() -> None:

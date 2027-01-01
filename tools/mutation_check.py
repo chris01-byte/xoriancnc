@@ -132,6 +132,7 @@ ZERO_POINTS = "core/zero_points.py"
 TYPED_LINE = "core/typed_line.py"
 COMPARISON = "core/preview/comparison.py"
 ZERO_HEIGHT = "core/preview/zero_height.py"
+CUTS = "core/preview/cuts.py"
 ZERO_QUESTIONS = "core/zero_questions.py"
 TOOL_TABLE_STORE = "core/tool_table.py"
 ZERO_HISTORY = "core/zero_history.py"
@@ -211,7 +212,9 @@ FIRST_TESTS = {
         "test_arcs.py",
         "test_work_place.py",
         "test_run_mode.py",
+        "test_first_cut.py",
     ),
+    CUTS: ("test_cuts.py", "test_first_cut.py"),
     TOOL_DATA: (
         "test_program_check.py",
         "test_operations.py",
@@ -2965,8 +2968,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Mit nur einem Nullpunkt räumt der eigene Überlauf das Teil daneben weg",
         WHEREABOUTS,
-        "self._ground_since(other.place, own, has_overrun=False))\n",
-        "self._ground_since(other.place, own, has_overrun=True))\n",
+        "self._ground_since(other.place, own, has_overrun=False))\n            if place is None:\n",
+        "self._ground_since(other.place, own, has_overrun=True))\n            if place is None:\n",
     ),
     Mutation(
         "Auf dem Weg an das Ende seiner Bahn fragt er nach einem genullten Teil weit weg",
@@ -15601,13 +15604,50 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach dem Probelauf glaubt LinuxCNC an ein Werkzeug, das nicht steckt",
         OPERATIONS,
-        "        if tool is not None:\n            # SAFETY: In the dry run",
-        "        if False:\n            # SAFETY: In the dry run",
+        '            yield from self._enter(f"M61 Q{tool}")\n',
+        "            yield\n",
+    ),
+    Mutation(
+        "Nimmt LinuxCNC das Werkzeug nach dem Probelauf nicht an, geht es trotzdem weiter",
+        OPERATIONS,
+        "        is_right = tool is None or readings.tool_in_spindle(driver.stat) == tool\n",
+        "        is_right = True\n",
+    ),
+    Mutation(
+        "Fehlt das Werkzeug in der Tabelle, geht nach dem Probelauf nichts mehr",
+        OPERATIONS,
+        "            if tool and _tool_with(tool, ",
+        "            if False and _tool_with(tool, ",
+    ),
+    Mutation(
+        "Fehlt das Werkzeug in der Tabelle, fragt danach niemand, was steckt",
+        OPERATIONS,
+        "                tool, self._tool_change.is_told = 0, False\n",
+        "                tool = 0\n",
+    ),
+    Mutation(
+        "Eine neue Länge zählt nach dem Probelauf für das Werkzeug des Programms",
+        OPERATIONS,
+        "        number = self._tool_in_spindle\n        before = _tool_with",
+        "        number = readings.tool_in_spindle(driver.stat)\n        before = _tool_with",
+    ),
+    Mutation(
+        "Eine nach dem Probelauf gemessene Länge geht mit der Referenzfahrt verloren",
+        DRY_RUN,
+        "        offset, self._offset_before = self._offset_before, None\n",
+        "        offset = self._offset_before if self.tool is not None else None\n",
+    ),
+    Mutation(
+        "Nach dem Probelauf fehlt der seitliche Versatz des Werkzeugs",
+        DRY_RUN,
+        "readings.tool_in_spindle(stat), Offsets.of(stat).tool\n",
+        "(\n            readings.tool_in_spindle(stat),\n"
+        "            (0.0, 0.0, Offsets.of(stat).tool[2]),\n        )\n",
     ),
     Mutation(
         "Nach dem Probelauf gilt die Länge des letzten Werkzeugs im Programm",
         OPERATIONS,
-        "replace(self._offsets, tool=self._dry_run.tool_offset)",
+        "replace(self._offsets, tool=offset)",
         "replace(self._offsets)",
     ),
     Mutation(
@@ -15733,33 +15773,37 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Prüfung rechnet den Probelauf von der jetzigen Höhe aus",
         RUN_BEGINNING,
-        "position_mm=(x, y, 0.0)",
-        "position_mm=(x, y, start.position_mm[2])",
+        "return replace(start, position_mm=(x, y, 0.0), is_z_held",
+        "return replace(start, position_mm=here, is_z_held",
     ),
     Mutation(
         "Zählt ein Programm vom Werkzeug aus, fräst es nach „Sicher anfahren“ woanders",
         RUN_BEGINNING,
         "    line = from_here.zero_from_start_line\n"
-        "    if line is None and _is_same(here, there):\n",
+        "    if line is None and _is_same(here, there) and "
+        "_mill_the_same(from_here, from_there):\n",
         "    line = from_here.zero_from_start_line\n    if line is None:\n",
     ),
     Mutation(
         "Nach „Sicher anfahren“ nullt ein Programm über dem ersten Schnitt",
         RUN_BEGINNING,
         "    line = from_here.zero_from_start_line\n"
-        "    if line is None and _is_same(here, there):\n",
+        "    if line is None and _is_same(here, there) and "
+        "_mill_the_same(from_here, from_there):\n",
         "    line = from_here.zero_from_start_line\n    if _is_same(here, there):\n",
     ),
     Mutation(
         "Nach einem Probelauf liegt der Nullpunkt ganz oben",
         RUN_BEGINNING,
-        "        if line is None and _is_same(here, there):\n            return None\n",
+        "        if line is None and _is_same(here, there) and "
+        "_mill_the_same(from_here, from_there):\n            return None\n",
         "        if _is_same(here, there):\n            return None\n",
     ),
     Mutation(
         "Im Probelauf zählt ein Programm seine Höhe von ganz oben",
         RUN_BEGINNING,
-        "        if line is None and _is_same(here, there):\n            return None\n",
+        "        if line is None and _is_same(here, there) and "
+        "_mill_the_same(from_here, from_there):\n            return None\n",
         "        if line is None:\n            return None\n",
     ),
     Mutation(
@@ -15886,8 +15930,142 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Im Probelauf fährt der Taster mit, auch wenn das Programm mit dem Fräser beginnt",
         PROGRAM_CHECK,
-        "            findings.extend(_with_the_probe_all_the_way(situation))\n",
+        '    if situation.mode != "normal" and all(one.code',
+        '    if situation.mode == "safe_approach" and all(one.code',
+    ),
+    Mutation(
+        "Mit „Sicher anfahren“ fährt der Taster im Eilgang über den Tisch",
+        PROGRAM_CHECK,
+        '    if situation.mode != "normal" and all(one.code',
+        '    if situation.mode == "z_locked" and all(one.code',
+    ),
+    Mutation(
+        "Mit dem Taster in der Spindel rät der Dialog zu „Sicher anfahren“",
+        PROGRAM_CHECK,
+        "    always = None if situation.may_hold_the_probe else ",
+        "    always = None if situation.way_out is None else ",
+    ),
+    Mutation(
+        "Ein Probelauf geht auch mit einem Werkzeug, das LinuxCNC danach nicht mehr nimmt",
+        PROGRAM_CHECK,
+        "        findings.extend(_nobody_can_name_it_again(situation.in_spindle, tools))\n",
+        "",
+    ),
+    Mutation(
+        "Ganz oben fährt ein langes Werkzeug ohne Frage durch ein hohes Teil",
+        PROGRAM_CHECK,
+        "    findings.extend(_at_the_very_top(situation))\n",
+        "",
+    ),
+    Mutation(
+        "Die Frage nach einem hohen Teil rät, Z nach oben zu fahren",
+        PROGRAM_CHECK,
+        "in situation.meetings if not meeting.is_at_the_top]\n",
+        "in situation.meetings]\n",
+    ),
+    Mutation(
+        "Der Dialog rät zu „Sicher anfahren“, mitten durch ein hohes Teil",
+        RUN_BEGINNING,
+        '        return "around" if on_the_way else "approach"\n',
+        '        return "approach"\n',
+    ),
+    Mutation(
+        "Der Weg zum ersten Schnitt wird nicht gegen hohe Teile gehalten",
+        RUN_BEGINNING,
+        "position_mm=(x, y, 0.0), came_from_mm=here[:2])",
+        "position_mm=(x, y, 0.0))",
+    ),
+    Mutation(
+        "Im Probelauf zählt das Werkzeug des Programms, nicht das in der Spindel",
+        RECORDER,
+        "held=in_spindle if start.is_z_held else None)",
+        "held=None)",
+    ),
+    Mutation(
+        "Im Probelauf zählen nur die Fahrten, die auch das Programm ganz oben macht",
+        WHEREABOUTS,
+        "        if is_sideways and self._held is not None:\n",
+        "        if is_sideways and self._held is not None and begins_on_top:\n",
+    ),
+    Mutation(
+        "Was das Programm selbst ganz oben fährt, hält niemand gegen hohe Teile",
+        WHEREABOUTS,
+        "        elif is_sideways and begins_on_top and ends_on_top:\n",
+        "        elif False:\n",
+    ),
+    Mutation(
+        "In einem Bogen ganz oben zählt nur sein Anfang",
+        WHEREABOUTS,
+        "            there = (x, y, -tool.length_mm)\n",
+        "            there = (x, y, 0.0)\n",
+    ),
+    Mutation(
+        "Nach dem bestätigten Lauf fragt der Dialog noch einmal nach dem hohen Teil",
+        WHEREABOUTS,
+        "            if place is None or is_replaced or self._known.is_free(leg):\n",
+        "            if place is None or is_replaced:\n",
+    ),
+    Mutation(
+        "Ganz oben genügt es nicht, höher zu sein als das Teil",
+        WHEREABOUTS,
+        "        if leg.lowest_mm >= height_mm - LOWER_MM:\n            return\n        over",
+        "        over",
+    ),
+    Mutation(
+        "„Sicher anfahren“ gilt auch, wenn der erste Schnitt 1 mm daneben läge",
+        RUN_BEGINNING,
+        "_SAME_PLACE_MM: Final = 0.01\n",
+        "_SAME_PLACE_MM: Final = 1.0\n",
+    ),
+    Mutation(
+        "Liegt ein späterer Schnitt nach „Sicher anfahren“ woanders, merkt es niemand",
+        RUN_BEGINNING,
+        "    return mine.are_same_as(theirs)\n",
+        "    return True\n",
+    ),
+    Mutation(
+        "Dass ein Schnitt weiter links und einer weiter rechts liegt, hebt sich auf",
+        CUTS,
+        "            *(sum(map(mul, axis, axis)) for axis in axes),\n",
+        "            *(0.0 for _ in axes),\n",
+    ),
+    Mutation(
+        "In welcher Reihenfolge geschnitten wird, ist gleichgültig",
+        CUTS,
+        "            *(sum(map(mul, axis, remaining)) for axis in axes),\n",
+        "            *(0.0 for _ in axes),\n",
+    ),
+    Mutation(
+        "Steht das Werkzeug schon über dem ersten Schnitt, heißt es, das Programm zähle von dort",
+        CUTS,
+        "            found.append(sums)\n",
         "            pass\n",
+    ),
+    Mutation(
+        "Fahrten zur Seite vor dem ersten Schnitt dürfen sich unterscheiden",
+        CUTS,
+        "            if any(abs(one - at) > _SAME_MM for one, at in "
+        "zip(point, self.place, strict=False)):\n                break\n",
+        "",
+    ),
+    Mutation(
+        "Wer am Ende an den Anfang zurückfährt, darf nicht sicher anfahren",
+        RECORDER,
+        '            if path.motion == "feed"\n        ]\n        begins',
+        "        ]\n        begins",
+    ),
+    Mutation(
+        "Steht Z schon ganz oben, gilt „G53 G0 Z0“ als Höhe vom Start",
+        RECORDER,
+        "                if counts and not self._zero_height.is_placed_in_the_machine:\n",
+        "                if counts:\n",
+    ),
+    Mutation(
+        "Ein „G92“ mitten im Programm sieht nach „Sicher anfahren“ aus wie eines am Start",
+        PROGRAM_RUNNER,
+        "                result = replace(result, "
+        "zero_from_start_line=from_here.zero_from_start_line)\n",
+        "                pass\n",
     ),
     Mutation(
         "Vielleicht steckt noch der Taster, und der Probelauf fährt trotzdem",
@@ -15896,10 +16074,16 @@ FAULTS: tuple[Mutation, ...] = (
         "    if situation.in_spindle != situation.probe_tool:\n",
     ),
     Mutation(
-        "Der Probelauf verspricht einen Messwert",
-        PROGRAM_CHECK,
-        'touches = _TOUCHES_NOTHING if situation.mode == "z_locked" else _PROBES',
-        "touches = _PROBES",
+        "Eine Suche in die Luft setzt im Probelauf einen falschen Nullpunkt",
+        PROGRAM_RUNNER,
+        "            if (refusal := why_no_dry_run(probes)) is not None:\n",
+        "            if (refusal := why_no_dry_run(None)) is not None:\n",
+    ),
+    Mutation(
+        "Ohne Vorschau merkt niemand, dass ein Programm im Probelauf antastet",
+        PROGRAM_RUNNER,
+        "                else line_that_probes(copy.content)\n",
+        "                else None\n",
     ),
     Mutation(
         "Als erster Schnitt gilt der tiefste",
@@ -15916,8 +16100,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der erste Schnitt liegt am Ende der Rampe",
         WHEREABOUTS,
-        "patch.line, patch.begins_at = line, begin\n",
-        "patch.line, patch.begins_at = line, end\n",
+        "patch.line, patch.begins_at, patch.at = line, begin, at\n",
+        "patch.line, patch.begins_at, patch.at = line, end, at\n",
     ),
     Mutation(
         "Wo der erste Schnitt liegt, hängt davon ab, woher das Werkzeug kommt",

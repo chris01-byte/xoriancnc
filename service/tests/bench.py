@@ -17,9 +17,12 @@ import pytest
 
 from core.machine.offsets import Offsets
 from core.preview import recorder
+from core.preview.cuts import Cuts
 from core.preview.interpreter import interpret
-from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState
+from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState, Summary
 from core.preview.whereabouts import Trace
+from core.run_beginning import at_the_beginning
+from core.state_machine import RunMode
 from core.tool_data import ToolData
 from core.work_place import (
     Point,
@@ -80,6 +83,8 @@ class Look:
     starts_low: bool
     """Es fährt zur Seite und will erst danach höher sein. Auch dann fragt der Startdialog."""
     way: tuple[Drive, ...]
+    cuts: Cuts | None
+    """Wohin es ab dem ersten Schnitt im Vorschub fährt."""
     hits: Mapping[str, float]
     """So tief fährt es in andere Klötze, und in seine eigenen, bevor es an ihnen fräst oder tiefer,
     als es dort je gefräst hat."""
@@ -116,25 +121,36 @@ class Bench:
 
     def look(self, text: str, offsets: Offsets, *own: str) -> Look:
         """Prüfe ein Programm von hier aus. ``own`` sind die Klötze, an denen es fräst."""
-        job = PreviewJob(
-            "part.ngc",
-            f"{text}M2\n".encode(),
-            tools=TOOLS,
-            start=StartState(self.axes, offsets, tool=self.tool.number, spindle=self.tool),
-            known=self.places,
-        )
-        (self.directory / PROGRAM_FILE).write_bytes(job.program)
-        (self.directory / PARAMETER_FILE).write_bytes(job.parameters)
         way: list[Drive] = []
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(recorder, "Trace", _that_writes_down(way))
-            summary = interpret(job, self.directory, **doubles())[1]
-        summary = type(summary).from_document(json.loads(summary.as_json()))
+        summary = self.summary(text, offsets, way)
         leaves = summary.low_start_line_after_a_stop
         starts_low = summary.low_start_line is not None or (
             self.is_interrupted and leaves is not None
         )
-        return Look(text, summary.whereabouts, starts_low, tuple(way), self._hits(way, own))
+        hits = self._hits(way, own)
+        return Look(text, summary.whereabouts, starts_low, tuple(way), summary.cuts, hits)
+
+    def summary(
+        self,
+        text: str,
+        offsets: Offsets,
+        way: list[Drive] | None = None,
+        mode: RunMode = "normal",
+    ) -> Summary:
+        """Rechne nur die Vorschau. In ``way`` steht danach, wo es langgeht. In einer anderen
+        Laufart beginnt es woanders, so wie es der Service rechnet."""
+        start = StartState(self.axes, offsets, tool=self.tool.number, spindle=self.tool)
+        if mode != "normal":
+            start = at_the_beginning(start, mode, self.summary(text, offsets))
+        job = PreviewJob(
+            "part.ngc", f"{text}M2\n".encode(), tools=TOOLS, start=start, known=self.places
+        )
+        (self.directory / PROGRAM_FILE).write_bytes(job.program)
+        (self.directory / PARAMETER_FILE).write_bytes(job.parameters)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(recorder, "Trace", _that_writes_down([] if way is None else way))
+            summary = interpret(job, self.directory, **doubles())[1]
+        return Summary.from_document(json.loads(summary.as_json()))
 
     def _hits(self, way: Sequence[Drive], own: Sequence[str]) -> dict[str, float]:
         found: dict[str, float] = {}

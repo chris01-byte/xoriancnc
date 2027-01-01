@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Final, Literal
 
 from core.machine.offsets import Offsets
+from core.preview.cuts import Cuts
 from core.tool_data import ToolData, tool_documents, tools_from
 from core.work_place import Whereabouts, WorkPlaces
 from core.zero_points import LastingShift, SystemUse
@@ -107,6 +108,10 @@ class StartState:
     """Nummer des Werkzeugs in der Spindel. Es muss nicht in der Tabelle stehen."""
     spindle: ToolData | None = None
     """Werte des Werkzeugs in der Spindel, ``None`` ohne Eintrag in der Tabelle."""
+    came_from_mm: tuple[float, float] | None = None
+    """Von hier fährt die Steuerung vorher hierher, in X und Y, mit Z ganz oben (ADR-0032)."""
+    is_z_held: bool = False
+    """Im Probelauf bleibt Z die ganze Zeit dort, und niemand wechselt das Werkzeug."""
 
 
 @dataclass(frozen=True)
@@ -187,6 +192,8 @@ def job_from_options(raw: bytes) -> PreviewJob:
             offsets=Offsets.from_document(start["offsets"]),
             tool=start["tool"],
             spindle=ToolData(**start["spindle"]) if start["spindle"] is not None else None,
+            came_from_mm=None if start["came_from_mm"] is None else tuple(start["came_from_mm"]),
+            is_z_held=start["is_z_held"],
         ),
         tools=tools_from(options["tools"]),
         dynamics=Dynamics(
@@ -350,6 +357,8 @@ class Summary:
     Lauf abgebrochen, genügt das für die Frage."""
     whereabouts: Whereabouts = field(default_factory=Whereabouts)
     """Wo es fräst, und woran es dabei zu tief vorbeifährt."""
+    cuts: Cuts | None = None
+    """Wohin es ab dem ersten Schnitt im Vorschub fährt. ``None``: Es schneidet nirgends."""
     zero_from_start_line: int | None = None
     """Hier legt es seinen Nullpunkt dorthin, wo die Maschine beim Start steht."""
     height_from_start_line: int | None = None
@@ -455,6 +464,7 @@ class Summary:
             low_start_line=document["low_start_line"],  # type: ignore[arg-type]
             low_start_line_after_a_stop=document["low_start_line_after_a_stop"],  # type: ignore[arg-type]
             whereabouts=Whereabouts.from_document(document["whereabouts"]),  # type: ignore[arg-type]
+            cuts=Cuts.from_document(document["cuts"]) if document["cuts"] else None,  # type: ignore[arg-type]
             zero_from_start_line=document["zero_from_start_line"],  # type: ignore[arg-type]
             height_from_start_line=document["height_from_start_line"],  # type: ignore[arg-type]
             zeroed_otherwise=tuple(

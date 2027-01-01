@@ -57,7 +57,7 @@ class DryRun:
         self.tool: int | None = None
         """Dieses Werkzeug steckt wirklich, bis auch LinuxCNC wieder damit rechnet. ``None``: Was
         LinuxCNC nennt, stimmt."""
-        self.tool_offset: Vector = (0.0, 0.0, 0.0)
+        self._offset_before: Vector | None = None
         """Und mit dieser Korrektur rechnete es vorher."""
         self._place_mm = self._machine_mm = 0.0
         """Dort steht Z, so wie es der Antrieb zählt, und in Maschinenkoordinaten."""
@@ -86,7 +86,7 @@ class DryRun:
     def begin(self) -> Steps:
         """Sperre Z. Sie steht schon ganz oben."""
         stat = self._driver.stat
-        self.tool, self.tool_offset = readings.tool_in_spindle(stat), Offsets.of(stat).tool
+        self.tool, self._offset_before = readings.tool_in_spindle(stat), Offsets.of(stat).tool
         self._place_mm = self._holder.z_place_mm
         self._machine_mm = readings.commanded_position(stat)[2]
         self.is_on = True
@@ -95,6 +95,16 @@ class DryRun:
             lambda: self.is_held, _LOCK_TIMEOUT_SECONDS, "Die Z-Sperre hält nicht."
         )
         self._has_locked = True
+
+    def take_offset(self) -> Vector | None:
+        """Nenne die Korrektur von vorher, und zwar nur einmal.
+
+        SAFETY: She counts again when the run is over. After that the operator may have measured a
+        new length. Said once more after homing, the old one would put the tip into the part
+        (B-389).
+        """
+        offset, self._offset_before = self._offset_before, None
+        return offset
 
     def end(self) -> Steps:
         """Hole die gedachte Achse nach oben und gib Z frei.

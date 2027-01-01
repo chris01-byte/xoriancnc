@@ -2776,6 +2776,7 @@ def _doubtful(in_spindle: int = 5) -> Bench:
     """LinuxCNC wartete auf T6, dann kam ein Stopp. Vielleicht steckt es schon."""
     bench = _in_program([ToolChange(1, 6), Move(2, 50.0)])
     bench.machine.tool_in_spindle = in_spindle
+    bench.machine.tool_table = (ToolEntry(in_spindle), ToolEntry(5), ToolEntry(6))
     bench.run_until("tool_change")
     bench.request("program.stop")
     assert _doubts(bench) == [{"wanted": [6], "in_spindle": in_spindle}]
@@ -2819,7 +2820,7 @@ def test_nobody_zeroes_z_with_the_length_of_a_tool_that_may_be_out() -> None:
     im Programm führe T6 um den Unterschied zu tief."""
     bench = _doubtful()
     machine = bench.machine
-    machine.tool_table = (ToolEntry(5, 50.0), ToolEntry(6, 30.0))
+    machine.tool_table = (ToolEntry(5, 50.0), ToolEntry(5, 50.0), ToolEntry(6, 30.0))
     machine.axes[2].position = -40.0
     # Ohne Länge nullt er so, wie auch sein Programm rechnet.
     assert bench.zeroes("z")["status"] == "accepted"
@@ -3125,6 +3126,7 @@ def _with_a_turning_spindle() -> Bench:
 def test_a_tool_named_while_it_turns_stays_the_same_one() -> None:
     """Dann war nur seine Nummer falsch. Ausgehen darf die Spindel davon nicht."""
     bench = _with_a_turning_spindle()
+    bench.machine.tool_table = (ToolEntry(), ToolEntry(5))
     bench.request("mdi.execute", line="M61 Q5")
     bench.run_until("idle")
     assert (bench.machine.speed_word, bench.machine.spindle_speed) == (18000.0, 18000.0)

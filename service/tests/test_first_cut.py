@@ -14,9 +14,12 @@ from pathlib import Path
 import pytest
 
 from core.machine.offsets import Offsets
+from core.preview.job import Summary
 from core.run_beginning import _is_same
+from core.state_machine import RunMode
 from core.tool_data import ToolData
-from tests.bench import Bench, Block
+from core.work_place import LOWER_MM
+from tests.bench import Bench, Block, Drive
 from tests.test_work_place import (
     BEGINNINGS,
     BLOCKS,
@@ -117,6 +120,8 @@ def test_from_wherever_it_begins_the_first_cut_stays_the_same(bench: Bench) -> N
         assert bench.approach(from_here), text
         from_there = bench.look(text, FLAT, "flat")
         assert _is_same(from_here.work.first_cut, from_there.work.first_cut), text
+        assert from_here.cuts is not None and from_there.cuts is not None
+        assert from_here.cuts.are_same_as(from_there.cuts), text
 
 
 @pytest.mark.parametrize("text", _COUNTS_FROM_THE_TOOL)
@@ -128,6 +133,197 @@ def test_who_counts_from_the_tool_cuts_somewhere_else_then(bench: Bench, text: s
     from_there = bench.look(f"G43\n{text}", FLAT, "flat")
 
     assert not _is_same(from_here.work.first_cut, from_there.work.first_cut)
+
+
+_CUT = "G0 Z5\nG1 Z-1 F600\nG1 X{0}\nG0 Z5\n"
+_KEEPS_THE_PLACE = {
+    "both": ("#1=#5420\n#2=#5421\n", "G0 X#1 Y#2\nG1 Z-1 F600\nG0 Z5\n"),
+    "only Y, and flatter": ("#2=#5421\n", "G0 X9 Y#2\nG1 Z-0.5 F600\nG0 Z5\n"),
+    "only the height": ("#3=#5422\n", "G0 X9 Y9\nG1 Z#3 F600\nG0 Z5\n"),
+    "on the way": ("#1=#5420\n", "G0 X9 Y9\nG1 Z-1 F600\nG1 X#1\nG1 X9\nG0 Z5\n"),
+}
+
+
+@pytest.mark.parametrize("keeps", _KEEPS_THE_PLACE)
+def test_a_later_cut_may_count_from_the_tool_as_well(bench: Bench, keeps: str) -> None:
+    """# SAFETY: Der erste Schnitt lag an derselben Stelle, der zweite 90 mm daneben, und der
+    Dialog riet auch noch dazu (B-391)."""
+    begin, later = _KEEPS_THE_PLACE[keeps]
+    bench.axes = (300.0, 200.0, -60.0)
+    text = f"G43\n{begin}G0 X5 Y5\n{_CUT.format(40)}{later}"
+    from_here = bench.look(text, FLAT, "flat")
+    assert bench.approach(from_here)
+    from_there = bench.look(text, FLAT, "flat")
+
+    assert _is_same(from_here.work.first_cut, from_there.work.first_cut)
+    assert from_here.cuts is not None and from_there.cuts is not None
+    assert not from_here.cuts.are_same_as(from_there.cuts)
+    assert not from_there.cuts.are_same_as(from_here.cuts)
+
+
+@pytest.mark.parametrize("z_mm", [0.0, -30.0])
+def test_who_goes_to_the_very_top_first_zeroes_nothing_at_the_start(
+    bench: Bench, z_mm: float
+) -> None:
+    """Stand Z schon oben, war so ein Programm als Probelauf gesperrt, und von weiter unten nicht
+    (B-395)."""
+    bench.axes = (300.0, 200.0, z_mm)
+    for begin, counts in (("G53 G0 Z0\n", False), ("T7 M6\n", False), ("", True)):
+        text = f"{begin}G92 Z100\nG0 X5 Y5\nG0 Z5\nG1 Z-1 F600\nG0 Z5\n"
+        summary = bench.summary(text, FLAT)
+        assert (summary.height_from_start_line is not None) is counts, (begin, z_mm)
+
+
+def test_a_place_to_park_may_be_anywhere(bench: Bench) -> None:
+    """Dorthin zurück, wo es begann: Gefräst wird dort nichts."""
+    bench.axes = (300.0, 200.0, -60.0)
+    text = f"G43\n#1=#5420\n#2=#5421\nG0 X5 Y5\n{_CUT.format(40)}G0 X#1 Y#2\n"
+    from_here = bench.look(text, FLAT, "flat")
+    assert bench.approach(from_here)
+    from_there = bench.look(text, FLAT, "flat")
+
+    assert from_here.cuts is not None and from_there.cuts is not None
+    assert from_here.cuts.are_same_as(from_there.cuts)
+
+
+# ---- Ganz oben -----------------------------------------------------------------------------------
+
+REACHES_DOWN = ToolData(11, 100.0, 6.0)
+"""So lang, dass seine Spitze selbst ganz oben noch 10 mm unter der Oberkante von „high“ steht."""
+
+
+def _over_the_high_part(bench: Bench, tool: ToolData = REACHES_DOWN) -> None:
+    """„high“ ist gefräst und steht noch da. Das Werkzeug ist jetzt ein anderes und links davon."""
+    bench.run(DOWN_FIRST, HIGH, "high", name="high.ngc")
+    bench.go(z=0.0)
+    bench.go(10.0, 85.0)
+    bench.tool = tool
+
+
+def _at_the_top(summary: Summary) -> list[tuple[int, float | None]]:
+    """Wo fährt es ganz oben über ein zu hohes Teil? Zeile 0: bevor das Programm beginnt."""
+    return [
+        (meeting.leg.line, meeting.deeper_mm)
+        for meeting in summary.whereabouts.meetings
+        if meeting.is_at_the_top
+    ]
+
+
+def test_on_the_way_to_the_first_cut_a_long_tool_reaches_a_high_part(bench: Bench) -> None:
+    """# SAFETY: Der Service kannte „high“, riet zu „Sicher anfahren“ und fuhr mitten hindurch
+    (B-392). Wie hoch es dort frei ist, zeigte „high.ngc“ selbst: 5 mm über dem Teil."""
+    _over_the_high_part(bench)
+    (begin, end) = ((*bench.axes[:2], -100.0), (X + 5.0, Y + 5.0, -100.0))
+    assert bench.blocks["high"].depth(begin, end, 3.0) == pytest.approx(10.0)
+
+    assert _at_the_top(bench.summary(DOWN_FIRST, FLAT, mode="safe_approach")) == [(0, 15.0)]
+    # Von hier aus fährt es im Programm daran vorbei, und danach fragt der Dialog schon immer.
+    assert _at_the_top(bench.summary(DOWN_FIRST, FLAT)) == []
+    # Kommt es von der anderen Seite, ist nichts im Weg.
+    bench.go(300.0, 85.0)
+    assert _at_the_top(bench.summary(DOWN_FIRST, FLAT, mode="safe_approach")) == []
+
+
+def test_in_a_dry_run_the_tool_that_is_in_counts_all_the_time(bench: Bench) -> None:
+    """# SAFETY: Das Programm nimmt ein kurzes, und es fährt am hohen Teil vorbei hoch genug. Im
+    Probelauf wechselt niemand."""
+    over = f"T5 M6\nG43\nG53 G0 Z0\nG0 X-130 Y20\n{DOWN_FIRST}"
+    _over_the_high_part(bench)
+    line = over.splitlines().index("G0 X-130 Y20") + 1
+
+    assert _at_the_top(bench.summary(over, FLAT, mode="z_locked")) == [(line, 15.0)]
+    assert _at_the_top(bench.summary(over, FLAT)) == []
+    bench.tool = ToolData(5, 50.0, 6.0)
+    assert _at_the_top(bench.summary(over, FLAT, mode="z_locked")) == []
+
+
+def test_an_arc_at_the_very_top_counts_as_a_whole(bench: Bench) -> None:
+    """Ein halber Kreis um das hohe Teil: Er beginnt daneben, und erst sein Ende führt darüber."""
+    _over_the_high_part(bench)
+    bench.go(10.0, 250.0)
+    arc = "G0 X-190 Y190\nG2 X-94.894 Y59.098 I0 J-100 F600\n"
+    assert _at_the_top(bench.summary(f"G43\n{arc}", FLAT, mode="z_locked")) == [(3, 15.0)]
+    short = "G0 X-190 Y190\nG2 X-120 Y161.414 I0 J-100 F600\n"
+    assert _at_the_top(bench.summary(f"G43\n{short}", FLAT, mode="z_locked")) == []
+
+
+def test_a_program_that_goes_there_itself_is_asked_as_well(bench: Bench) -> None:
+    _over_the_high_part(bench)
+    text = f"G43\nG53 G0 Z0\nG0 X5 Y5\n{DOWN_FIRST}"
+    assert _at_the_top(bench.summary(text, FLAT)) == [(3, 15.0)]
+
+
+def test_it_is_asked_once_and_only_as_long_as_the_part_stands_there(bench: Bench) -> None:
+    _over_the_high_part(bench)
+    text = f"G43\nG53 G0 Z0\nG0 X5 Y5\n{DOWN_FIRST}"
+    # Hat er es bestätigt, und es lief bis zum Ende, war dort nichts im Weg.
+    bench.run(text, FLAT, "flat")
+    bench.go(z=0.0)
+    bench.go(10.0, 85.0)
+    assert _at_the_top(bench.summary(text, FLAT)) == []
+
+
+@pytest.mark.parametrize("length_mm", [0.0, 84.9])
+def test_without_a_reason_nobody_is_asked(bench: Bench, length_mm: float) -> None:
+    """Ohne Länge weiß niemand, wo die Spitze steht. Und 5 mm über dem Teil war schon Luft."""
+    _over_the_high_part(bench, ToolData(11, length_mm, 6.0))
+    for mode in ("normal", "z_locked", "safe_approach"):
+        text = f"G53 G0 Z0\n{DOWN_FIRST}"
+        assert _at_the_top(bench.summary(text, FLAT, mode=mode)) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("mode", ["safe_approach", "z_locked"])
+def test_whatever_it_hits_at_the_very_top_is_asked_before(tmp_path: Path, mode: RunMode) -> None:
+    """# SAFETY: Kleine Maschinen, hohe Teile, lange Werkzeuge. Was die Klötze wirklich treffen,
+    entscheidet, nicht die Regel. „Sicher anfahren“ fährt dort nur bis zum ersten Schnitt, der
+    Probelauf das ganze Programm."""
+    hit = asked = 0
+    for seed in range(200):
+        dice = random.Random(seed)
+        spots = dice.sample(SPOTS, 3)
+        blocks = {
+            f"{n}": Block((x, x + 60.0), (y, y + 50.0), -dice.choice((35.0, 50.0, 70.0, 90.0)))
+            for n, (x, y) in enumerate(spots, start=1)
+        }
+        name = dice.choice(list(blocks))  # An diesem wird gefräst, und es ist flach genug.
+        blocks[name] = replace(blocks[name], top_mm=-130.0)
+        zeros = {
+            name: Offsets(int(name), origin=(one.x[0], one.y[0], one.top_mm))
+            for name, one in blocks.items()
+        }
+        bench = Bench(tmp_path, blocks)
+        for other, zero in zeros.items():
+            bench.tool = ToolData(5, 25.0, 6.0)
+            bench.go(z=0.0)
+            bench.run(f"G43\n{DOWN_FIRST}", zero, other, name=f"{other}.ngc")
+        bench.tool = ToolData(11, dice.choice((25.0, 40.0, 60.0, 80.0)), dice.choice((3.0, 12.0)))
+        bench.go(dice.uniform(0.0, 400.0), dice.uniform(0.0, 250.0), 0.0)
+        way: list[Drive] = []
+        somewhere = f"G53 G0 X{dice.uniform(0.0, 400.0):.3f} Y{dice.uniform(0.0, 250.0):.3f}\n"
+        text = f"G43\n{somewhere}{DOWN_FIRST}"
+        summary = bench.summary(text, zeros[name], way, mode)
+        ways = [(drive.begin, drive.points[-1]) for drive in way]
+        if mode == "safe_approach":
+            first_cut = bench.summary(text, zeros[name]).whereabouts.first_cut
+            assert first_cut is not None
+            ways = [(bench.axes, first_cut)]
+        tip_mm, radius_mm = -bench.tool.length_mm, bench.tool.diameter_mm / 2
+        hits = {
+            other
+            for other, one in blocks.items()
+            for begin, end in ways
+            if one.depth((*begin[:2], tip_mm), (*end[:2], tip_mm), radius_mm) > LOWER_MM
+        }
+        met = {
+            str(one.place.system)
+            for one in summary.whereabouts.meetings
+            if one.place and one.is_at_the_top and (mode == "z_locked" or not one.leg.line)
+        }
+        assert hits <= met, seed
+        hit, asked = hit + bool(hits), asked + bool(met)
+    assert hit >= 20, "Sonst prüfte das hier nichts."
+    # Um jedes Teil gelten 50 mm als vielleicht auch noch Teil (ADR-0030).
+    assert asked < 3.5 * hit, "Und oft genug fragt es nicht."
 
 
 # ---- Und was es bringt ---------------------------------------------------------------------------

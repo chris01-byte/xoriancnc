@@ -20,6 +20,7 @@ import pytest
 
 from api.schemas import ApiSchemaValidator
 from core.machine.offsets import Offsets
+from core.preview.cuts import Cuts
 from core.preview.interpreter import interpret
 from core.preview.job import (
     PARAMETER_FILE,
@@ -2165,8 +2166,11 @@ def test_nothing_is_lost_on_the_way_from_the_preview_process() -> None:
         low_start_line=19,
         low_start_line_after_a_stop=20,
         whereabouts=Whereabouts(
-            (place,), (Meeting(leg, place, 70.0, True, False), Meeting(leg)), (71.0, 72.0, 73.0)
+            (place,),
+            (Meeting(leg, place, 70.0, True, False, False, True), Meeting(leg)),
+            (71.0, 72.0, 73.0),
         ),
+        cuts=Cuts((75.0, 76.0), 77, tuple(map(float, range(78, 87))), ((87.0, 88.0, 89.0),)),
         zero_from_start_line=21,
         height_from_start_line=74,
         zeroed_otherwise=(OtherZero(33, 34, 35.0), OtherZero(36, 37, None)),
@@ -3690,7 +3694,7 @@ def test_everything_that_changes_the_result_changes_the_key() -> None:
 
 def test_a_job_survives_the_way_to_the_other_process() -> None:
     offsets = Offsets(3, (1.0, 2.0, 3.0), 4.0, (5.0, 6.0, 7.0), (8.0, 9.0, 10.0))
-    start = StartState((1.0, 2.0, 3.0), offsets, 5, TOOLS[0])
+    start = StartState((1.0, 2.0, 3.0), offsets, 5, TOOLS[0], (11.5, 12.5), is_z_held=True)
     leg = Leg(4, (0.0, 0.0, 9.0), (1.0, 2.0, 8.0))
     place = WorkPlace(1, (1.0, 2.0, 3.0, 0.0), (Area((1.0, 5.0), (2.0, 6.0)),), 8.0)
     known = WorkPlaces((place,), (DrivenWay(Program("other.ngc", "2e"), leg),))

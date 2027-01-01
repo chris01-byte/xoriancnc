@@ -28,6 +28,7 @@ from core.preview.job import (
 )
 from core.preview.program_text import (
     SpindleUse,
+    line_that_probes,
     line_that_releases_the_brake,
     may_shift,
     spindle_use,
@@ -48,7 +49,12 @@ from core.program_check import (
 )
 from core.program_store import ProgramStore
 from core.route import Route, RouteTracker
-from core.run_beginning import at_the_beginning, way_out, why_not_from_there
+from core.run_beginning import (
+    at_the_beginning,
+    way_out,
+    why_no_dry_run,
+    why_not_from_there,
+)
 from core.run_copy import RunCopies, RunCopy, SourceWatch
 from core.state_machine import (
     AXES,
@@ -313,6 +319,10 @@ class ProgramRunner:
         try:
             preview = await self._previews.render(job, "check")
             result = preview.summary
+            if isinstance(from_here, Summary):
+                # Ob es an der Stelle nullt, an der das Werkzeug jetzt steht, sieht man nur von
+                # hier aus. Über dem ersten Schnitt sieht auch manches andere so aus.
+                result = replace(result, zero_from_start_line=from_here.zero_from_start_line)
             route = await self._route_of(preview, job)
         except PreviewError as error:
             result = error
@@ -369,9 +379,7 @@ class ProgramRunner:
                 basis.tools,
                 Situation(
                     mode=mode,
-                    about_the_beginning=None
-                    if from_here is None
-                    else why_not_from_there(mode, from_here, result),
+                    about_the_beginning=self._about_the_beginning(copy, mode, from_here, result),
                     about_zero_points=tuple(about_zero_points),
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
@@ -430,6 +438,26 @@ class ProgramRunner:
         while len(self._checks) > _REMEMBERED_CHECKS:
             self._checks.popitem(last=False)
         return check.as_document()
+
+    @staticmethod
+    def _about_the_beginning(
+        copy: RunCopy,
+        mode: RunMode,
+        from_here: Summary | PreviewError | None,
+        from_there: Summary | PreviewError,
+    ) -> Finding | None:
+        """Nenne, warum das Programm in dieser Laufart nicht geht."""
+        if from_here is None:
+            return None
+        if mode == "z_locked":
+            probes = (
+                from_there.probing_line
+                if isinstance(from_there, Summary)
+                else line_that_probes(copy.content)
+            )
+            if (refusal := why_no_dry_run(probes)) is not None:
+                return refusal
+        return why_not_from_there(mode, from_here, from_there)
 
     async def _way_out(
         self,

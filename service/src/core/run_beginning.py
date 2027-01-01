@@ -28,11 +28,29 @@ def at_the_beginning(
     """
     if mode == "normal":
         return start
-    x, y, _ = start.position_mm
+    x, y, _ = here = start.position_mm
     first_cut = _first_cut(from_here)
     if mode == "safe_approach" and first_cut is not None:
         x, y, _ = first_cut
-    return replace(start, position_mm=(x, y, 0.0))
+        return replace(start, position_mm=(x, y, 0.0), came_from_mm=here[:2])
+    return replace(start, position_mm=(x, y, 0.0), is_z_held=mode == "z_locked")
+
+
+def why_no_dry_run(probing_line: int | None) -> Finding | None:
+    """Nenne, warum ein Programm, das antastet, nicht als Probelauf laufen darf.
+
+    SAFETY: Z stands, and the probe touches nothing. „G38.3“ then ends without an error, and the
+    program goes on with the end of the search. A zero point made of it stays (B-393).
+    """
+    if probing_line is None:
+        return None
+    return Finding(
+        "depends_on_start",
+        "Ein Probelauf geht hier nicht: Das Programm tastet an, Z steht dabei oben, und so berührt "
+        "der Taster nichts. Alles, was das Programm daraus rechnet, wäre falsch, auch ein "
+        "Nullpunkt, und der bliebe danach stehen.",
+        probing_line,
+    )
 
 
 def why_not_from_there(
@@ -42,8 +60,8 @@ def why_not_from_there(
 
     SAFETY: A program that counts from wherever the tool is mills somewhere else when it begins
     somewhere else. Following single words through it is not enough, for a place may be calculated.
-    So it is read from both beginnings, and its first cut has to be the same one. In a dry run only
-    the height is another one, but „G10 L20 Z0“ would leave the zero point at the very top.
+    So it is read from both beginnings, and every cut has to be the same one. In a dry run only the
+    height is another one, but „G10 L20 Z0“ would leave the zero point at the very top.
     """
     if mode == "normal":
         return None
@@ -53,7 +71,7 @@ def why_not_from_there(
             return None  # X und Y zeigt er trotzdem, und Z steht.
         # Nur von hier aus: Ganz oben stünde Z auch, wenn ein Programm selbst dorthin fährt.
         line = None if isinstance(from_here, PreviewError) else from_here.height_from_start_line
-        if line is None and _is_same(here, there):
+        if line is None and _is_same(here, there) and _mill_the_same(from_here, from_there):
             return None
         return Finding(
             "depends_on_start",
@@ -74,7 +92,7 @@ def why_not_from_there(
             "nicht fest, wohin es zuerst will.",
         )
     line = from_here.zero_from_start_line
-    if line is None and _is_same(here, there):
+    if line is None and _is_same(here, there) and _mill_the_same(from_here, from_there):
         return None
     return Finding(
         "depends_on_start",
@@ -91,13 +109,34 @@ def way_out(from_here: Summary, from_there: Summary | PreviewError) -> WayOut:
     „Sicher anfahren“ nur, wo es auch geht. Sonst schickte der Dialog dort wieder zurück.
     """
     if why_not_from_there("safe_approach", from_here, from_there) is None:
-        return "approach"
+        assert isinstance(from_there, Summary)
+        # Zeile 0: auf dem Weg dorthin, bevor das Programm beginnt.
+        on_the_way = [
+            meeting
+            for meeting in from_there.whereabouts.meetings
+            if meeting.is_at_the_top and not meeting.leg.line
+        ]
+        return "around" if on_the_way else "approach"
     counts_from_here = _first_cut(from_here) is not None and isinstance(from_there, Summary)
     return "by_hand" if counts_from_here else "drive"
 
 
 def _first_cut(preview: Summary | PreviewError) -> Point | None:
     return None if isinstance(preview, PreviewError) else preview.whereabouts.first_cut
+
+
+def _mill_the_same(from_here: Summary | PreviewError, from_there: Summary) -> bool:
+    """Melde, ob alle Schnitte an derselben Stelle liegen, nicht nur der erste.
+
+    SAFETY: „#1=#5420“ keeps the place where the tool stood at the start, and „G28.1“ does so as
+    well. The first cut was the same, and a later one 90 mm beside it (B-391).
+    """
+    if isinstance(from_here, PreviewError):
+        return False
+    mine, theirs = from_here.cuts, from_there.cuts
+    if mine is None or theirs is None:
+        return mine is theirs
+    return mine.are_same_as(theirs)
 
 
 def _is_same(one: Point | None, other: Point | None) -> bool:

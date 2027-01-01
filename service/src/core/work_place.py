@@ -462,6 +462,13 @@ class WorkPlace:
         return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM + radius_mm)
 
     @property
+    def height_mm(self) -> float | None:
+        """Nenne, ab welcher Höhe dort Luft ist, und weiß das niemand, wie hoch das Teil mindestens
+        ist. ``None``: Auch das nicht."""
+        heights = (self.free_above_mm, self.top_mm, self.solid_until_mm)
+        return next((height for height in heights if height is not None), None)
+
+    @property
     def corner(self) -> tuple[Area, ...]:
         """Nenne seinen Nullpunkt, falls es bis dorthin reicht."""
         return (Area.around(self.zero),) if self.reaches_zero else ()
@@ -778,6 +785,8 @@ class Meeting:
     """Es ist noch auf dem Weg zu seinem Teil. Danach hilft es nicht mehr, woanders zu beginnen."""
     is_done: bool = False
     """Es ist sein eigenes Teil, und es hat daran gefräst. Jetzt zählt ein anderer Nullpunkt."""
+    is_at_the_top: bool = False
+    """Z steht dabei ganz oben. Höher geht es nicht, und so hilft nur ein anderer Weg."""
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> Meeting:
@@ -790,6 +799,7 @@ class Meeting:
             bool(document["is_own"]),
             bool(document["is_early"]),
             bool(document["is_done"]),
+            bool(document["is_at_the_top"]),
         )
 
 

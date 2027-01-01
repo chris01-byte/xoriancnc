@@ -1278,6 +1278,11 @@ class Operations:
             # „M72“ in MDI switched it on (B-236).
             yield from self._enter("M71")
         if tool is not None:
+            if tool and _tool_with(tool, readings.tools_in_use(driver.stat).tools) is None:
+                # SAFETY: LinuxCNC refuses to name a tool that is not in the table, and then nothing
+                # would work any more (B-394). With an empty spindle in its mind it asks for every
+                # one, and somebody has to say what is in.
+                tool, self._tool_change.is_told = 0, False
             # SAFETY: In the dry run nobody has changed it, but he believes so. He would never ask
             # for the one the next program begins with, and go with its length and another cutter.
             yield from self._enter(f"M61 Q{tool}")
@@ -1566,10 +1571,11 @@ class Operations:
     def _settle(self) -> Steps:
         """Warte auf Ruhe, kehre zum Handbetrieb zurück und schließe den Programmlauf ab."""
         driver = self._driver
-        if self._dry_run.tool is not None:
+        offset = self._dry_run.take_offset()
+        if offset is not None:
             # SAFETY: Also without power. Then it waits until after homing, and until then the
             # status names what is really in.
-            self._to_restore = replace(self._offsets, tool=self._dry_run.tool_offset)
+            self._to_restore = replace(self._offsets, tool=offset)
             self._aligned = False
         # Meldungen von LinuxCNC ändern hier nichts mehr. Der Bediener bekommt sie danach.
         try:

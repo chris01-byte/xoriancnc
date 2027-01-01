@@ -383,7 +383,7 @@ Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Best
 
 ## `program.pause`
 
-Das Programm hält an, die Spindel dreht weiter.
+Das Programm hält an, die Spindel dreht weiter. Fährt die Maschine erst dorthin, wo es beginnt, hält sie dort an, und es beginnt nicht.
 
 Angenommen heißt: LinuxCNC hat das Kommando.
 
@@ -393,7 +393,7 @@ Angenommen heißt: LinuxCNC hat das Kommando.
 
 ## `program.resume`
 
-Das Programm fährt weiter, im Einzelsatz nur einen Satz.
+Das Programm fährt weiter, im Einzelsatz nur einen Satz. Auf dem Weg zu seinem Anfang geht dieser weiter.
 
 Angenommen heißt: LinuxCNC hat das Kommando.
 
@@ -405,7 +405,7 @@ Angenommen heißt: LinuxCNC hat das Kommando.
 
 Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025).
 
-Angenommen heißt: Alle Achsen stehen, nichts steht mehr aus.
+Angenommen heißt: Alle Achsen stehen, nichts steht mehr aus. Im Probelauf ist Z dann noch gesperrt, bis LinuxCNC sie wieder oben vermutet.
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "program.stop", "params": {}}

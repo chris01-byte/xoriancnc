@@ -30,6 +30,7 @@ _COMMENT = re.compile(r"\([^)]*\)")
 _ANNOUNCED = re.compile(rf"\(msg,({MARK}\d*)\)$")
 _PARAMETER = re.compile(r"#(\d+)")
 _SETS = re.compile(r"(\?)?#(\d+)=([-+]?\d*\.?\d+)")
+_HERE = re.compile(r"=#542([0-2])$")
 MISSING_TOOL = "Requested tool {} not found in the tool table"
 NOT_A_NUMBER = "Calculation resulted in 'not a number'"
 
@@ -49,9 +50,10 @@ class FakeGcode:
     """Versteht Geraden, auch mit G91, G53, G28 und G30, Bögen in XY, Werkzeugwechsel, G43, G4,
     G38.2, G52 und G92 mit G10 L20, M100 und M2.
 
-    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist. Es gibt ein einziges
-    Unterprogramm, von ``o1 sub`` bis ``o1 endsub``. Das Modul und der Blick in seinen Interpreter
-    sind hier dasselbe. Er rechnet immer in Millimetern.
+    ``#100=30`` setzt einen Parameter, ``?#100=30`` nur dann, wenn er 0 ist, und ``#100=#5420``
+    merkt sich, wo das Werkzeug gerade steht. Es gibt ein einziges Unterprogramm, von ``o1 sub`` bis
+    ``o1 endsub``. Das Modul und der Blick in seinen Interpreter sind hier dasselbe. Er rechnet
+    immer in Millimetern.
     """
 
     MIN_ERROR = 3
@@ -121,6 +123,7 @@ class FakeGcode:
             if announced is not None:
                 canon.message(announced[1])
             line = _COMMENT.sub("", line).strip()
+            line = _HERE.sub(lambda here: f"={self._place['XYZ'[int(here[1])]]:.9f}", line)
             sets = _SETS.fullmatch(line)
             read = [sets[2]] if sets and sets[1] else [] if sets else _PARAMETER.findall(line)
             if any(math.isnan(values.get(parameter, 0.0)) for parameter in read):
@@ -130,7 +133,7 @@ class FakeGcode:
                 if not sets[1] or not values.get(sets[2]):
                     values[sets[2]] = float(sets[3])
                 continue
-            line = _PARAMETER.sub(lambda found: f"{values.get(found[1], 0.0):g}", line)
+            line = _PARAMETER.sub(lambda found: _written(values.get(found[1], 0.0)), line)
             words = dict(_WORD.findall(line))
             if line == "AGAIN":  # eine Endlosschleife
                 number = 0
@@ -310,6 +313,11 @@ class FakeGcode:
     def _go(self, move: Any, target: dict[str, float]) -> None:
         move(*(target[axis] / MM for axis in "XYZ"), *(0.0,) * 6)
         self._place = target  # Bis dahin steht er noch am Anfang, so wie LinuxCNC.
+
+
+def _written(value: float) -> str:
+    """Schreibe eine Zahl so kurz, wie sie auch im Programm stünde: 0 und nicht 0.000."""
+    return f"{value:.9f}".rstrip("0").rstrip(".")
 
 
 def _place_of(wanted: str, lines: list[str]) -> int:

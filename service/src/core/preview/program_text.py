@@ -98,6 +98,7 @@ _MAY_NEED_THE_SPINDLE: Final = _lines_that_may_name(rb"[mg]~(?:4|19|33|74|76|84|
 # LinuxCNC rechnet die Nummer auch aus, sogar mit einer Funktion.
 _MAY_RELEASE_THE_BRAKE: Final = _lines_that_may_name(rb"m~(?:53|[\[#a-z])")
 _MAY_CHANGE_TOOLS: Final = _lines_that_may_name(rb"m~(?:61?(?!\d)|[\[#a-z])")
+_MAY_PROBE: Final = _lines_that_may_name(rb"g~(?:38(?!\d)|[\[#a-z])")
 _MAY_NAME_A_SPEED: Final = _lines_that_may_name(rb"s~[\d.\[#a-z]")
 # Auch Winkel und Radius. Das X in FIX und XOR ist keines.
 _SIDEWAYS: Final = re.compile(rb"(?<![a-z])[xy@^](?!or)")
@@ -187,6 +188,16 @@ def line_that_releases_the_brake(program: bytes) -> int | None:
         block = ProgramText(match.group()).block(1)
         # Ohne P schaltet M53 ihn ein. Rechnet LinuxCNC etwas davon erst aus, ist es None.
         if block is not None and block.has("m", 53.0, None) and block.has("p", 0.0, None):
+            return text.count(b"\n", 0, match.start()) + 1
+    return None
+
+
+def line_that_probes(program: bytes) -> int | None:
+    """Nenne die erste Zeile, in der ein Programm vielleicht antastet (``G38.2`` bis ``G38.5``)."""
+    text = for_linuxcnc(program)
+    for match in _MAY_PROBE.finditer(text):
+        block = ProgramText(match.group()).block(1)
+        if block is not None and block.has("g", 38.2, 38.3, 38.4, 38.5, None):
             return text.count(b"\n", 0, match.start()) + 1
     return None
 

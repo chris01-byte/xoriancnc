@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import time
 from array import array
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -17,6 +18,7 @@ from typing import Any, Final, Literal, Protocol
 
 from core.preview.approach import Approach
 from core.preview.arcs import TURN, Arc, PlannedEnd, arc_steps, swept_angle
+from core.preview.cuts import Cuts, cuts_since
 from core.preview.job import (
     Dynamics,
     Extent,
@@ -292,7 +294,11 @@ class Recorder:
         """Zeilen, in denen X und Y mitfahren, ohne genannt zu sein, und wie weit."""
         self._slanting_in_air: dict[int, float] = {}
         self._approach = Approach(on_top=start.position_mm[2] > -_ON_TOP_MM)
-        self._trace = Trace(known)
+        in_spindle = self._tools[0]
+        self._trace = Trace(known, held=in_spindle if start.is_z_held else None)
+        if start.came_from_mm is not None:
+            x, y = start.came_from_mm
+            self._trace.cross_at_the_top(0, (x, y, 0.0), [start.position_mm], in_spindle)
         self._zero: Zero | None = None
         """Der Nullpunkt, der jetzt gilt. ``None``: Er hat sich geändert."""
         self._start = start.position_mm
@@ -390,6 +396,7 @@ class Recorder:
             low_start_line=self._approach.low_start_line,
             low_start_line_after_a_stop=self._approach.low_start_line_after_a_stop,
             whereabouts=self._trace.result(),
+            cuts=self._cuts(),
             zero_from_start_line=self._zero_line,
             height_from_start_line=self._zero_height_line,
             zeroed_otherwise=tuple(self._zeroed_otherwise.values()),
@@ -693,7 +700,8 @@ class Recorder:
             stands_at = self._tip[axis] + self._tool_offset[axis]
             counts = abs(stands_at - self._start[axis]) <= _SAME_PLACE_MM
             if letter == "z":
-                if counts:
+                # Nach „G53 G0 Z0“ zählt es nicht mehr, auch wenn Z schon dort stand (B-395).
+                if counts and not self._zero_height.is_placed_in_the_machine:
                     self._zero_height.back_at_start(
                         self._tools[0].length_mm - self._first_length_mm
                     )
@@ -1052,7 +1060,25 @@ class Recorder:
             names=self._names_here,
             names_height=self._is_own_height,
             goes_by_machine=self._text.goes_by_machine(self._sequence),
+            at=len(self.points) // 3,
         )
+
+    def _cuts(self) -> Cuts | None:
+        """Fasse zusammen, wohin es ab dem ersten Schnitt im Vorschub fährt."""
+        since, paths = self._trace.first_cut_at, self.paths
+        if since is None:
+            return None
+        first = max(0, bisect_right(paths, since, key=lambda path: path.first_point) - 1)
+        ends = [path.first_point for path in paths[first + 1 :]] + [len(self.points) // 3]
+        # Die erste Stelle eines Pfads ist die, an der das Werkzeug schon steht.
+        feeds = [
+            (max(path.first_point + 1, since), end)
+            for path, end in zip(paths[first:], ends, strict=True)
+            if path.motion == "feed"
+        ]
+        begins = since if paths[first].first_point == since else since - 1
+        x, y = self.points[3 * begins : 3 * begins + 2]
+        return cuts_since(self.points, feeds, (x, y))
 
     @property
     def _zero_in_force(self) -> Zero:

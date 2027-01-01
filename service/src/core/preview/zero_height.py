@@ -70,6 +70,11 @@ class ZeroHeight:
         """Melde, ob es davon abhängt, wo die Maschine beim Start stand, wo die Spitze ist."""
         return self._tip.start != 0
 
+    @property
+    def is_placed_in_the_machine(self) -> bool:
+        """Melde, ob das Programm Z selbst an eine feste Stelle der Maschine gefahren hat."""
+        return not (self._tip.start or self._tip.earlier)
+
     # ---- Bewegungen --------------------------------------------------------------------------
 
     def placed_from_zero(self, system: int, excess_mm: float) -> None:
