@@ -19,7 +19,7 @@ from core.run_beginning import _is_same
 from core.state_machine import RunMode
 from core.tool_data import ToolData
 from core.work_place import LOWER_MM
-from tests.bench import Bench, Block, Drive
+from tests.bench import LONG, SHORT, Bench, Block, Drive
 from tests.test_work_place import (
     BEGINNINGS,
     BLOCKS,
@@ -29,6 +29,7 @@ from tests.test_work_place import (
     FLAT,
     HIGH,
     MIDDLES,
+    MILLS,
     SPOTS,
     TOPS,
 )
@@ -141,6 +142,13 @@ _KEEPS_THE_PLACE = {
     "only Y, and flatter": ("#2=#5421\n", "G0 X9 Y#2\nG1 Z-0.5 F600\nG0 Z5\n"),
     "only the height": ("#3=#5422\n", "G0 X9 Y9\nG1 Z#3 F600\nG0 Z5\n"),
     "on the way": ("#1=#5420\n", "G0 X9 Y9\nG1 Z-1 F600\nG1 X#1\nG1 X9\nG0 Z5\n"),
+    # Jede Fahrt endet richtig, nur hinein ging es woanders (B-399).
+    "where it begins": ("#1=#5420\n", "G0 X#1 Y9\nG0 Z-1\nG1 X9 F600\nG0 Z5\n"),
+    "how deep it begins": ("#3=#5422\n", "G0 X9 Y9\nG0 Z#3\nG1 X40 Z-1 F600\nG0 Z5\n"),
+    # Und davor getastet: Die Platte liegt unter dem Werkzeug (B-398).
+    "a search": ("G38.2 Z-5 F600\nG0 Z5\n", ""),
+    "a search to the side": ("#1=#5420\nG0 X5 Y5\nG38.2 X#1 F600\nG0 Z5\n", ""),
+    "where a search begins": ("G38.2 X0 Y0 Z-5 F600\nG0 Z5\n", ""),
 }
 
 
@@ -174,10 +182,93 @@ def test_who_goes_to_the_very_top_first_zeroes_nothing_at_the_start(
         assert (summary.height_from_start_line is not None) is counts, (begin, z_mm)
 
 
-def test_a_place_to_park_may_be_anywhere(bench: Bench) -> None:
-    """Dorthin zurück, wo es begann: Gefräst wird dort nichts."""
+_PIECES = (
+    "G0 X30 Y30\nG1 Z-2\nG1 X40\nG0 Z5\n",
+    "G0 X9 Y9\nG0 Z-1\nG1 X50\nG0 Z5\n",
+    "G0 X5 Y5\nG0 Z-1\nG2 X25 Y5 I10 J0\nG0 Z5\n",
+    "G0 X20 Y20\nG38.2 Z-5\nG0 Z5\n",
+    "G0 X20 Y20\nG38.2 X30\nG0 Z5\n",
+    "G1 X30 Y10\n",
+    "G0 X#1 Y#2\nG0 X9 Y9\n",
+    "G0 Z#3\nG0 X30 Y30\nG1 Z-1\nG0 Z5\n",
+)
+_PIECES_FROM_THE_START = (
+    "G0 X#1 Y9\nG0 Z-1\nG1 X9\nG0 Z5\n",
+    "G0 X9 Y#2\nG1 Z-1\nG0 Z5\n",
+    "G0 X9 Y9\nG0 Z#3\nG1 X40 Z-1\nG0 Z5\n",
+    "G0 X#1 Y5\nG0 Z-1\nG1 X5\nG2 X25 Y5 I10 J0\nG0 Z5\n",
+    "G0 X#1\nG38.2 Z-5\nG0 Z5\nG0 X9\n",
+    "G0 X20 Y#2\nG38.2 X30 Y20\nG0 Z5\n",
+)
+
+
+_SEARCHES_BEFORE = ("", "", "G38.2 Z-5 F600\nG0 Z5\n", "G0 X8 Y8\nG38.2 Z-5 F600\nG0 Z5\n")
+
+
+def _places_that_count(way: Sequence[Drive], first_cut: tuple[float, ...]) -> list[float]:
+    """Schreibe jede Fahrt einzeln auf: wohin sie führt, und führt sie zur Seite, auch, wo sie
+    beginnt. Gezählt wird ab dem ersten Schnitt und bei jeder Suche."""
+    found: list[float] = []
+    has_cut = False
+    for drive in way:
+        is_first = (
+            not has_cut
+            and drive.is_feed
+            and drive.begin[:2] == pytest.approx(first_cut[:2])
+            and drive.points[-1][2] == pytest.approx(first_cut[2])
+        )
+        has_cut = has_cut or is_first
+        if not drive.is_probe and not (has_cut and drive.is_feed):
+            continue
+        if not is_first and drive.begin[:2] != pytest.approx(drive.points[0][:2]):
+            found += drive.begin
+        found += [value for point in drive.points for value in point]
+    return found
+
+
+def test_the_sums_say_the_same_as_every_single_move(bench: Bench) -> None:
+    """# SAFETY: Zufällige Programme aus Stücken, die überall gleich sind, und solchen, die vom
+    Start zählen. Fahrt für Fahrt verglichen rutscht keines durch, und keines ist umsonst gesperrt.
+    """
+    same = 0
+    for seed in range(250):
+        dice = random.Random(seed)
+        pieces = [dice.choice(_PIECES) for _ in range(dice.randint(0, 3))]
+        if seed % 2:
+            pieces.insert(dice.randint(0, len(pieces)), dice.choice(_PIECES_FROM_THE_START))
+        text = f"G43\n#1=#5420\n#2=#5421\n#3=#5422\n{dice.choice(_SEARCHES_BEFORE)}"
+        text += f"G0 X5 Y5\n{_CUT.format(40)}{''.join(pieces)}"
+        bench.axes = (dice.uniform(0, 400), dice.uniform(0, 300), dice.uniform(-60, -5))
+        from_here = bench.look(text, FLAT, "flat")
+        assert bench.approach(from_here), text
+        from_there = bench.look(text, FLAT, "flat")
+        first_cut = from_here.work.first_cut
+        assert first_cut is not None and _is_same(first_cut, from_there.work.first_cut), text
+        here, there = (_places_that_count(one.way, first_cut) for one in (from_here, from_there))
+        is_same = len(here) == len(there) and here == pytest.approx(there, abs=1e-6)
+        assert from_here.cuts is not None and from_there.cuts is not None
+        assert from_here.cuts.are_same_as(from_there.cuts) is is_same, text
+        same += is_same
+    assert 50 < same < 200, "Sonst prüfte das hier nur die eine Hälfte."
+
+
+_STAYS_THE_SAME = {
+    # Dorthin zurück, wo es begann: Gefräst wird dort nichts.
+    "a place to park": ("#1=#5420\n#2=#5421\n", "G0 X#1 Y#2\n"),
+    # Gerade hinab kommt es von weiter oben auf dieselbe Stelle.
+    "from how high it goes down": (
+        "#3=#5422\n",
+        "G0 Z#3\nG0 X30 Y30\nG1 Z-1 F600\nG0 Z5\n",
+    ),
+    "from how high it searches": ("G0 X5 Y5\nG38.2 Z-5 F600\nG0 Z5\n", ""),
+}
+
+
+@pytest.mark.parametrize("keeps", _STAYS_THE_SAME)
+def test_what_mills_the_same_may_begin_anywhere(bench: Bench, keeps: str) -> None:
+    begin, later = _STAYS_THE_SAME[keeps]
     bench.axes = (300.0, 200.0, -60.0)
-    text = f"G43\n#1=#5420\n#2=#5421\nG0 X5 Y5\n{_CUT.format(40)}G0 X#1 Y#2\n"
+    text = f"G43\n{begin}G0 X5 Y5\n{_CUT.format(40)}{later}"
     from_here = bench.look(text, FLAT, "flat")
     assert bench.approach(from_here)
     from_there = bench.look(text, FLAT, "flat")
@@ -272,6 +363,111 @@ def test_without_a_reason_nobody_is_asked(bench: Bench, length_mm: float) -> Non
         assert _at_the_top(bench.summary(text, FLAT, mode=mode)) == []  # type: ignore[arg-type]
 
 
+UNSET = Offsets(1, origin=(X, Y, 0.0))
+"""Z ist noch nie genullt. Der Nullpunkt liegt dann ganz oben, an der Spindelnase."""
+DEEP = "G43\nG0 X5 Y5\nG0 Z-85\nG1 X60 F600\nG53 G0 Z0\n"
+"""Kommt von ganz oben und fräst tief unter seinem Nullpunkt."""
+
+
+@pytest.mark.parametrize("is_touched", [False, True], ids=["nie", "nur X"])
+def test_a_zero_that_no_tip_gets_up_to_shows_no_height(bench: Bench, is_touched: bool) -> None:
+    """So hoch ragt kein Teil. Trotzdem fragte der Dialog nach „Stopp“ nach dem eigenen, und das
+    gleich bei der Abnahme am Simulator (B-396)."""
+    bench.go(X, Y + 10.0, 0.0)
+    zero = bench.zero(UNSET, "x") if is_touched else UNSET
+    bench.go(300.0, 200.0, 0.0)
+    for stops_after in (2, None):
+        bench.drive(bench.look(DEEP, zero, "flat"), "deep.ngc", stops_after=stops_after)
+        bench.go(300.0, 200.0, 0.0)
+        for tool in (SHORT, LONG):
+            bench.tool = tool
+            for mode in ("normal", "z_locked", "safe_approach"):
+                assert _at_the_top(bench.summary(DEEP, zero, mode=mode)) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("then", ["", "x", "xy"])
+@pytest.mark.parametrize("stops_after", [2, None], ids=["gestoppt", "fertig"])
+def test_a_zero_that_somebody_has_touched_shows_it(
+    bench: Bench, stops_after: int | None, then: str
+) -> None:
+    """# SAFETY: Genullt ist es mit dem kurzen Fräser, und der lange kommt selbst ganz oben nicht
+    bis zur Oberseite hinauf. Dann ist sie es trotzdem."""
+    bench.tool = ToolData(4, 20.0, 6.0)
+    bench.touch(X + 30.0, Y + 25.0, -40.0)
+    zero = bench.zero(UNSET)
+    for axis in then:  # Die Kanten berührt er danach, und dort steht die Spitze tiefer.
+        bench.touch(X - 3.0, Y - 3.0, -45.0)
+        zero = bench.zero(zero, axis, -3.0)
+    bench.tool = LONG
+    bench.go(300.0, 200.0, 0.0)
+    # Ein Millimeter darüber ist sicher Luft.
+    assert set(_at_the_top(bench.summary(DEEP, zero))) == {(2, LONG.length_mm - 39.0)}
+    bench.drive(bench.look(DEEP, zero, "flat"), "deep.ngc", stops_after=stops_after)
+    bench.go(300.0, 200.0, 0.0)
+    # Weg ist es auch danach nicht, und dass es einmal gut ging, beweist nichts.
+    known_mm = 39.0 if stops_after else 40.0
+    assert (2, LONG.length_mm - known_mm) in _at_the_top(bench.summary(DEEP, zero))
+
+
+TOWER = Offsets(1, origin=(60.0, 60.0, -56.0))
+"""So hoch, dass T5 mit 50 mm gerade noch darüberkommt und T7 mit 70 mm selbst ganz oben nicht."""
+AT_THE_TOWER = f"G43\nG0 X5 Y5\nG0 Z5\n{MILLS}"
+AT_THE_FLAT = f"G43\nG52 X140 Z-74\nG0 X5 Y5\nG0 Z5\n{MILLS}G52 X0 Z0\n"
+
+
+@pytest.fixture
+def tower(bench: Bench) -> Bench:
+    """Links ein sehr hohes Teil, rechts daneben das flache. Das Werkzeug steht links davon."""
+    bench.blocks["high"] = replace(bench.blocks["high"], top_mm=-56.0)
+    bench.go(10.0, 85.0, 0.0)
+    return bench
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        (f"T5 M6\n{AT_THE_TOWER}T7 M6\n{AT_THE_FLAT}", 12),
+        # Es steht auch da, bevor es daran fräst.
+        (f"T7 M6\n{AT_THE_FLAT}T5 M6\n{AT_THE_TOWER}", 4),
+        # Am selben Nullpunkt geht es nicht anders, gleich ob auf demselben Fleck oder daneben.
+        (f"T5 M6\n{AT_THE_TOWER}T7 M6\nG43\nG0 X30 Y30\nG0 Z-20\nG1 Z-22 F600\n", 11),
+        (f"T5 M6\n{AT_THE_TOWER}T7 M6\nG43\nG0 X54 Y46\nG0 Z-20\nG1 Z-22 F600\n", 11),
+        (f"T5 M6\n{AT_THE_TOWER}T5 M6\n{AT_THE_FLAT}", None),
+    ],
+    ids=["danach", "davor", "derselbe Fleck", "daneben", "kurz genug"],
+)
+def test_a_long_tool_is_asked_about_the_part_of_its_own_program(
+    tower: Bench, text: str, line: int | None
+) -> None:
+    """# SAFETY: Das hohe Teil fräst es mit dem kurzen Fräser. Der lange fuhr danach ganz oben 15 mm
+    tief hindurch, und auch beim zweiten Mal fragte niemand (B-400)."""
+    for _ in range(2):
+        summary = tower.summary(text, TOWER)
+        met = _at_the_top(summary)
+        assert all(one.is_own for one in summary.whereabouts.meetings if one.is_at_the_top)
+        # Beim zweiten Mal ist es auch vom letzten Lauf bekannt.
+        assert {one for one, _ in met} == ({line} - {None})
+        for _, deeper_mm in met:
+            assert deeper_mm is not None
+            assert 14.0 - LOWER_MM <= deeper_mm <= 19.0 + LOWER_MM
+        tower.run(text, TOWER, "high", "flat")
+        tower.go(10.0, 85.0, 0.0)
+
+
+@pytest.mark.parametrize("tool", [SHORT, LONG], ids=["kurz", "lang"])
+@pytest.mark.parametrize(
+    ("mode", "line"), [("z_locked", 5), ("safe_approach", 0), ("normal", None)]
+)
+def test_what_is_in_the_spindle_may_be_too_long_for_the_part_as_well(
+    tower: Bench, tool: ToolData, mode: RunMode, line: int | None
+) -> None:
+    """# SAFETY: Das Programm wechselt zuerst auf den kurzen. Im Probelauf bleibt der lange aber
+    drin, und „Sicher anfahren“ fährt noch mit ihm über das Teil (B-400)."""
+    tower.tool = tool
+    met = _at_the_top(tower.summary(f"T5 M6\n{AT_THE_TOWER}", TOWER, mode=mode))
+    assert [one for one, _ in met] == ([line] if tool is LONG and line is not None else [])
+
+
 @pytest.mark.parametrize("mode", ["safe_approach", "z_locked"])
 def test_whatever_it_hits_at_the_very_top_is_asked_before(tmp_path: Path, mode: RunMode) -> None:
     """# SAFETY: Kleine Maschinen, hohe Teile, lange Werkzeuge. Was die Klötze wirklich treffen,
@@ -324,6 +520,65 @@ def test_whatever_it_hits_at_the_very_top_is_asked_before(tmp_path: Path, mode: 
     assert hit >= 20, "Sonst prüfte das hier nichts."
     # Um jedes Teil gelten 50 mm als vielleicht auch noch Teil (ADR-0030).
     assert asked < 3.5 * hit, "Und oft genug fragt es nicht."
+
+
+@pytest.mark.parametrize("mode", ["normal", "z_locked", "safe_approach"])
+def test_whatever_it_hits_of_its_own_at_the_very_top_is_asked_before(
+    tmp_path: Path, mode: RunMode
+) -> None:
+    """# SAFETY: Drei Teile in einem Programm, jedes mit einem Fräser, der darüberkommt, und niemand
+    weiß vorher etwas davon. Was die Klötze treffen, entscheidet (B-400)."""
+    hit = asked = 0
+    for seed in range(150):
+        dice = random.Random(seed)
+        blocks = {
+            f"{n}": Block((x, x + 60.0), (y, y + 50.0), -dice.choice((56.0, 66.0, 80.0, 130.0)))
+            for n, (x, y) in enumerate(dice.sample(SPOTS, 3), start=1)
+        }
+        first = blocks["1"]
+        zero = Offsets(1, origin=(first.x[0], first.y[0], first.top_mm))
+        text = ""
+        for one in blocks.values():
+            long_enough = [
+                n for n, mm in ((5, 50.0), (10, 60.0), (7, 70.0)) if mm + 5 < -one.top_mm
+            ]
+            at = (one.x[0] - first.x[0], one.y[0] - first.y[0], one.top_mm - first.top_mm)
+            shift = " ".join(f"{axis}{mm:g}" for axis, mm in zip("XYZ", at, strict=True))
+            text += f"T{dice.choice(long_enough)} M6\nG43\nG52 {shift}\nG0 X5 Y5\nG0 Z5\n{MILLS}"
+        bench = Bench(tmp_path, blocks, tool=ToolData(11, dice.choice((40.0, 60.0, 80.0)), 6.0))
+        bench.go(dice.uniform(0.0, 400.0), dice.uniform(0.0, 250.0), 0.0)
+        way: list[Drive] = []
+        summary = bench.summary(text, zero, way, mode)
+        in_spindle = bench.tool
+        ways = [
+            (drive.begin, drive.points[-1], drive.tool)
+            for drive in way
+            if drive.begin[2] > -drive.tool.length_mm - 0.01
+        ]
+        if mode == "z_locked":
+            ways = [(drive.begin, drive.points[-1], in_spindle) for drive in way]
+        elif mode == "safe_approach":
+            first_cut = summary.whereabouts.first_cut
+            assert first_cut is not None
+            ways.append((bench.axes, first_cut, in_spindle))
+        hits = {
+            (one.x[0], one.y[0])
+            for one in blocks.values()
+            for begin, end, tool in ways
+            if one.depth(
+                (*begin[:2], -tool.length_mm), (*end[:2], -tool.length_mm), tool.diameter_mm / 2
+            )
+            > LOWER_MM
+        }
+        met = {
+            one.place.zero[:2]
+            for one in summary.whereabouts.meetings
+            if one.place and one.is_at_the_top
+        }
+        assert hits <= met, seed
+        hit, asked = hit + bool(hits), asked + bool(met)
+    assert hit >= 20, "Sonst prüfte das hier nichts."
+    assert asked < 2.5 * hit, "Und oft genug fragt es nicht."
 
 
 # ---- Und was es bringt ---------------------------------------------------------------------------

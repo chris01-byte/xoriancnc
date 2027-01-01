@@ -425,6 +425,9 @@ class WorkPlace:
     begun_mm: float | None = None
     """So hoch begann es hier, weit auf einmal hinabzugehen. Kein Schnitt zeigt dann, ob das Teil
     bis dorthin reicht. ``None``: Das tat es nicht."""
+    is_zero_reached: bool = True
+    """``False``: Bis zu seinem Nullpunkt kam hier nie eine Spitze hinauf, selbst ganz oben nicht.
+    Dann liegt er auf keinem Teil. Meist ist Z noch nie genullt."""
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> WorkPlace:
@@ -448,6 +451,7 @@ class WorkPlace:
             bool(document.get("is_z_set", False)),
             _spot_from(document.get("z_set_at")),
             _height_from(document.get("begun_mm")),
+            bool(document.get("is_zero_reached", True)),
         )
 
     def reach(self, radius_mm: float = 0.0) -> Area:
@@ -464,7 +468,10 @@ class WorkPlace:
     @property
     def height_mm(self) -> float | None:
         """Nenne, ab welcher Höhe dort Luft ist, und weiß das niemand, wie hoch das Teil mindestens
-        ist. ``None``: Auch das nicht."""
+        ist. ``None``: Auch das nicht, oder nur der Nullpunkt sagt es, und der liegt nicht darauf.
+        """
+        if not self.is_zero_reached:
+            return None
         heights = (self.free_above_mm, self.top_mm, self.solid_until_mm)
         return next((height for height in heights if height is not None), None)
 
@@ -751,7 +758,11 @@ class WorkPlace:
         )
         if other.program == self.program or not is_same_zero(self.zero, other.zero):
             return new
-        new = replace(new, z_set_at=self.z_set_at or other.z_set_at)
+        new = replace(
+            new,
+            z_set_at=self.z_set_at or other.z_set_at,
+            is_zero_reached=self.is_zero_reached or other.is_zero_reached,
+        )
         if self.tool != other.tool:
             return new if other.program is None else replace(new, **_NO_HEIGHTS)
         top_mm = self._top_like(other) if self.top_mm is None else self.top_mm
@@ -958,7 +969,14 @@ class WorkPlaces:
         on the high part of G54 does not take that one off the table. And from one zero point a
         program may have milled a second part, which is as high as before.
         """
-        new = WorkPlace(system, zero, (Area.around(tip),), tool=tool, is_outlined=False)
+        new = WorkPlace(
+            system,
+            zero,
+            (Area.around(tip),),
+            tool=tool,
+            is_outlined=False,
+            is_zero_reached=is_top,
+        )
         here: list[WorkPlace] = []
         others: list[WorkPlace] = []
         for place in self.known:
@@ -989,6 +1007,7 @@ class WorkPlaces:
                 top_mm=known.top_mm,
                 z_set_at=known.z_set_at,
                 tool=known.tool,
+                is_zero_reached=known.is_zero_reached,
             )
         same = [one for one in here if one.tool == new.tool]
         edges, flanks = [one.edge_mm for one in same], [one.flank_mm for one in same]

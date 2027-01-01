@@ -250,6 +250,10 @@ _GO_AROUND: Final = (
     "über das Teil dieses Programms fahren und neu prüfen. Darüber hinweg geht es nicht: Selbst "
     "ganz oben reicht es noch hinein."
 )
+_TAKE_A_SHORTER_ONE: Final = (
+    "Dann abbrechen, zuerst ein kürzeres Werkzeug einsetzen und neu prüfen: Dieses reicht selbst "
+    "ganz oben noch in das Teil hinein, an dem dieses Programm fräst."
+)
 _BEGIN_THERE_BY_HAND: Final = (
     "Dann abbrechen, das Werkzeug nach oben und danach von Hand dorthin fahren, wo es beginnen "
     "soll, und neu prüfen. Dieses Programm zählt von dort aus, wo das Werkzeug beim Start steht."
@@ -334,14 +338,16 @@ class Origin:
         }
 
 
-WayOut = Literal["approach", "by_hand", "around", "drive"]
+WayOut = Literal["approach", "by_hand", "around", "shorter", "drive"]
 """„Sicher anfahren“, von Hand dorthin fahren, wo es beginnen soll, außen um ein Teil herum, das bis
-zu ganz oben hinaufreicht, oder einfach nach oben."""
+zu ganz oben hinaufreicht, mit einem kürzeren Werkzeug, weil das eigene das tut, oder einfach nach
+oben."""
 
 _ADVICE: Final[Mapping[WayOut, str]] = {
     "approach": _APPROACH_SAFELY,
     "by_hand": _BEGIN_THERE_BY_HAND,
     "around": _GO_AROUND,
+    "shorter": _TAKE_A_SHORTER_ONE,
 }
 
 
@@ -959,15 +965,27 @@ def _at_the_very_top(situation: Situation) -> Iterator[Finding]:
     assert first.place is not None and first.deeper_mm is not None
     place, line = first.place, first.leg.line or None
     way = "Hier fährt das Werkzeug" if line else "Auf dem Weg zum ersten Schnitt fährt das Werkzeug"
+    if first.is_own:
+        where, is_there = "über das Teil, an dem dieses Programm fräst", "schon da"
+        what = "ein kürzeres Werkzeug einsetzen oder das Teil tiefer spannen"
+    else:
+        is_there = "noch da"
+        what = "das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren"
+        if place.program is not None:
+            where = f"über eine Stelle, an der zuletzt „{place.program.name}“ gefräst hat"
+        elif place.is_outlined:
+            where = "über eine Stelle, an der zuletzt jemand genullt hat"
+        else:  # Wie weit es reicht, weiß niemand (B-402).
+            where = "vielleicht über das Teil, an dem zuletzt jemand genullt hat"
     wcs = COORDINATE_SYSTEMS[place.system - 1].upper()
-    who = "jemand genullt" if place.program is None else f"„{place.program.name}“ gefräst"
-    also = f" Ebenso an {_count(len(met) - 1)}." if len(met) > 1 else ""
+    # Dasselbe Teil ist vielleicht zweimal bekannt: genullt und gefräst.
+    parts = {(one.place.system, one.place.zero) for one in met if one.place}
+    also = f" Ebenso an {_count(len(parts) - 1)}." if len(parts) > 1 else ""
     yield Finding(
         "low_start",
-        f"{way} ganz oben über eine Stelle, an der zuletzt {who} hat ({wcs}). Höher geht es nicht, "
-        f"und trotzdem kommt die Spitze dort {decimal_text(round(first.deeper_mm, 1))} mm tiefer, "
-        f"als Luft war. Steht das Teil noch da, fährt es vielleicht hinein.{also} Dann abbrechen "
-        "und das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren.",
+        f"{way} ganz oben {where} ({wcs}). Höher geht es nicht, und trotzdem kommt die Spitze dort "
+        f"{decimal_text(round(first.deeper_mm, 1))} mm tiefer, als Luft war. Steht das Teil "
+        f"{is_there}, fährt es vielleicht hinein.{also} Dann abbrechen und {what}.",
         line,
     )
 

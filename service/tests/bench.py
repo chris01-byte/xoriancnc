@@ -47,6 +47,7 @@ class Drive:
     begin: Point
     points: tuple[Point, ...]
     tool: ToolData
+    is_probe: bool = False
 
 
 @dataclass(frozen=True)
@@ -257,7 +258,8 @@ def _that_writes_down(way: list[Drive]) -> Callable[..., Trace]:
         def follow(  # type: ignore[override]
             self, line: int, begin: Point, points: Sequence[Point], **others: Any
         ) -> None:
-            way.append(Drive(others["kind"] == "feed", begin, tuple(points), others["tool"]))
+            kind = others["kind"]
+            way.append(Drive(kind == "feed", begin, tuple(points), others["tool"], kind == "probe"))
             super().follow(line, begin, points, **others)
 
     return Watching

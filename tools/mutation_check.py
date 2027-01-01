@@ -222,7 +222,7 @@ FIRST_TESTS = {
         "test_tool_table.py",
     ),
     WHEREABOUTS: ("test_work_place.py", "test_first_cut.py"),
-    WORK_PLACE: ("test_work_place.py", "test_program_runner.py"),
+    WORK_PLACE: ("test_work_place.py", "test_first_cut.py", "test_program_runner.py"),
     TYPED_LINE: ("test_typed_line.py", "test_commands.py", "test_probe_commands.py"),
     PROBE_CYCLES: ("test_probe_commands.py",),
     CONTACT_WATCH: ("test_probing.py",),
@@ -2410,8 +2410,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Fährt es zu tief über sein eigenes Teil, liest er, er habe Z vergessen",
         PROGRAM_CHECK,
-        "    if first.is_own:\n",
-        "    if first.is_own and place.free_above_mm is not None:\n",
+        "    if first.is_own:\n        return",
+        "    if first.is_own and place.free_above_mm is not None:\n        return",
     ),
     Mutation(
         "Wer Z für G55 am hohen Teil setzt, nimmt es damit vom Tisch",
@@ -3101,7 +3101,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wo Z genullt ist, vergisst er mit dem ersten Programm",
         WORK_PLACE,
-        "        new = replace(new, z_set_at=self.z_set_at or other.z_set_at)\n",
+        "            z_set_at=self.z_set_at or other.z_set_at,\n",
         "",
     ),
     Mutation(
@@ -15518,8 +15518,26 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer gleich nach „Start“ pausiert, bekommt auf den Start keine Antwort",
         OPERATIONS,
-        "        self._accept_early()\n        if hold and driver.now.mode",
-        "        if hold and driver.now.mode",
+        'if mode != "normal" or self._is_on_hold:',
+        'if mode != "normal":',
+    ),
+    Mutation(
+        "Wer kurz nach „Start“ pausiert, bekommt auf den Start keine Antwort",
+        OPERATIONS,
+        "        self._accept_early()\n        if hold:\n",
+        "        if hold:\n",
+    ),
+    Mutation(
+        "Wer gleich nach „Start“ pausiert, dessen Lauf gilt dem Service als beendet",
+        OPERATIONS,
+        "        if self._run is None:\n            return  # Noch gleicht es nur ab.",
+        "        if False:\n            return  # Noch gleicht es nur ab.",
+    ),
+    Mutation(
+        "Kommt „Pause“ beim letzten Bremsen, beginnt „Fortsetzen“ das Programm von selbst",
+        OPERATIONS,
+        '        yield from self._while_on_hold()\n        yield from driver.switch_mode("auto")\n',
+        '        yield from driver.switch_mode("auto")\n',
     ),
     Mutation(
         "Trotz „Pause“ fährt die nächste Zeile auf dem Weg zum Programm los",
@@ -15536,8 +15554,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "„Fortsetzen“ auf dem Weg zum Programm erreicht LinuxCNC nicht",
         OPERATIONS,
-        "            driver.run_program(linuxcnc.AUTO_RESUME)\n\n    def _while_on_hold",
-        "\n    def _while_on_hold",
+        "            driver.run_program(linuxcnc.AUTO_RESUME)\n\n    @property",
+        "\n    @property",
     ),
     Mutation(
         "Nach einer Störung in der Pause wird die Maschine nicht wieder bereit",
@@ -16014,8 +16032,94 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ganz oben genügt es nicht, höher zu sein als das Teil",
         WHEREABOUTS,
-        "        if leg.lowest_mm >= height_mm - LOWER_MM:\n            return\n        over",
-        "        over",
+        "        if leg.lowest_mm >= height_mm - LOWER_MM:\n            return\n"
+        "        if leg.within(place.reach",
+        "        if leg.within(place.reach",
+    ),
+    Mutation(
+        "Ist Z noch nie genullt, gilt die Spindelnase als Oberkante des Teils",
+        WHEREABOUTS,
+        "    return zero[2] <= max(patch.most_mm for patch in cuts) + _SAME_MM\n",
+        "    return True\n",
+    ),
+    Mutation(
+        "Kommt nur der kurze Fräser über das Teil, weiß niemand, wie hoch es ist",
+        WHEREABOUTS,
+        "    return zero[2] <= max(patch.most_mm for patch in cuts) + _SAME_MM\n",
+        "    return zero[2] <= min(patch.most_mm for patch in cuts) + _SAME_MM\n",
+    ),
+    Mutation(
+        "Fräst der lange an derselben Stelle weiter, weiß niemand mehr, wie hoch das Teil ist",
+        WHEREABOUTS,
+        "        self.most_mm = max(self.most_mm, other.most_mm)\n",
+        "        self.most_mm = min(self.most_mm, other.most_mm)\n",
+    ),
+    Mutation(
+        "Fräst danach der lange daran, gilt die genullte Oberkante nicht mehr",
+        WORK_PLACE,
+        "            is_zero_reached=self.is_zero_reached or other.is_zero_reached,\n",
+        "            is_zero_reached=self.is_zero_reached,\n",
+    ),
+    Mutation(
+        "Wer nur X nullt, hat damit auch gezeigt, wie hoch das Teil ist",
+        WORK_PLACE,
+        "            is_zero_reached=is_top,\n",
+        "",
+    ),
+    Mutation(
+        "Wer nach Z noch X nullt, vergisst, wie hoch das Teil ist",
+        WORK_PLACE,
+        "                is_zero_reached=known.is_zero_reached,\n",
+        "",
+    ),
+    Mutation(
+        "Ganz oben fährt ein langer Fräser ohne Frage durch das Teil aus demselben Programm",
+        WHEREABOUTS,
+        "            *self._meets_its_own_at_the_top(sites),\n",
+        "",
+    ),
+    Mutation(
+        "Im Probelauf reicht der lange Fräser ohne Frage in das Teil dieses Programms",
+        WHEREABOUTS,
+        "                crossings = [(first.since, Leg(first.line, at, at, "
+        "self._held.diameter_mm / 2))]\n",
+        "                crossings = []\n",
+    ),
+    Mutation(
+        "Ging es einmal gut, fragt ganz oben niemand mehr nach dem eigenen Teil",
+        WHEREABOUTS,
+        "            is_own = any(other.is_at(site) for site, _ in own)\n",
+        "            is_own = False\n",
+    ),
+    Mutation(
+        "Das eigene Teil nennt der Dialog ganz oben eine fremde Stelle",
+        WHEREABOUTS,
+        "part.meeting_at_the_top(leg, part.place, is_own=True)",
+        "part.meeting_at_the_top(leg, part.place, is_own=False)",
+    ),
+    Mutation(
+        "Ragt das eigene Teil so hoch, rät der Dialog, es wegzunehmen",
+        PROGRAM_CHECK,
+        '    if first.is_own:\n        where, is_there = "über das Teil',
+        '    if False:\n        where, is_there = "über das Teil',
+    ),
+    Mutation(
+        "Dasselbe Teil zählt zweimal, wenn es genullt und gefräst ist",
+        PROGRAM_CHECK,
+        '_count(len(parts) - 1)}." if len(parts) > 1',
+        '_count(len(met) - 1)}." if len(met) > 1',
+    ),
+    Mutation(
+        "120 mm neben dem genullten Teil heißt es „über eine Stelle, an der jemand genullt hat“",
+        PROGRAM_CHECK,
+        "        elif place.is_outlined:\n            where = ",
+        "        elif True:\n            where = ",
+    ),
+    Mutation(
+        "Reicht der Fräser ins eigene Teil, rät der Dialog, außen herumzufahren",
+        RUN_BEGINNING,
+        "        if any(meeting.is_own for meeting in on_the_way):\n",
+        "        if False:\n",
     ),
     Mutation(
         "„Sicher anfahren“ gilt auch, wenn der erste Schnitt 1 mm daneben läge",
@@ -16057,8 +16161,38 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wer am Ende an den Anfang zurückfährt, darf nicht sicher anfahren",
         RECORDER,
-        '            if path.motion == "feed"\n        ]\n        begins',
-        "        ]\n        begins",
+        '            if path.motion == "feed":\n                # Die erste Stelle',
+        "            if True:\n                # Die erste Stelle",
+    ),
+    Mutation(
+        "Verglichen wird nur, wo ein Schnitt endet, und nicht, wo er beginnt",
+        RECORDER,
+        '                if before != "feed" and leads_sideways(',
+        "                if False and leads_sideways(",
+    ),
+    Mutation(
+        "Geht es gerade hinab, zählt auch, von wie hoch",
+        RECORDER,
+        '                if before != "feed" and leads_sideways(',
+        '                if before != "feed" or leads_sideways(',
+    ),
+    Mutation(
+        "Wo ein Programm tastet, vergleicht niemand",
+        CUTS,
+        "    places.extend(searches)\n",
+        "",
+    ),
+    Mutation(
+        "Wo eine Suche zur Seite beginnt, vergleicht niemand",
+        RECORDER,
+        "(*start, *end) if leads_sideways(start, end) else end",
+        "end",
+    ),
+    Mutation(
+        "Tastet es gerade hinab, zählt auch, von wie hoch",
+        RECORDER,
+        "(*start, *end) if leads_sideways(start, end) else end",
+        "(*start, *end)",
     ),
     Mutation(
         "Steht Z schon ganz oben, gilt „G53 G0 Z0“ als Höhe vom Start",

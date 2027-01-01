@@ -85,6 +85,8 @@ class Trace:
         self._site = _Site(0, (0.0, 0.0, 0.0, 0.0))
         self._left_parts: list[_LeftPart] = []
         """Daran hat es gefräst, und danach zählte ein anderer Nullpunkt."""
+        self._over_the_top: dict[float, _Legs] = {}
+        """Ganz oben zur Seite, je Länge des Werkzeugs, mit dem es das tat."""
         self._patch: _Patch | None = None
         self._left: _Patch | None = None
         """Hier kam es eben heraus. Wie hoch es von dort zur Seite fährt, zeigt sich erst."""
@@ -238,7 +240,7 @@ class Trace:
                 patch.crossed_mm, patch.came_mm = self._crossed_mm, self._came_mm
                 patch.came_with, patch.came_named_mm = self._crossed_since, self._crossed_mm
                 patch.shown_mm = begin[2] if had_chosen_height and falls else math.inf
-                patch.radius_mm = self._radius_mm
+                patch.radius_mm, patch.most_mm = self._radius_mm, -tool.length_mm
                 if self._radius_mm <= AROUND_MM:  # Bei einem schmalen spielt es keine Rolle.
                     patch.overrun_mm = (self._radius_mm, self._radius_mm)
                 patch.settled_since, descent.patch = descent.since, patch
@@ -272,12 +274,15 @@ class Trace:
         Ohne Länge weiß niemand, wo die Spitze steht. Dann gilt sie als die der leeren Spindel, und
         so hoch reicht kein Teil.
         """
+        legs = self._over_the_top.setdefault(tool.length_mm, _Legs())
         here = (*begin[:2], -tool.length_mm)
         for x, y, *_ in points:
             there = (x, y, -tool.length_mm)
             leg = Leg(line, here, there, tool.diameter_mm / 2)
             for other in self._others:
                 other.is_crossed_at_the_top(self._nth, leg)
+            if self._held is None:
+                legs.add(self._nth, leg)  # Im Probelauf ist das jede Fahrt.
             here = there
 
     def _keep(self, legs: _Legs, line: int, begin: Point, points: Sequence[Point]) -> None:
@@ -493,6 +498,7 @@ class Trace:
             *self._meets_an_edge(own),
             *self._meets_unknown(_ground_of(own)),
             *self._meets_at_the_top(own),
+            *self._meets_its_own_at_the_top(sites),
         ]
         found.sort(key=lambda one: one[0])
         places = tuple(site.as_place(level_mm) for site in sites)
@@ -567,10 +573,30 @@ class Trace:
             )
             if place is None or is_replaced or self._known.is_free(leg):
                 continue
-            height_mm = other.place.height_mm
-            assert height_mm is not None
-            deeper_mm = height_mm - leg.lowest_mm
-            yield nth, Meeting(leg, place, deeper_mm, is_early=False, is_at_the_top=True)
+            is_own = any(other.is_at(site) for site, _ in own)
+            yield nth, other.meeting_at_the_top(leg, place, is_own=is_own)
+
+    def _meets_its_own_at_the_top(self, sites: Iterable[_Site]) -> Iterator[tuple[int, Meeting]]:
+        """Nenne, was es selbst fräst und was bis zu einer solchen Spitze hinaufreicht.
+
+        SAFETY: It mills the high part with a short tool, and then goes across to the flat one with
+        a long one (B-400). In a dry run nobody changes the tool, so the long one may be in all the
+        time, and it goes wherever the program mills.
+        """
+        for site in sites:
+            part = _LeftPart(site, self._level_mm)
+            if self._held is not None:
+                first = min(site.cuts(self._level_mm), key=lambda patch: patch.since)
+                at = (*first.begins_at[:2], -self._held.length_mm)
+                crossings = [(first.since, Leg(first.line, at, at, self._held.diameter_mm / 2))]
+            else:
+                found = (one[:2] for legs in self._over_the_top.values() for one in legs.found)
+                crossings = sorted(found, key=lambda one: one[0])
+            for nth, leg in crossings:
+                part.is_crossed_at_the_top(nth, leg)
+            if part.crossed_at_the_top is not None:
+                nth, leg = part.crossed_at_the_top
+                yield nth, part.meeting_at_the_top(leg, part.place, is_own=True)
 
     def _shown_before(self, own: Sequence[tuple[_Site, _Patch]]) -> _Ground:
         """Nenne, wo an seinen Nullpunkten schon ein Programm vor ihm gefräst hat. Auch dort steht
@@ -1028,9 +1054,15 @@ class _Other:
             return
         if leg.lowest_mm >= height_mm - LOWER_MM:
             return
-        over = leg.within(place.reach(leg.radius_mm))
-        if over is not None:
-            self.crossed_at_the_top = nth, over
+        if leg.within(place.reach(leg.radius_mm)) is not None:
+            self.crossed_at_the_top = nth, leg
+
+    def meeting_at_the_top(self, leg: Leg, place: WorkPlace, *, is_own: bool) -> Meeting:
+        """Nenne, was der Startdialog dazu fragt. ``place``: Davon steht noch das da."""
+        height_mm = self.place.height_mm
+        assert height_mm is not None
+        deeper_mm = height_mm - leg.lowest_mm
+        return Meeting(leg, place, deeper_mm, is_own=is_own, is_early=False, is_at_the_top=True)
 
     def is_touched_at(self, at: Point) -> bool:
         """Melde, ob genau hier eben jemand genullt hat, ohne dass schon ein Programm dort war."""
@@ -1167,6 +1199,15 @@ def _heights_of(zero: Zero, cuts: Sequence[_Patch]) -> dict[str, Any]:
     }
 
 
+def _is_reached(zero: Zero, cuts: Iterable[_Patch]) -> bool:
+    """Melde, ob eine Spitze, die hier fräst, je bis zum Nullpunkt hinaufkommt.
+
+    Before anybody has zeroed Z, its zero point lies where the nose of the spindle is at the very
+    top. No part reaches up there, and nobody has to be asked about it (B-396).
+    """
+    return zero[2] <= max(patch.most_mm for patch in cuts) + _SAME_MM
+
+
 def _patch_of(one: _Patch | _Descent) -> _Patch | None:
     """Nenne die Stelle, an der es schneidet oder zu der es hinabgeht."""
     return one.patch if isinstance(one, _Descent) else one
@@ -1201,6 +1242,7 @@ class _Patch:
         "leads_deeper",
         "line",
         "lowest_mm",
+        "most_mm",
         "overrun_mm",
         "passed_mm",
         "plunged_from_mm",
@@ -1236,6 +1278,8 @@ class _Patch:
         falls doch."""
         self.came_with = since
         """Mit dieser Fahrt kam es dorthin."""
+        self.most_mm = 0.0
+        """So hoch kommt die Spitze dieses Werkzeugs, wenn Z ganz oben steht."""
         self.radius_mm = 0.0
         self.overrun_mm = (0.0, 0.0)
         """So weit reichen seine Bahnen in X und in Y vielleicht über das Teil hinaus."""
@@ -1443,6 +1487,7 @@ class _Patch:
             tool=self.tool,
             radius_mm=self.radius_mm,
             overrun_mm=self.overrun_mm,
+            is_zero_reached=_is_reached(zero, [self]),
         )
         return _with_height(place, [self]) if self.free_mm < math.inf else place
 
@@ -1453,6 +1498,7 @@ class _Patch:
         self._x, self._y = both.x, both.y
         self.air_mm = max(self.air_mm, other.air_mm)
         self.radius_mm = min(self.radius_mm, other.radius_mm)
+        self.most_mm = max(self.most_mm, other.most_mm)
         self.overrun_mm = wider_of((self.overrun_mm, other.overrun_mm))
         self.lowest_mm = min(self.lowest_mm, other.lowest_mm)
         self.passed_mm = min(self.passed_mm, other.passed_mm)
@@ -1565,6 +1611,7 @@ class _Site:
             gathered(patch.area for patch in told),
             radius_mm=min(patch.radius_mm for patch in told),
             overrun_mm=wider_of(patch.overrun_mm for patch in told),
+            is_zero_reached=_is_reached(self.zero, cuts),
         )
         tools = {patch.tool for patch in cuts}
         if len(tools) > 1:

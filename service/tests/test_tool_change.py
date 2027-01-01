@@ -158,6 +158,29 @@ def test_one_example_leaves_nothing_behind_that_stops_the_other(
     assert codes(workplace.check()) == questions
 
 
+def test_the_acceptance_is_asked_only_what_its_sheet_says(
+    workplace: Workplace, repository_root: Path
+) -> None:
+    """Genau so steht es in ``abnahme-f1.md``. Z ist dabei noch nie genullt, und der Nullpunkt liegt
+    an der Spindelnase. Nach dem „Stopp“ fragte der Dialog deshalb auch, ob das eigene Teil bis dort
+    hinaufreicht (B-396)."""
+    workplace.type("G53 G0 X30 Y30")
+    workplace.accept("wcs.zero_axis", axis="x")
+    workplace.accept("override.set", target="feed", value=200.0)
+    workplace.load(_example(repository_root, "drei-werkzeuge.ngc"), "drei-werkzeuge.ngc")
+    for questions, changes in (([], [1]), (["tool_change_aborted"], [2, 3, 0]), ([], [1])):
+        check = workplace.check()
+        assert codes(check) == questions
+        assert workplace.start(check, *questions)["status"] == "accepted"
+        assert [_confirm(workplace) for _ in changes] == changes
+        if 0 in changes:
+            assert workplace.finish(50.0) == "finished"
+            continue
+        _wait_for_the_change(workplace)
+        workplace.accept("program.stop")
+        workplace.rig.until("idle")
+
+
 @pytest.mark.parametrize("left_behind", ["", "G92 Z5", "G55 G43 H3", "G20 G91"])
 def test_z_is_on_top_before_anyone_reaches_in(
     workplace: Workplace, observer: Observer, left_behind: str
@@ -286,13 +309,12 @@ def test_line_and_progress_stay_known(workplace: Workplace, observer: Observer) 
     """LinuxCNC nennt für die Fahrt nach oben keine Zeile. Der Fortschritt war dann unbekannt."""
     text = "G21 G90\nG1 X20 Z-60 F3000\nT1 M6\nG4 P0.3\nG0 X60\nM2\n"
     _start(workplace, text, _NO_LENGTH)
-    seen = [
-        program
-        for _, program in workplace.watch(lambda _now: workplace.rig.activity == "tool_change")
-    ]
-    seen += [program for _, program in workplace.watch(lambda _now: True)]
+    watched = workplace.watch(lambda _now: workplace.rig.activity == "tool_change")
+    up_at = watched[-1][0]
+    # Der Weg nach oben dauert länger als eine halbe Sekunde.
+    assert {program["line"] for at, program in watched if at > up_at - 0.5} == {3}
+    seen = [program for _, program in (*watched, *workplace.watch(lambda _now: True))]
     assert seen[-1]["line"] == 3
-    assert {program["line"] for program in seen[-8:-2]} == {3}  # noch auf dem Weg nach oben
 
     _confirm(workplace)
     seen += [

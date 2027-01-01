@@ -5,6 +5,7 @@ An einer nachgebildeten Karte prüfen es ``test_mesa_machine.py`` und ``test_mes
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from typing import cast
 import pytest
 
 from core.simulator import linuxcnc_available
+from core.state_machine import RunMode
 from tests.hal.observer import (
     AXES_ON,
     POSITIONS,
@@ -410,6 +412,13 @@ _KEEPS_THE_START = {
     "G28.1": ("G28.1\n", "G28 X60 Y50\nG0 Z5\n"),
     "G30.1": ("G30.1\n", "G30 X60 Y50\nG0 Z5\n"),
     "G10 L2": ("#1=#5420\nG10 L2 P3 X#1 Y0 Z-60\n", "G56\nG0 X5 Y5\nG0 Z5\n"),
+    # Es endet richtig, nur hinein geht es dort, wo das Werkzeug beim Start stand (B-399).
+    "where it begins": (
+        "#1=#5420\n#2=#5421\n",
+        "G0 X#1 Y#2\nG0 Z-2\nG1 X80 Y50\nG0 Z5\n",
+    ),
+    # Die Antastplatte liegt unter dem Werkzeug. Getastet hat es dann daneben (B-398).
+    "G38.2": ("G38.2 Z-5 F900\nG0 Z20\n", "G0 X80 Y50\n"),
 }
 
 
@@ -455,6 +464,35 @@ def test_where_the_very_top_is_not_high_enough_the_dialog_asks(rig: Rig) -> None
         rig.move("M61 Q1 G43 H1")
         workplace.load(_FLAT)
         assert codes(workplace.check("safe_approach")) == []
+
+
+def test_a_program_goes_over_its_own_high_part_with_a_question(rig: Rig) -> None:
+    """# SAFETY: Es fräst das hohe Teil mit dem kurzen Fräser und fährt dann mit dem langen ganz
+    oben hindurch zum flachen. Im Probelauf ist vielleicht von Anfang an der lange drin (B-400)."""
+    rig.move("G10 L2 P1 X60 Y60 Z-40 R0")
+    rig.move("G10 L2 P2 X250 Y60 Z-95 R0")
+    first_across = _FLAT.replace("G0 Z5\nG0 X5 Y5\n", "G0 X5 Y5\nG0 Z5\n")
+    both = _HIGH.replace("M2\n", "") + "T4 M6\n" + first_across.replace("H1", "H4")
+    with Workplace(rig) as workplace:
+        workplace.forget()
+        rig.move("G53 G0 Z0")
+        rig.move("G53 G0 X10 Y60")
+        workplace.load(both)
+        for mode in ("normal", "safe_approach"):
+            (text,) = _about_the_height(workplace, mode)
+            assert "an dem dieses Programm fräst (G54)" in text
+        assert _about_the_height(workplace, "z_locked") == [], "Da bleibt der kurze drin."
+        rig.move("M61 Q4 G43 H4")
+        workplace.load(f"T1 M6\n{_HIGH}")
+        for mode, begins in (("z_locked", "Hier"), ("safe_approach", "Auf dem Weg")):
+            (text,) = _about_the_height(workplace, mode)
+            assert text.startswith(begins) and "an dem dieses Programm fräst (G54)" in text
+        assert _about_the_height(workplace, "normal") == []
+
+
+def _about_the_height(workplace: Workplace, mode: str) -> list[str]:
+    check = workplace.check(mode)  # type: ignore[arg-type]
+    return [one["message"] for one in check["findings"] if one["code"] == "low_start"]
 
 
 def test_neither_a_search_nor_the_probe_itself_gets_there(rig: Rig) -> None:
@@ -531,6 +569,82 @@ def test_pause_holds_wherever_the_start_just_is(
     assert rig.runtime.machine is not None
     assert rig.runtime.machine["program"]["state"] == "finished"  # type: ignore[index]
     assert [event["message"] for event in rig.events() if event["severity"] == "error"] == []
+
+
+@pytest.mark.parametrize("single_block", [False, True], ids=["in einem Zug", "Einzelsatz"])
+@pytest.mark.parametrize("mode", ["z_locked", "safe_approach"])
+def test_pause_just_before_it_arrives_starts_nothing_by_itself(
+    rig: Rig, observer: Observer, mode: str, single_block: bool
+) -> None:
+    """# SAFETY: Beim letzten Bremsen kommt die Achse trotz „Pause“ noch an. „Fortsetzen“ hieß dann
+    für LinuxCNC, das Programm zu lesen: Es fräste los, auch im Einzelsatz (B-397)."""
+    rig.load_program("M3 S3000\nG0 X22 Y22 Z-20\nG1 Z-24 F3000\nG1 X40\nM5\nM2\n")
+    begin_at = {"x": 22.0, "y": 22.0} if mode == "safe_approach" else None
+    pin, goal = (POSITIONS[0], 20.5) if begin_at else (POSITIONS[2], -1.5)
+    for nth in range(5):
+        rig.move("G53 G0 Z0")
+        rig.move("G53 G0 X10 Y10")
+        rig.move("G53 G0 Z-12")
+        rig.accept("program.set_single_block", enabled=single_block)
+        rig.accept("program.start", mode=mode, begin_at=begin_at)
+        while float(halcmd("getp", pin)) < goal:
+            pass
+        time.sleep(0.015 * nth)
+        rig.accept("program.pause")
+        rig.until("program_paused")
+        time.sleep(0.2)
+        resumed = time.monotonic()
+        rig.accept("program.resume")
+        if single_block:
+            time.sleep(1.5)
+            assert rig.activity == "program_paused", nth
+            samples = [sample for sample in observer.samples() if sample.time >= resumed]
+            assert not any(sample.pins[SPINDLE_COMMAND] for sample in samples), nth
+            for name in (REAL_Z, *POSITIONS):
+                places = [sample.pins[name] for sample in samples]
+                assert max(places) - min(places) < STANDS_WITHIN_MM, (nth, name)
+            rig.accept("program.stop")
+        rig.until("idle", 20.0)
+        assert rig.runtime.machine is not None
+        ends = "aborted" if single_block else "finished"
+        assert rig.runtime.machine["program"]["state"] == ends, nth  # type: ignore[index]
+        assert [one["message"] for one in rig.events() if one["severity"] == "error"] == []
+    rig.accept("program.set_single_block", enabled=False)
+
+
+@pytest.mark.parametrize("mode", ["normal", "safe_approach"])
+@pytest.mark.parametrize("after_seconds", [0.0, 0.05, 0.1])
+def test_the_service_follows_a_run_that_was_paused_at_once(
+    rig: Rig, mode: RunMode, after_seconds: float
+) -> None:
+    """Der Start war angenommen, bevor ein Programm lief. Der Service hielt den Lauf für beendet,
+    und danach fehlten Fortschritt und Restzeit (B-401)."""
+    with Workplace(rig) as workplace:
+        rig.move("G10 L2 P1 X10 Y10 Z-60 R0")
+        rig.move("G53 G0 Z0")
+        workplace.forget()
+        workplace.load("G54\nG43 H1\nM3 S3000\nG0 Z5\nG0 X20 Y20\nG1 Z-2 F900\nG1 X60\nM2\n")
+        check = workplace.check(mode)
+        order = {"check_id": check["check_id"], "mode": mode, "confirmed": []}
+
+        async def pauses_at_once() -> tuple[dict[str, object], dict[str, object]]:
+            start = asyncio.create_task(workplace.execute("program.start", **order))
+            while rig.activity == "idle":
+                await asyncio.sleep(0.005)
+            await asyncio.sleep(after_seconds)
+            paused = await workplace.execute("program.pause")
+            await asyncio.sleep(0.5)
+            assert rig.activity == "program_paused"
+            assert (await workplace.execute("program.resume"))["status"] == "accepted"
+            return await start, paused
+
+        answers = workplace.run(pauses_at_once())
+        assert [answer["status"] for answer in answers] == ["accepted", "accepted"]
+        seen = [program for _, program in workplace.watch(lambda _one: rig.activity == "idle")]
+        running = [program for program in seen if program["state"] == "active"]
+        assert running[-1]["progress"] is not None and running[-1]["progress"] > 0.9
+        assert running[-1]["remaining_seconds"] is not None
+        assert (workplace.program["state"], workplace.program["progress"]) == ("finished", 1.0)
 
 
 def test_a_held_way_ends_with_a_stop_and_the_next_start_is_as_always(

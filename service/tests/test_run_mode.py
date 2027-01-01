@@ -319,14 +319,14 @@ def test_who_counts_from_here_is_not_sent_in_a_circle(shop: Shop, zeroes_itself:
         assert "von Hand dorthin fahren, wo es beginnen soll" in text
 
 
-def _at_the_top(line: int, name: str | None = "high.ngc") -> Meeting:
+def _at_the_top(line: int, name: str | None = "high.ngc", system: int = 1, **more: bool) -> Meeting:
     """Ein hohes Teil, in das die Spitze selbst ganz oben 20 mm tief hineinreicht."""
     program = None if name is None else Program(name, "1f")
-    part = WorkPlace(
-        1, (10.0, 20.0, -40.0, 0.0), (Area((0.0, 9.0), (0.0, 9.0)),), -35.0, program=program
-    )
+    zero = (10.0 * system, 20.0, -40.0, 0.0)
+    part = WorkPlace(system, zero, (Area((0.0, 9.0), (0.0, 9.0)),), -35.0, program=program)
+    part = replace(part, is_outlined=more.pop("is_outlined", True))
     leg = Leg(line, (0.0, 0.0, -55.0), (9.0, 9.0, -55.0))
-    return Meeting(leg, part, 20.0, is_early=False, is_at_the_top=True)
+    return Meeting(leg, part, 20.0, is_early=False, is_at_the_top=True, **more)
 
 
 @pytest.mark.parametrize("mode", ["normal", DRY, ABOVE])
@@ -336,7 +336,8 @@ def test_what_reaches_up_to_the_very_top_is_asked_in_every_mode(
 ) -> None:
     """# SAFETY: Wer „Z ganz nach oben“ liest, glaubt, dort könne nichts im Weg sein. Der Service
     kannte das Teil und seine Höhe und riet trotzdem dazu (B-392)."""
-    meetings = (_at_the_top(line), _at_the_top(9, None))
+    # Dasselbe Teil ist genullt und gefräst. Ein weiteres ist es damit nicht.
+    meetings = (_at_the_top(line), _at_the_top(8, None), _at_the_top(9, None, 2))
     shop.previews.whereabouts = lambda _job: Whereabouts((), meetings, FIRST)
     check = _check(shop, mode)
     (finding,) = [one for one in check["findings"] if one["code"] == "low_start"]  # type: ignore[attr-defined]
@@ -351,20 +352,64 @@ def test_what_reaches_up_to_the_very_top_is_asked_in_every_mode(
     assert _start(shop, mode, "low_start")["status"] == "accepted"
 
 
-def test_nobody_is_sent_over_a_part_that_reaches_up_there(shop: Shop) -> None:
-    """Auch von hier aus gefragt: „Sicher anfahren“ führte mitten hindurch, also hilft nur außen
-    herum."""
+@pytest.mark.parametrize(
+    ("meeting", "where", "helps"),
+    [
+        (
+            _at_the_top(4, "", is_own=True),
+            "ganz oben über das Teil, an dem dieses Programm fräst (G54).",
+            # Wegnehmen oder außen herumfahren geht hier nicht.
+            "Dann abbrechen und ein kürzeres Werkzeug einsetzen oder das Teil tiefer spannen.",
+        ),
+        (
+            _at_the_top(4, None, 2),
+            "ganz oben über eine Stelle, an der zuletzt jemand genullt hat (G55).",
+            "Dann abbrechen und das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand",
+        ),
+        (
+            # Auch 120 mm daneben hieß es „über eine Stelle“ (B-402).
+            _at_the_top(4, None, 2, is_outlined=False),
+            "ganz oben vielleicht über das Teil, an dem zuletzt jemand genullt hat (G55).",
+            "Dann abbrechen und das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand",
+        ),
+    ],
+    ids=["eigenes", "genullt und gefräst", "nur genullt"],
+)
+def test_it_says_which_part_reaches_up_there(
+    shop: Shop, meeting: Meeting, where: str, helps: str
+) -> None:
+    shop.previews.whereabouts = lambda _job: Whereabouts((), (meeting,), FIRST)
+    text = _message(_check(shop, "normal"))
+    assert where in text
+    assert helps in text
+    assert "Ebenso" not in text
+
+
+@pytest.mark.parametrize(
+    ("meetings", "helps"),
+    [
+        ([_at_the_top(0)], "außen um das höhere Teil herum"),
+        # Über das eigene muss es ja. Dann hilft nur ein kürzeres (B-400).
+        ([_at_the_top(0, "", is_own=True)], "zuerst ein kürzeres Werkzeug einsetzen"),
+        ([_at_the_top(0), _at_the_top(0, "", 2, is_own=True)], "zuerst ein kürzeres Werkzeug"),
+    ],
+    ids=["anderes", "eigenes", "beide"],
+)
+def test_nobody_is_sent_over_a_part_that_reaches_up_there(
+    shop: Shop, meetings: list[Meeting], helps: str
+) -> None:
+    """Auch von hier aus gefragt: „Sicher anfahren“ führte mitten hindurch."""
     render = shop.previews.render
 
     async def sees(job: PreviewJob, purpose: object) -> object:
-        meetings = () if job.start.came_from_mm is None else (_at_the_top(0),)
-        shop.previews.whereabouts = lambda _job: Whereabouts((), meetings, FIRST)
+        met = () if job.start.came_from_mm is None else tuple(meetings)
+        shop.previews.whereabouts = lambda _job: Whereabouts((), met, FIRST)
         return await render(job, purpose)  # type: ignore[arg-type]
 
     shop.previews.render = sees  # type: ignore[assignment, method-assign]
     shop.previews.summary = Summary(INSIDE, low_start_line=3)
     text = _message(_check(shop, "normal"))
-    assert "außen um das höhere Teil herum" in text
+    assert helps in text
     assert "Sicher anfahren" not in text
 
 
