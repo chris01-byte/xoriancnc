@@ -6,18 +6,18 @@ Fehler verhindern die Aktivierung, Warnungen bestätigt der Bediener einzeln.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
-from typing import Final, Literal
+from dataclasses import fields, is_dataclass
+from typing import Final
 
 from config.cards import is_card_address
+from config.inputs import InputUse, listed, uses_by_input
 from config.issues import ProfileIssue
 from config.profile import (
     AxisProfile,
-    InputSignal,
     MachineProfile,
     ManualHoming,
+    ParkingProfile,
     ProbeProfile,
     ProfileWarning,
     PulseTimes,
@@ -40,31 +40,9 @@ _NOTICED_AFTER_SECONDS: Final = 0.003
 # falls behind at full speed, and LinuxCNC stops the program with a following error.
 STEP_RATE_RESERVE: Final = 1.25
 
-Kind = Literal[
-    "estop",
-    "limit",
-    "home",
-    "drive_fault",
-    "spindle_fault",
-    "at_speed",
-    "probe",
-    "toolsetter",
-]
 _FAULTS: Final = frozenset({"drive_fault", "spindle_fault"})
 _FEELERS: Final = frozenset({"probe", "toolsetter"})
 _ENDS: Final[Mapping[str, str]] = {"min": "minus", "max": "plus"}
-
-
-@dataclass(frozen=True)
-class _Use:
-    """Wofür ein Eingang da ist."""
-
-    path: str
-    kind: Kind
-    label: str
-    signal: InputSignal
-    axis: str = ""
-    side: str = ""
 
 
 def check_profile(profile: MachineProfile) -> tuple[list[ProfileIssue], list[ProfileWarning]]:
@@ -117,6 +95,16 @@ def _general_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             ", ".join(map(str, numbers)),
             "An einer Lücke hört LinuxCNC auf und sagt nichts. Gleiche Nummern fahren zusammen.",
         )
+    for name in ("x", "y"):
+        if profile.axes[name].holds_without_power is not None:
+            yield ProfileIssue(
+                f"axes.{name}.holds_without_power",
+                "nichts",
+                "eine Angabe",
+                "Absinken kann nur Z.",
+            )
+    if profile.parking is not None:
+        yield from _parking_issues(profile, profile.parking)
     spindle = profile.spindle
     if spindle.rpm_min > spindle.rpm_max:
         yield ProfileIssue(
@@ -229,6 +217,20 @@ def _place_issues(profile: MachineProfile, toolsetter: ToolsetterProfile) -> Ite
             )
 
 
+def _parking_issues(profile: MachineProfile, parking: ParkingProfile) -> Iterator[ProfileIssue]:
+    places = {"x": parking.x_mm, "y": parking.y_mm, "z": parking.z_mm}
+    for name, value in places.items():
+        axis = profile.axes[name]
+        if value is not None and not axis.travel_min_mm <= value <= axis.travel_max_mm:
+            yield ProfileIssue(
+                f"parking.{name}_mm",
+                f"eine Stelle zwischen {_number(axis.travel_min_mm)} und "
+                f"{_number(axis.travel_max_mm)}",
+                _number(value),
+                "Dorthin muss die Achse fahren können.",
+            )
+
+
 # ---- Fehler an der Karte -------------------------------------------------------------------------
 
 
@@ -322,7 +324,7 @@ def _too_fast(
 
 def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
     card = profile.card
-    for number, uses in _uses_by_input(profile).items():
+    for number, uses in uses_by_input(profile).items():
         if number >= card.inputs:
             for use in uses:
                 yield ProfileIssue(
@@ -332,7 +334,7 @@ def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
                     f"Mehr Eingänge hat die {card.label} nicht.",
                 )
             continue
-        names = _listed(uses)
+        names = listed(uses)
         if len({use.signal.contact for use in uses}) > 1:
             yield ProfileIssue(
                 f"{uses[1].path}.contact",
@@ -351,7 +353,7 @@ def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             )
 
 
-def _may_share(profile: MachineProfile, uses: Sequence[_Use]) -> bool:
+def _may_share(profile: MachineProfile, uses: Sequence[InputUse]) -> bool:
     """Dürfen sie das? Nur, wenn ihr Signal für alle dasselbe bedeutet."""
     kinds = {use.kind for use in uses}
     if kinds <= {"limit"} or kinds <= _FAULTS or kinds == _FEELERS:
@@ -494,18 +496,40 @@ def _card_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
                 f"Meldet der Antrieb {label} eine Störung, erfährt es die Steuerung nicht. Die "
                 "anderen Achsen fahren weiter. Das verdirbt das Teil oder bricht das Werkzeug.",
             )
-    drive = profile.axes["z"].drive
-    if drive is not None and drive.enable is not None:
+    yield from _sinking_warnings(profile)
+    yield from _spindle_warnings(profile)
+    yield from _contact_warnings(profile)
+
+
+def _sinking_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    """Sage, was mit Z ohne Strom geschieht, soweit es jemand weiß (ADR-0043)."""
+    z = profile.axes["z"]
+    if z.holds_without_power is False:
+        help_text = (
+            "„Parken und ausschalten“ fährt sie vorher dorthin, wo es nichts ausmacht, aber nur, "
+            "wenn jemand diese Taste drückt."
+            if profile.parking is not None
+            else "Mit einer Parkstelle im Profil fährt „Parken und ausschalten“ sie vorher "
+            "dorthin, wo es nichts ausmacht."
+        )
+        yield ProfileWarning(
+            "z_sinks",
+            "axes.z.holds_without_power",
+            "Ohne Strom sinkt Z ab, auch bei Not-Aus und nach jedem Ausfall. Das Werkzeug trifft, "
+            f"was darunter liegt. {help_text} Sicher davor schützt nur eine Bremse oder ein "
+            "Gewichtsausgleich.",
+            "parking" if profile.parking is not None else "",
+        )
+    elif z.holds_without_power is None and z.drive is not None and z.drive.enable is not None:
         yield ProfileWarning(
             "z_loses_power",
             "axes.z.drive.enable",
             "Bei „Maschine aus“ und nach jedem Ausfall wird der Motor der Z-Achse stromlos. Sinkt "
             "sie dann ab, trifft das Werkzeug, was darunter liegt. Ohne diese Angabe hält der "
-            "Motor sie fest, solange der Antrieb Strom hat.",
-            str(drive.enable.output),
+            "Motor sie fest, solange der Antrieb Strom hat. Ob sie absinkt, misst die "
+            "Inbetriebnahme.",
+            str(z.drive.enable.output),
         )
-    yield from _spindle_warnings(profile)
-    yield from _contact_warnings(profile)
 
 
 def _overrun_warnings(name: str, axis: AxisProfile) -> Iterator[ProfileWarning]:
@@ -566,7 +590,7 @@ def _spindle_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
 
 
 def _contact_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
-    for number, uses in _uses_by_input(profile).items():
+    for number, uses in uses_by_input(profile).items():
         for use in uses:
             if use.kind in _FEELERS and not use.signal.is_normally_closed:
                 # SAFETY: The axis would push him into the part and wait for a signal that never
@@ -594,12 +618,12 @@ def _contact_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
         homes = [use for use in watched if use.kind == "home"]
         if homes:
             text = (
-                f"{_listed(watched)} hängen an Eingang {number}. Während Achse "
+                f"{listed(watched)} hängen an Eingang {number}. Während Achse "
                 f"{homes[0].axis.upper()} referenziert, schützt dort kein Endschalter."
             )
         else:
             text = (
-                f"{_listed(watched)} hängen an Eingang {number}. Kommt das Signal, weiß die "
+                f"{listed(watched)} hängen an Eingang {number}. Kommt das Signal, weiß die "
                 "Steuerung nicht, von wem."
             )
         paths = "+".join(use.path for use in watched)
@@ -615,43 +639,6 @@ def _homing_on_switches(profile: MachineProfile) -> dict[str, SwitchHoming]:
         for name, axis in profile.axes.items()
         if isinstance(axis.homing, SwitchHoming)
     }
-
-
-def _uses_by_input(profile: MachineProfile) -> dict[int, list[_Use]]:
-    """Ordne jedem belegten Eingang zu, was an ihm hängt."""
-    uses: list[_Use] = []
-
-    def add(path: str, kind: Kind, label: str, signal: InputSignal | None, *place: str) -> None:
-        if signal is not None:
-            uses.append(_Use(path, kind, label, signal, *place))
-
-    add("safety.estop_feedback", "estop", "Not-Aus", profile.estop_feedback)
-    labels = {"min": "Endschalter {} minus", "max": "Endschalter {} plus"}
-    for name, axis in profile.axes.items():
-        upper = name.upper()
-        for side, signal in axis.switches.items():
-            kind: Kind = "home" if side == "home" else "limit"
-            label = labels.get(side, "Referenzschalter {}").format(upper)
-            add(f"axes.{name}.switches.{side}", kind, label, signal, name, side)
-        if axis.drive is not None:
-            path = f"axes.{name}.drive.fault"
-            add(path, "drive_fault", f"Störungsmeldung {upper}", axis.drive.fault, name)
-    spindle = profile.spindle
-    add("spindle.at_speed", "at_speed", "„Drehzahl erreicht“", spindle.at_speed)
-    add("spindle.fault", "spindle_fault", "Störungsmeldung der Spindel", spindle.fault)
-    if profile.probe is not None:
-        add("probe.input", "probe", "Taster", profile.probe.input)
-    if profile.toolsetter is not None:
-        add("toolsetter.input", "toolsetter", "Messtaster", profile.toolsetter.input)
-    by_input: dict[int, list[_Use]] = defaultdict(list)
-    for use in uses:
-        by_input[use.signal.input].append(use)
-    return dict(sorted(by_input.items()))
-
-
-def _listed(uses: Sequence[_Use]) -> str:
-    *others, last = [use.label for use in uses]
-    return f"{', '.join(others)} und {last}" if others else last
 
 
 def _not_finite(profile: MachineProfile) -> Iterator[ProfileIssue]:

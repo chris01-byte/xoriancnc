@@ -27,6 +27,7 @@ Activity = Literal[
     "homing",
     "probing",
     "jogging",
+    "setup",
     "program_paused",
     "program",
     "moving",
@@ -79,7 +80,12 @@ STOPPING_ACTIONS = frozenset({"machine.disable", "program.stop", "jog.stop"})
 OUTDATED_AFTER_SECONDS: Final = 2.0
 
 # Was auch neben einem offenen Vorgang geht. Auch eine MDI-Zeile kann auf ein Werkzeug warten.
-_ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
+_ALONGSIDE = STOPPING_ACTIONS | {
+    "override.set",
+    "jog.renew",
+    "tool_change.confirm",
+    "setup.leave",
+}
 # SAFETY: The start of a program may first move the machine to where it begins. Whoever presses
 # „Pause“ then wants her to stand (B-382).
 _ALONGSIDE_A_START = _ALONGSIDE | {"program.pause", "program.resume", "program.set_single_block"}
@@ -92,6 +98,7 @@ _EVERY = frozenset(
         "homing",
         "probing",
         "jogging",
+        "setup",
         "program_paused",
         "program",
         "moving",
@@ -151,12 +158,20 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "program.stop": CommandRule(_EVERY),
     "jog.stop": CommandRule(_EVERY),
     "machine.enable": CommandRule(_EVERY),
-    "axis.home": CommandRule(_IDLE),
+    # SAFETY: First somewhere where Z does no harm without power, then off. Only an axis that knows
+    # where she is can go there.
+    "machine.park_and_disable": CommandRule(_IDLE, requires_homed=True),
+    "axis.home": CommandRule(frozenset({"idle", "setup"})),
     # Solange ein Endschalter ausgelöst ist, lässt sich die Maschine nicht einschalten.
     "axis.leave_limit": CommandRule(frozenset({"off", "estop"})),
     "jog.start": CommandRule(frozenset({"idle", "jogging"}), requires_homed=True),
     "jog.renew": CommandRule(frozenset({"jogging"})),
     "jog.increment": CommandRule(_IDLE, requires_homed=True),
+    # SAFETY: The only way to move an axis that has no reference, a millimetre at a time.
+    "setup.enter": CommandRule(_IDLE),
+    "setup.step": CommandRule(frozenset({"setup"})),
+    "setup.leave": CommandRule(_EVERY),
+    "spindle.try": CommandRule(_IDLE, requires_homed=True),
     "wcs.set_active": CommandRule(_IDLE, requires_homed=True),
     "wcs.zero_axis": CommandRule(_IDLE, requires_homed=True),
     "wcs.take_back": CommandRule(_IDLE, requires_homed=True),
@@ -255,6 +270,6 @@ def _refusal(action: str, activity: Activity) -> RejectionReason:
         return _WITHOUT_MACHINE[activity]
     if action in _BELONGS_TO_A_RUN:
         return "wrong_program_state"
-    if action == "axis.leave_limit":
+    if action in {"axis.leave_limit", "setup.step"}:
         return "wrong_mode"
     return "jog_ended" if action == "jog.renew" else "busy"

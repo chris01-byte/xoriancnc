@@ -101,13 +101,15 @@ def activity_of(
     held_ticks: int,
     sequence: str | None,
     jogging: bool,
+    setup: bool,
     program_active: bool,
     on_hold: bool = False,
 ) -> Activity:
     """Nenne die Tätigkeit. Die erste zutreffende Zeile aus ``zustandsmaschine.md`` gilt.
 
     ``quiet_ticks`` und ``held_ticks`` sagen, seit wie vielen Takten ``quiet`` und ``held`` gelten.
-    ``on_hold``: Der Bediener hat die Fahrt zum Anfang des Programms angehalten.
+    ``setup``: Der Einrichtbetrieb ist eingeschaltet. ``on_hold``: Der Bediener hat die Fahrt zum
+    Anfang des Programms angehalten.
     """
     if observation.power != "on":
         return "estop" if observation.power == "estop" else "off"
@@ -120,6 +122,8 @@ def activity_of(
         return "probing"
     if jogging:
         return "jogging"
+    if setup:
+        return "setup"
     if program_active:
         # SAFETY: Right after a step nothing moves yet, but it is about to. That is no pause.
         paused = held_ticks >= QUIET_TICKS and sequence is None

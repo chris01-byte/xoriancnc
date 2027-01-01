@@ -360,7 +360,8 @@ def test_the_imaginary_part_is_where_the_description_says(
     path = tmp_path / "sim.toml"
     place = {"axes.x.travel_min_mm": left, "axes.x.travel_max_mm": left + 400.0}
     path.write_text(
-        as_toml(changed(source, {**place, "toolsetter.x_mm": left + 390.0})), encoding="utf-8"
+        as_toml(changed(source, {**place, "toolsetter.x_mm": left + 390.0, "parking": None})),
+        encoding="utf-8",
     )
     profile = load_profile(path)
     hal = Netlist(generate_machine_configuration(profile, tmp_path / "run").hal_path)

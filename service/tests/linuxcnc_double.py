@@ -407,6 +407,8 @@ class LinuxCncDouble:
     def joint_actual_position(self) -> tuple[float, ...]:
         return (*(axis.position for axis in self.axes), *(0.0 for _ in range(13)))
 
+    joint_position = joint_actual_position
+
     @property
     def current_vel(self) -> float:
         return math.hypot(*(axis.velocity for axis in self.axes))
@@ -931,7 +933,10 @@ class CommandDouble:
             machine.kept_speed = None
         elif match := re.fullmatch(r"M50 P([01])", line):
             machine.feed_override_enabled = match[1] == "1"
-        elif match := re.fullmatch(r"(G38\.3|G53 G0)((?: [XYZ]-?[\d.]+)+)(?: F([\d.]+))?", line):
+        elif match := re.fullmatch(r"M([34]) S([\d.]+)", line):
+            machine.turning_code, machine.speed_word = int(match[1]), float(match[2])
+            self._turn_spindle()
+        elif match := re.fullmatch(r"(G38\.3|G53 G[01])((?: [XYZ]-?[\d.]+)+)(?: F([\d.]+))?", line):
             self._go(match[1], dict(re.findall(r"([XYZ])(-?[\d.]+)", match[2])), match[3])
         elif match := re.search(r"\bG10 L20 P(\d+)", line):
             for word in line.split():
@@ -1008,6 +1013,10 @@ class CommandDouble:
             # ``M50 P0`` nimmt auch den Regler für den Eilgang weg.
             speed *= machine.rapidrate_value if machine.feed_override_enabled else 1.0
             machine.current_line = -1
+        if code == "G53 G1":
+            assert feed is not None and machine.interpreter.modes[6] == 900
+            speed = float(feed) / 60.0
+            speed *= machine.feedrate_value if machine.feed_override_enabled else 1.0
         if code == "G38.3":
             assert feed is not None and len(targets) == 3
             assert machine.interpreter.modes[5] == 210 and machine.interpreter.modes[6] == 900

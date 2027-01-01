@@ -12,6 +12,12 @@ from typing import Final
 BRAKE_AFTER_SECONDS: Final = 0.15
 _SHORTEST_BRAKING_SECONDS: Final = 0.15
 
+CARD_FAILED: Final = (
+    "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den Klemmen "
+    "und das Netzwerkkabel prüfen."
+)
+"""Damit endet die Steuerung, sobald die Karte ausfällt. Die Inbetriebnahme erkennt es daran."""
+
 # Diese HAL-Pins prüft der Selbsttest bei jedem Start auf ihre wirkliche Wirkung.
 # ``feed-inhibit`` und ``feed-hold`` halten nur Programme an, Jogs hält ``jog-stop`` an. Die
 # Referenzfahrt kennt keine Vorstufe, sie endet ohne Rampe.

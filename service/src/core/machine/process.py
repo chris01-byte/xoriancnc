@@ -22,7 +22,7 @@ from core.machine.dry_run import ZHolder
 from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
 from core.machine.probing import ProbeSetup
-from core.machine.release_chain import BRAKE_AFTER_SECONDS, Timing
+from core.machine.release_chain import BRAKE_AFTER_SECONDS, CARD_FAILED, Timing
 from core.machine.release_proof import UnprovenChainError
 from core.machine.tool_change import ToolChanger
 from core.state_machine import STOPPING_ACTIONS, AxisName
@@ -49,10 +49,6 @@ _CALL_POSTPONED_SECONDS = 1.0
 # LinuxCNC fragt die Not-Aus-Kette alle 10 ms ab und reagiert gewöhnlich nach 60 ms.
 _ESTOP_LIMIT_SECONDS = 0.5
 
-_CARD_FAILED = (
-    "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den Klemmen "
-    "und das Netzwerkkabel prüfen."
-)
 # So viele Lebenszeichen darf der Echtzeitteil schuldig bleiben, zusammen 0,3 s.
 _BEATS_WITHOUT_ECHO = 15
 
@@ -108,6 +104,7 @@ class MachineProcess:
         channel: Channel,
         ini: str,
         accelerations: Sequence[float],
+        fastest_mm_s: Sequence[float],
         homing_rooms: Mapping[AxisName, HomingRoom],
         timing: Timing,
         resting_speed: float,
@@ -138,6 +135,7 @@ class MachineProcess:
             timing,
             resting_speed,
             probe or ProbeSetup(),
+            fastest_mm_s,
             self._outbox.append,
         )
         self._inbox: deque[dict[str, object]] = deque()
@@ -280,7 +278,7 @@ class MachineProcess:
         if self._stat.ini_filename != self._ini:
             return "Der Status gehört nicht zu dieser INI."
         if self._chain.condition("card") is False:
-            return _CARD_FAILED
+            return CARD_FAILED
         # Vor dem ersten Durchlauf des Interpreters steht hier 0 (B-23).
         if self._stat.g5x_index < 1:
             return "Der Interpreter ist nicht initialisiert."
@@ -353,7 +351,7 @@ class MachineProcess:
         released E-stop, free limit switches, drives in order. Nobody may see that or rely on it.
         """
         if self._chain.condition("card") is False:
-            raise ControlFailedError(_CARD_FAILED)
+            raise ControlFailedError(CARD_FAILED)
 
     def _check_estop(self) -> None:
         """Verlange, dass LinuxCNC eine offene Not-Aus-Kette bemerkt."""

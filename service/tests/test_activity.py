@@ -129,6 +129,15 @@ _HELD: dict[str, object] = {"program_active": True, "sequence": "program.start",
         ({"homing": True}, {}, "homing"),
         ({}, {"sequence": "axis.home"}, "homing"),
         ({"moving": True}, {"jogging": True, "quiet_ticks": 0}, "jogging"),
+        ({"power": "off"}, {"setup": True}, "off"),
+        ({"homing": True}, {"setup": True}, "homing"),
+        # Auch wenn gerade ein Schritt fährt, mit Referenz und ohne.
+        ({"teleop": False}, {"setup": True}, "setup"),
+        (
+            {"teleop": False, "moving": True},
+            {"setup": True, "sequence": "setup.step", "quiet_ticks": 0},
+            "setup",
+        ),
         ({}, {"program_active": True, "held_ticks": QUIET_TICKS}, "program_paused"),
         ({}, {"program_active": True, "held_ticks": QUIET_TICKS - 1}, "program"),
         (
@@ -284,6 +293,7 @@ def _activity(
     held_ticks: int = 0,
     sequence: str | None = None,
     jogging: bool = False,
+    setup: bool = False,
     program_active: bool = False,
     on_hold: bool = False,
 ) -> str:
@@ -293,6 +303,7 @@ def _activity(
         held_ticks=held_ticks,
         sequence=sequence,
         jogging=jogging,
+        setup=setup,
         program_active=program_active,
         on_hold=on_hold,
     )

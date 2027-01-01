@@ -26,7 +26,12 @@ from xoriand.app import _ACTIVITY_NAMES
 ACTIVITIES: tuple[str, ...] = get_args(Activity)
 WITHOUT_MACHINE = {"starting", "failed", "estop", "off"}
 # Diese gehen auch neben einem offenen Vorgang.
-ALONGSIDE = STOPPING_ACTIONS | {"override.set", "jog.renew", "tool_change.confirm"}
+ALONGSIDE = STOPPING_ACTIONS | {
+    "override.set",
+    "jog.renew",
+    "setup.leave",
+    "tool_change.confirm",
+}
 # Und diese neben dem Start eines Programms, der vielleicht erst dorthin fährt, wo es beginnt.
 ALONGSIDE_A_START = ALONGSIDE | {"program.pause", "program.resume", "program.set_single_block"}
 
@@ -150,7 +155,7 @@ def _allowed(cell: str) -> frozenset[str]:
 def _otherwise(action: str) -> str:
     if action in {"program.pause", "program.resume", "tool_change.confirm"}:
         return "wrong_program_state"
-    if action == "axis.leave_limit":
+    if action in {"axis.leave_limit", "setup.step"}:
         return "wrong_mode"
     return "jog_ended" if action == "jog.renew" else "busy"
 

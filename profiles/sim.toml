@@ -40,6 +40,13 @@ retract_distance_mm = 2.0
 input = 1
 contact = "normally_closed"
 
+[parking]
+# Dorthin fährt „Parken und ausschalten“. Ein Werkzeug bis 60 mm stört dabei nicht.
+x_mm = 200.0
+y_mm = 290.0
+z_mm = -40.0
+max_tool_mm = 60.0
+
 # Verfahrwege und Dynamik bewusst an eine kleine, realistische
 # Portalfräse angelehnt, damit UI-Tests plausible Werte zeigen.
 

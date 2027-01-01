@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, TypeGuard
@@ -17,6 +17,8 @@ from config.cards import CARDS, Card
 from config.issues import ProfileIssue, schema_issues
 
 PROFILE_VERSION: Final = 2
+TODO: Final = "TODO"
+"""Steht das in einer Zeile, hat noch niemand ihren Wert an der Maschine geprüft."""
 _SIGNAL_TAKES_SECONDS: Final = 0.005
 """So spät erfährt LinuxCNC höchstens, dass ein Taster ausgelöst hat."""
 DEFAULT_BACKOFF_MM: Final = 1.0
@@ -46,6 +48,8 @@ class ProfileWarning:
     message: str
     values: str = ""
     """Worauf sie sich bezieht. Ändert es sich, ist es eine andere Warnung."""
+    asks_for_identity: bool = False
+    """Der Bediener muss sagen, ob es dieselbe Maschine unter einem neuen Namen ist."""
 
     @property
     def id(self) -> str:
@@ -134,6 +138,8 @@ class AxisProfile:
     drive: StepDirDrive | None = None
     switches: Mapping[str, InputSignal] = field(default_factory=dict)
     """``min``, ``max`` und ``home``, soweit angeschlossen."""
+    holds_without_power: bool | None = None
+    """Nur bei Z: ob sie ohne Strom stehen bleibt. ``None``: Das hat noch niemand gemessen."""
 
     @property
     def stopping_seconds(self) -> float:
@@ -252,6 +258,19 @@ class ToolsetterProfile:
     retract_distance_mm: float
 
 
+@dataclass(frozen=True)
+class ParkingProfile:
+    """Wohin „Parken und ausschalten“ fährt, in Maschinenkoordinaten (ADR-0043)."""
+
+    z_mm: float
+    """Höhe der leeren Spindel."""
+    max_tool_mm: float
+    """So lang darf ein Werkzeug dabei höchstens sein."""
+    x_mm: float | None = None
+    """``None``: X und Y bleiben, wo sie sind."""
+    y_mm: float | None = None
+
+
 def overshoot_mm(feed_mm_min: float, accel_mm_s2: float) -> float:
     """Sage, wie weit eine Achse höchstens noch fährt, nachdem ein Taster ausgelöst hat.
 
@@ -291,6 +310,7 @@ class MachineProfile:
     coolant: CoolantProfile = field(default_factory=CoolantProfile)
     probe: ProbeProfile | None = None
     toolsetter: ToolsetterProfile | None = None
+    parking: ParkingProfile | None = None
     estop_feedback: InputSignal | None = None
     warnings: tuple[ProfileWarning, ...] = ()
     obstacle: str | None = None
@@ -339,17 +359,24 @@ class MachineProfile:
 
 def load_profile(path: Path, schema_validator: ApiSchemaValidator | None = None) -> MachineProfile:
     """Lade ein TOML-Profil und prüfe es vollständig."""
+    resolved_path = path.expanduser().resolve()
+    document = in_todays_form(_read(resolved_path), resolved_path)
+    return checked_profile(document, resolved_path, schema_validator)
+
+
+def checked_profile(
+    document: dict[str, Any], path: Path, schema_validator: ApiSchemaValidator | None = None
+) -> MachineProfile:
+    """Mache aus dem Inhalt eines Profils eines, wenn die Prüfung nichts findet."""
     from config.profile_check import check_profile
 
-    resolved_path = path.expanduser().resolve()
-    document = _upgraded(resolved_path, _read(resolved_path))
     errors, schema = (schema_validator or ApiSchemaValidator()).profile_errors(document)
     if errors:
-        raise ProfileValidationError(resolved_path, [*schema_issues(errors, schema)])
-    profile = _to_machine_profile(document, resolved_path)
+        raise ProfileValidationError(path, [*schema_issues(errors, schema)])
+    profile = _to_machine_profile(document, path)
     issues, warnings = check_profile(profile)
     if issues:
-        raise ProfileValidationError(resolved_path, issues)
+        raise ProfileValidationError(path, issues)
     return replace(profile, warnings=tuple(warnings))
 
 
@@ -364,21 +391,31 @@ def _read(path: Path) -> dict[str, Any]:
         raise refuse("Es gibt sie nicht.") from error
     except (OSError, UnicodeDecodeError) as error:
         raise refuse(f"Sie lässt sich nicht lesen: {error}") from error
-    open_lines = [str(n) for n, line in enumerate(text.splitlines(), start=1) if "TODO" in line]
+    open_lines = [n for n, line in enumerate(text.splitlines(), start=1) if TODO in line]
     if open_lines:
         # SAFETY: A template must never run by accident, not even with plausible values in it.
-        issue = ProfileIssue(
-            f"Zeile {', '.join(open_lines)}",
-            "ein geprüfter Wert der Maschine",
-            "TODO",
-            "Jedes TODO muss weg, auch das in einem Kommentar.",
-        )
-        raise ProfileValidationError(path, [issue])
+        raise ProfileValidationError(path, [still_marked(open_lines)])
     try:
         document: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise refuse(f"Sie ist kein gültiges TOML: {error}") from error
+    return document
+
+
+def still_marked(lines: Iterable[int]) -> ProfileIssue:
+    """Nenne die Zeilen, in denen noch ``TODO`` steht."""
+    return ProfileIssue(
+        f"Zeile {', '.join(map(str, lines))}",
+        "ein geprüfter Wert der Maschine",
+        TODO,
+        "Jedes TODO muss weg, auch das in einem Kommentar.",
+    )
+
+
+def in_todays_form(document: dict[str, Any], path: Path) -> dict[str, Any]:
+    """Setze ein älteres Profil um, soweit das ohne Raten geht."""
     # Leer stand der Abschnitt in der alten Vorlage. Dann fehlt nichts.
+    document = dict(document)
     if document.pop("custom_hal", {}) not in ({}, {"lines": []}):
         # SAFETY: Its lines ran as commands, some of them with the rights of the system (B-37).
         # Leaving them out without a word would be dangerous, too.
@@ -390,11 +427,6 @@ def _read(path: Path) -> dict[str, Any]:
             "kann (ADR-0028).",
         )
         raise ProfileValidationError(path, [issue])
-    return document
-
-
-def _upgraded(path: Path, document: dict[str, Any]) -> dict[str, Any]:
-    """Setze ein älteres Profil um, soweit das ohne Raten geht."""
     if "profile_version" in document:
         return _with_todays_probe(document)
     controller = document.get("controller")
@@ -506,6 +538,7 @@ def _to_machine_profile(document: dict[str, Any], source_path: Path) -> MachineP
         ),
         probe=_to_probe(document.get("probe")),
         toolsetter=_to_toolsetter(document.get("toolsetter")),
+        parking=_to_parking(document.get("parking")),
         estop_feedback=_to_input(document.get("safety", {}).get("estop_feedback")),
     )
 
@@ -523,6 +556,7 @@ def _to_axis(raw: Mapping[str, Any]) -> AxisProfile:
             for name, value in raw.get("switches", {}).items()
             if (signal := _to_input(value)) is not None
         },
+        holds_without_power=raw.get("holds_without_power"),
     )
 
 
@@ -599,6 +633,13 @@ def _to_toolsetter(raw: Mapping[str, Any] | None) -> ToolsetterProfile | None:
     signal = InputSignal(raw["input"]["input"], raw["input"]["contact"])
     places = ("x_mm", "y_mm", "plate_diameter_mm")
     return ToolsetterProfile(input=signal, **_numbers(raw, *places, *_SPEEDS))
+
+
+def _to_parking(raw: Mapping[str, Any] | None) -> ParkingProfile | None:
+    if not raw:
+        return None
+    places = [float(raw[name]) if name in raw else None for name in ("x_mm", "y_mm")]
+    return ParkingProfile(float(raw["z_mm"]), float(raw["max_tool_mm"]), *places)
 
 
 _SPEEDS: Final = ("overtravel_mm", "fast_feed_mm_min", "fine_feed_mm_min", "retract_distance_mm")

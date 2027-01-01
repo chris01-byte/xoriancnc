@@ -187,6 +187,7 @@ class Channel:
             machine["program"]["line"] is None,
             machine["tool_change"] is None,
             machine["z_lock"] is None,
+            machine["setup"] is None,
         )
         is_new = lage not in self._seen
         self._seen.add(lage)
@@ -309,6 +310,7 @@ class Bench:
         *,
         resting_speed: float = 0.0,
         probe: ProbeSetup | None = None,
+        fastest_mm_s: Sequence[float] = (50.0, 50.0, 25.0),
     ) -> None:
         """Die Achsen in ``by_hand`` haben keinen Referenzschalter. ``resting_speed`` ist nur hinter
         einem Relais nicht 0."""
@@ -334,6 +336,7 @@ class Bench:
             self.channel,
             INI,
             ACCELERATIONS,
+            fastest_mm_s,
             {axis: room for axis, room in HOMING_ROOMS.items() if axis not in by_hand},
             Timing(0.3),
             resting_speed,
@@ -422,6 +425,8 @@ class Bench:
             params.setdefault("height_confirmed", False)
             params.setdefault("mode", "normal")
             params.setdefault("begin_at", None)
+        if name == "axis.leave_limit":
+            params.setdefault("is_proven", True)
         self._commands += 1
         command = {
             "v": 1,

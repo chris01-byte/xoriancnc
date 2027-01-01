@@ -33,6 +33,7 @@ from core.machine.offsets import Offsets, Vector, interpreter_uses_another_syste
 from core.machine.probing import Kind, ProbeSetup, Probing
 from core.machine.release_chain import Timing
 from core.machine.release_proof import ReleaseProof, UnprovenChainError
+from core.machine.setup_mode import SetupMode, into_joint_mode
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.preview.program_text import ProgramText
 from core.state_machine import (
@@ -84,7 +85,6 @@ _RANGE_MARGIN_MM = 0.1
 _TIDY_AGAIN_SECONDS = 5.0
 _REMEMBERED_ERRORS = 10
 _ESTOP_ACTIVE = "Der Not-Aus steht noch an."
-_LEAVES_A_LIMIT_WITH_MM_PER_SECOND = 2.0
 _LEAVES_A_LIMIT_BY_MM = 5.0
 _FEELS_FOR_THE_WAY_BY_MM = 1.0
 _STILL_MEANT_SECONDS = 1.0
@@ -116,11 +116,15 @@ _WORKS_WITHOUT_POWER = frozenset(
 _SETS_THE_ZERO_POINT = frozenset(
     {"wcs.zero_axis", "wcs.set_active", "wcs.take_back", "probe.apply"}
 )
-_JOGS = frozenset({"jog.start", "jog.increment"})
+_JOGS = frozenset({"jog.start", "jog.increment", "setup.step"})
+_NEEDS_A_RESTING_SPINDLE = frozenset({"setup.enter", "spindle.try"})
 # Auf dem Weg zum Anfang eines Programms halten sie die Fahrt dorthin an, nicht das Programm.
 _PAUSES = frozenset({"program.pause", "program.resume"})
-# Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
-_BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
+# Danach läuft ein Programm weiter, oder der Einrichtbetrieb. Alle anderen Vorgänge enden mit einer
+# bereiten Maschine.
+_GOES_ON = frozenset(
+    {"program.start", "program.pause", "program.resume", "setup.enter", "setup.step"}
+)
 
 
 class ReleaseChain(Protocol):
@@ -212,9 +216,11 @@ class Operations:
         timing: Timing,
         resting_speed: float,
         probe: ProbeSetup,
+        fastest_mm_s: Sequence[float],
         send: Callable[[Mapping[str, object]], None],
     ) -> None:
         self._driver = driver
+        self._setup = SetupMode(driver, fastest_mm_s)
         self._resting_speed = resting_speed
         """Diese Drehzahl gilt nach jedem Lauf."""
         self._chain = chain
@@ -277,6 +283,7 @@ class Operations:
             held_ticks=self._driver.held_ticks,
             sequence=name,
             jogging=bool(self._jogs),
+            setup=self._setup.is_on,
             program_active=self._run is not None or name == "program.start",
             on_hold=self._operation is not None and self._operation.is_on_hold,
         )
@@ -333,6 +340,14 @@ class Operations:
             self._aligned = self._alignment_failed = False
             self._typed_modes = None
             self._dry_run.let_go()
+            self._setup.end()
+        elif self._setup.is_forgotten and self._operation is None:
+            self._leave_setup()
+            self._event(
+                "setup_ended",
+                "info",
+                "Der Einrichtbetrieb ist zu Ende: Fünf Minuten lang hat ihn niemand benutzt.",
+            )
         # SAFETY: The realtime part stops a jog where a contact begins, but the command for a second
         # axis may arrive just after that. It went on along the part with full speed (B-362).
         # LinuxCNC has already said why the first one stands.
@@ -472,26 +487,8 @@ class Operations:
                 text = f"Das Kommando kam {late} zu spät und wurde verworfen."
             else:
                 reason = check_command(name, self._state())
-        if reason is None and name == "mdi.execute":
-            line = message["params"]["line"]
-            text = _why_unusable(line)
-            reason = "invalid_params" if text is not None else None
-            if reason is None and ProgramText(line.encode("utf-8")).may_hit_something(1):
-                text = self._probing.obstacle_to_moving()
-                reason = "not_available" if text is not None else None
-        if reason is None and name in PROBING_ACTIONS:
-            reason, text = self._obstacle_to_probing(_kind_of(name)) or (None, None)
-        if reason is None and name in _JOGS:
-            axis, sign = message["params"]["axis"], _signed(message["params"]["direction"], 1)
-            text = self._probing.obstacle_to_jogging(axis, int(sign))
-            reason = "not_available" if text is not None else None
-        if reason is None and name == "program.start":
-            # SAFETY: Compared in the very tick that starts the program. Nothing can come between.
-            outdated = message["params"]["revision"] != self._revision
-            reason = "check_outdated" if outdated else None
-            if reason is None:
-                text = self._probing.obstacle_to_moving()
-                reason = "not_available" if text is not None else None
+        if reason is None:
+            reason, text = self._obstacle_to(name, message["params"]) or (None, None)
         if reason is not None:
             self._respond(command_id, reason, text, begun=False)
             return
@@ -503,6 +500,42 @@ class Operations:
             self._respond(command_id, "not_executed", str(_not_accepted(error)))
         except OperationError as error:
             self._respond(command_id, error.reason, str(error))
+
+    def _obstacle_to(
+        self, name: str, params: Mapping[str, Any]
+    ) -> tuple[RejectionReason, str | None] | None:
+        """Nenne, was außer der Tätigkeit noch gegen ein Kommando spricht. Dann beginnt es nicht."""
+        against: tuple[RejectionReason, str | None] | None = None
+        if name in PROBING_ACTIONS:
+            against = self._obstacle_to_probing(_kind_of(name))
+        elif name == "mdi.execute":
+            unusable, block = _why_unusable(params["line"]), params["line"].encode("utf-8")
+            if unusable is not None:
+                against = "invalid_params", unusable
+            elif ProgramText(block).may_hit_something(1):
+                against = _not_available(self._probing.obstacle_to_moving())
+        elif name == "program.start":
+            against = _not_available(self._probing.obstacle_to_moving())
+            if params["revision"] != self._revision:
+                # SAFETY: Compared in the very tick that starts the program. Nothing can come
+                # between.
+                against = "check_outdated", None
+        elif name == "machine.park_and_disable":
+            against = self._obstacle_to_parking(params["max_tool_mm"])
+        elif name in _NEEDS_A_RESTING_SPINDLE and readings.spindle_is_switched_on(
+            self._driver.stat
+        ):
+            # SAFETY: Whoever sets up has his hands in the machine.
+            against = "busy", "Die Spindel ist eingeschaltet. Bitte zuerst „Stopp“ drücken."
+        elif name == "spindle.try" and not self._spindle_has_come_to_rest(params["coasts_s"]):
+            # SAFETY: Refused and not put off. Else she would begin to turn when nobody expects it.
+            against = "busy", "Die Spindel läuft noch aus. Bitte gleich noch einmal drücken."
+        elif name == "setup.step":
+            against = self._setup.obstacle_to(params["owner"])
+        if against is None and name in _JOGS:
+            sign = int(_signed(params["direction"], 1))
+            against = _not_available(self._probing.obstacle_to_jogging(params["axis"], sign))
+        return against
 
     def refuse(self, message: Mapping[str, Any], why: str) -> None:
         """Lehne ein Kommando ab, ohne es zu prüfen."""
@@ -560,6 +593,7 @@ class Operations:
             "aborted_change": aborted.as_document() if aborted is not None else None,
             "tool_told": self._tool_change.is_told,
             "run_interrupted": self._run_interrupted,
+            "setup": self._setup.document(),
             "probing": self._probing.document(),
         }
 
@@ -645,12 +679,13 @@ class Operations:
             reason = "wrong_program_state"
         elif name in _PAUSES and running is not None:
             self._hold_the_way(running, name == "program.pause")
+        elif name == "setup.leave":
+            if self._setup.belongs_to(params.get("owner")):
+                self._leave_setup()
         else:
             if name == "program.start":
                 self._start_command = command_id
-            steps = self._conduct(
-                self._steps_for(name, params), keeps_running=name in _BELONGS_TO_A_RUN
-            )
+            steps = self._conduct(self._steps_for(name, params), keeps_running=name in _GOES_ON)
             self._begin(name, steps, command_id, needs_power=name not in _WORKS_WITHOUT_POWER)
             if self._operation is not None and name == "mdi.execute":
                 self._operation.line = command_id
@@ -688,6 +723,11 @@ class Operations:
         while self._is_on_hold:
             yield
 
+    def _leave_setup(self) -> None:
+        """Beende den Einrichtbetrieb. Ein Schritt, der noch fährt, kommt an sein Ende."""
+        self._setup.end()
+        self._tidy_after = float("-inf")
+
     def _jog_speed(self, wanted_mm_min: float) -> float:
         """Nenne die Geschwindigkeit eines Jogs in mm/s. Mit dem Taster ist sie begrenzt."""
         return min(wanted_mm_min, self._probing.jog_limit_mm_min) / 60.0
@@ -703,7 +743,19 @@ class Operations:
             case "program.stop":
                 return self._stop(outcome=params.get("outcome", "aborted"))
             case "axis.leave_limit":
-                return self._leave_limit(params["axis"], params["direction"])
+                return self._leave_limit(
+                    params["axis"], params["direction"], is_proven=params["is_proven"]
+                )
+            case "machine.park_and_disable":
+                return self._park(params)
+            case "spindle.try":
+                return self._try_the_spindle(params["direction"], params["rpm"], params["seconds"])
+            case "setup.enter":
+                return self._setup.begin(params["owner"])
+            case "setup.step":
+                return self._setup.step(
+                    params["axis"], params["direction"], params["distance_mm"], self._accept_early
+                )
             case "axis.home":
                 return self._home(params["axis"], params.get("on_switch", ()))
             case "jog.increment":
@@ -748,6 +800,7 @@ class Operations:
         """Stopp-Leiter ab Stufe 2: abbrechen, ausschalten, Freigabe nehmen lassen."""
         driver = self._driver
         self._jogs.forget()
+        self._setup.end()
         if self._operation is not None:
             # Ab hier wartet niemand mehr auf „Fortsetzen“. Der Abbruch hebt auch die Pause auf.
             self._operation.is_on_hold = self._operation.is_held_by_linuxcnc = False
@@ -979,25 +1032,26 @@ class Operations:
             "LinuxCNC gibt den Weg vom Endschalter nicht frei.",
         )
 
-    def _leave_limit(self, axis: AxisName, direction: str) -> Steps:
+    def _leave_limit(self, axis: AxisName, direction: str, *, is_proven: bool) -> Steps:
         """Fahre eine Achse von ihrem Endschalter weg und lass die Maschine danach eingeschaltet.
 
         SAFETY: Slowly, a few millimetres and only away from the switch. If more than one switch
         reports, they may hang on one input. Then only the operator knows which axis stands where,
-        and it is 1 mm at a time. LinuxCNC looks past the tripped switches only for this one jog,
-        and if anything about it fails, the machine goes off again.
+        and it is 1 mm at a time. So it is while nobody has seen yet which way she really goes
+        (``is_proven``). LinuxCNC looks past the tripped switches only for this one jog, and if
+        anything about it fails, the machine goes off again.
         """
         driver, name, begun = self._driver, axis.upper(), self._driver.clock()
         joint = AXES.index(axis)
         at_min, at_max = readings.limits_of(driver.stat, joint)
         if not (at_min or at_max):
             raise OperationError(f"Achse {name} steht auf keinem Endschalter.", "not_available")
-        if at_min != at_max and at_min != (direction == "plus"):
+        if is_proven and at_min != at_max and at_min != (direction == "plus"):
             raise OperationError(
                 f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter.",
                 "limit_violation",
             )
-        is_the_only_one = readings.tripped_limits(driver.stat) == 1
+        goes_all_the_way = is_proven and readings.tripped_limits(driver.stat) == 1
         yield from self._enable(past_limits=True)
         if driver.clock() - begun > _STILL_MEANT_SECONDS:
             # SAFETY: The drives were still starting, or the chain had to prove itself. The button
@@ -1007,8 +1061,8 @@ class Operations:
                 "Knopf noch einmal halten."
             )
         begins_at = driver.stat.joint_actual_position[joint]
-        velocity = _signed(direction, _LEAVES_A_LIMIT_WITH_MM_PER_SECOND)
-        distance = _LEAVES_A_LIMIT_BY_MM if is_the_only_one else _FEELS_FOR_THE_WAY_BY_MM
+        velocity = _signed(direction, self._setup.slowly(joint))
+        distance = _LEAVES_A_LIMIT_BY_MM if goes_all_the_way else _FEELS_FOR_THE_WAY_BY_MM
         driver.jog(driver.linuxcnc.JOG_INCREMENT, True, joint, velocity, distance)
         self._accept_early()
         yield from driver.until_settled(tolerant=True)
@@ -1024,7 +1078,7 @@ class Operations:
                 f"Achse {name} ist frei. Noch ausgelöst ist ein Endschalter von Achse "
                 f"{_names(still_on)}. Bitte auch von dort wegfahren."
             )
-        if still_on and not is_the_only_one:
+        if still_on and not goes_all_the_way:
             raise UnsafeStateError(
                 f"Achse {name} ist {distance:g} mm gefahren, und es ist noch ein Endschalter "
                 "ausgelöst. Bitte an der Maschine nachsehen, welche Achse darauf steht."
@@ -1038,16 +1092,101 @@ class Operations:
             raise UnsafeStateError("LinuxCNC achtet nicht wieder auf alle Endschalter.")
         driver.raise_on_error()
 
+    def _obstacle_to_parking(self, max_tool_mm: float) -> tuple[RejectionReason, str] | None:
+        """Nenne, warum die Maschine jetzt nicht parken darf. Dann fährt auch nichts los.
+
+        SAFETY: The height of the place is meant for the empty spindle. A longer tool would touch
+        down first, and LinuxCNC knows nothing of it unless somebody has said what is in.
+        """
+        if not self._tool_change.is_told or self._tool_change.aborted is not None:
+            text = f"Es steht nicht fest, was in der Spindel steckt. Bitte {SAY_WHAT_IS_IN_IT}."
+            return "wrong_tool", text
+        tool = readings.tools_in_use(self._driver.stat).spindle
+        if tool is not None and tool.length_mm > max_tool_mm + _TOLERANCE_MM:
+            allowed = (
+                f"höchstens {_exact(max_tool_mm)} mm sein" if max_tool_mm else "keines stecken"
+            )
+            return "wrong_tool", (
+                f"T{tool.number} ist {_exact(tool.length_mm)} mm lang. Zum Parken darf es "
+                f"{allowed}. Bitte zuerst herausnehmen und {SAY_WHAT_IS_IN_IT}."
+            )
+        return _not_available(self._probing.obstacle_to_moving())
+
+    def _park(self, params: Mapping[str, Any]) -> Steps:
+        """Fahre dorthin, wo Z ohne Strom nichts trifft, und schalte erst dann aus (ADR-0043).
+
+        SAFETY: One after the other, and to the side only at the very top. Whatever fails on the
+        way leaves the machine on: Switched off half way down, Z would sink onto just anything.
+        """
+        try:
+            yield from self._go_to_the_parking_place(params)
+        except OperationError as error:
+            state = "noch ein" if self._driver.powered else "aus"
+            text = f"{error} Nicht geparkt, die Maschine ist {state}."
+            raise OperationError(text, error.reason) from error
+        if self._operation is not None:
+            self._operation.needs_power = False  # Ab hier soll sie ja ausgehen.
+        yield from self._halt(switch_off=True)
+        self._event("parked", "info", "Geparkt, die Maschine ist aus.")
+
+    def _go_to_the_parking_place(self, params: Mapping[str, Any]) -> Steps:
+        driver = self._driver
+        if not self._aligned:
+            yield from self._align_interpreter()
+        # Wie beim Antasten: Danach gilt wieder, was der Bediener eingestellt hat.
+        self._typed_modes = modes_of(driver.stat)
+        self._to_restore, self._aligned = self._offsets, False
+        yield from self._enter(f"M5 S{self._resting_speed:.15g}")
+        yield from self._enter("M9")
+        # SAFETY: Otherwise inches or G91 of the operator would count.
+        yield from self._enter(PROGRAM_START_CODES)
+        self._accept_early()
+        yield from self._go(UP, {2: 0.0})
+        if params["x_mm"] is not None:
+            x, y = params["x_mm"], params["y_mm"]
+            yield from self._go(f"G53 G0 X{code_number(x)} Y{code_number(y)}", {0: x, 1: y})
+        while not self._spindle_has_come_to_rest(params["spindle_coasts_s"]):
+            yield
+        z, feed = params["z_mm"], params["down_mm_min"]
+        yield from self._go(f"G53 G1 Z{code_number(z)} F{code_number(feed)}", {2: z})
+
+    def _go(self, line: str, places: Mapping[int, float]) -> Steps:
+        """Fahre diese Zeile und sieh nach, ob die Achsen wirklich angekommen sind."""
+        yield from self._enter(line)
+        yield from self._driver.until_settled()
+        position = readings.commanded_position(self._driver.stat)
+        for index, place in places.items():
+            if abs(position[index] - place) > _TOLERANCE_MM:
+                raise OperationError(f"{AXES[index].upper()} ist nicht angekommen.")
+
+    def _spindle_has_come_to_rest(self, coasts_s: float) -> bool:
+        """Melde, ob sie seit dem Ausschalten so lange Zeit zum Auslaufen hatte, wie sie braucht."""
+        if self._spindle_should_turn:
+            return False
+        since = self._spindle_switched_at
+        return since is None or self._driver.clock() - since >= coasts_s
+
+    def _try_the_spindle(self, direction: str, rpm: float, seconds: float) -> Steps:
+        """Lass die Spindel kurz laufen und schalte sie wieder aus.
+
+        SAFETY: It goes off by itself. Nobody has to think of it while he looks which way round.
+        """
+        yield from self._issue(f"{'M3' if direction == 'cw' else 'M4'} S{code_number(rpm)}")
+        self._accept_early()
+        until = self._driver.clock() + seconds
+        while self._driver.clock() < until:
+            self._driver.raise_on_error()
+            yield
+        yield from self._enter(f"M5 S{self._resting_speed:.15g}")
+        yield from self._driver.until_settled()
+
     def _home(self, target: str, on_switch: Collection[AxisName]) -> Steps:
         """Lass Achsen ihren Referenzschalter suchen. Eine ohne Schalter gilt dort, wo sie steht."""
         driver = self._driver
         joints = range(len(AXES)) if target == "all" else (AXES.index(cast(AxisName, target)),)
         searching = [joint for joint in joints if AXES[joint] in self._homing_rooms]
-        if driver.now.teleop:
-            driver.send("teleop_enable", 0)
-            yield from driver.wait_for(
-                lambda: not driver.now.teleop, 1.0, "LinuxCNC wechselt nicht in den Gelenkbetrieb."
-            )
+        self._setup.end()
+        yield from into_joint_mode(driver)
         # SAFETY: An old reference must never pass for the new one. As soon as all axes have one,
         # LinuxCNC goes back to moving in axes and refuses the rest: With the old ones still in
         # force only X got her new place, and the others looked referenced as well (B-210).
@@ -1666,7 +1805,7 @@ class Operations:
             if driver.settled or not driver.powered:
                 self._begin("program_end", self._end_program())
             return
-        if not driver.settled or not driver.powered:
+        if not driver.settled or not driver.powered or self._setup.is_on:
             return
         if interpreter_uses_another_system(driver.stat):
             self._aligned = False
@@ -1812,6 +1951,10 @@ _IS_OFF_AGAIN = (
 _REPEATS = re.compile(r"M0*99(\.0*)?(?![.\d])", re.IGNORECASE)
 # Eine Zeile mit „/“ davor überliest LinuxCNC.
 _NAMES_THE_TOOL = re.compile(r"(?!/).*M0*61(\.0*)?(?![.\d])", re.IGNORECASE)
+
+
+def _not_available(why: str | None) -> tuple[RejectionReason, str] | None:
+    return None if why is None else ("not_available", why)
 
 
 def _kind_of(action: str) -> Kind:

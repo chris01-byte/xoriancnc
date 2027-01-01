@@ -15,6 +15,7 @@ import pytest
 from config.cards import CARDS
 from config.profile import (
     ManualHoming,
+    ParkingProfile,
     ProfileValidationError,
     SwitchHoming,
     fastest_within,
@@ -84,7 +85,8 @@ def test_a_simulator_profile_of_the_first_version_still_loads(
 
     loaded = load_profile(old)
 
-    same = {"source_path": today.source_path, "runtime_name": today.runtime_name}
+    assert loaded.parking is None, "Eine Parkstelle kannte sie noch nicht."
+    same = {name: getattr(today, name) for name in ("source_path", "runtime_name", "parking")}
     assert replace(loaded, **same) == today
     # Ältere enthalten noch leere Abschnitte und den für das Netz, der seit ADR-0028 nichts bewirkt.
     text = old.read_text(encoding="utf-8")
@@ -149,15 +151,14 @@ def test_the_template_names_every_open_value(repository_root: Path) -> None:
         path.unlink()
 
 
-def test_the_example_for_a_probe_in_the_template_is_valid(
-    repository_root: Path, tmp_path: Path
-) -> None:
+def test_the_examples_in_the_template_are_valid(repository_root: Path, tmp_path: Path) -> None:
     """Wer die Rauten davor löscht, bekommt weder Fehler noch Warnung."""
     template = (repository_root / "profiles" / "vorlage-mesa.toml").read_text(encoding="utf-8")
     template = template.replace("TODO", "")
     before, begin, rest = template.partition("# [probe]\n")
     example, end, after = rest.partition("\n[coolant]")
-    example = "\n".join(line.removeprefix("#").strip() for line in (begin + example).split("\n"))
+    # Sätze dazwischen bleiben Kommentare.
+    example = re.sub(r"(?m)^# (?=\[|\w+ = )", "", begin + example)
     profiles = []
     for name, text in (("without", template), ("with", f"{before}{example}{end}{after}")):
         path = tmp_path / f"{name}.toml"
@@ -165,6 +166,7 @@ def test_the_example_for_a_probe_in_the_template_is_valid(
         profiles.append(load_profile(path))
     without, complete = profiles
     assert complete.probe is not None and complete.toolsetter is not None
+    assert complete.parking is not None
     assert complete.warnings == without.warnings
 
 
@@ -281,8 +283,8 @@ def test_names_place_and_expectation_of_a_mistake(
     path: str,
     expected: str,
 ) -> None:
-    # Ohne Messtaster, denn er läge bei manchem Fehler zusätzlich außerhalb.
-    without = {"probe": None, "toolsetter": None}
+    # Ohne Messtaster und Parkstelle, denn sie lägen bei manchem Fehler zusätzlich außerhalb.
+    without = {"probe": None, "toolsetter": None, "parking": None}
     source = changed(_sim(repository_root), without) if kind == "sim" else document()
     if "axes.x.homing" in change and kind == "mesa":
         change = {**change, "axes.x.switches.home": None}
@@ -363,6 +365,37 @@ def test_refuses_probe_values_that_cannot_work(
     """# SAFETY: Fein- und Abhebeweg überfahren keine Suchgrenze, der Messtaster ist erreichbar."""
     issues = _refused(tmp_path, changed(_sim(repository_root), change)).issues
     assert [issue.path for issue in issues] == ([*change] if path is None else [path])
+
+
+def test_a_parking_place_is_loaded(tmp_path: Path) -> None:
+    """Die Stelle auf dem Tisch ist freiwillig, dann bleiben X und Y stehen (ADR-0043)."""
+    assert load(tmp_path).parking is None
+    full = {"x_mm": 380, "y_mm": 20, "z_mm": -95, "max_tool_mm": 30}
+    assert load(tmp_path, parking=full).parking == ParkingProfile(-95.0, 30.0, 380.0, 20.0)
+    high = load(tmp_path, parking={"z_mm": 0, "max_tool_mm": 0})
+    assert high.parking == ParkingProfile(0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        ({"parking.x_mm": 401}, "parking.x_mm"),
+        ({"parking.y_mm": -1}, "parking.y_mm"),
+        ({"parking.z_mm": -121}, "parking.z_mm"),
+        ({"parking.z_mm": 1}, "parking.z_mm"),
+        ({"parking.x_mm": None}, "parking.x_mm"),
+        ({"parking.max_tool_mm": None}, "parking.max_tool_mm"),
+        ({"axes.x.holds_without_power": False}, "axes.x.holds_without_power"),
+    ],
+)
+def test_refuses_a_parking_place_nobody_can_reach(
+    tmp_path: Path, change: dict[str, object], path: str
+) -> None:
+    """# SAFETY: Sonst lehnte LinuxCNC die Fahrt erst ab, wenn die Spindel schon drüben steht."""
+    full = {"x_mm": 380, "y_mm": 20, "z_mm": -95, "max_tool_mm": 30}
+    source = changed(document(), {"parking": full})
+    issues = _refused(tmp_path, changed(source, change)).issues
+    assert [issue.path for issue in issues] == [path]
 
 
 @pytest.mark.parametrize(
@@ -708,6 +741,18 @@ def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
             "stromlos",
         ),
         (
+            {"axes.z.holds_without_power": False},
+            "z_sinks",
+            "axes.z.holds_without_power",
+            "Mit einer",
+        ),
+        (
+            {"axes.z.holds_without_power": False, "parking": {"z_mm": -50, "max_tool_mm": 0}},
+            "z_sinks",
+            "axes.z.holds_without_power",
+            "wenn jemand diese Taste drückt",
+        ),
+        (
             {"spindle.at_speed": None, "spindle.fault": None},
             "spindle_unwatched",
             "spindle.at_speed",
@@ -747,6 +792,16 @@ def test_warns_of_what_is_allowed_but_has_consequences(
     (warning,) = load_profile(file).warnings
     assert (warning.code, warning.path) == (code, path)
     assert text in warning.message
+
+
+def test_somebody_who_has_measured_it_is_not_warned_of_a_sinking_z(tmp_path: Path) -> None:
+    """Die Warnung zur Freigabe ist nur eine Vermutung. Gemessen bleibt Z stehen (ADR-0043)."""
+    enable = {"output": 4, "inverted": False}
+    assert [w.code for w in load(tmp_path, axes__z__drive__enable=enable).warnings] == [
+        "z_loses_power"
+    ]
+    held = load(tmp_path, axes__z__drive__enable=enable, axes__z__holds_without_power=True)
+    assert held.warnings == ()
 
 
 def test_the_advice_for_a_slower_search_is_right(tmp_path: Path) -> None:

@@ -47,10 +47,10 @@ def schema_issues(
     for error in errors:
         place = [str(part) for part in error.absolute_path]
         if error.validator == "required" and isinstance(error.instance, Mapping):
-            # jsonschema nennt je Fehler nur einen Namen, und nur im englischen Satz.
-            for name in error.validator_value:
-                if name not in error.instance and repr(name) in error.message:
-                    yield _issue(schema, [*place, name], "eine Angabe", "nichts")
+            yield from _missing(schema, place, error, error.validator_value)
+        elif error.validator == "dependentRequired" and isinstance(error.instance, Mapping):
+            needed = [name for names in error.validator_value.values() for name in names]
+            yield from _missing(schema, place, error, needed)
         elif error.validator == "additionalProperties" and isinstance(error.instance, Mapping):
             known = error.schema.get("properties", {})
             for name in error.instance:
@@ -64,6 +64,15 @@ def schema_issues(
                     )
         else:
             yield _issue(schema, place, _expected(error), _found(error.instance))
+
+
+def _missing(
+    schema: Mapping[str, Any], place: Sequence[str], error: ValidationError, names: Iterable[str]
+) -> Iterator[ProfileIssue]:
+    # jsonschema nennt je Fehler nur einen Namen, und nur im englischen Satz.
+    for name in names:
+        if name not in error.instance and repr(name) in error.message:
+            yield _issue(schema, [*place, name], "eine Angabe", "nichts")
 
 
 def _expected(error: ValidationError) -> str:

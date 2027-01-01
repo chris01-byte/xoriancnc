@@ -79,6 +79,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         options.ini,
         # Daraus folgt, wie lange eine Achse bremst, bevor die nächste Stufe der Leiter kommt.
         [of_joint(joint)("MAX_ACCELERATION") for joint in range(len(AXES))],
+        [of_joint(joint)("MAX_VELOCITY") for joint in range(len(AXES))],
         # Eine Achse mit Referenz von Hand fährt dabei nicht.
         {
             axis: HomingRoom.from_ini(of_joint(joint))

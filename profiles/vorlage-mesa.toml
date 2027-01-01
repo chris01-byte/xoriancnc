@@ -1,9 +1,11 @@
 # Vorlage für eine Fräse mit Mesa-Karte. So startet sie absichtlich nicht.
 #
-# Jede Zeile mit TODO braucht einen Wert von dieser Maschine: gemessen, abgelesen oder aus dem
-# Datenblatt. Danach das TODO löschen. Die Werte hier sind Beispiele, keine Empfehlungen.
-# Jede Angabe erklärt docs/wiki/referenz/maschinenprofil.md, die Reihenfolge an der Maschine
-# docs/service/hardware-inbetriebnahme.md.
+# Leichter geht es am Bildschirm unter „Konfiguration“. Dort steht zu jeder Angabe, was sie bedeutet.
+#
+# Hinter vielen Werten steht hier eine Marke. Jeder davon muss von dieser Maschine kommen: gemessen,
+# abgelesen oder aus dem Datenblatt. Danach die Marke löschen. Die Werte sind Beispiele, keine
+# Empfehlungen. Jede Angabe erklärt docs/wiki/referenz/maschinenprofil.md, die Reihenfolge an der
+# Maschine docs/service/hardware-inbetriebnahme.md.
 #
 # Kontakte: normally_closed ist ein Öffner. Reißt sein Draht ab, wirkt es wie ausgelöst, und die
 # Maschine hält an. Bei einem Schließer (normally_open) merkt es niemand.
@@ -93,6 +95,8 @@ travel_min_mm = -120.0      # TODO
 travel_max_mm = 0.0
 max_velocity_mm_min = 600.0 # TODO
 max_accel_mm_s2 = 100.0     # TODO
+# holds_without_power = true
+# Ob Z ohne Strom stehen bleibt. Die Inbetriebnahme misst es, vorher weiß es niemand.
 
 [axes.z.homing]
 method = "switch"
@@ -152,6 +156,15 @@ fault = { input = 14, contact = "normally_closed" }  # TODO
 # fast_feed_mm_min = 300.0
 # fine_feed_mm_min = 60.0
 # retract_distance_mm = 2.0
+
+# Dorthin fährt „Parken und ausschalten“, bevor der Strom weggeht, etwa auf eine Stütze. Nur nötig,
+# wenn Z ohne Strom absinkt.
+#
+# [parking]
+# x_mm = 380.0                   # nur zusammen mit y_mm, sonst bleiben beide, wo sie sind
+# y_mm = 20.0
+# z_mm = -95.0                   # Höhe der leeren Spindel, in Maschinenkoordinaten
+# max_tool_mm = 0.0              # So lang darf ein Werkzeug dabei sein
 
 [coolant]
 flood = { output = 0 } # TODO oder den Abschnitt weglassen

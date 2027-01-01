@@ -93,6 +93,8 @@ class Rig:
             params.setdefault("height_confirmed", False)
             params.setdefault("mode", "normal")
             params.setdefault("begin_at", None)
+        if name == "axis.leave_limit":
+            params.setdefault("is_proven", True)
         return self.runtime.request(name, params).result(10.0)
 
     def accept(self, name: str, /, **params: object) -> None:
