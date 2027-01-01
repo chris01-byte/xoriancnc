@@ -255,9 +255,13 @@ trotzdem heil. Lehnt die Prüfung dann `fast_feed_mm_min` ab, so lange den klein
 
 **Von Hand dagegen fahren**
 
+Nach Schritt 4 steckt laut Steuerung ein Fräser, und sie hielte mit dem Taster nirgends an. **Deshalb zuerst:** Z ganz nach
+oben, den Taster einsetzen, mit „Was steckt?" nennen, referenzieren und antippen. In der Spalte links muss neben „T" seine
+Nummer stehen, und unter den Jog-Tasten „Mit dem Taster höchstens …". Steht dort etwas anderes, nicht fahren.
+
 5. Bei 10 % gegen den Rest joggen. Die Achse hält an, ohne zu rucken, und die Meldung nennt den Taster. In dieselbe
-   Richtung geht es danach nicht weiter, in alle anderen nur langsam. Vom Teil wegfahren und den Istwert der Berührung
-   merken.
+   Richtung geht es danach nicht weiter, in alle anderen nur langsam, nach oben immer. In MDI muss die Steuerung jetzt
+   eine Zeile wie `G91 G1 X0.1 F100` ablehnen. Vom Teil wegfahren und den Istwert der Berührung merken.
 6. Dasselbe schneller, erst mit 50 %, dann mit 100 %. Unter den Tasten steht, wie schnell das mit dem Taster wirklich ist.
    Wie weit er danach eingedrückt ist, zeigt der Istwert gegenüber Schritt 5. Es muss jedes Mal weniger sein als
    `overtravel_mm`. **Ist es mehr, nicht weitermachen:** Die Achse bremst schlechter, als im Profil steht. Dort eine
@@ -265,7 +269,10 @@ trotzdem heil. Lehnt die Prüfung dann `fast_feed_mm_min` ab, so lange den klein
 7. Mit der Messuhr prüfen, ob die Achse nach diesem Halt noch dort steht, wo der Istwert es sagt. Sonst verliert sie dabei
    Schritte.
 8. **Den Messtaster genauso,** bevor zum ersten Mal ein Werkzeug von selbst auf ihn fährt: mit einem stumpfen Rundstab statt
-   des Tasters, bei 10 % von oben dagegen. Z hält an und geht nicht tiefer, bis er wieder frei ist.
+   des Tasters, den man vorher nennt, bei 10 % von oben dagegen. Z hält an und geht nicht tiefer, bis er wieder frei ist.
+   **Dann mit dem Finger von der Seite** gegen ihn drücken und unter „Diagnose" nachsehen, ob er „ausgelöst" meldet. Viele
+   schalten nur von oben. Dann merkt die Steuerung nicht, wenn ein zu langes Werkzeug seitlich anstößt: Vor jedem Messen
+   selbst nachsehen, ob es ganz oben über ihn hinwegkommt.
 9. Stimmt es in X, Y und Z, `overtravel_mm` aus dem Datenblatt eintragen und Schritt 6 wiederholen.
 
 **Antasten**

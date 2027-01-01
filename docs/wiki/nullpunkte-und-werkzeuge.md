@@ -270,8 +270,8 @@ Bei den letzten dreien lehnt die Steuerung ab, statt falsch zu rechnen.
 3. **„Länge aus Z-Position“** drücken. Die Zahl steht dann im Feld. Es ist die Länge ab der Spindelnase, und sie muss zum
    Augenschein passen.
 4. **„Werkzeug speichern“** drücken. Erst dann steht sie in der Tabelle. Steckt das Werkzeug gerade, rechnet die Steuerung
-   ab sofort auch damit und sagt es. Nur wenn Z mit ihm und seiner alten Länge genullt ist, rechnet sie mit der alten
-   weiter und warnt. Dann stimmt nach dem Speichern auch der Nullpunkt nicht mehr: Z neu setzen.
+   ab sofort auch damit und sagt es. War damit schon Z genullt, gilt
+   [Wenn sich eine Länge ändert](#wenn-sich-eine-länge-ändert).
 
 Welches Koordinatensystem dabei gewählt ist, welche Verschiebung oder welche Längenkorrektur gilt, ist gleich. Die
 Steuerung rechnet mit der Höhe der Maschine.
@@ -291,8 +291,25 @@ Steuerung rechnet mit der Höhe der Maschine.
 3. In MDI `G0 Z50` eingeben. Die Spitze muss 50 mm über dem Werkstück stehen. Tut sie es nicht, ist eine der
    beiden Längen falsch.
 
-**Wer später die Länge des Werkzeugs ändert, mit dem Z gesetzt wurde, setzt Z danach neu auf 0.** Sonst fährt
-es um den Unterschied zu tief oder zu hoch.
+### Wenn sich eine Länge ändert
+
+**Wer die Länge des Werkzeugs ändert, mit dem Z gesetzt wurde, setzt Z danach neu auf 0.** Nullpunkt und Länge gehören
+zusammen. Sonst fährt es um den Unterschied zu tief oder zu hoch. Die Steuerung hilft dabei so:
+
+- **Ist die neue Länge größer,** gilt sie sofort. Die Spitze steht dann höher, als Z anzeigt, und das ist ungefährlich.
+- **Ist sie kleiner,** wartet sie. Mit ihr stünde die Spitze tiefer, als Z anzeigt, und die nächste Zeile führe in das Teil.
+  Die Steuerung rechnet deshalb vorerst mit der alten weiter und sagt es. Das gilt auch, wenn Z in einem anderen
+  Koordinatensystem damit genullt ist, oder wenn niemand weiß, womit, etwa nach `G10` oder `G92` in MDI.
+- **Mit „Was steckt?“ gilt sie dann.** Steckt inzwischen ein anderer Fräser unter derselben Nummer, ist damit alles richtig.
+  Ist es noch derselbe, jetzt Z neu setzen.
+- **Solange beides nicht zusammenpasst,** steht über den Istwerten „Z passt nicht zu T2“, und neben der Länge, mit welcher
+  genullt ist. Das geht weg, sobald Z neu gesetzt ist, oder wenn ein Programm zu Ende lief, das vor dem Start danach
+  gefragt hat.
+
+![T2 ist jetzt 41 mm lang, genullt ist mit 50: Die Spitze steht 9 mm tiefer, als Z anzeigt](bilder/z-passt-nicht.png)
+
+Bis zu 0,5 mm fragt sie nicht: So viel stellt man einen abgenutzten Fräser nach. Gezählt wird ab der Länge beim Nullen, auch
+über mehrere kleine Änderungen.
 
 ## Welches Werkzeug steckt?
 

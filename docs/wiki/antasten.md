@@ -76,14 +76,15 @@ eigene Länge.
 
 **Einmal, wenn er neu ist oder eine neue Spitze hat:**
 
-1. **Rundlauf einstellen.** Mit einer Messuhr an der Kugel und den Schrauben am Taster. Läuft sie nicht rund, stimmt keine
-   Kante, und die Steuerung kann es nicht merken.
-2. **In die Werkzeugtabelle eintragen,** unter der Nummer, die im Profil steht, meist 99. Art **„Taster“**. Bei
+1. **In die Werkzeugtabelle eintragen,** unter der Nummer, die im Profil steht, meist 99. Art **„Taster“**. Bei
    **„Durchmesser (mm)“** steht der der Kugel, bei **„Länge (mm)“** vorläufig 0.
-3. **Der Steuerung sagen, dass er steckt:** **„Was steckt?“** und dort T99.
-4. **Einmal mit dem Finger antippen.** Erst dann sucht er. So merkt die Steuerung, ob das Kabel steckt: Ein loses sieht
+2. **Der Steuerung sagen, dass er steckt:** **„Was steckt?“** und dort T99. Vorher keine Achse fahren: Solange sie ihn für
+   einen Fräser hält, bremst sie bei einer Berührung nicht rechtzeitig.
+3. **Einmal mit dem Finger antippen.** Erst dann sucht er. So merkt die Steuerung, ob das Kabel steckt: Ein loses sieht
    sonst aus wie ein Taster, der nichts berührt, und die Achse drückte ihn in das Teil. Das gilt nach jedem Einschalten
    und jedem Einsetzen neu. Bis dahin joggen die Achsen nur mit 120 mm/min. Im Simulator entfällt es.
+4. **Rundlauf einstellen.** Mit einer Messuhr an der Kugel und den Schrauben am Taster, die Spindel dabei von Hand drehen.
+   Läuft die Kugel nicht rund, stimmt keine Kante, und die Steuerung kann es nicht merken.
 5. **Seine Länge messen.** Den Taster über **dieselbe** Fläche fahren, an der die Bezugshöhe gemerkt ist, und unter
    **„Werkzeuge“** auf **„Werkzeug messen“** und **„Länge des Tasters“** drücken. Danach **„In die Tabelle
    übernehmen“**. Ohne Länge findet er Kanten, aber keine Höhe.
@@ -92,7 +93,7 @@ eigene Länge.
    **„Kugel des Tasters“** wählen. Der Durchmesser, der herauskommt, ist etwas kleiner als der aufgedruckte. Das ist
    richtig: Der Taster schaltet erst, wenn er sich ein wenig bewegt hat.
 
-**Jedes Mal beim Einsetzen:** **„Was steckt?“** beantworten und einmal antippen.
+**Jedes Mal beim Einsetzen,** bevor eine Achse fährt: **„Was steckt?“** beantworten und einmal antippen.
 
 ## Das Teil antasten
 
@@ -129,8 +130,8 @@ ersten ab, gilt keine: Dann ist das Teil locker, oder das Signal war eine Störu
 wirken dabei nicht.
 
 **Anhalten** geht mit **„Stopp“**, wie bei allem. Danach fährt nichts mehr von selbst. Der Taster drückt dann vielleicht
-noch gegen das Teil. Mit den Tasten von ihm wegfahren. In die Richtung, in die er gedrückt hat, geht es so lange nicht
-weiter.
+noch gegen das Teil. Mit den Jog-Tasten wegfahren, am besten nach oben. In die Richtung, in die er gedrückt hat, geht es
+so lange nicht weiter.
 
 ## Vom Ergebnis zum Nullpunkt
 
@@ -192,12 +193,12 @@ die Tabelle übernehmen“** ändert sie, und dann rechnet die Steuerung auch gl
 der Tabelle, beginnt die Messung gar nicht. Steht es zu kurz darin, stößt es auf dem letzten, langsamen Stück seitlich an,
 und die Messung endet mit einer Meldung. Dann bleibt nur das Messen von Hand.
 
-**Ist Z mit genau diesem Werkzeug genullt,** gehören Nullpunkt und alte Länge zusammen. Die Steuerung rechnet dann mit der
-alten weiter und sagt das in einer Warnung. Danach Z neu setzen, wie bei
-[jeder anderen Änderung](nullpunkte-und-werkzeuge.md#werkzeuge-anlegen).
+**Ist Z schon mit diesem Werkzeug genullt,** gehören Nullpunkt und alte Länge zusammen. Ist die neue kürzer, rechnet die
+Steuerung deshalb vorerst mit der alten weiter und sagt es. Was dann zu tun ist, steht unter
+[Wenn sich eine Länge ändert](nullpunkte-und-werkzeuge.md#wenn-sich-eine-länge-ändert).
 
-**Nach dem Ausschalten der Spindel** wartet die Messung, bis sie steht. Meldet kein Umrichter ihre Drehzahl, wartet sie so
-lange, wie die Spindel laut Profil zum Hochlaufen braucht.
+**Nach dem Ausschalten der Spindel** lehnt die Steuerung die Messung ab, bis die Spindel steht. Meldet kein Umrichter ihre
+Drehzahl, rechnet sie so lange damit, wie die Spindel laut Profil zum Hochlaufen braucht. Dann noch einmal drücken.
 
 ## Fahren mit dem Taster
 
@@ -209,9 +210,14 @@ lange, wie die Spindel laut Profil zum Hochlaufen braucht.
 - **Von Hand geht es langsamer.** So schnell, dass die Achse nach einer Berührung noch steht, bevor er ganz eingedrückt
   ist. Wie schnell das ist, steht unter der Geschwindigkeit. Solange er noch nicht angetippt ist, sind es 120 mm/min:
   Ohne Signal hielte ihn nichts an.
-- **Berührt er etwas, halten alle Achsen an.** In die Richtung, in die es dabei ging, geht es nicht weiter, bis er wieder
-  frei ist. Alle anderen gehen mit 120 mm/min, denn wohin es frei ist, weiß die Steuerung nicht. Oben im Feld
-  „Joggen“ steht so lange „Taster berührt etwas, nur wegfahren“.
+- **Berührt er etwas, halten alle Achsen an.** In die Richtung, in die eine Achse dabei fuhr, geht es nicht weiter, bis er
+  wieder frei ist, auch nicht nach einer Zeile in MDI. Alle anderen gehen mit 120 mm/min, denn wohin es frei ist, weiß die
+  Steuerung nicht. **Nach oben geht es immer.** In der Titelzeile von „Joggen“ steht so lange „Taster berührt etwas:
+  wegfahren“.
+- **Solange er etwas berührt, hält ihn sonst nichts an.** LinuxCNC bemerkt nur den Augenblick, in dem eine Berührung
+  beginnt. Deshalb startet so lange kein Programm, und getippte Zeilen, die eine Achse bewegen, lehnt die Steuerung ab.
+  Nur `G53 G0 Z0` geht, also ganz nach oben. Auch vor der [Referenzfahrt](bedienung.md#einschalten-und-referenzieren)
+  fragt sie nach.
 - **Mit `G0` in MDI schützt ihn niemand vor dem Tisch.** Löst er dabei aus, hält LinuxCNC zwar an, aber aus dem Eilgang
   reicht sein Federweg meist nicht.
 
@@ -223,8 +229,9 @@ lange, wie die Spindel laut Profil zum Hochlaufen braucht.
 |---|---|
 | Unter der Taste steht „nicht im Profil“ | Im Profil steht kein Taster. [Eintragen](#in-das-profil-eintragen) |
 | Bitte den Taster einmal mit dem Finger antippen | Genau das tun. Bleibt die Meldung, kommt kein Signal an: Kabel, Stecker und Eingang im Profil prüfen. Unter **„Diagnose“** steht, was er gerade meldet |
-| Der Taster ist ausgelöst | Er berührt etwas, dann wegfahren. Berührt er nichts, ist das Kabel lose, oder im Profil steht der falsche Kontakt |
-| Der Taster ist in dieser Richtung schon gegen etwas gefahren | Zurück, also in die Gegenrichtung. Klemmt er nur, geht es wieder, sobald die Achse 20 mm zurück ist |
+| Der Taster ist ausgelöst | Er berührt etwas, dann mit den Jog-Tasten wegfahren, am besten nach oben. Berührt er nichts, ist das Kabel lose, oder im Profil steht der falsche Kontakt |
+| Der Taster ist in dieser Richtung schon gegen etwas gefahren | Nach oben oder zurück, also in die Gegenrichtung. Klemmt er nur, geht es wieder, sobald die Achse 20 mm zurück ist |
+| Hier drückt schon etwas auf den Messtaster | Dasselbe mit einem Werkzeug, das auf ihm steht: nach oben fahren |
 | Dafür muss T99 stecken, der Taster | Unter **„Werkzeuge“** mit **„Was steckt?“** sagen, was wirklich steckt |
 | T99 steht nicht als Taster in der Werkzeugtabelle | Dort die Art auf **„Taster“** stellen. Ein Fräser unter dieser Nummer gäbe kein Signal |
 | Der Taster hat auf 50 mm nichts berührt | Falsche Richtung, zu weit weg oder zu hoch. Näher heranfahren |
@@ -232,8 +239,8 @@ lange, wie die Spindel laut Profil zum Hochlaufen braucht.
 | Auf dem Weg zur nächsten Stelle ist etwas im Weg | Beim Fahren um die Ecke oder durch die Bohrung kam er an. Bei einer Außenecke war meist der angegebene Abstand zu klein, sonst steht ein Spannmittel dort |
 | Der Taster hat beim zweiten Mal nicht an derselben Stelle ausgelöst | Das Teil ist locker, der Stecker sitzt nicht, oder der Taster hat Spiel |
 | Es ist keine Bezugshöhe gemerkt | [Z einrichten](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), Teil „Einmal“ |
-| Das Werkzeug stößt schon ganz oben seitlich an den Messtaster | Es ist zu lang, um darüberzufahren. [Von Hand messen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
-| Die Spindel ist gerade erst ausgeschaltet | Warten, bis sie sicher steht. Wie lange, steht in der Meldung |
+| Das Werkzeug stößt schon ganz oben seitlich an den Messtaster | Mit den Jog-Tasten zurück, bis er frei ist. Das Werkzeug ist zu lang, um darüberzufahren. [Von Hand messen](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt) |
+| Die Spindel ist gerade erst ausgeschaltet | Warten, bis sie sicher steht, und dann noch einmal drücken. Wie lange, steht in der Meldung |
 
 ## In das Profil eintragen
 

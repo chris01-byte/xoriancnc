@@ -510,6 +510,10 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 - **Eine stehende Werkzeugbestätigung gilt auch für den nächsten Wechsel.** Dazwischen zieht
   LinuxCNC die Anforderung nur 50 ms lang zurück. Ein Flipflop im Echtzeitteil vergisst die
   Bestätigung deshalb, sobald LinuxCNC sie genommen hat.
+- **Eine Fahrt bricht LinuxCNC nur ab, wo eine Berührung beginnt.** Drückt der Taster schon,
+  hält ihn nichts mehr an, auch keine Referenzfahrt. Taster und Messtaster führen zu demselben
+  Pin, deshalb hat jeder seine eigene Flanke (`core/machine/probe_signal.py`), und solange einer
+  ausgelöst ist, fährt nichts Getipptes (B-371, B-376, B-378).
 - **Ist der Puffer für Meldungen voll, wartet `milltask` auf den Leser.** Ein Kommando in
   dem Augenblick bleibt hängen, denn auch der Leser wartet dann. Üblich sind 25 Meldungen.
   Die eigene `xoriancnc.nml` im Laufordner hat Platz für Tausende, und jeder Takt holt
@@ -530,6 +534,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |
 | `test_known_zero_points.py` | ob der Dialog fragt, wenn ein Programm oder eine MDI-Zeile Nullpunkte verstellt hat, und sonst nicht |
 | `test_operator_model.py` | dasselbe ohne LinuxCNC mit gewürfelten Abläufen, gegen ein Modell dessen, was der Bediener meint |
+| `test_probing_live.py` | jeder Antastablauf gegen ein Teil, dessen Lage feststeht, Joggen und Referenzfahrt am Teil, gerissene Kabel, neue Werkzeuglängen |
+| `test_contact_model.py` | ohne LinuxCNC: eine Hand, die am Teil drückt, ohne nachzudenken, und wie weit der Taster dabei hineinkommt |
 | `test_preview_process.py`, `test_progress.py` | endlose und abgeschossene Vorschauen im Lauf, Fortschritt und Restzeit |
 | `test_stop_ladder.py` | Totmann und Stopp-Leiter, auch wenn LinuxCNC Kommandos überhört |
 | `test_heavy_machine.py` | dasselbe an einer Maschine, die Sekunden zum Bremsen braucht |

@@ -113,6 +113,13 @@ steht. Bestätigen darf man das nur, wenn sie genau an ihrer Marke steht. Zum Ve
 von Hand an die Marke drehen, entriegeln und wieder einschalten. Nur auszuschalten genügt oft nicht: Hat der Antrieb
 keinen eigenen Ausgang für die Freigabe, hält der Motor weiter fest.
 
+Steht dort **„Taster ausgelöst“**, berührt der [Taster](antasten.md) in der Spindel etwas, oder ein Werkzeug drückt auf den
+Messtaster. Eine Achse, die dagegen fährt, hielte dann nichts mehr an. Am besten in der Rückfrage zuerst nur **„Z“** wählen:
+Das fährt nach oben, und danach ist er frei. Berührt er in Wirklichkeit nichts, ist meist sein Kabel ab. Erst wenn man
+nachgesehen hat, den Haken setzen.
+
+![Der Taster berührt noch etwas: Zuerst nur Z referenzieren](bilder/referenz-mit-taster.png)
+
 ### Eine Achse steht auf ihrem Endschalter
 
 Dann geht die Maschine aus, und einschalten lässt sie sich nicht mehr. Im Zustandsfeld steht, welche Achse es ist, und
@@ -141,7 +148,8 @@ selbst. Zum Weiterfahren neu drücken.
 
 **Steckt ein Taster in der Spindel,** fährt jede Achse höchstens so schnell, dass er eine Berührung übersteht. Wie schnell,
 steht unter den Tasten. Berührt er etwas, halten die Achsen an. In dieselbe Richtung geht es dann nicht weiter, in alle
-anderen nur langsam. Mehr dazu unter [Antasten](antasten.md#fahren-mit-dem-taster).
+anderen nur langsam, nach oben immer. Dasselbe gilt, solange nach einem Neustart niemand gesagt hat, ob er steckt. Mehr dazu
+unter [Antasten](antasten.md#fahren-mit-dem-taster).
 
 **Mit der Tastatur** geht es auch: **„Mit Tasten fahren“** einschalten, dann fahren die Pfeiltasten X und Y,
 Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es sich wieder aus.
