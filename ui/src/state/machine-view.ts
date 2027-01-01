@@ -34,6 +34,7 @@ const tones: Record<MachineKind, Tone> = {
   jogging: 'running',
   program_paused: 'caution',
   program: 'running',
+  dry_run: 'running',
   moving: 'running',
   not_homed: 'caution',
   idle: 'neutral',
@@ -111,9 +112,22 @@ function kindOf(state: MachineStoreState, status: StatusData | null): MachineKin
   // SAFETY: Whether something moves is unknown. This must never look like „Bereit“. Without `link`
   // nobody knows whether the values are measured at all.
   if (activity === undefined || link === undefined) return 'unreadable';
+  if (activity === 'program') return runOf(status);
   if (activity !== 'idle') return activity;
   if (homed === undefined) return 'unknown_reference';
   return axes.every((axis) => homed[axis]) ? 'idle' : 'not_homed';
+}
+
+/**
+ * Sag, was für ein Lauf das ist.
+ *
+ * SAFETY: „Probelauf“ comes from the lock itself and from nothing else. Before it holds, and once it
+ * is gone, Z really moves. That is no line of the program either, nor is the way to the first cut.
+ */
+function runOf({ program, z_lock }: StatusData): MachineKind {
+  if (z_lock) return 'dry_run';
+  const isOnTheWay = program?.mode === 'safe_approach' && program.line === null;
+  return program?.mode === 'z_locked' || isOnTheWay ? 'moving' : 'program';
 }
 
 /** Nenne die Achsen auf einem Endschalter. Vorher lässt sich die Maschine nicht einschalten. */
@@ -144,6 +158,7 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
       return interpolate(de.machine.not_homed.detail, { axes: names });
     }
     case 'program':
+    case 'dry_run':
     case 'program_paused':
     case 'homing':
     case 'probing':

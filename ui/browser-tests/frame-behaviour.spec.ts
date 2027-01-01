@@ -319,21 +319,26 @@ test.describe('SAFETY: Fallen aus dem Prüfbericht', () => {
     await page.keyboard.up(key);
   }
 
-  test('Enter auf „Start“ gehalten startet nichts', async ({ page }) => {
-    const service = await FakeService.open(page, {
-      ...running,
-      activity: 'idle',
-      mode: 'manual',
-      program: { ...running.program, state: 'loaded' },
+  for (const [key, confirm] of [
+    ['Start', 'Programm starten'],
+    ['Probelauf', 'Probelauf starten'],
+  ] as const) {
+    test(`Enter auf „${key}“ gehalten startet nichts`, async ({ page }) => {
+      const service = await FakeService.open(page, {
+        ...running,
+        activity: 'idle',
+        mode: 'manual',
+        program: { ...running.program, state: 'loaded' },
+      });
+      await openView(page, 'Ausführen');
+      await button(page, key).focus();
+      await hold(page, 'Enter', 1500);
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await expect(button(page, confirm)).toBeEnabled();
+      await hold(page, 'Enter', 500);
+      expect(actions(service).filter((action) => action !== 'program.check')).toEqual([]);
     });
-    await openView(page, 'Ausführen');
-    await button(page, 'Start').focus();
-    await hold(page, 'Enter', 1500);
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(button(page, 'Programm starten')).toBeEnabled();
-    await hold(page, 'Enter', 500);
-    expect(actions(service).filter((action) => action !== 'program.check')).toEqual([]);
-  });
+  }
 
   test('Bild ab fährt nichts, während ein Dialog offen ist', async ({ page }) => {
     const service = await FakeService.open(page);

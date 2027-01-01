@@ -168,6 +168,10 @@
   border-top: 2px solid var(--color-caution);
 }
 
+.approach p {
+  margin-top: 8px;
+}
+
 .ranges {
   width: 100%;
   background: var(--color-field);
@@ -179,6 +183,12 @@
   font-size: var(--text-small);
   font-weight: 600;
   text-align: left;
+}
+
+.ranges small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
 }
 
 .ranges :is(th, td) {

@@ -174,7 +174,7 @@ describe('ExecuteView: Bedienung', () => {
 
     expect(screen.getByRole('dialog', { name: 'part.ngc starten' })).toBeInTheDocument();
     await waitFor(() => expect(sendCommand).toHaveBeenCalled());
-    expect(sendCommand.mock.calls).toEqual([['program.check', {}]]);
+    expect(sendCommand.mock.calls).toEqual([['program.check', { mode: 'normal' }]]);
   });
 
   it('SAFETY: fragt nicht mehr nach dem Start, sobald ein Programm läuft', async () => {

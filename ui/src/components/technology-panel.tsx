@@ -1,6 +1,13 @@
 import { useCallback, useRef } from 'react';
 
-import type { CommandResponse, StatusData, StatusFields, ToolEntry, ZDoubt } from '../api/protocol';
+import type {
+  CommandResponse,
+  StatusData,
+  StatusFields,
+  ToolEntry,
+  ZDoubt,
+  ZLock,
+} from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { formatMillimetres, formatPosition, formatWhole } from '../i18n/format';
 import { OverrideSlider } from './override-slider';
@@ -42,7 +49,12 @@ export function TechnologyPanel({
     <Pane className="technology" title={de.technology.title}>
       <div className="technology__row">
         <abbr title={de.technology.tool}>T</abbr>
-        <ToolFacts doubt={status?.position?.z_doubt ?? null} tool={status?.tool} tools={tools} />
+        <ToolFacts
+          doubt={status?.position?.z_doubt ?? null}
+          lock={status?.z_lock ?? null}
+          tool={status?.tool}
+          tools={tools}
+        />
       </div>
       <div className="technology__row">
         <abbr title={de.technology.feed}>F</abbr>
@@ -58,7 +70,7 @@ export function TechnologyPanel({
       </div>
       <div className="technology__row">
         <abbr title={de.technology.spindle}>S</abbr>
-        <SpindleFacts spindle={status?.spindle} />
+        <SpindleFacts isHeldBack={status?.z_lock != null} spindle={status?.spindle} />
         {slider('spindle')}
       </div>
       <div className="technology__row">
@@ -72,10 +84,12 @@ export function TechnologyPanel({
 
 function ToolFacts({
   doubt,
+  lock,
   tool,
   tools,
 }: {
   doubt: ZDoubt | null;
+  lock: ZLock | null;
   tool: StatusData['tool'];
   tools: readonly ToolEntry[] | null;
 }) {
@@ -84,6 +98,9 @@ function ToolFacts({
   const doubtful = tool.doubtful_numbers.map((number) =>
     number === 0 ? de.technology.empty : `T${number}`,
   );
+  const length = tool.length_offset_active
+    ? interpolate(de.technology.length, { length: formatPosition(tool.length_offset_mm) })
+    : de.technology.noLength;
   return (
     <p className="technology__tool">
       <output aria-label={de.technology.tool}>{tool.number}</output>{' '}
@@ -104,9 +121,13 @@ function ToolFacts({
               diameter: formatMillimetres(entry.diameter_mm),
             })}
       <small>
-        {tool.length_offset_active
-          ? interpolate(de.technology.length, { length: formatPosition(tool.length_offset_mm) })
-          : de.technology.noLength}
+        {/* SAFETY: In a dry run the length in force belongs to the tool of the program, not to the
+            one in the spindle above. */}
+        {lock === null || lock.program_tool === tool.number ? (
+          length
+        ) : (
+          <mark>{interpolate(de.technology.ofTheProgram, { tool: nameOf(lock), length })}</mark>
+        )}
         {doubt?.tool === tool.number ? (
           <>
             {' '}
@@ -122,7 +143,17 @@ function ToolFacts({
   );
 }
 
-function SpindleFacts({ spindle }: { spindle: StatusData['spindle'] }) {
+function nameOf({ program_tool: number }: ZLock): string {
+  return number === 0 ? de.technology.noTool : `T${number}`;
+}
+
+function SpindleFacts({
+  isHeldBack,
+  spindle,
+}: {
+  isHeldBack: boolean;
+  spindle: StatusData['spindle'];
+}) {
   if (spindle === undefined) return <p>{de.common.unknown}</p>;
   const { rpm_actual, rpm_set, stale } = spindle;
   return (
@@ -130,6 +161,8 @@ function SpindleFacts({ spindle }: { spindle: StatusData['spindle'] }) {
       {/* SAFETY: Telemetry freshness is determined only by the service and must never be hidden or
           used as a release. It comes first, the end of a line may be cut off. */}
       {stale ? <mark>{de.technology.stale}</mark> : null}{' '}
+      {/* Das Programm schaltet sie ein, und sie bleibt aus. */}
+      {isHeldBack ? <mark>{de.technology.heldBack}</mark> : null}{' '}
       <output aria-label={de.technology.spindle}>
         {rpm_actual === null ? de.common.unknown : formatWhole(rpm_actual)}
       </output>{' '}

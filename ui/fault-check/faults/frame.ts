@@ -599,8 +599,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Auf einem kleinen Bildschirm verdeckt der Simulator den Hinweis',
-        'const isTold = doubt !== null || isShifted;',
-        'const isTold = isShifted;',
+        'const isTold = doubt !== null || isShifted ||',
+        'const isTold = isShifted ||',
       ],
       [
         'Auch in Maschinenkoordinaten zweifelt die Anzeige am Nullpunkt',
@@ -632,11 +632,7 @@ export const frameFaults: readonly FaultyFile[] = [
         'position === null ? de.common.unknown : formatPosition(position[axis])',
         'formatPosition(position?.[axis] ?? 0)',
       ],
-      [
-        'Der Restweg fehlt',
-        '            {de.dro.dtg} {textOf(rest, axis)}\n',
-        '            {de.dro.dtg}\n',
-      ],
+      ['Der Restweg fehlt', '`${de.dro.dtg} ${textOf(rest, axis)}`', 'de.dro.dtg'],
       [
         'Dass alles verschoben ist, steht nirgends',
         "mode === 'work' && status?.position?.shifted === true",
@@ -687,8 +683,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Niemand sagt, dass keine Längenkorrektur gilt',
-        '          : de.technology.noLength}',
-        "          : ''}",
+        '    : de.technology.noLength;',
+        "    : '';",
       ],
       [
         'Eine unbekannte Drehzahl heißt 0',

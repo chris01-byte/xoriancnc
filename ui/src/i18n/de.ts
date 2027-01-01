@@ -46,6 +46,7 @@ export const de = {
     jogging: { title: 'Joggen', detail: 'Achse fährt' },
     program_paused: { title: 'Pause', detail: 'Weiter mit „Fortsetzen“' },
     program: { title: 'Programm läuft', detail: 'Achsen fahren' },
+    dry_run: { title: 'Probelauf', detail: 'X und Y fahren' },
     moving: { title: 'Vorgang läuft', detail: 'Achsen fahren' },
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
@@ -61,6 +62,7 @@ export const de = {
   /** Zweite Zeile dazu: erst die Achsen, dann die Spindel. */
   axesToo: {
     program: 'Achsen fahren, {spindle}',
+    dry_run: 'X und Y fahren, {spindle}',
     program_paused: 'Achsen stehen, {spindle}',
     idle: 'Achsen stehen, {spindle}',
     homing: 'Achsen fahren, {spindle}',
@@ -135,6 +137,7 @@ export const de = {
     mode: 'Modus',
     homed: 'Referenz',
     position: 'Position',
+    z_lock: 'Z-Sperre',
     active_wcs: 'WCS',
     origins: 'Nullpunkte',
     tool: 'Werkzeug',
@@ -154,7 +157,6 @@ export const de = {
     tool_table_checksum: 'Werkzeugtabelle',
     length_reference: 'Bezugshöhe',
     profile_activation: 'Profilwechsel',
-    unavailable_functions: 'Gesperrte Funktionen',
     access: 'Rolle',
   },
   control: {
@@ -195,6 +197,9 @@ export const de = {
     shifted: 'verschoben (G52, G92)',
     /** Genullt ist Z mit einer anderen Länge dieses Werkzeugs. */
     zDoubt: 'Z passt nicht zu T{tool}',
+    /** Im Probelauf: Was groß dasteht, verlangt nur das Programm. */
+    zCalculated: 'Z nur gerechnet',
+    zHeld: 'gesperrt bei Maschine {z}',
   },
   technology: {
     title: 'Werkzeug, Vorschub, Spindel',
@@ -207,6 +212,9 @@ export const de = {
     length: 'Länge {length}',
     noLength: 'ohne Längenkorrektur',
     zeroedWith: 'beim Nullen {length}',
+    /** Im Probelauf wechselt niemand. Darüber steht, was wirklich steckt. */
+    ofTheProgram: 'Programm: {tool}, {length}',
+    heldBack: 'gesperrt',
     feed: 'Vorschub',
     feedUnit: 'mm/min',
     rapid: 'Eilgang',
@@ -223,6 +231,8 @@ export const de = {
     aborted: 'Abgebrochen',
     failed: 'Gestört',
   },
+  /** Statt „Fertig“: Nach einem Probelauf ist noch nichts gefräst. */
+  rehearsed: 'Nur geprobt',
   access: {
     access_key: {
       title: 'Kein Zugang',
@@ -241,9 +251,6 @@ export const de = {
       'Nach zu vielen falschen Kennwörtern nimmt die Maschine noch {duration} lang keine Anmeldung an.',
     retries: 'Danach meldet sich dieses Gerät von selbst wieder an.',
     failed: 'Keine Antwort auf die Anmeldung. Bitte noch einmal.',
-  },
-  locked: {
-    short: 'gesperrt',
   },
   setup: {
     title: 'Einrichten',
@@ -717,8 +724,6 @@ export const de = {
     resuming: 'Geht weiter …',
     singleBlock: 'Einzelsatz',
     dryRun: 'Probelauf',
-    dryRunUnavailable:
-      'Der Probelauf ist in dieser Version gesperrt: Z fährt dabei auf volle Tiefe.',
     currentPath: 'aktiv',
     completedPath: 'gefahren',
     remainingPath: 'offen',
@@ -731,10 +736,29 @@ export const de = {
   start: {
     title: 'Programm starten',
     titleOf: '{program} starten',
+    dryRunTitle: 'Probelauf',
+    dryRunTitleOf: 'Probelauf von {program}',
+    dryRunText:
+      'Z fährt ganz nach oben und bleibt dort gesperrt. X und Y fahren wie im Programm. Spindel und Kühlmittel bleiben aus. Gewechselt wird nichts, es fährt das Werkzeug, das jetzt steckt.',
+    dryRunDanger:
+      'X und Y fahren wirklich. Was bis zu diesem Werkzeug hinaufreicht, wird getroffen. Nach oben muss es jetzt frei sein.',
+    /** Wie das Werkzeug zum Programm kommt. */
+    approach: 'Anfahren',
+    approaches: { normal: 'Von hier aus', safe_approach: 'Sicher anfahren' },
+    approachText: {
+      normal: 'Das Programm beginnt dort, wo das Werkzeug jetzt steht.',
+      safe_approach:
+        'Zuerst fährt Z ganz nach oben, dann fahren X und Y über den ersten Schnitt{place}. Erst dort beginnt das Programm. Nach oben muss das Werkzeug jetzt frei sein.',
+    },
+    approachPlace: ' bei X {x}, Y {y}',
     checking:
       'Das Programm wird geprüft. Bei sehr großen Programmen dauert das bis zu 20 Sekunden …',
     checkAgain: 'Neu prüfen',
-    confirm: 'Programm starten',
+    confirm: {
+      normal: 'Programm starten',
+      z_locked: 'Probelauf starten',
+      safe_approach: 'Anfahren und starten',
+    },
     endedEarly:
       'Der letzte Lauf endete vorzeitig, das Teil ist nicht fertig. Ein neuer Start beginnt wieder mit der ersten Zeile.',
     blocked: 'Start gesperrt',
@@ -747,6 +771,7 @@ export const de = {
     program: 'Programm fährt',
     allowed: 'Erlaubt',
     range: '{from} bis {to} mm',
+    rangeHeld: 'im Probelauf gesperrt',
     origin: 'Nullpunkt',
     originAt: '{wcs} bei X {x}, Y {y}, Z {z}',
     originChanged: 'zuletzt geändert {moment}, {cause}',

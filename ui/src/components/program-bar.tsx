@@ -2,8 +2,14 @@ import type { StatusFields } from '../api/protocol';
 import { de } from '../i18n/de';
 import { formatDuration } from '../i18n/format';
 
+interface ProgramBarProps {
+  /** Der Echtzeitteil hält Z gerade fest. */
+  isDryRun?: boolean;
+  program: StatusFields['program'] | null;
+}
+
 /** Das geladene Programm und wie weit es ist. Steht in jeder Ansicht in der Kopfzeile. */
-export function ProgramBar({ program }: { program: StatusFields['program'] | null }) {
+export function ProgramBar({ isDryRun = false, program }: ProgramBarProps) {
   const { line, name, progress, remaining_paused, remaining_seconds, single_block, total_lines } =
     program ?? {};
   const percent = progress == null ? null : Math.round(progress * 100);
@@ -12,6 +18,7 @@ export function ProgramBar({ program }: { program: StatusFields['program'] | nul
       <strong className="program-bar__name">
         {program === null ? de.common.unknown : (name ?? de.execute.noProgram)}
       </strong>
+      {isDryRun ? <span className="program-bar__mode">{de.execute.dryRun}</span> : null}
       {single_block === true ? (
         <span className="program-bar__mode">{de.execute.singleBlock}</span>
       ) : null}
@@ -19,7 +26,7 @@ export function ProgramBar({ program }: { program: StatusFields['program'] | nul
         <dl>
           <div>
             <dt>{de.execute.state}</dt>
-            <dd>{de.programState[program.state]}</dd>
+            <dd>{stateText(program)}</dd>
           </div>
           <div>
             <dt>{de.execute.line}</dt>
@@ -42,4 +49,9 @@ export function ProgramBar({ program }: { program: StatusFields['program'] | nul
       <progress aria-label={de.execute.progress} max={1} value={progress ?? 0} />
     </div>
   );
+}
+
+/** SAFETY: After a dry run nothing is milled. „Fertig“ would say so. */
+function stateText({ mode, state }: StatusFields['program']): string {
+  return mode === 'z_locked' && state === 'finished' ? de.rehearsed : de.programState[state];
 }

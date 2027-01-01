@@ -6,11 +6,12 @@ import {
   type ProgramCheck,
   type ProgramOrigin,
 } from '../api/program-check';
-import { axes, type StatusFields } from '../api/protocol';
+import { axes, type RunMode, type StatusFields } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { causeText, commandReasonText, de, interpolate } from '../i18n/de';
 import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format';
 import { useSettled } from '../state/press-guard';
+import { Choice } from './choice';
 import { Dialog } from './dialog';
 import { SourceNotice } from './source-notice';
 import { TouchButton } from './touch-button';
@@ -18,6 +19,8 @@ import { TouchButton } from './touch-button';
 interface StartDialogProps {
   /** `false`, sobald ein Start laut Status gar nicht mehr möglich ist. */
   canStart: boolean;
+  /** Ein Probelauf: Z bleibt oben gesperrt. */
+  isDryRun?: boolean;
   onClose: () => void;
   program: StatusFields['program'] | null;
   sendCommand: CommandSender;
@@ -29,9 +32,18 @@ interface StartDialogProps {
  * SAFETY: The greyed-out button is mere comfort, the service refuses such a start itself. No key
  * confirms anything: Whoever held Enter on „Start“ would otherwise start unseen.
  */
-export function StartDialog({ canStart, onClose, program, sendCommand }: StartDialogProps) {
+export function StartDialog({
+  canStart,
+  isDryRun = false,
+  onClose,
+  program,
+  sendCommand,
+}: StartDialogProps) {
   const [attempt, setAttempt] = useState(0);
+  const [mode, setMode] = useState<RunMode>(isDryRun ? 'z_locked' : 'normal');
   const [check, setCheck] = useState<ProgramCheck | null>(null);
+  /** Ob feststeht, wohin „Sicher anfahren“ führt. Danach bleibt die Wahl stehen. */
+  const [canChoose, setCanChoose] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<ReadonlySet<Finding>>(new Set());
   const [starting, setStarting] = useState(false);
@@ -39,15 +51,18 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
 
   useEffect(() => {
     let abandoned = false;
-    void sendCommand('program.check', {})
+    void sendCommand('program.check', { mode })
       .then((response) => {
         if (abandoned) return;
         if (response.status === 'rejected') {
           setProblem(response.message ?? commandReasonText(response.reason));
           return;
         }
-        const result = parseProgramCheck(response.data);
+        const answer = parseProgramCheck(response.data);
+        // SAFETY: A check for another mode says nothing about this one.
+        const result = answer?.mode === mode ? answer : null;
         setCheck(result);
+        if (result?.first_cut != null) setCanChoose(true);
         setProblem(result === null ? de.localErrors.invalidServiceResponse : null);
       })
       .catch(() => {
@@ -56,22 +71,23 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
     return () => {
       abandoned = true;
     };
-  }, [attempt, sendCommand]);
+  }, [attempt, mode, sendCommand]);
 
-  const checkAgain = () => {
+  const checkAgain = (next: RunMode) => {
+    setMode(next);
     setCheck(null);
     setProblem(null);
     setConfirmed(new Set());
     setAttempt((count) => count + 1);
   };
 
-  const start = async ({ check_id, findings }: ProgramCheck) => {
+  const start = async ({ check_id, findings, mode: checkedMode }: ProgramCheck) => {
     setStarting(true);
     try {
       const codes = new Set(findings.filter(({ severity }) => severity === 'confirm').map(toCode));
       const response = await sendCommand('program.start', {
         check_id,
-        mode: 'normal',
+        mode: checkedMode,
         confirmed: [...codes],
       });
       if (response.status === 'accepted') {
@@ -97,23 +113,45 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
   };
   const isOpen = (finding: Finding) =>
     finding.severity === 'block' || (finding.severity === 'confirm' && !confirmed.has(finding));
-  const endedEarly = program?.state === 'aborted' || program?.state === 'failed';
+  // Ein Probelauf hat am Teil nichts getan.
+  const endedEarly =
+    program?.mode !== 'z_locked' && (program?.state === 'aborted' || program?.state === 'failed');
   // Lädt inzwischen ein anderes Gerät etwas, gehören die Zahlen hier trotzdem zum geprüften.
   const name = check?.program ?? program?.name;
+  const [title, titleOf] = isDryRun
+    ? [de.start.dryRunTitle, de.start.dryRunTitleOf]
+    : [de.start.title, de.start.titleOf];
 
   return (
     <Dialog
       className="start-dialog"
       content={attempt}
       onCancel={starting ? undefined : onClose}
-      title={name == null ? de.start.title : interpolate(de.start.titleOf, { program: name })}
+      title={name == null ? title : interpolate(titleOf, { program: name })}
     >
+      {isDryRun ? (
+        <>
+          <p>{de.start.dryRunText}</p>
+          {/* SAFETY: Whoever reads „Probelauf“ believes that nothing can happen. */}
+          <p className="note" data-tone="caution">
+            {de.start.dryRunDanger}
+          </p>
+        </>
+      ) : null}
       {endedEarly ? (
         <p className="note" data-tone="caution">
           {de.start.endedEarly}
         </p>
       ) : null}
       <SourceNotice program={program} />
+      {!canChoose || mode === 'z_locked' ? null : (
+        <Approach
+          firstCut={check?.first_cut ?? null}
+          isDisabled={starting || (check === null && problem === null)}
+          mode={mode}
+          onChoose={checkAgain}
+        />
+      )}
       {problem !== null ? (
         <p className="note" data-tone="danger" role="alert">
           {problem}
@@ -132,7 +170,7 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
           {de.common.cancel}
         </TouchButton>
         {problem === null ? null : (
-          <TouchButton onClick={checkAgain}>{de.start.checkAgain}</TouchButton>
+          <TouchButton onClick={() => checkAgain(mode)}>{de.start.checkAgain}</TouchButton>
         )}
         <TouchButton
           disabled={
@@ -141,10 +179,49 @@ export function StartDialog({ canStart, onClose, program, sendCommand }: StartDi
           onClick={() => check !== null && void start(check)}
           tone="primary"
         >
-          {de.start.confirm}
+          {de.start.confirm[mode]}
         </TouchButton>
       </div>
     </Dialog>
+  );
+}
+
+interface ApproachProps {
+  firstCut: ProgramCheck['first_cut'];
+  isDisabled: boolean;
+  mode: 'normal' | 'safe_approach';
+  onChoose: (mode: RunMode) => void;
+}
+
+/**
+ * Von hier aus beginnen, oder erst ganz nach oben und über den ersten Schnitt?
+ *
+ * SAFETY: Each answer is checked on its own, and the sentence below says what moves first.
+ */
+function Approach({ firstCut, isDisabled, mode, onChoose }: ApproachProps) {
+  const place =
+    firstCut === null
+      ? ''
+      : interpolate(de.start.approachPlace, {
+          x: formatMillimetres(firstCut.x_mm),
+          y: formatMillimetres(firstCut.y_mm),
+        });
+  return (
+    <div className="approach">
+      <Choice
+        disabled={isDisabled}
+        label={de.start.approach}
+        // Noch einmal dasselbe ändert nichts, und was schon bestätigt ist, bleibt es.
+        onChoose={(one) => one !== mode && onChoose(one)}
+        options={(['normal', 'safe_approach'] as const).map((one) => [
+          one,
+          de.start.approaches[one],
+        ])}
+        showsLabel
+        value={mode}
+      />
+      <p>{interpolate(de.start.approachText[mode], { place })}</p>
+    </div>
   );
 }
 
@@ -234,7 +311,12 @@ function CheckFacts({ check }: { check: ProgramCheck }) {
               return range === undefined ? null : (
                 <tr key={axis}>
                   <th scope="row">{de.axis[axis]}</th>
-                  <td>{rangeText(range.min_mm, range.max_mm)}</td>
+                  <td>
+                    {rangeText(range.min_mm, range.max_mm)}
+                    {axis === 'z' && check.mode === 'z_locked' ? (
+                      <small>{de.start.rangeHeld}</small>
+                    ) : null}
+                  </td>
                   <td>{rangeText(range.travel_min_mm, range.travel_max_mm)}</td>
                 </tr>
               );

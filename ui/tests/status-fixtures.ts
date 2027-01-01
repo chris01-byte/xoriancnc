@@ -31,6 +31,7 @@ export const baseStatus: StatusFields = {
     measured: null,
     measured_from: null,
   },
+  z_lock: null,
   active_wcs: 'g54',
   origins: {
     history_checksum: 'e'.repeat(64),
@@ -57,6 +58,7 @@ export const baseStatus: StatusFields = {
   },
   program: {
     state: 'none',
+    mode: null,
     name: null,
     line: null,
     total_lines: null,
@@ -134,7 +136,6 @@ export const baseStatus: StatusFields = {
   tool_table_checksum: 'c'.repeat(64),
   length_reference: { tool: 0, set_at: '2026-12-30T08:15:00Z' },
   profile_activation: null,
-  unavailable_functions: [],
   access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
 };
 
@@ -296,6 +297,8 @@ export function withProgram(
 export const programCheck: ProgramCheck = {
   check_id: 'check-1',
   program: 'part.ngc',
+  mode: 'normal',
+  first_cut: null,
   findings: [],
   axes: {
     x: { min_mm: 5, max_mm: 120.5, travel_min_mm: 0, travel_max_mm: 400 },

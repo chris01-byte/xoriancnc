@@ -3,17 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { ProgramApiError, type ProgramApi } from '../api/program-api';
 import type { StatusData, StatusFields } from '../api/protocol';
 import { BlockDisplay } from '../components/block-display';
-import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { SourceNotice } from '../components/source-notice';
 import { StartDialog } from '../components/start-dialog';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
-import {
-  isFunctionUnavailable,
-  type ProgramActionAvailability,
-} from '../state/action-availability';
+import type { ProgramActionAvailability } from '../state/action-availability';
 import { PreviewCanvas } from '../viz/preview-canvas';
 
 interface ExecuteViewProps {
@@ -36,12 +32,12 @@ export function ExecuteView({
   status,
 }: ExecuteViewProps) {
   const program = status?.program ?? null;
-  const [starting, setStarting] = useState(false);
-  const [showsLocked, setShowsLocked] = useState(false);
+  /** Welcher Startdialog offen ist. */
+  const [starting, setStarting] = useState<'program' | 'dryRun' | null>(null);
   const [isResuming, setResuming] = useState(false);
   // Gestartet haben kann es auch ein anderes Gerät oder ein Kommando, dessen Antwort mit der
   // Verbindung verloren ging. Der Dialog hat dann nichts mehr zu fragen.
-  if (starting && program?.state === 'active') setStarting(false);
+  if (starting !== null && program?.state === 'active') setStarting(null);
   const checksum = program?.checksum ?? null;
   const preview = useLoaded(
     api.loadedPreview,
@@ -114,11 +110,14 @@ export function ExecuteView({
           >
             {de.execute.reload}
           </Softkey>
-          {isFunctionUnavailable(status, 'dry_run') ? (
-            <Softkey detail={de.locked.short} onPress={() => setShowsLocked(true)} slot={5}>
-              {de.execute.dryRun}
-            </Softkey>
-          ) : null}
+          <Softkey
+            disabled={!availability.start}
+            onPress={() => setStarting('dryRun')}
+            shape="rehearsal"
+            slot={5}
+          >
+            {de.execute.dryRun}
+          </Softkey>
           {/* SAFETY: Axes and spindle go on at once, without a question before. A tap was enough. */}
           <Softkey
             detail={isResuming ? de.execute.resuming : undefined}
@@ -130,7 +129,7 @@ export function ExecuteView({
           </Softkey>
           <Softkey
             disabled={!availability.start}
-            onPress={() => setStarting(true)}
+            onPress={() => setStarting('program')}
             shape="play"
             slot={8}
           >
@@ -139,21 +138,15 @@ export function ExecuteView({
         </Softkeys>
       )}
 
-      {starting ? (
+      {starting === null ? null : (
         <StartDialog
           canStart={availability.start}
-          onClose={() => setStarting(false)}
+          isDryRun={starting === 'dryRun'}
+          onClose={() => setStarting(null)}
           program={program}
           sendCommand={sendCommand}
         />
-      ) : null}
-      {showsLocked ? (
-        <LockedDialog
-          onClose={() => setShowsLocked(false)}
-          reason={de.execute.dryRunUnavailable}
-          title={de.execute.dryRun}
-        />
-      ) : null}
+      )}
     </section>
   );
 }

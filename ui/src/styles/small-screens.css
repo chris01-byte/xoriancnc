@@ -68,6 +68,16 @@
     gap: 16px;
   }
 
+  .program-bar dd {
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  /* Probelauf und Einzelsatz zugleich: Wie weit es ist, zeigt auch der Balken darunter. */
+  .program-bar:has(.program-bar__mode + .program-bar__mode) dl > div:nth-child(4) {
+    display: none;
+  }
+
   .tool-change__task strong {
     font-size: 64px;
   }
@@ -218,6 +228,11 @@
     font-size: var(--text-base);
   }
 
+  /* Sonst bliebe für den Namen des Programms nichts übrig. */
+  .program-bar:has(.program-bar__mode + .program-bar__mode) dl {
+    display: none;
+  }
+
   .execute-view {
     grid-template-rows: 46vh 212px;
   }
@@ -251,7 +266,6 @@
     row-gap: var(--gap);
   }
 
-  /* Sonst bliebe für den Namen des Programms nichts übrig. */
   .program-bar:has(.program-bar__mode) dl > div:nth-child(2) {
     display: none;
   }

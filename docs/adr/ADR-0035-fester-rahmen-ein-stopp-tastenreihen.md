@@ -90,6 +90,8 @@ Die erste zutreffende Zeile gilt. Alles steht im Status des Service, die Oberfl�
 | `homing` | Referenzfahrt | gr체n |
 | `jogging` | Joggen | gr체n |
 | `program_paused` | Pause | gelb |
+| `program`, `z_lock` gesetzt | Probelauf | gr체n |
+| `program`, `mode` ist `z_locked` und `z_lock` nicht gesetzt, oder `safe_approach` vor dem ersten Satz | Vorgang l채uft | gr체n |
 | `program` | Programm l채uft | gr체n |
 | `moving` | Vorgang l채uft | gr체n |
 | `idle`, `homed` nicht lesbar | Nicht lesbar | gelb |

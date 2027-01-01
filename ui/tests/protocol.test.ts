@@ -11,6 +11,7 @@ import {
   parseServerDocument,
   probingKinds,
   readNetwork,
+  runModes,
   statusFieldNames,
   toolTypes,
   type StatusFields,
@@ -30,6 +31,8 @@ import {
 
 describe('Vertrag', () => {
   it.each([
+    ['mode', 'dry_run'],
+    ['mode', undefined],
     ['path_index', -1],
     ['path_index', undefined],
     ['checksum', undefined],
@@ -84,6 +87,26 @@ describe('Vertrag', () => {
     expect([...toolTypes].sort()).toEqual([...toolSchema.$defs.tool_type.enum].sort());
     const causes = Object.keys(de.origins.causes);
     expect(causes.sort()).toEqual([...zeroSchema.$defs.zero_cause.properties.kind.enum].sort());
+  });
+
+  it('kennt jede Laufart aus dem Vertrag', () => {
+    expect(runModes).toEqual(commonSchema.$defs.run_mode.enum);
+    const [held] = commonSchema.$defs.z_lock.anyOf;
+    expect(held!.required).toEqual(['machine_mm', 'program_tool']);
+  });
+
+  it.each([
+    [null, true],
+    [{ machine_mm: -0.5, program_tool: 0 }, true],
+    [{ machine_mm: 0 }, false],
+    [{ machine_mm: null, program_tool: 2 }, false],
+    [{ machine_mm: 0, program_tool: 'T2' }, false],
+    [false, false],
+  ])('SAFETY: weiß sonst nicht, ob Z gesperrt ist (%o)', (z_lock, isReadable) => {
+    // „Nicht gesperrt“ wäre geraten.
+    const message = parsed(statusDelta(1, { z_lock } as object));
+    expect(message.unreadable).toEqual(isReadable ? [] : ['z_lock']);
+    expect('z_lock' in message.data).toBe(isReadable);
   });
 
   it('kennt jedes Feld zum Antasten aus dem Vertrag', () => {
@@ -198,6 +221,9 @@ describe('Vertrag', () => {
 
   it.each<[string, object]>([
     ['ohne Kennung', { check_id: undefined }],
+    ['mit unbekannter Laufart', { mode: 'dry_run' }],
+    ['ohne Angabe zum ersten Schnitt', { first_cut: undefined }],
+    ['mit halbem ersten Schnitt', { first_cut: { x_mm: 5 } }],
     [
       'mit unbekanntem Schweregrad',
       { findings: [{ code: 'x', severity: 'x', message: '', line: null }] },

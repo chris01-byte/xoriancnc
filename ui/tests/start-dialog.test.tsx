@@ -62,7 +62,7 @@ function dialog(program: Partial<StatusData['program']> = {}, canStart = true) {
   );
 }
 
-const startButton = () => screen.getByRole('button', { name: de.start.confirm });
+const startButton = () => screen.getByRole('button', { name: de.start.confirm.normal });
 const pressStart = async () => {
   await waitFor(() => expect(startButton()).toBeEnabled());
   fireEvent.click(startButton());
@@ -80,7 +80,7 @@ describe('StartDialog', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(sendCommand.mock.calls).toEqual([
-      ['program.check', {}],
+      ['program.check', { mode: 'normal' }],
       ['program.start', { check_id: 'check-1', mode: 'normal', confirmed: [] }],
     ]);
   });

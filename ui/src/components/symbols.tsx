@@ -6,6 +6,7 @@ const shapes = {
   power: 'M10.4 1h3.2v11h-3.2zM6.3 4.4l2 2.6a7 7 0 1 0 7.4 0l2-2.6a10.2 10.2 0 1 1-11.4 0z',
   check: 'M2.5 12.8 5.4 9.9l4.3 4.3 9-9 2.8 2.9L9.7 19.9z',
   play: 'M5 2l17 10L5 22z',
+  rehearsal: 'M5 2l17 10L5 22zM7.8 6.9v10.2L16.5 12z',
   pause: 'M4 3h6v18H4zM14 3h6v18h-6z',
   tool: 'M9 1h6v8h-1v5l-2 9-2-9V9H9zM2 6h4v2H2zM18 6h4v2h-4z',
   cross:
@@ -55,6 +56,7 @@ const machineShapes: Partial<Record<MachineKind, ShapeName>> = {
   jogging: 'cross',
   program_paused: 'pause',
   program: 'play',
+  dry_run: 'rehearsal',
   moving: 'arrow',
   idle: 'check',
 };

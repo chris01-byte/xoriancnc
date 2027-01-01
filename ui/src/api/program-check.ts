@@ -1,10 +1,24 @@
-import { axes, isCount, isRecord, wcsValues, type Axis, type Position, type Wcs } from './protocol';
+import {
+  axes,
+  isCount,
+  isRecord,
+  runModes,
+  wcsValues,
+  type Axis,
+  type Position,
+  type RunMode,
+  type Wcs,
+} from './protocol';
 import { isZeroCause, type ZeroCause } from './zero-history';
 
 /** Ergebnis von `program.check`, siehe `program.schema.json#/$defs/program_check`. */
 export interface ProgramCheck {
   check_id: string;
   program: string;
+  /** Für diese Laufart gilt die Prüfung. */
+  mode: RunMode;
+  /** Hier schneidet es zum ersten Mal, im Nullpunktsystem aus `origin`. `null`, wenn es offen ist. */
+  first_cut: { x_mm: number; y_mm: number } | null;
   findings: Finding[];
   /** `null` ohne Vorschau. */
   axes: Record<Axis, AxisRange> | null;
@@ -57,6 +71,8 @@ export function parseProgramCheck(value: unknown): ProgramCheck | null {
     !isRecord(value) ||
     typeof value.check_id !== 'string' ||
     typeof value.program !== 'string' ||
+    !runModes.includes(value.mode as RunMode) ||
+    !(value.first_cut === null || isPlace(value.first_cut)) ||
     !Array.isArray(value.findings) ||
     !value.findings.every(isFinding) ||
     !(value.axes === null || isRanges(value.axes)) ||
@@ -69,6 +85,10 @@ export function parseProgramCheck(value: unknown): ProgramCheck | null {
     return null;
   }
   return value as unknown as ProgramCheck;
+}
+
+function isPlace(value: unknown): value is NonNullable<ProgramCheck['first_cut']> {
+  return isRecord(value) && isNumber(value.x_mm) && isNumber(value.y_mm);
 }
 
 function isFinding(value: unknown): value is Finding {

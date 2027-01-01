@@ -180,7 +180,7 @@ export function App() {
         <header className="frame__header">
           <StateField view={describeMachine(state, isObserver)} />
           <div className="frame__info" inert={isBlocked}>
-            <ProgramBar program={machine?.program ?? null} />
+            <ProgramBar isDryRun={machine?.z_lock != null} program={machine?.program ?? null} />
             <MessageLine
               messages={state.messages}
               onOpen={() => setShowsMessages(true)}

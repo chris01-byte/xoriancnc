@@ -18,6 +18,19 @@ const program = [
   'G1 Y40',
   'M2',
 ];
+/** Wie `program`, und es taucht ein. Wie tief, sagt es in Maschinenkoordinaten. */
+const plunging = [
+  'G21 G90 G17',
+  'T5 M6',
+  'G43 H5',
+  'S1000 M3',
+  'G0 X5 Y5',
+  'G53 G0 Z-50',
+  'G53 G1 Z-60 F600',
+  'G1 X60',
+  'G53 G0 Z0',
+  'M2',
+];
 const slow = 20_000;
 /** Eine Referenzfahrt über den ganzen Verfahrweg, mit der Geschwindigkeit aus dem Profil. */
 const wholeTravel = 60_000;
@@ -85,12 +98,12 @@ async function tellWhatIsIn(page: Page, what: string): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-async function uploadAndLoad(page: Page): Promise<void> {
+async function uploadAndLoad(page: Page, lines: readonly string[] = program): Promise<void> {
   await openView(page, 'Programm');
   await page.getByLabel('Programm hochladen').setInputFiles({
     name: 'browsertest.ngc',
     mimeType: 'text/plain',
-    buffer: Buffer.from(program.join('\n')),
+    buffer: Buffer.from(lines.join('\n')),
   });
   await expect(button(page, 'browsertest.ngc')).toHaveAttribute('aria-pressed', 'true');
   await button(page, 'In Maschine laden').click();
@@ -100,8 +113,8 @@ async function uploadAndLoad(page: Page): Promise<void> {
   await expect(state(page)).toContainText('Bereit');
 }
 
-/** Starte das Programm mit leerer Spindel. Steckte T5 noch, verlangte LinuxCNC keinen Wechsel. */
-async function start(page: Page): Promise<void> {
+/** Öffne diesen Startdialog mit leerer Spindel. Steckte T5 noch, verlangte LinuxCNC keinen Wechsel. */
+async function openStart(page: Page, key: 'Start' | 'Probelauf'): Promise<void> {
   await execute(page, 'M61 Q0');
   await expect(page.getByLabel('MDI-Zeile')).toHaveValue('');
   await expect(page.locator('.technology__tool')).toContainText('0 kein Werkzeug');
@@ -109,14 +122,27 @@ async function start(page: Page): Promise<void> {
   await page.waitForTimeout(500);
   await expect(state(page)).toContainText('Bereit');
   await openView(page, 'Ausführen');
-  await expect(button(page, 'Start')).toBeEnabled();
-  await button(page, 'Start').click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('Fahrbereich in Maschinenkoordinaten')).toBeVisible({
-    timeout: slow,
-  });
-  for (const finding of await dialog.getByRole('checkbox').all()) await finding.check();
-  await button(page, 'Programm starten').click();
+  await expect(button(page, key)).toBeEnabled();
+  await button(page, key).click();
+  await expectChecked(page);
+}
+
+/** Warte, bis die Prüfung fertig ist. */
+async function expectChecked(page: Page): Promise<void> {
+  const ranges = page.getByRole('dialog').getByText('Fahrbereich in Maschinenkoordinaten');
+  await expect(ranges).toBeVisible({ timeout: slow });
+}
+
+/** Beantworte jede Frage und starte. */
+async function confirmAndStart(page: Page, key: string): Promise<void> {
+  const questions = page.getByRole('dialog').getByRole('checkbox');
+  for (const finding of await questions.all()) await finding.check();
+  await button(page, key).click();
+}
+
+async function start(page: Page): Promise<void> {
+  await openStart(page, 'Start');
+  await confirmAndStart(page, 'Programm starten');
 }
 
 /** Drücke darauf und halte, bis die Seite zeigt, was es bewirken soll. */
@@ -497,6 +523,86 @@ test('SAFETY: „Stopp“ und „Pause“ halten ein laufendes Programm an', asy
   await expect(page.locator('.program-bar')).toContainText('Abgebrochen');
   await expect(state(page)).toContainText('Bereit');
   await expectStandstill(page);
+});
+
+test('SAFETY: Im Probelauf fährt alles außer Z, und danach steckt noch dasselbe Werkzeug', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await ensureTool(page);
+  await uploadAndLoad(page, plunging);
+  await goTo(page, 200, 150, -70);
+  await openStart(page, 'Probelauf');
+  await expect(page.getByText('im Probelauf gesperrt')).toBeVisible();
+  await confirmAndStart(page, 'Probelauf starten');
+
+  // Nach oben fährt Z wirklich. Erst wenn es gesperrt ist, steht „Probelauf“ da.
+  await expect(state(page)).toContainText('Probelauf', { timeout: slow });
+  const held = page.getByText('gesperrt bei Maschine 0.000');
+  await expect(held).toBeVisible();
+  await button(page, 'Maschine').click();
+  await expect(axisValue(page, 'Z')).toHaveText('-60.000', { timeout: slow });
+  await expect(held).toBeVisible();
+  await expect(page.locator('.technology__tool')).toContainText('0 kein Werkzeug');
+  await expect(page.locator('.technology__tool')).toContainText('Programm: T5, Länge 10.000');
+  // Niemand muss etwas einsetzen.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await expect(page.locator('.program-bar')).toContainText('Nur geprobt', { timeout: 60_000 });
+  await expect(state(page)).toContainText('Bereit');
+  await expect(held).toHaveCount(0);
+  await expect(axisValue(page, 'Z')).toHaveText('0.000');
+  await expect(page.locator('.technology__tool')).toContainText('0 kein Werkzeug');
+});
+
+test('SAFETY: „Stopp“ beendet auch einen Probelauf, und Z gehört danach wieder dem Bediener', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await ensureTool(page);
+  await uploadAndLoad(page, plunging);
+  await openStart(page, 'Probelauf');
+  await confirmAndStart(page, 'Probelauf starten');
+  await expect(page.locator('.blocks [aria-current]')).toContainText('G1 X60', { timeout: slow });
+  await expectShortWay(page, 'X', 600, () => stopButton(page).click());
+  await expect(state(page)).toContainText('Bereit', { timeout: slow });
+  await expect(page.locator('.program-bar')).toContainText('Abgebrochen');
+  await goTo(page, 20, 20, -20);
+});
+
+test('SAFETY: „Sicher anfahren“ fährt zuerst nach oben und dann über den ersten Schnitt', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await ensureTool(page);
+  await uploadAndLoad(page, plunging);
+  await goTo(page, 200, 150, -70);
+  await openStart(page, 'Start');
+  await button(page, 'Sicher anfahren').click();
+  await expect(page.getByText(/über den ersten Schnitt bei X 5, Y 5\./)).toBeVisible({
+    timeout: slow,
+  });
+  await expectChecked(page);
+  await confirmAndStart(page, 'Anfahren und starten');
+
+  // Bis dahin läuft noch kein Satz des Programms.
+  await expect(state(page)).toContainText('Vorgang läuft');
+  await button(page, 'Maschine').click();
+  const seen: number[][] = [];
+  await expect
+    .poll(
+      async () => {
+        seen.push(await Promise.all(['X', 'Z'].map((axis) => read(page, axis))));
+        return seen.at(-1)![0];
+      },
+      { intervals: [50], timeout: slow },
+    )
+    .toBeLessThan(190);
+  // Sobald X losfährt, ist Z oben.
+  expect(seen.at(-1)![1]).toBeCloseTo(0, 1);
+
+  await confirmToolChange(page);
+  await expect(page.locator('.program-bar')).toContainText('Fertig', { timeout: 60_000 });
 });
 
 test('SAFETY: „Maschine ausschalten“ schaltet aus, danach ist nichts mehr referenziert', async ({

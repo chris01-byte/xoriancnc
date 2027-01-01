@@ -4,7 +4,7 @@ import type { FaultyFile } from '../faults.ts';
 export const viewFaults: readonly FaultyFile[] = [
   {
     file: 'views/setup-view.tsx',
-    tests: ['setup-view', 'unavailable-functions'],
+    tests: ['setup-view'],
     faults: [
       [
         'Der Nullpunkt entsteht im geltenden System statt im gewählten',
@@ -114,7 +114,7 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Startdialog bleibt über dem laufenden Programm',
-        "  if (starting && program?.state === 'active') setStarting(false);\n",
+        "  if (starting !== null && program?.state === 'active') setStarting(null);\n",
         '',
       ],
       [
@@ -140,7 +140,7 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Start geht ohne Startdialog',
-        'onPress={() => setStarting(true)}',
+        "onPress={() => setStarting('program')}",
         "onPress={() => send('program.start', {})}",
       ],
       [

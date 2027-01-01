@@ -1,9 +1,6 @@
 import { statusFieldNames, type Activity, type StatusData } from '../api/protocol';
 import type { MachineStoreState } from './machine-store';
 
-/** Werte aus common.schema.json#/$defs/unavailable_function, die diese UI anbietet. */
-export type UnavailableFunction = 'dry_run';
-
 /** Liefert den Status, solange seine Werte noch jemand sehen darf. */
 export function visibleStatus({
   connection,
@@ -24,17 +21,6 @@ export function readyStatus(status: StatusData | null): StatusData | null {
 /** Nennt die Felder, die der Service gerade nicht lesen kann. */
 export function unreadableFields(status: StatusData | null) {
   return status === null ? [] : statusFieldNames.filter((name) => !(name in status));
-}
-
-/**
- * Meldet, ob der Service eine Funktion laut Status in jedem Zustand ablehnt. Ist seine Liste nicht
- * lesbar, gilt jede als gesperrt.
- */
-export function isFunctionUnavailable(
-  status: StatusData | null,
-  name: UnavailableFunction,
-): boolean {
-  return status !== null && (status.unavailable_functions?.includes(name) ?? true);
 }
 
 interface Rule {

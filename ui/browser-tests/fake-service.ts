@@ -35,7 +35,10 @@ export class FakeService {
   /** Eigene Antworten je Kommando. `null` heißt: Der Service bleibt stumm. */
   public readonly answers: Partial<Record<CommandAction, Answer>> = {
     'tool.table.get': ({ id }) => ({ ...acceptedResponse(id), data: toolTable }),
-    'program.check': ({ id }) => ({ ...acceptedResponse(id), data: programCheck }),
+    'program.check': ({ id, params: { mode } }) => ({
+      ...acceptedResponse(id),
+      data: { ...programCheck, mode },
+    }),
   };
   /** Der Text jedes gespeicherten Programms. */
   public readonly programs: Record<string, string> = { 'halterung.ngc': program.join('\n') };

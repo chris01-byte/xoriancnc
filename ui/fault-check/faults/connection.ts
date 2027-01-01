@@ -427,7 +427,7 @@ export const connectionFaults: readonly FaultyFile[] = [
   },
   {
     file: 'state/action-availability.ts',
-    tests: ['action-availability', 'unavailable-functions', 'connection'],
+    tests: ['action-availability', 'connection'],
     faults: [
       [
         'Zu alte Werte bleiben zu sehen',
@@ -443,11 +443,6 @@ export const connectionFaults: readonly FaultyFile[] = [
         'Unlesbare Referenz gilt als referenziert',
         '(homed !== undefined && homed.x && homed.y && homed.z)',
         '(homed === undefined || (homed.x && homed.y && homed.z))',
-      ],
-      [
-        'Unlesbare Sperrliste gibt alles frei',
-        '?.includes(name) ?? true',
-        '?.includes(name) ?? false',
       ],
       ['Stopp geht nur mit Verbindung', '    stop: true,\n', '    stop: status !== null,\n'],
       [

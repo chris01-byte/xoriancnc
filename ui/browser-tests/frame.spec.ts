@@ -6,6 +6,7 @@ import {
   acceptedResponse,
   baseStatus,
   probeStatus,
+  programCheck,
   rejectedResponse,
   toolChangeStatus,
   toolTable,
@@ -29,6 +30,31 @@ const screens = {
 type Screen = (typeof screens)[keyof typeof screens];
 
 const loaded = withProgram({ name: 'halterung.ngc' });
+
+/** Ein Probelauf im Einzelsatz, der mit einem anderen Werkzeug rechnet, als steckt. */
+const rehearsing = withProgram(
+  {
+    name: 'grundplatte-oben-mit-allen-bohrungen-v3-neu.ngc',
+    state: 'active',
+    mode: 'z_locked',
+    line: 12345,
+    total_lines: 54321,
+    progress: 0.25,
+    remaining_seconds: 5400,
+    single_block: true,
+  },
+  {
+    activity: 'program',
+    position: {
+      ...baseStatus.position,
+      machine: { x: 123.5, y: 80, z: -119.875 },
+      work: { x: 63.5, y: 20, z: -119.875 },
+    },
+    spindle: { ...baseStatus.spindle, rpm_set: 0 },
+    tool: { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 141.5 },
+    z_lock: { machine_mm: -0.25, program_tool: 12 },
+  },
+);
 
 const measures = { length_mm: 48.123, diameter_mm: 5.987, x_mm: 0.1, y_mm: 0 };
 const zero = { x: -212.345, y: 123.456, z: -61.254, rotation_deg: 12.5 };
@@ -132,6 +158,26 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await openView(page, 'Ausführen');
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await expect(page.getByText('Start gesperrt')).toBeVisible();
+    return service;
+  },
+  Probelauf: async (page) => {
+    const service = await FakeService.open(page, loaded);
+    await openView(page, 'Ausführen');
+    await button(page, 'Probelauf').click();
+    await expect(page.getByText('X und Y fahren wirklich.')).toBeVisible();
+    await expect(page.getByText('im Probelauf gesperrt')).toBeAttached();
+    return service;
+  },
+  'Sicher anfahren': async (page) => {
+    const service = await FakeService.open(page, loaded);
+    service.answers['program.check'] = ({ id, params: { mode } }) => ({
+      ...acceptedResponse(id),
+      data: { ...programCheck, mode, first_cut: { x_mm: -112.345, y_mm: 212.345 } },
+    });
+    await openView(page, 'Ausführen');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await button(page, 'Sicher anfahren').click();
+    await expect(button(page, 'Anfahren und starten')).toBeVisible();
     return service;
   },
   'Werkzeug anlegen': async (page) => {
@@ -345,6 +391,16 @@ for (const [name, { height, width }] of Object.entries(readingScreens)) {
   });
 }
 
+/** Ein kurzer Text ist da, nichts verdeckt ihn, und er ist nicht abgeschnitten. */
+async function expectToRead(told: Locator): Promise<void> {
+  await expect(told).toBeVisible();
+  await told.scrollIntoViewIfNeeded();
+  const text = await told.innerText();
+  expect(await hiddenPartsOf(told), text).toEqual([]);
+  const isCut = await told.evaluate((box) => box.scrollWidth > box.clientWidth + 1);
+  expect(isCut, text).toBe(false);
+}
+
 /** Welche Stellen eines Hinweises gerade etwas verdeckt oder außerhalb des Bildes liegen. */
 function hiddenPartsOf(note: Locator): Promise<string[]> {
   return note.evaluate((element) => {
@@ -392,25 +448,50 @@ for (const [name, size] of Object.entries(screens)) {
         probing: limited,
         tool,
       });
-      const expectToRead = async (text: string) => {
-        const told = page.getByText(text).first();
-        await expect(told).toBeVisible();
-        await told.scrollIntoViewIfNeeded();
-        expect(await hiddenPartsOf(told), text).toEqual([]);
-        const isCut = await told.evaluate((box) => box.scrollWidth > box.clientWidth + 1);
-        expect(isCut, text).toBe(false);
-      };
-      await expectToRead('Simulator');
-      await expectToRead('Z passt nicht zu T1');
-      await expectToRead('beim Nullen 150.125');
-      await expectToRead('Bis feststeht, was steckt, höchstens 120 mm/min');
+      for (const text of [
+        'Simulator',
+        'Z passt nicht zu T1',
+        'beim Nullen 150.125',
+        'Bis feststeht, was steckt, höchstens 120 mm/min',
+      ]) {
+        await expectToRead(page.getByText(text).first());
+      }
       for (const [touching, says] of [
         ['probe', 'Taster berührt etwas: wegfahren'],
         ['toolsetter', 'Messtaster gedrückt: wegfahren'],
       ] as const) {
         service.show({ probing: { ...limited, touching } });
-        await expectToRead(says);
+        await expectToRead(page.getByText(says).first());
       }
+      await expectNothingSticksOut(page);
+    });
+
+    test('SAFETY: Was im Probelauf gilt, ist ganz zu lesen', async ({ page }) => {
+      await FakeService.open(page, rehearsing);
+      await openView(page, 'Ausführen');
+      const bar = page.locator('.program-bar');
+      for (const told of [
+        page.locator('.state-field strong'),
+        bar.getByText('Probelauf', { exact: true }),
+        bar.getByText('Einzelsatz', { exact: true }),
+        page.getByText('Z nur gerechnet'),
+        page.getByText('gesperrt bei Maschine -0.250'),
+        page.getByText('Programm: T12, Länge 141.500'),
+      ]) {
+        await expectToRead(told);
+      }
+      // Darüber reicht, unsichtbar, die Fläche des Reglers.
+      await expect(
+        page.locator('.technology').getByText('gesperrt', { exact: true }),
+      ).toBeVisible();
+      // Was Z wirklich tut, steht unter der Zahl und nicht darauf.
+      const calculated = (await page.getByLabel('Istwert Z').boundingBox())!;
+      const held = (await page.getByText('gesperrt bei Maschine').boundingBox())!;
+      expect(held.y).toBeGreaterThanOrEqual(calculated.y + calculated.height - 0.5);
+      // Vom Namen des Programms bleibt etwas übrig, und daneben ragt nichts hinaus.
+      const name = (await bar.locator('.program-bar__name').boundingBox())!;
+      expect(name.width).toBeGreaterThan(60);
+      expect(await bar.evaluate((box) => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
       await expectNothingSticksOut(page);
     });
 
@@ -449,8 +530,8 @@ for (const [name, size] of Object.entries(screens)) {
     test('SAFETY: Was die Maschine tut, ist immer ganz zu lesen', async ({ page }) => {
       const service = await FakeService.open(page);
       const field = page.locator('.state-field');
-      for (const [activity, spindle, sentence] of sentences) {
-        service.show({ activity, spindle: { ...baseStatus.spindle, ...spindle } });
+      for (const [activity, spindle, sentence, z_lock = null] of sentences) {
+        service.show({ activity, spindle: { ...baseStatus.spindle, ...spindle }, z_lock });
         await expect(field).toContainText(sentence);
         const isCut = await field.evaluate((box) =>
           [...box.querySelectorAll('strong, div > span')].some(
@@ -484,11 +565,22 @@ for (const [name, size] of Object.entries(screens)) {
 }
 
 /** Die längsten Sätze des Zustandsfelds. */
-const sentences: readonly [Activity, Partial<StatusFields['spindle']>, string][] = [
+const sentences: readonly [
+  Activity,
+  Partial<StatusFields['spindle']>,
+  string,
+  StatusFields['z_lock']?,
+][] = [
   ['idle', { at_rest: null }, 'Achsen stehen, Spindel aus oder im Auslauf'],
   ['jogging', { at_rest: null }, 'Achse fährt, Spindel aus oder im Auslauf'],
   ['program', { direction: 'cw', at_rest: true }, 'Achsen fahren, Spindel ein, aber steht'],
   ['homing', { at_rest: false }, 'Achsen fahren, Spindel läuft noch aus'],
+  [
+    'program',
+    { at_rest: null },
+    'X und Y fahren, Spindel aus oder im Auslauf',
+    { machine_mm: 0, program_tool: 1 },
+  ],
   ['off', { at_rest: false }, 'Vorsicht, die Spindel dreht noch'],
   ['off', {}, 'Unter „Einrichten“ einschalten'],
 ];

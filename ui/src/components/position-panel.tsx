@@ -25,10 +25,11 @@ export function PositionPanel({ mode, onChoose, status }: PositionPanelProps) {
   // Sie bleibt nach einem „Stopp“ stehen und gilt für alles, was danach kommt.
   const isShifted = mode === 'work' && status?.position?.shifted === true;
   const doubt = mode === 'work' ? (status?.position?.z_doubt ?? null) : null;
+  const lock = status?.z_lock ?? null;
   // SAFETY: Whoever wants to try something without danger has to see whether a real machine moves.
   // They had named the simulator at the start, and the last profile was in force (B-263).
   const isSimulated = status?.link?.hostmot2 === 'sim';
-  const isTold = doubt !== null || isShifted;
+  const isTold = doubt !== null || isShifted || lock !== null;
 
   return (
     <Pane
@@ -36,6 +37,9 @@ export function PositionPanel({ mode, onChoose, status }: PositionPanelProps) {
         // SAFETY: Nobody may take a distance for a position on the workpiece.
         mode === 'measured' ? (
           <mark data-tone="action">{de.dro.distanceOnly}</mark>
+        ) : lock !== null ? (
+          // SAFETY: The program says -60 and she stands at the very top. Nobody may rely on it.
+          <mark>{de.dro.zCalculated}</mark>
         ) : doubt !== null ? (
           // SAFETY: Z said 5, and the tip stood 4 mm in the part. In MDI nobody asks about that.
           <mark>{interpolate(de.dro.zDoubt, { tool: doubt.tool })}</mark>
@@ -63,7 +67,11 @@ export function PositionPanel({ mode, onChoose, status }: PositionPanelProps) {
             {textOf(position, axis)}
           </output>
           <small>
-            {de.dro.dtg} {textOf(rest, axis)}
+            {axis === 'z' && lock !== null ? (
+              <mark>{interpolate(de.dro.zHeld, { z: formatPosition(lock.machine_mm) })}</mark>
+            ) : (
+              `${de.dro.dtg} ${textOf(rest, axis)}`
+            )}
           </small>
         </div>
       ))}

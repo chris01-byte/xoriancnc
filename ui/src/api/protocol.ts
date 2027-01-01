@@ -32,6 +32,8 @@ export const activities = [
 ] as const;
 /** Das geladene Programm und was aus seinem letzten Lauf geworden ist. */
 export const programStates = ['none', 'loaded', 'active', 'finished', 'aborted', 'failed'] as const;
+/** Laufart eines Programms (ADR-0032): von hier aus, als Probelauf oder mit „Sicher anfahren“. */
+export const runModes = ['normal', 'z_locked', 'safe_approach'] as const;
 /** Was seit dem Laden aus der gespeicherten Datei geworden ist. */
 export const sourceStates = ['unchanged', 'changed', 'deleted'] as const;
 export const toolTypes = ['end_mill', 'drill', 'face_mill', 'probe', 'other'] as const;
@@ -54,6 +56,7 @@ export type MachinePowerState = 'estop' | 'off' | 'on';
 export type MachineMode = 'manual' | 'auto' | 'mdi';
 export type Activity = (typeof activities)[number];
 export type ProgramState = (typeof programStates)[number];
+export type RunMode = (typeof runModes)[number];
 export type SourceState = (typeof sourceStates)[number];
 export type DroMode = 'machine' | 'work' | 'dtg';
 export type ToolType = (typeof toolTypes)[number];
@@ -251,6 +254,17 @@ export interface Origins {
 }
 
 /** Alles, was der Status sagen kann. */
+/**
+ * Der Echtzeitteil hält Z gerade fest, und nichts im Programm bewegt es. `position` nennt dann, was
+ * das Programm verlangt.
+ */
+export interface ZLock {
+  /** Dort steht Z wirklich, in Maschinenkoordinaten. */
+  machine_mm: number;
+  /** Mit diesem Werkzeug rechnet das Programm gerade, 0 für keines. In der Spindel bleibt `tool`. */
+  program_tool: number;
+}
+
 export interface StatusFields {
   activity: Activity;
   machine_state: MachinePowerState;
@@ -269,6 +283,7 @@ export interface StatusFields {
     /** Ab hier zählt `measured`, in Maschinenkoordinaten. */
     measured_from: Position | null;
   };
+  z_lock: ZLock | null;
   active_wcs: Wcs;
   origins: Origins;
   tool: {
@@ -306,6 +321,8 @@ export interface StatusFields {
   };
   program: {
     state: ProgramState;
+    /** Laufart des jetzigen oder letzten Laufs, `null` vor dem ersten. */
+    mode: RunMode | null;
     name: string | null;
     line: number | null;
     total_lines: number | null;
@@ -360,11 +377,6 @@ export interface StatusFields {
   /** `null`, solange sich niemand eine Höhe gemerkt hat. */
   length_reference: LengthReference | null;
   profile_activation: ProfileActivationStatus | null;
-  /**
-   * Funktionen, die der Service in jedem Zustand ablehnt (`not_available`).
-   * Unbekannte Namen eines neueren Service bleiben zulässig und ohne Wirkung.
-   */
-  unavailable_functions: string[];
   access: {
     role: AccessRole;
     /** Ob andere Geräte zusehen können und unter welcher Adresse. Zu lesen mit `readNetwork`. */
@@ -693,6 +705,7 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   mode: (value) => isOneOf(value, ['manual', 'auto', 'mdi']),
   homed: isHomedFlags,
   position: isPositionGroup,
+  z_lock: (value) => value === null || isZLock(value),
   active_wcs: (value) => isOneOf(value, wcsValues),
   origins: isOrigins,
   tool: isTool,
@@ -712,7 +725,6 @@ const statusFields: Record<StatusFieldName, (value: unknown) => boolean> = {
   tool_table_checksum: isTextOrNull,
   length_reference: (value) => value === null || isLengthReference(value),
   profile_activation: (value) => value === null || isActivation(value),
-  unavailable_functions: isStringArray,
   access: isAccess,
 };
 
@@ -808,6 +820,10 @@ function isZDoubt(value: unknown): value is ZDoubt {
   );
 }
 
+function isZLock(value: unknown): value is ZLock {
+  return isRecord(value) && isNumber(value.machine_mm) && isCount(value.program_tool);
+}
+
 function isOrigins(value: unknown): value is Origins {
   return (
     isRecord(value) &&
@@ -878,6 +894,7 @@ function isProgram(value: unknown): value is StatusFields['program'] {
   return (
     isRecord(value) &&
     isOneOf(value.state, programStates) &&
+    (value.mode === null || isOneOf(value.mode, runModes)) &&
     (value.name === null || typeof value.name === 'string') &&
     (value.line === null || (Number.isInteger(value.line) && (value.line as number) >= 1)) &&
     (value.total_lines === null ||

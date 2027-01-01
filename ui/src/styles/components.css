@@ -369,6 +369,7 @@
   font-weight: 600;
 }
 
+.position mark,
 .technology mark,
 .tool-table mark,
 .modes mark {
@@ -376,6 +377,12 @@
   background: var(--color-caution);
   color: var(--color-caution-text);
   font-weight: 600;
+}
+
+/* Nicht höher als der Restweg, den es ersetzt. Sonst verdeckte es die Zahl darüber. */
+.position mark {
+  display: inline-block;
+  padding-block: 0;
 }
 
 /* Regler. Fassen lässt sich nur der Griff, siehe override-slider.tsx. Seine Fläche ist breiter als
