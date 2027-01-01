@@ -73,7 +73,8 @@ Das Programm dafür nennt `G55` statt `G54`. So bleibt jedes Teil, wo es ist.
 > [!CAUTION]
 > **Sind die Teile verschieden hoch,** steht das Werkzeug nach dem einen vielleicht noch über dem hohen. Beginnt das
 > nächste Programm mit `G0 Z5`, kommt es genau dort herunter: mitten in das hohe Teil. Dass Z dazwischen ganz oben war,
-> hilft nicht. Sicher beginnt ein Programm mit `G53 G0 Z0`, dann `G0 X… Y…`, und erst danach `G0 Z5`.
+> hilft nicht. Sicher beginnt ein Programm mit `G53 G0 Z0`, dann `G0 X… Y…`, und erst danach `G0 Z5`. Für jedes andere
+> gibt es im Startdialog [„Sicher anfahren“](programme.md#sicher-anfahren).
 
 Die Steuerung merkt sich, wo auf dem Tisch schon ein Programm gefräst oder jemand genullt hat und wie hoch es dort frei
 war, auch über das Ausschalten hinaus. Führt der Weg des nächsten Programms tiefer daran vorbei, fragt der Startdialog
@@ -81,9 +82,9 @@ und nennt das Programm, das dort war:
 
 ![Der Startdialog fragt nach einem höheren Teil](bilder/startdialog-hohes-teil.png)
 
-- **Steht das Teil noch da:** abbrechen, Z **ganz** nach oben fahren, X und Y über das Teil stellen, das jetzt dran ist,
-  und neu prüfen. Kommt der Weg erst mitten im Programm daran vorbei oder von einem festen Platz zum Werkzeugwechsel,
-  steht das dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm oder im CAM eine größere Sicherheitshöhe. Das gilt auch
+- **Steht das Teil noch da:** [„Sicher anfahren“](programme.md#sicher-anfahren) wählen. Die Maschine fährt dann zuerst ganz
+  nach oben und über das Teil, das jetzt dran ist. Kommt der Weg erst mitten im Programm daran vorbei oder von einem
+  festen Platz zum Werkzeugwechsel, hilft das nicht, und es steht dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm oder im CAM eine größere Sicherheitshöhe. Das gilt auch
   für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz nach oben.
 - **Ist es weg, oder ist dort sicher Platz:** bestätigen. Auf demselben Weg fragt der Dialog danach nicht mehr, bis dort
   wieder jemand fräst oder nullt.

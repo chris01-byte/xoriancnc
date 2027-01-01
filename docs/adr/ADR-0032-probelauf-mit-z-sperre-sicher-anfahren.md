@@ -92,6 +92,8 @@ Laufart, und starten lässt sich nur mit derselben.
 - Ebenso eines, dessen Achse im Takt der Spindel fährt (`G33`, `G33.1`, `G76`, `G95`). Sie steht, und die Achse wartete
   ohne Ende.
 - Suchfahrten finden nichts. Der Dialog sagt, dass ein Programm mit `G38.2` dort endet.
+- SAFETY: Steckt der Taster oder kann er stecken, gibt es keinen Probelauf. Beim echten Start käme er mit dem ersten `M6`
+  heraus. Hier wechselt niemand, und X und Y führen ihn so schnell wie sonst an jedem Spannmittel vorbei.
 
 Der Service merkt sich aus einem Probelauf nichts: kein Teil auf dem Tisch, keine bestätigte Höhe, kein bestätigter
 Nullpunkt. SAFETY: Gesehen hat der Bediener nur X und Y.

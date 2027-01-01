@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
-| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-9 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-12 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
 | Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
 | Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
 | Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
@@ -616,7 +616,7 @@ der Rechnung, nicht die eines echten Tasters. Ein Abbruch hielt die Achse nach
 
 ### J. Probelauf
 
-**Behebt** B-01, B-18, B-22 · **Paket** LP-12 · **Nachweis** P08, P13
+**Behebt** B-01, B-18, B-22 · **Paket** LP-12 · **Nachweis** P08, P13, umgesetzt am 01.01.2027 (ADR-0032)
 
 | Weg | Hält er, was er verspricht? | Urteil |
 |---|---|---|
@@ -656,6 +656,20 @@ Sprung. Auch an der Kartenattrappe wurde kein Z-Schritt ausgegeben.
 Vorschau. X und Y fahren wirklich: Spannmittel, die bis zur obersten Z-Stellung
 reichen, werden getroffen. Suchfahrten im Programm finden keinen Kontakt, darauf
 weist die Startprüfung hin.
+
+**Was bei der Umsetzung dazukam**
+
+- **Werkzeuge wechselt im Probelauf niemand.** Der Maschinenprozess bestätigt jeden Wechsel selbst und sagt es. Danach
+  nennt er LinuxCNC wieder das Werkzeug, das wirklich steckt. Ohne das rechnete das nächste Programm mit der Länge des
+  einen und fräste mit dem anderen.
+- **Der Vorschub wartet nicht auf die gesperrte Spindel.** An einer Karte stünde der Probelauf sonst beim ersten `G1`.
+- **Die Startprüfung rechnet von dort, wo der Probelauf beginnt**, und sperrt Programme, die ihre Höhe von dort aus
+  zählen, wo das Werkzeug beim Start steht. Der Nullpunkt läge danach ganz oben.
+- **Aus einem Probelauf lernt der Service nichts.** Kein Teil gilt danach als gefräst und kein Nullpunkt als gesehen.
+- **Mit dem Taster in der Spindel** gibt es keinen.
+- **„Sicher anfahren“ (E14)** ist die dritte Laufart: Z ganz nach oben, dann X und Y über den ersten Schnitt, und erst dort
+  beginnt das Programm. Die Vorschau sagt, wo das ist. Der Service rechnet das Programm von beiden Anfängen aus und lehnt
+  ab, wenn es nicht beide Male an derselben Stelle fräst.
 
 ### K. Mesa-Karte, Antriebe, Schalter, Referenzfahrt
 
@@ -981,7 +995,8 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `wcs` | alle neun Systeme bis `g59.3` | sechs | LP-5 |
 | `pending` | worauf die Maschine wartet, beim Werkzeugwechsel mit Nummer, Bezeichnung und seit wann | Ereignisse mit `requires_ack`, `tool_change_request` | LP-5 |
 | `tool_table_checksum` | Kennung der geltenden Werkzeugtabelle | Ereignis `tool_table_changed` | LP-5 |
-| `z_lock` | Z wird gerade festgehalten | `program.dry_run` | LP-12 |
+| `z_lock` | Z wird gerade festgehalten, mit seiner wirklichen Lage und dem Werkzeug, mit dem das Programm rechnet | `program.dry_run` | LP-12 |
+| `program.mode` | Laufart des jetzigen oder letzten Laufs | – | LP-12 |
 
 **Kommandos**
 
@@ -990,8 +1005,8 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `control.restart` | neu, startet LinuxCNC nach einem Ausfall | LP-2 |
 | `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-13, hängt an E7 |
 | `axis.leave_limit` | neu, fährt eine Achse langsam von ihrem Endschalter weg | LP-9 |
-| `program.check` | neu, liefert Prüfergebnis und `check_id` | LP-4 |
-| `program.start` | verlangt `check_id` und `mode` (`normal` oder `z_locked`) statt `dry_run` | LP-4, LP-12 |
+| `program.check` | neu, liefert Prüfergebnis und `check_id`, seit LP-12 für die Laufart `mode` | LP-4, LP-12 |
+| `program.start` | verlangt `check_id` und `mode` (`normal`, `z_locked` oder `safe_approach`) statt `dry_run` | LP-4, LP-12 |
 | `tool_change.confirm` | neu, mit Werkzeugnummer, ersetzt `event.ack` bei `M6` | LP-6 |
 | `wcs.zero_axis` | nennt sein Nullpunktsystem und nimmt eine Zahl | LP-10 |
 | `wcs.history.get`, `wcs.take_back` | neu, Verlauf der Nullpunkte und Zurücknehmen | LP-10 |
@@ -1104,7 +1119,7 @@ schaltet aus und beendet LinuxCNC.
 | 0029 | Profil 2 mit Klemmen | ändert 0003, 0007 und 0015 | LP-9 |
 | 0030 | Daten je Maschine | ändert 0014 und 0018 | LP-10 |
 | 0031 | Antastzyklen mit absoluten Zielen | löst 0019 ab | LP-11 |
-| 0032 | Probelauf mit Z-Sperre | ändert 0020 | LP-12 |
+| 0032 | Probelauf mit Z-Sperre und „Sicher anfahren“ | löst 0020 ab | LP-12 |
 | 0033 | Ubuntu 26.04, Wayland-Kiosk, Update | löst 0017 ab | LP-15 |
 | 0034 | Status Feld für Feld, nachgelieferte Meldungen, Alter der Werte | ergänzt 0002, ändert 0014 und 0016 | LP-5 |
 | 0035 | Fester Rahmen, ein „Stopp", Tastenreihen | ändert 0004, 0027 und 0034 | LP-7 |
@@ -1163,7 +1178,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-9 Profil 2 und Mesa-Generator | **groß** | B-08, B-21, B-26, B-46, B-52, B-54 |
 | LP-10 Nullpunkte, Werkzeuge, Profilstände | mittel | B-29, B-30, B-31, B-41, B-57, B-63, B-118, B-176 |
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56, B-359 bis B-380 |
-| LP-12 Probelauf mit Z-Sperre | klein | B-01, baut die in LP-3 entfernte Funktion neu |
+| LP-12 Probelauf mit Z-Sperre, „Sicher anfahren“ | mittel | B-01, baut die in LP-3 entfernte Funktion neu |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53 |
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
 | LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
@@ -1187,7 +1202,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 
 | Paket | Stand | Was dabei herauskam |
 |---|---|---|
-| LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 entfernen den jeweiligen Eintrag |
+| LP-0 | umgesetzt am 23.12.2026 | Der Service nennt gesperrte Funktionen im Statusfeld `unavailable_functions`. LP-11 und LP-12 haben den jeweiligen Eintrag entfernt, und mit dem letzten das Feld |
 | LP-1 | umgesetzt am 23.12.2026 | Die Tests bemerken 38 statt 21 der 42 absichtlichen Fehler, die übrigen vier liegen in Code, den LP-3, LP-6 und LP-11 ersetzen |
 | LP-2 | umgesetzt am 23.12.2026 | P01, P02 und P06 sind Integrationstests und bestehen, ebenso Meilenstein 2 und 9. Zwei Fehler der Prototypen fielen dabei auf. Zwei unabhängige Gegenprüfungen fanden danach weitere Lücken, alle sind behoben oder unten einem Paket zugeordnet. B-13 kam aus LP-3 dazu |
 | LP-3 | umgesetzt am 24.12.2026 | P03, P04 und P10 sind Integrationstests und bestehen, ebenso alle Meilensteine. B-15 und B-16 kamen aus LP-6 dazu, B-29 zum größten Teil aus LP-10. Zwei unabhängige Gegenprüfungen fanden vier Fahrfehler, die auch auf `main` stecken (B-67 bis B-70). Alle Funde sind behoben oder unten einem Paket zugeordnet |
@@ -1272,8 +1287,6 @@ Hinweise aus LP-3 für die nächsten Pakete:
   Seit LP-8 fragt der Startdialog danach (B-132). Das Zurücklesen der Tabelle muss es auch zeigen.
 - LP-11: Ein Ablauf im Maschinenprozess ist ein Generator in `operations.py`. Scheitert
   er, hält `_conduct` die Maschine an, das gilt auch für jeden neuen.
-- LP-12: Der Eingang „Spindel erlaubt" der Freigabekette ist entfernt, er gehörte zum
-  alten Probelauf. Die Z-Sperre braucht dort einen neuen.
 
 Hinweise aus LP-4 für die nächsten Pakete:
 
@@ -1337,8 +1350,6 @@ Hinweise aus LP-4 für die nächsten Pakete:
   Verlauf muss diesen Fall anzeigen.
 - LP-11: Nach einem `G38` ist der Weg unbekannt. Die Startprüfung verlangt dafür eine
   Bestätigung, eigene Antastabläufe brauchen sie nicht.
-- LP-12: `program.start` hat schon die Laufart `z_locked`. Es fehlt nur, dass der Service
-  sie annimmt.
 - LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
   Änderung kommt eine Rückfrage. Es fehlt die Rückfrage beim Hochladen. Den Wechsel der Ansicht
   übersteht ein Entwurf seit LP-7.
@@ -1418,8 +1429,6 @@ Hinweise aus LP-6 für die nächsten Pakete:
   LP-7 ändert die meisten Ansichten und entscheidet, ob sie dazukommt.
 - LP-7: Verschwindet eine Tafel oder ein Dialog von selbst, bleibt „Stopp" daraus 2 s stehen
   (B-106). Das gilt für jeden `StopButton` von selbst. Ein eigener roter Knopf daneben hätte es nicht.
-- LP-12: Im Probelauf wartet das Programm bei jedem `M6` genauso. Zu entscheiden ist, ob der
-  Bediener dort wirklich wechselt. Die Fahrt nach oben ist dann nur gedacht, Z steht schon oben.
 
 Hinweise aus LP-7 für die nächsten Pakete:
 
@@ -1455,8 +1464,6 @@ Hinweise aus LP-7 für die nächsten Pakete:
 - LP-9: Schaltet ein Referenzschalter, ohne dass etwas fährt, ist sein Draht lose. Das merkt heute nur die offene
   Rückfrage auf einem einzelnen Gerät und die Referenzfahrt selbst. Es gehört in den Maschinenprozess, der die
   Schalter immer sieht, auch nach der Referenzfahrt. Das finge auch den Rest von B-116.
-- LP-11 und LP-12: „Antasten", „Länge messen" und „Probelauf" haben schon ihren Platz in der
-  Tastenreihe. Ein Druck sagt heute, warum es sie noch nicht gibt.
 - LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
   Browser abschalten, ebenso die Blase für Downloads. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
   Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand,
@@ -1574,19 +1581,28 @@ Hinweise aus LP-10 für die nächsten Pakete:
 
 Hinweise aus LP-11 für die nächsten Pakete:
 
-- LP-12: Die Spindel hält der Echtzeitteil selbst zurück, solange der Taster steckt oder stecken kann
-  (`core/machine/probe_signal.py`). Im Zweifel sperrt er. Die Z-Sperre kann denselben Weg gehen.
-- LP-12: Ein Ablauf des Maschinenprozesses schaltet den Regler für den Vorschub mit `M50 P0` ab. Danach stellt ihn der
-  Abgleich aus ADR-0025 wieder her, auch nach einem Abbruch.
 - LP-13: Eine Seite für Taster und Messtaster gehört in den Assistenten. Den Fingertest gibt es schon (`probing.probe.proven`),
   und die Stelle des Messtasters kann er aus dem Istwert übernehmen.
-- LP-12: Steckt vielleicht der Taster, startet kein Programm, das fräst. Ein Probelauf mit gesperrtem Z drückte ihn ebenso
-  seitlich in ein Spannmittel. Die Regel gilt also auch dort.
 - LP-13: Wie weit eine Achse nach einer Berührung wirklich noch fährt, misst man an der Maschine. Ist es mehr als gerechnet,
   stimmt die Beschleunigung im Profil nicht. Das wäre eine Prüfung, die der Assistent selbst machen kann.
 - Eine Länge gleich nach dem Werkzeugwechsel zu messen, mitten im Programm, gibt es nicht. Sie bräuchte einen eigenen Ablauf
   im Wechsel, und die Startprüfung kennt die Länge dann erst im Lauf.
 - LinuxCNC lädt keinen Baustein zweimal. `timedelay` gehört jetzt der Steuerung und fehlt eigenen HAL-Zeilen.
+
+Hinweise aus LP-12 für die nächsten Pakete:
+
+- LP-13: Die Checkliste beginnt den Probelauf mit einer Messuhr an der Z-Achse
+  ([Abschnitt „Probelauf und ‚Sicher anfahren‘“](../service/hardware-inbetriebnahme.md#probelauf-und-sicher-anfahren)). Eine
+  Seite des Assistenten kann denselben Versuch führen: Ob Z steht, liest er aus der Sperre, nur die Messuhr nicht.
+- LP-14: Wo ein Programm zum ersten Mal schneidet, kennt die Vorschau jetzt (`first_cut`). Der Editor könnte die Stelle zeigen.
+- LP-16: Ein Auftrag soll die Laufart vorschlagen, aber nie wählen. „Sicher anfahren“ ist der richtige Vorschlag, sobald
+  mehrere Teile aufgespannt sind.
+- LP-17: Der Baustein `z_lock.py` hält genau ein Gelenk fest. Hat Z zwei Motoren, braucht jedes seine Sperre, und beide müssen
+  zugleich frei werden.
+- LP-18: Mit einem Glasmaßstab an Z bekommt LinuxCNC im Probelauf weiter den gedachten Istwert. Der Maßstab gehört dann vor
+  die Sperre, und die Anzeige der wirklichen Lage liest ihn.
+- LinuxCNC lädt keinen Baustein zweimal. `mux4`, `sum2` und `wcomp` gehören jetzt der Steuerung und fehlen eigenen
+  HAL-Zeilen.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
@@ -1932,7 +1948,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 
 | Nr. | Stufe | Befund | Lösung | Paket | Nachweis | Stand |
 |---|---|---|---|---|---|---|
-| B-01 | S1 | Probelauf fährt auf volle Tiefe, Abheben nach dem Antasten fällt aus | I, J | LP-11, LP-12 | P07, P08 | Antasten behoben, Probelauf erprobt |
+| B-01 | S1 | Probelauf fährt auf volle Tiefe, Abheben nach dem Antasten fällt aus | I, J | LP-11, LP-12 | P07, P08 | behoben |
 | B-02 | S1 | Antasten sucht in die falsche Richtung | I | LP-11 | P07 | behoben |
 | B-03 | S1 | Während der Suchfahrt wirkt kein Stopp der Software | B, I | LP-3, LP-11 | P07 | behoben |
 | B-04 | S1 | Werkzeuglänge hat das falsche Vorzeichen | I | LP-11 | P07 | behoben |
@@ -1949,11 +1965,11 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-15 | S1 | Werkzeugwechsel wird nie erkannt | G | LP-3, LP-6 | P05 | behoben |
 | B-16 | S1 | Enter setzt das Programm fort, auch auf „Programm stoppen“ | G, L | LP-6 | – | behoben (vorgezogen) |
 | B-17 | S1 | Stopp-Knopf nur in einer Ansicht und dort nicht sichtbar | L | LP-7 | `frame.spec.ts` | behoben |
-| B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
+| B-18 | S1 | Kennzeichnung „PROBELAUF“ verschwindet sofort | J | LP-3, LP-12 | P08 | behoben |
 | B-19 | S1 | Jede offene Webseite kann die Maschine fahren | M | LP-8 | `machine-access.spec.ts`, `test_access.py` | behoben |
 | B-20 | S1 | Nach Not-Aus gilt die abgesunkene Z-Achse als referenziert | D, K | LP-3 | P10 | behoben |
 | B-21 | S1 | Mesa-Generat ohne Schutz- und Zeitwerte | C, K | LP-9 | P13, `test_mesa_machine.py` | behoben |
-| B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben, Probelauf mit LP-12 |
+| B-22 | S1 | Spindel kann nach einem Probelauf durch „Achse nullen“ anlaufen | J | LP-3, LP-12 | P08 | behoben |
 | B-23 | S2 | Maschine lässt sich nicht einschalten (`EMCIO` fehlt) | A | LP-2 | P01 | behoben |
 | B-24 | S2 | Start bricht nach 15 Sekunden ab | A | LP-2 | P01 | behoben |
 | B-25 | S2 | Nach jedem Programmlauf ist die Bedienung gesperrt | D | LP-3 | P04 | behoben |

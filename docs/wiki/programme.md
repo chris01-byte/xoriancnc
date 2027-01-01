@@ -11,6 +11,8 @@ Seite nennt, was XorianCNC davon annimmt, was es ablehnt und warum.
 - [Befehle](#befehle)
 - [Was gesperrt ist](#was-gesperrt-ist)
 - [Der Startdialog](#der-startdialog)
+- [Sicher anfahren](#sicher-anfahren)
+- [Probelauf](#probelauf)
 - [Im Lauf](#im-lauf)
 - [Nach dem Ende](#nach-dem-ende)
 
@@ -112,7 +114,8 @@ G0 Z5          (erst jetzt hinab)
 
 Beginnt es stattdessen mit `G0 Z5`, kommt es dort herunter, wo das Werkzeug gerade steht. Sind zwei verschieden hohe
 Teile aufgespannt, ist das vielleicht mitten im hohen. Der Startdialog fragt dann, soweit er weiß,
-[was auf dem Tisch steht](nullpunkte-und-werkzeuge.md#mehrere-teile).
+[was auf dem Tisch steht](nullpunkte-und-werkzeuge.md#mehrere-teile). Mit [„Sicher anfahren“](#sicher-anfahren) fährt
+die Maschine vorher selbst ganz nach oben und über das Teil.
 
 > [!CAUTION]
 > Nach einem Neustart ist die Längenkorrektur aus, und LinuxCNC weiß nicht mehr, welches Werkzeug steckt. Der Nullpunkt
@@ -192,7 +195,7 @@ Der Dialog nennt Zeile und Grund. Die ganze Liste steht unter
 
 So sieht es aus, wenn etwas zu bestätigen ist. **„Programm starten“** geht erst, wenn jedes Häkchen gesetzt ist:
 
-![Der Startdialog mit drei Fragen](bilder/startdialog-fragen.png)
+![Der Startdialog mit mehreren Fragen](bilder/startdialog-fragen.png)
 
 Am häufigsten kommen diese:
 
@@ -202,14 +205,15 @@ Am häufigsten kommen diese:
 | Ein Werkzeug steht nicht in der Tabelle | In der Ansicht **„Werkzeuge“** anlegen |
 | Ein Werkzeug hat die Länge 0 | Länge messen und eintragen. Wer damit Z gesetzt hat, setzt Z danach neu. Mit einem einzigen Werkzeug ohne `G43` fragt der Dialog nur einmal nach jedem Neustart |
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
-| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. Abbrechen, Z nach oben fahren, neu prüfen |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z nach oben fahren, neu prüfen |
 | Z in G54 ist mit T… genullt. Da war es … mm lang, jetzt sind es … mm | Jemand hat die Länge seither um mehr als 0,5 mm kürzer eingetragen oder unter „Vergleichen“ die Maße der Tabelle genommen. Ist es noch derselbe Fräser, stimmt entweder die Länge nicht oder der Nullpunkt, und er kommt zu tief. Abbrechen, Z mit diesem Werkzeug neu setzen, neu prüfen. Steckt unter der Nummer ein anderer, kürzerer Fräser, bestätigen |
-| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. [Steht das Teil noch da](nullpunkte-und-werkzeuge.md#mehrere-teile), abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Ist es weg, bestätigen. Selten fragt der Dialog danach, wenn jedes Teil in X, Y und Z neu genullt wird und jedes Programm mit `G53 G0 Z0`, dann `G0 X… Y…` beginnt |
+| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. [Steht das Teil noch da](nullpunkte-und-werkzeuge.md#mehrere-teile), [„Sicher anfahren“](#sicher-anfahren) wählen. Ist es weg, bestätigen. Selten fragt der Dialog danach, wenn jedes Teil in X, Y und Z neu genullt wird und jedes Programm mit `G53 G0 Z0`, dann `G0 X… Y…` beginnt |
 | An einer Kante dieses Teils stand die Spitze beim Nullen höher, als dieses Programm darüber fährt | Meist ist das neue Teil höher als das vorige, und Z ist noch nicht neu genullt. Abbrechen, Z an diesem Teil nullen, neu prüfen |
-| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher. Vielleicht hat das Programm zwei verschieden hohe Teile, und das Werkzeug steht vom letzten Mal über dem hohen. Abbrechen, Z **ganz** nach oben und dann X und Y über das erste Teil fahren, neu prüfen |
+| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher. Vielleicht hat das Programm zwei verschieden hohe Teile, und das Werkzeug steht vom letzten Mal über dem hohen. [„Sicher anfahren“](#sicher-anfahren) wählen |
 | Hier fährt es über ein Teil, an dem es davor selbst gefräst hat | Das Programm hat zwei verschieden hohe Teile, und nach dem ersten fährt es gleich auf die Höhe des zweiten. So passiert es leicht, wenn man zwei Programme hintereinander kopiert. Im Programm vor `G55` ein `G53 G0 Z0` einfügen und neu laden |
 | Der Service weiß nicht, was auf dem Tisch steht | So ist es beim allerersten Programm, nach einem Update, einem Stromausfall oder wenn mehr als 60 Teile dazugekommen sind. Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Er fragt das nur einmal |
-| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
+| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
+| „Sicher anfahren“ oder ein Probelauf geht hier nicht | Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, oder es schneidet nirgends. [Warum das nicht geht](#sicher-anfahren) |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |
 | Das Programm arbeitet in G54, von Hand gewählt oder gesetzt ist zuletzt G55 | Das Programm wählt sein Koordinatensystem selbst, und der Nullpunkt ist vielleicht im falschen gesetzt. Ist er aus Versehen in G55 gelandet, stimmt auch G55 nicht mehr. Dann beide neu setzen |
@@ -248,6 +252,79 @@ ungültig, und der Dialog verlangt eine neue.
 Längen in der Tabelle stimmen und ob Vorschub und Drehzahl zum Werkstoff passen. Ob der Fräser frei steht,
 schließt sie nur aus dem Programm. **Vor jedem Start selbst hinsehen.**
 
+## Sicher anfahren
+
+![Der Startdialog mit der Wahl „Sicher anfahren“](bilder/sicher-anfahren.png)
+
+Die meisten Programme beginnen mit `G0 Z5`. Der Fräser kommt dann dort herunter, wo er gerade steht, und fährt erst
+danach zu seinem Teil. Steht er noch über einem höheren Teil, fährt er hinein.
+
+Im Startdialog lässt sich deshalb wählen, wie die Maschine zum Programm kommt:
+
+| Wahl | Was geschieht |
+|---|---|
+| **„Von hier aus“** | Das Programm beginnt sofort, dort, wo das Werkzeug steht |
+| **„Sicher anfahren“** | Zuerst fährt Z ganz nach oben. Dann fahren X und Y über die Stelle, an der das Programm zum ersten Mal schneidet. Erst dort beginnt es |
+
+Der Dialog nennt die Stelle und prüft noch einmal, jetzt von dort aus. Gut die Hälfte der Fragen nach anderen Teilen
+fällt damit weg. Was er dann noch fragt, liegt mitten im Programm. **„Anfahren und starten“** fährt los.
+
+> [!CAUTION]
+> **Nach oben muss das Werkzeug frei sein.** Z fährt gerade hinauf, gleich was über dem Fräser ist. Steckt etwa ein
+> T-Nutenfräser in seiner Nut, zuerst von Hand herausfahren.
+
+**Nicht bei jedem Programm geht das:**
+
+- Zählt es von dort aus, wo das Werkzeug beim Start steht, fräste es von woanders an einer anderen Stelle. Das sind
+  Programme mit `G91`, `G92` oder `G10 L20` am Anfang. Der Dialog sagt es, und man fährt von Hand dorthin.
+- Schneidet es nirgends oder lässt es sich nicht vorausberechnen, gibt es die Wahl gar nicht.
+
+## Probelauf
+
+![Ein Probelauf: Z ist gesperrt, X und Y fahren](bilder/probelauf.png)
+
+Ein Probelauf fährt ein Programm ab, ohne zu fräsen. Z fährt ganz nach oben und bleibt dort gesperrt. X und Y fahren wie
+im echten Lauf. Spindel und Kühlung bleiben aus. So sieht man vor dem ersten Span, ob das Programm an der richtigen
+Stelle arbeitet.
+
+1. Nullpunkt setzen und das Programm laden, so wie sonst auch.
+2. In der Ansicht **„Ausführen“** die Taste **„Probelauf“** drücken. Der Dialog prüft das Programm.
+3. **„Probelauf starten“** drücken. Zuerst fährt Z nach oben. Steht oben links **„Probelauf“**, ist Z gesperrt, und X und
+   Y fahren los.
+4. Am Ende steht beim Programm **„Nur geprobt“**. Gefräst ist nichts. Der echte Lauf beginnt wie immer mit **„Start“**.
+
+![Der Dialog vor einem Probelauf](bilder/probelauf-dialog.png)
+
+| Ein Probelauf zeigt | Er zeigt nicht |
+|---|---|
+| wo das Programm in X und Y arbeitet und in welcher Reihenfolge | wie tief es geht. Das zeigt nur die Bahnvorschau |
+| ob das Werkzeug, das steckt, ganz oben über alle Spannmittel hinwegkommt | ob ein längeres das auch täte, und ob der Fräser unten frei ist |
+| dass LinuxCNC das Programm bis zum Ende ausführt | ob Werkzeuglänge, Drehzahl und Vorschub stimmen |
+
+> [!CAUTION]
+> **X und Y fahren wirklich, auch im Eilgang.** Was bis zum Werkzeug hinaufreicht, wird getroffen. Hände weg von der
+> Maschine.
+
+Was dabei anders ist als im echten Lauf:
+
+- **Die Istwerte:** In Z steht groß, was das Programm verlangt. Darunter steht gelb, wo die Achse wirklich ist, und oben
+  **„Z nur gerechnet“**.
+- **Werkzeuge wechselt niemand.** Das Programm läuft weiter, und eine Meldung nennt jedes, das jetzt dran wäre. Am
+  Bildschirm bleibt stehen, was wirklich steckt.
+- **Pause, Einzelsatz, Regler und „Stopp“** wirken wie immer. Auch nach einem Not-Aus mitten im Probelauf bleibt Z, wo es
+  ist.
+
+Was er nicht beantwortet: Nach Längen, Drehzahlen und Nachbarteilen fragt der echte Start danach genauso wie sonst.
+Und setzt ein Programm selbst einen Nullpunkt, gilt er auch nach einem Probelauf.
+
+**Kein Probelauf geht,**
+
+- solange der Taster in der Spindel steckt oder stecken kann. Er führe sonst mit vollem Tempo an allem vorbei;
+- wenn das Programm seine Höhe von dort aus zählt, wo das Werkzeug beim Start steht (`G91`, `G92 Z…`, `G10 L20 Z…`);
+- mit Gewinden im Takt der Spindel (`G33`, `G33.1`, `G76`, `G95`), denn sie steht.
+
+Tastet ein Programm mit `G38.2` an, endet der Probelauf dort: Ganz oben berührt der Taster nichts.
+
 ## Im Lauf
 
 - **Gefahren wird die Kopie vom Laden.** Wer das Original ändert, muss neu laden.
@@ -270,6 +347,7 @@ Programm damit, [fragt der Startdialog](nullpunkte-und-werkzeuge.md#was-ein-prog
 > [!CAUTION]
 > **Vor einem neuen Start zuerst Z ganz nach oben fahren.** Das Programm beginnt wieder mit der ersten Zeile, und zwar dort, wo
 > die Achsen gerade stehen. Steckt der Fräser noch im Material, fährt er quer durch das Werkstück. Der Startdialog fragt so
-> lange danach, bis Z einmal ganz oben war. Wo das Werkstück ist, weiß er nicht.
+> lange danach, bis Z einmal ganz oben war. Wo das Werkstück ist, weiß er nicht. Am einfachsten geht es mit
+> [„Sicher anfahren“](#sicher-anfahren).
 
 Mitten im Programm einsteigen geht nicht.

@@ -129,7 +129,7 @@ darf danach bearbeitet oder gelöscht werden, auch während es läuft
 ([ADR-0026](../adr/ADR-0026-vorschauprozess-laufkopie-startpruefung.md)). Die Oberfläche
 sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 
-„Start" prüft zuerst und fragt dann. Nichts davon bewegt die Maschine:
+„Start" und „Probelauf" prüfen zuerst und fragen dann. Nichts davon bewegt die Maschine:
 
 | Anzeige im Startdialog | Was zu tun ist |
 |---|---|
@@ -151,14 +151,14 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Laut Steuerung ist kein Werkzeug in der Spindel | So ist es nach jedem Neustart, auch wenn noch eines steckt. Der Nullpunkt gilt aber weiter, und ohne Längenkorrektur fährt das Programm von gestern um die ganze Länge zu tief. Unter „Werkzeuge“ mit „Was steckt?“ nennen, dann neu prüfen |
 | Werkzeug T… arbeitet mit der Längenkorrektur … | Nach dem Wechsel gilt noch die Länge des vorigen, im Programm fehlt ein `G43`. Oder hinter `G43` steht das `H` eines anderen |
 | Werkzeug T… ist laut Werkzeugtabelle … mm lang, aber das Programm rechnet ohne diese Länge | Im Programm fehlt `G43`, oder ein `G49` schaltet es aus. Bestätigen nur, wenn Z mit genau diesem Werkzeug und ohne Längenkorrektur auf 0 gesetzt ist. Sonst fährt es um die ganze Länge zu tief |
-| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | Steht der Fräser noch im Werkstück, zieht er quer hindurch. Abbrechen, Z nach oben fahren, neu prüfen |
+| Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht … | Steht der Fräser noch im Werkstück, zieht er quer hindurch. [„Sicher anfahren"](#sicher-anfahren) wählen, oder abbrechen, Z nach oben fahren, neu prüfen |
 | Z in G54 ist mit T… genullt. Da war es … mm lang, jetzt sind es … mm | Die Länge ist seither um mehr als 0,5 mm kürzer. Ist es noch derselbe Fräser, stimmt entweder die Länge nicht oder der Nullpunkt. Abbrechen, Z mit diesem Werkzeug neu setzen, neu prüfen. Steckt unter der Nummer ein anderer, kürzerer Fräser, bestätigen |
-| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. Steht das Teil noch da, abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Nur Z hochzufahren, genügt nicht: Es kommt genau dort wieder herunter. Rät der Dialog zu `G53 G0 Z0`, liegt die Stelle mitten im Programm, und nur dort lässt sich das ändern. Ist das Teil weg, bestätigen. Auf demselben Weg fragt er dann nicht mehr, bis dort wieder jemand fräst oder nullt |
+| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. Steht das Teil noch da, [„Sicher anfahren"](#sicher-anfahren) wählen. Von Hand geht es auch: abbrechen, Z **ganz** nach oben und dann X und Y über das eigene Teil fahren, neu prüfen. Nur Z hochzufahren, genügt nicht: Es kommt genau dort wieder herunter. Bleibt die Frage auch danach, oder rät der Dialog zu `G53 G0 Z0`, liegt die Stelle mitten im Programm, und nur dort lässt sich das ändern. Ist das Teil weg, bestätigen. Auf demselben Weg fragt er dann nicht mehr, bis dort wieder jemand fräst oder nullt |
 | An einer Kante dieses Teils stand die Spitze beim Nullen höher, als dieses Programm darüber fährt | Vielleicht gilt in Z noch der Nullpunkt vom vorigen, flacheren Teil. Z neu nullen und neu prüfen |
-| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher, etwa weil es zwei verschieden hohe Teile fräst. Abbrechen, Z **ganz** nach oben und dann X und Y über das erste Teil fahren, neu prüfen |
+| Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher, etwa weil es zwei verschieden hohe Teile fräst. „Sicher anfahren" wählen, oder abbrechen, Z **ganz** nach oben und dann X und Y über das erste Teil fahren, neu prüfen |
 | Hier fährt es über ein Teil, an dem es davor selbst gefräst hat | Mit dem nächsten Nullpunkt (`G55`, `G52`) liegt dieselbe Höhe tiefer, und das vorige Teil steht noch da. Im Programm davor mit `G53 G0 Z0` ganz nach oben fahren und neu laden |
 | Der Service weiß nicht, was auf dem Tisch steht | Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Danach kennt er nur, woran seither gefräst oder genullt wird. So ist es beim allerersten Programm, nach einem Update, einem Stromausfall, mit geänderten Achsen und wenn er mehr als 60 Teile kennt |
-| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. Abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
+| Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Vielleicht steckt der Fräser noch im Werkstück, oder es ragt höher auf, als dieses Programm annimmt. „Sicher anfahren" wählen, oder abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt niemand mehr |
 | Das Programm legt hier seinen Nullpunkt dorthin, wo die Maschine beim Start steht (G92 oder G10 L20) | Bestätigen nur, wenn die Spitze jetzt genau dort steht, wo der Nullpunkt sein soll. Nach einem „Stopp" ist das nie so |
 | Der letzte Werkzeugwechsel wurde abgebrochen | LinuxCNC rechnet mit dem vorigen Werkzeug und fragt nicht danach. Nachsehen, was steckt, und es unter „Werkzeuge“ mit „Was steckt?“ nennen. Dann neu prüfen |
 | Zuletzt galt G55, jetzt gilt G54 | Jedes Programmende stellt auf G54 zurück, ein „Stopp" nicht. Das richtige System wählen, neu prüfen |
@@ -191,6 +191,11 @@ sagt dann „Original geändert. Gefahren wird die geladene Fassung von …".
 | Gewindebohren (G33.1) | Beim Umkehren läuft die Spindel nach, im Simulator 1,7 mm. Unter dem Gewinde Platz lassen |
 | Gewindebohren mit G74 oder G84 | Spindel und Achse sind nicht gekoppelt, und der Regler für den Vorschub wirkt nicht. Nur mit einem Ausgleichsfutter bestätigen |
 | Verfahrweg, Werkzeuge und Spindel sind nicht geprüft | Das Programm ist fehlerhaft, endlos oder sehr groß, oder der Rechner ist überlastet. Der Grund steht dahinter. Welche Nullpunkte es benutzt, weiß dann niemand. Deshalb fragt der Dialog bei jedem Start nach allen, die verstellt oder verschoben sind |
+| „Sicher anfahren" oder ein Probelauf geht hier nicht: Das Programm zählt von dort aus, wo das Werkzeug beim Start steht | Es beginnt mit `G91`, `G92` oder `G10 L20`. Von woanders fräste es woanders, und im Probelauf läge sein Nullpunkt danach ganz oben. Das Werkzeug von Hand dorthin fahren, wo es beginnen soll, und normal starten |
+| „Sicher anfahren" geht hier nicht: Das Programm schneidet nirgends, oder: Ohne Vorschau steht nicht fest, wo es zum ersten Mal schneidet | Von Hand hinfahren und normal starten |
+| In der Spindel steckt T99, der Taster, und im Probelauf wechselt niemand | **Start gesperrt.** Ein anderes Werkzeug einsetzen und unter „Werkzeuge", „Was steckt?" nennen |
+| Hier fährt die Achse im Takt der Spindel, und im Probelauf steht sie | `G33`, `G33.1`, `G76` und `G95` gehen im Probelauf nicht. Die Achse wartete ohne Ende |
+| Im Probelauf berührt der Taster nichts | Mit `G38.2` und `G38.4` endet der Probelauf dort. Was danach kommt, lässt sich so nicht ansehen |
 | Seit der Startprüfung hat sich etwas geändert | Jemand hat bewegt, genullt oder geladen, vielleicht an einem zweiten Gerät. Neu prüfen |
 
 **Die Prüfung sagt nichts über Spannmittel, Rohteil und Werkzeugdurchmesser.** Sie rechnet
@@ -207,6 +212,46 @@ LinuxCNC will, bei 3000 mm/min um 1,5 mm, und die Vorschau zeigt das nicht.
 Fortschritt und Restzeit kommen aus der Vorschau. Im Simulator war die Zeit meist 5 bis 20 %
 zu kurz, bei Gewinden mit `G33` viel zu lang. Werkzeugwechsel zählen nicht mit.
 Ein endloses Programm hat keinen Fortschritt.
+
+### Sicher anfahren
+
+Die meisten Programme beginnen mit `G0 Z5` und kommen dort herunter, wo das Werkzeug gerade steht. Steht es noch über
+dem vorigen Teil, und ist das höher, fährt es hinein. Mit „Sicher anfahren“ im Startdialog fährt die Steuerung vorher
+selbst: Z ganz nach oben, dann X und Y über den ersten Schnitt. Erst dort beginnt das Programm
+([ADR-0032](../adr/ADR-0032-probelauf-mit-z-sperre-sicher-anfahren.md)). Es ist dasselbe, was man von Hand täte.
+
+- Die Prüfung rechnet dann von dort. Was sie danach noch fragt, liegt mitten im Programm.
+- Wohin es fährt, steht im Dialog, in den Koordinaten des Programms.
+- Nach oben muss das Werkzeug frei sein. Einen T-Nutenfräser erst von Hand aus seiner Nut fahren.
+
+### Probelauf
+
+„Probelauf“ fährt ein Programm ab, ohne zu fräsen: Z fährt ganz nach oben und bleibt dort gesperrt, X und Y fahren
+wirklich, Spindel und Kühlmittel bleiben aus. Gesperrt ist Z im Echtzeitteil, nicht im Programm und nicht im Service.
+
+| Was man sieht | Was es heißt |
+|---|---|
+| „Probelauf" oben links und neben dem Programm | Z ist gerade gesperrt. Steht es nicht da, fährt Z wirklich, auch auf dem Weg nach oben davor |
+| „Z nur gerechnet", und darunter „gesperrt bei Maschine …" | Groß steht, was das Programm verlangt, klein, wo Z wirklich ist |
+| „Programm: T7, Länge …" unter dem Werkzeug | So rechnet das Programm. Gewechselt wird nicht, darüber steht, was steckt |
+| „Nur geprobt" | Der Probelauf ist zu Ende. Gefräst ist nichts |
+
+- **Er zeigt nicht, wie tief das Programm geht.** Das zeigt nur die Bahnvorschau.
+- **X und Y fahren wirklich.** Was bis zum Werkzeug in seiner höchsten Stellung hinaufreicht, wird getroffen. Ob ein
+  längeres darüber hinwegkommt, zeigt er nur, wenn es in der Spindel steckt.
+- Nach Werkzeuglängen, Drehzahlen und Höhe fragt sein Dialog nicht. Das kommt beim echten Start, auch wenn der Probelauf
+  davor gut ging.
+- Pause, Einzelsatz, Regler und „Stopp" wirken wie immer.
+- Setzt das Programm selbst einen Nullpunkt, gilt er danach, wie nach einem echten Lauf. Im
+  [Verlauf](../wiki/nullpunkte-und-werkzeuge.md#verlauf-ansehen-und-zurücknehmen) lässt er sich zurücknehmen.
+
+Danach sagen diese Meldungen, warum die Maschine aus ist:
+
+| Meldung | Was zu tun ist |
+|---|---|
+| Die Z-Sperre des Probelaufs ist weg, oder: Z bewegt sich, obwohl der Probelauf es festhält | Etwas verdrahtet Z am Baustein vorbei, meist eigene HAL-Zeilen. Keinen Probelauf mehr starten, bis das gefunden ist |
+| Die Z-Sperre hält nicht | Der Echtzeitteil hat nicht geantwortet. Steuerung neu starten, Protokoll sichern |
+| Z ließ sich nach dem Probelauf nicht freigeben | Maschine einschalten und referenzieren. Lehnt sie das ab, weil Z noch gesperrt ist, die Steuerung neu starten |
 
 ## Werkzeug wechseln
 
@@ -315,6 +360,7 @@ nennt er höchstens alle zehn Sekunden, sonst füllte jemand, der rät, das ganz
 | `process.py`, `__main__.py` | Takt, Lebenszeichen und Einstieg des Maschinenprozesses |
 | `operations.py` | Kommandos prüfen, ausführen, verfolgen, Stopp-Leiter, Programmende |
 | `jogs.py`, `tool_change.py` | gehaltene Jogs mit Totmann, Werkzeugbestätigung |
+| `z_lock.py`, `dry_run.py` | Z-Sperre als HAL-Baustein, und der Probelauf, der sie verlangt, beobachtet und wieder löst |
 | `activity.py`, `readings.py` | Zustandsmodell und Übersetzung der Statuswerte von LinuxCNC |
 | `offsets.py` | Abgleich zwischen Status und Interpreter nach jedem Lauf |
 | `note_limit.py` | begrenzt die Hinweise eines Programms |
@@ -334,6 +380,7 @@ für Service und Maschinenprozess.
 | `card_detection.py` | fragt eine Karte nach ihrem Namen |
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
+| `run_beginning.py` | Wo ein Programm je Laufart beginnt, und ob es von dort dasselbe fräst |
 | `zero_points.py`, `zero_questions.py` | Welche Nullpunkte der Bediener kennt, was davon jetzt anders ist, und wie der Startdialog danach fragt |
 | `typed_line.py` | Was eine MDI-Zeile an Nullpunkten setzt, und warum es sie hier vielleicht nicht gibt |
 | `preview/service.py`, `preview/worker.py` | Auftrag, Grenzen und Zwischenspeicher, der Vorschauprozess selbst |
@@ -445,7 +492,12 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Unterprogrammen durch eine Shell (B-71, B-73). Er bekommt nur Kopien, und solche Namen
   sind gesperrt.
 - **Nach einem Werkzeugwechsel gilt die Länge des vorigen Werkzeugs weiter**, bis das
-  nächste `G43` kommt.
+  nächste `G43` kommt. Nach `M61` ebenso.
+- **Ausgeschaltet übernimmt LinuxCNC im nächsten Takt als Sollwert, was der Antrieb meldet.** Davon lebt das Ende der
+  Z-Sperre nach einem Not-Aus: Dann meldet der Baustein wieder die wirkliche Lage, und nach höchstens 2 ms stimmen beide
+  überein.
+- **Gibt man LinuxCNC seinen eigenen Sollwert als Istwert zurück, merkt es nichts.** Bahn, Dauer und Schleppfehler sind
+  dieselben wie im echten Lauf. So steht Z im Probelauf, während das Programm es auf volle Tiefe schickt.
 - **`TOOL_CHANGE_QUILL_UP` fährt Z auf Maschinennull**, nicht an die obere Grenze. Für diese Fahrt
   nennt der Status `current_line = -1`, und die Vorschau bekommt die Zeile -1.
 - **Ein Werkzeug, das LinuxCNC schon in der Spindel glaubt, verlangt es nie**, eine leere Spindel
@@ -530,6 +582,8 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
 | `test_program_run.py` | Startprüfung gegen die gefahrene Bahn, Programmende, Einzelsatz |
 | `test_tool_change.py` | Z oben vor jeder Aufforderung, Stillstand bis zur richtigen Bestätigung, jeder Abbruch, Spindel, Zeile und Fortschritt |
 | `test_program_start.py` | was die Startprüfung finden muss, veraltete Prüfungen, Laufkopie, gesperrter Code |
+| `test_dry_run_live.py` | P08: Z steht im Probelauf, was auch immer im Programm steht, auch nach „Stopp", Not-Aus und Ausfall. Und „Sicher anfahren“ |
+| `test_z_lock.py`, `test_dry_run.py`, `test_run_mode.py`, `test_first_cut.py` | ohne LinuxCNC: der HAL-Baustein Takt für Takt, der Ablauf im Maschinenprozess, was der Dialog fragt, und wo ein Programm zum ersten Mal schneidet |
 | `test_checked_path.py` | gefahren gegen geprüft, Satz für Satz, auch mit Zufallsprogrammen, dazu das Netz im Lauf |
 | `test_after_an_abort.py` | nach Stopp, Not-Aus und Abschalten fährt die nächste Zeile dahin, wo die Anzeige es sagt |
 | `test_known_zero_points.py` | ob der Dialog fragt, wenn ein Programm oder eine MDI-Zeile Nullpunkte verstellt hat, und sonst nicht |

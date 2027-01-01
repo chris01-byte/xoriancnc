@@ -63,6 +63,7 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "override.set": {"target": "feed", "value": 80},
     "program.load": {"name": "nut.ngc"},
     "program.set_single_block": {"enabled": True},
+    "program.check": {"mode": "normal"},
     "program.start": {"check_id": "<aus program.check>", "mode": "normal", "confirmed": []},
     "tool.table.update": {
         "tools": [

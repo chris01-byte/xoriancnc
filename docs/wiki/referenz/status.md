@@ -63,6 +63,15 @@ Istwerte der Achsen in mm.
 | `position.measured_from` | Abschnitt oder `null` | Die Stelle, ab der measured zählt, in Maschinenkoordinaten. Es gibt nur eine: Misst ein anderes Gerät neu, gilt seine. null genau dann, wenn measured null ist. |
 | `position.measured_from.x, y, z` | Zahl | Wert der Achse in mm. |
 
+## `z_lock`
+
+Probelauf: Der Echtzeitteil hält Z gerade fest, und nichts im Programm bewegt es (ADR-0032). Kommt direkt vom Signal dieser Sperre. position und dtg nennen in Z dann, was das Programm verlangt, nicht, wo die Achse steht. Spindel und Kühlmittel sind so lange gesperrt. null: Z fährt wirklich.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `z_lock.machine_mm` | Zahl | Dort steht Z wirklich, in Maschinenkoordinaten. |
+| `z_lock.program_tool` | ganze Zahl ab 0 | Mit diesem Werkzeug rechnet das Programm gerade, 0 = keines. Gewechselt wird im Probelauf nicht, in der Spindel bleibt tool.number. |
+
 ## `origins`
 
 Benutzte Nullpunktsysteme mit ihrer Null, und eine Prüfsumme des Verlaufs.
@@ -89,7 +98,7 @@ Was LinuxCNC über das Werkzeug in der Spindel weiß.
 
 | Feld | Werte | Bedeutung |
 |---|---|---|
-| `tool.number` | ganze Zahl ab 0 | Nummer des Werkzeugs, 0 = keines. |
+| `tool.number` | ganze Zahl ab 0 | Nummer des Werkzeugs, 0 = keines. Im Probelauf bleibt es das von vorher, siehe z_lock.program_tool. |
 | `tool.length_offset_active` | `true`, `false` | true, wenn eine Längenkorrektur gilt (G43). |
 | `tool.length_offset_mm` | Zahl | Wirksame Werkzeuglängenkorrektur aus LinuxCNC in mm; 0 ohne aktive Korrektur. |
 | `tool.doubtful_numbers` | Liste aus: ganze Zahl ab 0 | Nach abgebrochenen Werkzeugwechseln steckt vielleicht schon eines dieser Werkzeuge statt number, 0 für keines. Endete die Steuerung, bevor jemand einen Wechsel bestätigt hat, stehen hier danach das neue und das vorige. Leer, wenn nichts dagegen spricht, dass number stimmt. |
@@ -112,7 +121,7 @@ Spindel: was LinuxCNC verlangt und was der Umrichter misst.
 
 | Feld | Werte | Bedeutung |
 |---|---|---|
-| `spindle.direction` | `"stopped"`, `"cw"`, `"ccw"` | Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest. |
+| `spindle.direction` | `"stopped"`, `"cw"`, `"ccw"` | Was LinuxCNC verlangt. stopped heißt ausgeschaltet, die Spindel kann noch auslaufen, siehe at_rest. Im Probelauf immer stopped: Der Echtzeitteil hält sie zurück, auch wenn das Programm sie einschaltet. |
 | `spindle.at_rest` | `true`, `false` oder `null` | Ob die Spindel steht: true unter 5 U/min gemessener Drehzahl, null ohne aktuellen Messwert. Eine Messung von vor dem letzten Ein- oder Ausschalten zählt nicht. Ist die Spindel eingeschaltet, zählt sie nur, solange der Umrichter antwortet. Nur Anzeige, kein Sicherheitskanal. |
 | `spindle.rpm_set` | Zahl ab 0 | Verlangte Drehzahl in U/min. |
 | `spindle.rpm_actual` | Zahl oder `null` | Gemessene Ist-Drehzahl der Spindel in U/min; null ohne bisherige Telemetrie. |
@@ -130,6 +139,7 @@ Das geladene Programm.
 | Feld | Werte | Bedeutung |
 |---|---|---|
 | `program.state` | `"none"`, `"loaded"`, `"active"`, `"finished"`, `"aborted"`, `"failed"` | Was aus dem geladenen Programm geworden ist. active = gestartet, auch in einer Pause; finished = regulär zu Ende; aborted = vom Bediener abgebrochen; failed = durch eine Störung beendet. Ob es gerade fährt oder steht, sagt activity. |
+| `program.mode` | `"normal"`, `"z_locked"`, `"safe_approach"` oder `null` | Laufart des jetzigen oder letzten Laufs. Mit z_locked war es ein Probelauf, und finished heißt dann nicht, dass das Teil fertig ist. null, solange das geladene Programm noch nicht gelaufen ist. |
 | `program.name` | Text oder `null` | Dateiname, null ohne Programm. |
 | `program.line` | ganze Zahl ab 1 oder `null` | Zeile, die gerade ausgeführt wird, nach dem Ende die letzte. |
 | `program.total_lines` | ganze Zahl ab 1 oder `null` | Zahl der Zeilen. |
@@ -292,12 +302,6 @@ Gemerkte Höhe, gegen die tool.length_from_position rechnet; null, solange es ke
 SHA-256 der geltenden Werkzeugtabelle. Ändert sie sich, lädt die UI die Tabelle neu, auch nach einem Profilwechsel; null ohne Tabelle.
 
 Werte: Text oder `null`
-
-## `unavailable_functions`
-
-Funktionen, die der Service in jedem Maschinenzustand mit not_available ablehnt. Die UI graut deren Stellteile aus und nennt den Grund; verbindlich ist allein die Ablehnung im Service.
-
-Werte: Liste aus: `"dry_run"`
 
 ## `axes`
 

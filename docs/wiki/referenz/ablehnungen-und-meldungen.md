@@ -72,6 +72,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `unset_parameter` | das Programm liest einen Wert, den es nicht selbst gesetzt hat |
 | `preview_failed` | ohne Vorschau ist nichts davon geprüft |
 | `corners_rounded` | das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht |
+| `depends_on_start` | in dieser Laufart geht es nicht: Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, oder es steht nicht fest, wo es zum ersten Mal schneidet. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start |
 
 ## Ereignisse
 

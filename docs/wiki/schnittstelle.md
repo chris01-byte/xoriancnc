@@ -107,9 +107,11 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 1. `PUT /api/v1/programs/teil.ngc` mit dem Text als Body und der Kopfzeile `Content-Type: text/plain`. `422`
    heißt: gesperrter Befehl, mit Zeile.
 2. `program.load` mit dem Namen.
-3. `program.check`. Die Antwort kann 25 s dauern und trägt in `data` die `check_id` und die Befunde.
+3. `program.check` mit der Laufart `mode`: `normal`, `z_locked` ([Probelauf](programme.md#probelauf)) oder `safe_approach`
+   ([„Sicher anfahren“](programme.md#sicher-anfahren)). Die Antwort kann 25 s dauern und trägt in `data` die `check_id` und
+   die Befunde. In `first_cut` steht, wohin `safe_approach` führt.
 4. Befunde mit `severity: "block"` sperren den Start. Solche mit `"confirm"` muss **ein Mensch** beurteilen.
-5. `program.start` mit `check_id`, `mode: "normal"` und den bestätigten Befunden in `confirmed`.
+5. `program.start` mit `check_id`, derselben `mode` und den bestätigten Befunden in `confirmed`.
 
 Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu
 speichern.
@@ -141,8 +143,8 @@ und antwortet mit 201.
 ```text
 → {"v": 1, "type": "command", "id": "e613", "action": "program.load", "params": {"name": "nut.ngc"}, "seen_at": 7345945}
 ← {"v": 1, "type": "command.response", "id": "e613", "status": "accepted"}
-→ {"v": 1, "type": "command", "id": "91c4", "action": "program.check", "params": {}, "seen_at": 7346058}
-← {"v": 1, "type": "command.response", "id": "91c4", "status": "accepted", "data": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "program": "nut.ngc", "findings": [], "axes": {"x": {"min_mm": 10.0, "max_mm": 120.0, "travel_min_mm": 0.0, "travel_max_mm": 400.0}, "y": {"min_mm": 20.0, "max_mm": 90.0, "travel_min_mm": 0.0, "travel_max_mm": 300.0}, "z": {"min_mm": -12.0, "max_mm": 0.0, "travel_min_mm": -120.0, "travel_max_mm": 0.0}}, "tools": [], "origin": {"wcs": "g54", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation_deg": 0.0, "changed_at": null, "changed_by": null}, "tool_changes": 0, "estimated_seconds": 39.2}}
+→ {"v": 1, "type": "command", "id": "91c4", "action": "program.check", "params": {"mode": "normal"}, "seen_at": 7346058}
+← {"v": 1, "type": "command.response", "id": "91c4", "status": "accepted", "data": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "program": "nut.ngc", "mode": "normal", "first_cut": {"x_mm": 10.0, "y_mm": 20.0}, "findings": [], "axes": {"x": {"min_mm": 10.0, "max_mm": 120.0, "travel_min_mm": 0.0, "travel_max_mm": 400.0}, "y": {"min_mm": 20.0, "max_mm": 90.0, "travel_min_mm": 0.0, "travel_max_mm": 300.0}, "z": {"min_mm": -12.0, "max_mm": 0.0, "travel_min_mm": -120.0, "travel_max_mm": 0.0}}, "tools": [], "origin": {"wcs": "g54", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation_deg": 0.0, "changed_at": null, "changed_by": null}, "tool_changes": 0, "estimated_seconds": 39.2}}
 → {"v": 1, "type": "command", "id": "05ba", "action": "program.start", "params": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "mode": "normal", "confirmed": []}, "seen_at": 7346138}
 ← {"v": 1, "type": "command.response", "id": "05ba", "status": "accepted"}
 ← {"v": 1, "type": "status", "seq": 63, "full": false, "sent_at": 7346224, "data": {"activity": "program"}}
@@ -191,7 +193,7 @@ Alle Wege mit Antworten und Fehlern: [Vertrag, HTTP-Schnittstelle](../api/README
 - **Aus dem Netz** darf niemand Kommandos schicken, auch nicht mit dem Schlüssel.
 - **Ein eigener Webbrowser-Client** auf einer anderen Adresse wird abgewiesen: Der Service prüft die Herkunft
   jeder Anfrage.
-- **Gesperrte Funktionen** nennt das Statusfeld `unavailable_functions`.
+- **Geprüft und gestartet wird mit derselben Laufart** (`mode`). Ob Z im Probelauf gerade gesperrt ist, sagt nur `z_lock`.
 - **Unbekannte Felder ignorieren.** So bleibt ein Programm auch mit neueren Fassungen verträglich. Solange es
   keine erste Freigabe gibt, kann sich der Vertrag aber noch ändern.
 

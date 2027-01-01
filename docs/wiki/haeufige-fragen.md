@@ -54,9 +54,15 @@ Ein Programm läuft weiter, ein gehaltener Jog hält an. Soll die Maschine sofor
 
 Nein. Ein neuer Start beginnt immer mit der ersten Zeile.
 
-### Warum gibt es keinen Probelauf?
+### Kann ich ein Programm ausprobieren, ohne zu fräsen?
 
-Er arbeitete gefährlich falsch und ist deshalb gesperrt. Mit dem Paket LP-12 kommt er neu.
+Ja, als [Probelauf](programme.md#probelauf): Z bleibt ganz oben gesperrt, X und Y fahren das Programm ab. Wie tief es
+geht, zeigt nur die Bahnvorschau.
+
+### Das Werkzeug steht noch über dem letzten Teil. Muss ich es erst wegfahren?
+
+Nein. Im Startdialog [**„Sicher anfahren“**](programme.md#sicher-anfahren) wählen. Dann fährt zuerst Z ganz nach oben,
+danach fahren X und Y über den ersten Schnitt, und erst dort beginnt das Programm.
 
 ### Kann die Maschine selbst antasten und Werkzeuge messen?
 

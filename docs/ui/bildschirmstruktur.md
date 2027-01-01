@@ -42,6 +42,11 @@ der Hinweis darauf in ihr, nicht über ihr: Auf kleinen Bildschirmen rollt dann 
 ausläuft oder gemessen steht. Dreht sie, während die Maschine aus ist, steht die Warnung davor vor allem anderen.
 An der Stelle eines fehlenden Werts steht „—".
 
+**Im Probelauf** steht „Probelauf" im Zustandsfeld und neben dem Programm, genau so lange, wie der Echtzeitteil Z festhält
+(ADR-0032). Die Istwerte nennen in Z groß, was das Programm verlangt, und darunter, wo die Achse wirklich steht. Unter dem
+Werkzeug, das steckt, steht das, womit das Programm rechnet, und bei der Spindel „gesperrt". Danach heißt das Programm
+„Nur geprobt" und nicht „Fertig".
+
 **Die Meldungszeile** zeigt die neueste ungelesene Störung, dann die neueste ungelesene Warnung, sonst die neueste
 Meldung. Ein abgelehntes Kommando verdeckt nie eine ungelesene Störung. Ein Druck öffnet die ganze Liste
 und macht damit alles gelesen. Eine Meldung sagt, was war. Worauf die Maschine wartet, sagt das Zustandsfeld.
@@ -68,7 +73,7 @@ In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit U
 | Ansicht | Taste | Inhalt |
 |---|---|---|
 | Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten |
-| Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Pause, Fortsetzen, Einzelsatz |
+| Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Probelauf, Pause, Fortsetzen, Einzelsatz |
 | Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Werkzeug messen |
 | Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
 | Diagnose | F5 | Schalter und Eingänge, Freigabekette, Verbindungen, Umrichter, Protokoll |
@@ -83,8 +88,10 @@ Start.
 - **Joggen:** Auf jeder Taste steht, was ein Druck bewirkt: ein Schritt, oder „Dauernd", solange jemand
   hält. Solange eine Achse so fährt, lassen sich Schrittweite und Geschwindigkeit nicht umstellen. Nach jedem
   Einschalten gilt wieder die kleinste Geschwindigkeit, 10 % der Grenze aus dem Profil.
-- **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026). „Fortsetzen" ist eine Sekunde
-  zu halten.
+- **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026). Sobald feststeht, wo das Programm zum
+  ersten Mal schneidet, steht darin die Wahl zwischen „Von hier aus" und „Sicher anfahren". Jede Antwort wird für sich
+  geprüft, und der Satz darunter sagt, was zuerst fährt. „Fortsetzen" ist eine Sekunde zu halten.
+- **Probelauf** hat eine eigene Taste und öffnet denselben Dialog. Er sagt, dass X und Y wirklich fahren.
 - **Nullen:** Der Dialog nimmt eine Zahl, vorgegeben ist 0. Sind mehrere Koordinatensysteme in Benutzung, fragt er jedes
   Mal, welches gemeint ist, und schlägt keines vor. „Nullpunkte“ zeigt alle samt den letzten Änderungen und nimmt eine
   davon zurück.

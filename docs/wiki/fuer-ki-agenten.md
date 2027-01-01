@@ -25,7 +25,8 @@ Menschen beim Bedienen helfen.
 5. Was die Maschine tut, sagt das Statusfeld `activity` mit genau einem Wert.
 6. „Stopp“ ist kein Not-Aus. Der Not-Aus ist Hardware und wird nur angezeigt.
 7. Bedienen geht nur am Rechner der Maschine mit Zugangsschlüssel, aus dem Netz nur zusehen.
-8. Der Probelauf ist gesperrt. Antasten und Längen messen gehen, geprüft im Simulator.
+8. Jeder Start hat eine Laufart: `normal`, `z_locked` (Probelauf) oder `safe_approach` („Sicher anfahren“). Geprüft und
+   gestartet wird mit derselben.
 9. Jeder Start braucht eine gültige Startprüfung, und jede Bewegung danach macht sie ungültig.
 10. Texte der Oberfläche und die Doku sind deutsch, Bezeichner und Commits englisch.
 
@@ -143,11 +144,13 @@ weißt.
 | `[custom_hal]` und `[network]` gehören ins Profil | Das erste macht ein Profil ungültig, das zweite hat keine Wirkung mehr (ADR-0028) |
 | Ein geändertes Programm wirkt sofort | Gefahren wird die Laufkopie. Neu laden |
 | Taster und Messtaster sind dasselbe | Der Taster (`probe`) steckt in der Spindel und findet das Teil. Der Messtaster (`toolsetter`) steht auf dem Tisch und misst Werkzeuge |
+| `program.state` ist `finished`, also ist das Teil fertig | Nur wenn `program.mode` nicht `z_locked` ist. Das war ein Probelauf |
+| Im Probelauf zeigt `position`, wo Z steht | Es nennt, was das Programm verlangt. Wo Z wirklich steht, sagt `z_lock.machine_mm`, und ob es gesperrt ist, sagt nur `z_lock` |
 | Nach dem Antasten stimmt der Nullpunkt | Messen ändert nichts. Erst `probe.apply` setzt ihn, im genannten Koordinatensystem |
 | Nach `tool.table.update` rechnet LinuxCNC noch mit der alten Länge | Steckt das Werkzeug, gilt eine längere sofort. Eine kürzere wartet auf `tool.set_in_spindle`, wenn Z mit der alten genullt ist oder niemand weiß, womit. Eine Warnung sagt es. Passt danach beides nicht zusammen, steht es in `position.z_doubt` |
 | LinuxCNC hält an, solange der Taster etwas berührt | Es hält nur dort an, wo eine Berührung **beginnt**. Steht in `probing.touching` etwas, startet kein Programm, und getippte Fahrten sind abgelehnt, außer `G53 G0 Z0` |
 | `mode` sagt, was die Maschine tut | Das sagt `activity`. `mode` ist nur die Betriebsart von LinuxCNC |
-| Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummern 0032 und 0033 sind für geplante Pakete vergeben |
+| Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummer 0033 ist für ein geplantes Paket vergeben |
 
 ## Geplant: Agenten bereiten Aufträge vor
 

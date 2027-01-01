@@ -377,8 +377,11 @@ sudo install -m 0644 -o root -g root custom.hal /etc/xoriancnc/custom.hal
 ```
 
 LinuxCNC lädt keinen Baustein zweimal. Diese gehören schon der Steuerung und fehlen deshalb für
-eigene Zeilen: `flipflop`, `logic`, `oneshot`, `watchdog`, `mux2`, `limit2`, `near`, `bitslice` und
-bei einem Taster oder Messtaster `timedelay`.
+eigene Zeilen: `flipflop`, `logic`, `oneshot`, `watchdog`, `mux2`, `mux4`, `sum2`, `wcomp`, `limit2`, `near`,
+`bitslice` und bei einem Taster oder Messtaster `timedelay`.
+
+Z führt immer über die Z-Sperre des [Probelaufs](steuerung.md#probelauf). Wer den Sollwert dieser Achse selbst
+verdrahtet, umgeht sie. Der Probelauf merkt das und schaltet die Maschine aus.
 
 Kann jemand anders sie ändern oder ist sie nur ein Verweis auf eine andere Datei, startet
 die Steuerung nicht und sagt warum. Steht darin ein Fehler, nennt die Meldung seine Zeile.

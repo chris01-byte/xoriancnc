@@ -31,6 +31,10 @@ Von allein schaltet der Maschinenprozess nach jedem Programm, jeder MDI-Zeile un
 Störung auf Manuell zurück, sobald alles steht. Nach einem Programm schaltet er auch
 Spindel und Kühlmittel aus, falls es das nicht selbst getan hat.
 
+Hält der Echtzeitteil Z im Probelauf fest (`z_lock` im Status), ist `activity` nie `idle`, auch
+wenn sonst nichts mehr läuft. LinuxCNC vermutet die Achse so lange an einer anderen Stelle
+(ADR-0032).
+
 ## Was wann erlaubt ist
 
 „Immer" heißt: solange die Steuerung bereit ist, auch im Not-Aus. „Eingeschaltet" heißt:
@@ -80,9 +84,8 @@ nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbi
 Vorgang offen ist, etwa das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten,
 `override.set`, `jog.renew` und `tool_change.confirm`.
 
-Vier Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
-der Tabelle, `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`), und die
-gesperrten Funktionen lehnt er mit `not_available` ab.
+Drei Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
+der Tabelle und `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`).
 
 ### Ablehnungsgründe
 
@@ -97,7 +100,7 @@ Bei jeder anderen Tätigkeit ist der Grund `busy`, bei `program.pause`, `program
 und `tool_change.confirm` `wrong_program_state`, bei `jog.renew` `jog_ended` und bei
 `axis.leave_limit` `wrong_mode`.
 
-Die Reihenfolge ist fest: `not_available`, dann die Tätigkeit, dann `not_homed`, dann
+Die Reihenfolge ist fest: zuerst die Tätigkeit, dann `not_homed`, dann
 `program_not_loaded`. Danach prüft der Service Parameter, Profilgrenzen und beim Start die
 Startprüfung (`invalid_params`, `limit_violation`, `check_outdated`, `start_blocked`,
 `confirmation_required`), beim Bestätigen eines Werkzeugs die Kennung und die Nummer
@@ -112,7 +115,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 
 | Aktion | Wirkung | Angenommen heißt |
 |---|---|---|
-| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
+| `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung oder ist Z noch vom Probelauf gesperrt, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
 | `program.stop` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
@@ -127,8 +130,8 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `wcs.take_back` | An einer Stelle gelten wieder die Werte von vor einer Änderung, keine Bewegung. Welche das sind, sagt der Service aus seinem Verlauf (ADR-0030). Er lehnt mit `not_available` ab, sobald dort nicht mehr gilt, was die Änderung gesetzt hat, oder die Achsen im Profil andere sind | Sie gelten |
 | `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
-| `program.check` | Laufkopie vom jetzigen Stand aus prüfen, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
-| `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten. Solange Taster oder Messtaster ausgelöst ist, lehnt er mit `not_available` ab (ADR-0031) | Es läuft |
+| `program.check` | Laufkopie von dort aus prüfen, wo sie in der genannten Laufart beginnt, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
+| `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, je nach Laufart zum Anfang fahren, dann das Programm von vorn, im Einzelsatz zuerst angehalten. Solange Taster oder Messtaster ausgelöst ist, lehnt er mit `not_available` ab (ADR-0031) | Es läuft, oder die Fahrt zu seinem Anfang beginnt |
 | `program.pause` | Das Programm hält an, die Spindel dreht weiter | LinuxCNC hat das Kommando |
 | `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz | LinuxCNC hat das Kommando |
 | `program.set_single_block` | Einzelsatz ein- oder ausschalten, keine Bewegung | Er gilt ab dem nächsten Start oder Fortsetzen |
@@ -185,6 +188,31 @@ Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. 
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit
 `G10 L1` Werkzeuglängen geändert, zählt auch das.
 
+Eine Prüfung gilt nur für die Laufart, für die jemand sie verlangt hat. Mit einer anderen folgt
+`check_outdated`.
+
+## Laufart
+
+`program.check` und `program.start` nennen sie in `mode` (ADR-0032):
+
+| `mode` | Was der Maschinenprozess davor tut | Und danach |
+|---|---|---|
+| `normal` | nichts | nichts |
+| `z_locked` (Probelauf) | fährt Z ganz nach oben, sieht nach, ob es dort steht, verlangt die Z-Sperre und wartet, bis sie hält | holt die gedachte Achse nach oben, nennt LinuxCNC das Werkzeug, das wirklich steckt, gibt Z frei und wartet, bis es frei ist |
+| `safe_approach` („Sicher anfahren“) | fährt Z ganz nach oben, dann X und Y über den ersten Schnitt, und sieht beide Male nach | nichts |
+
+Im Probelauf bestätigt er jeden Werkzeugwechsel selbst und sagt es mit dem Ereignis `tool_change_passed`. Der Status
+nennt weiter das Werkzeug, das steckt.
+
+| Es geschieht | Dann |
+|---|---|
+| Z kommt nicht oben an, oder X und Y nicht über dem ersten Schnitt | Das Programm beginnt nicht, Ergebnis `failed` |
+| Die Sperre hält nicht innerhalb von 0,5 s | ebenso |
+| Die Sperre fällt weg, oder Z bewegt sich um mehr als 0,05 mm | Die Maschine geht aus |
+| Die Sperre löst sich danach nicht innerhalb von 0,5 s | Die Maschine geht aus. `machine.enable` lehnt ab, solange sie noch hält |
+| „Stopp“, auch auf dem Weg nach oben | Alles hält an, Z wird frei, Ergebnis `aborted` |
+| Not-Aus oder Ausschalten | LinuxCNC übernimmt die wirkliche Lage von Z, und die Sperre löst sich von selbst |
+
 ## Referenz
 
 Ausgeschaltet ist keine Achse referenziert. Nach jedem Einschalten ist deshalb zuerst
@@ -200,24 +228,13 @@ hat. Das hat der Betreiber so entschieden (E8 im Lösungskonzept).
 | `failed` | LinuxCNC meldete einen Fehler, oder die Maschine ging ungewollt aus: Not-Aus, Freigabekette, Schleppfehler, Endschalter |
 
 Das Ereignis `program_ended` nennt Ergebnis und letzte Zeile. Fällt die ganze Steuerung
-aus, kommt dazu `control_failed`.
+aus, kommt dazu `control_failed`. Nach einem Probelauf (`program.mode` ist `z_locked`) heißt
+`finished` nicht, dass das Teil fertig ist.
 
 ## Profilgrenzen
 
 Vor jedem Jog prüft der Service Geschwindigkeit und Verfahrweg des Profils, beim Schritt
 auch das Ziel.
-
-## Gesperrte Funktionen
-
-Bevor der Service irgendetwas anderes prüft, lehnt er eine gesperrte Funktion mit
-`not_available` ab. Die Sperre hängt nie vom Zustand ab:
-
-| Funktion | Kommandos |
-|---|---|
-| `dry_run` | `program.start` mit `mode: "z_locked"` |
-
-Ihre alte Umsetzung ist gelöscht. Gründe und Zeitpunkt der Aufhebung nennt
-[`docs/api/README.md`](../api/README.md), Abschnitt „Gesperrte Funktionen".
 
 ## Profilaktivierung
 

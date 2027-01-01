@@ -168,7 +168,7 @@ selbst, also wer die Maschine später benutzen will. Dafür gibt es eine Liste z
 |---|---|---|
 | **F1** Simulator | alles üben | erreicht, wenn der Betreiber die Abnahme gemacht hat |
 | **F2** Elektrik, Motoren stromlos | Karte, Schalter und Not-Aus prüfen | die Software ist so weit. Jetzt braucht es die echte Karte und den [ersten Abschnitt der Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md#karte-und-verdrahtung-motoren-stromlos-f2) |
-| **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | Probelauf und Einrichtassistent (LP-12, LP-13), Z gegen Absinken gesichert |
+| **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | Einrichtassistent (LP-13), Z gegen Absinken gesichert |
 | **F4** Zerspanen | arbeiten | Installation und Kiosk (LP-14, LP-15), Abnahme von F1 bis F3 |
 
 Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).

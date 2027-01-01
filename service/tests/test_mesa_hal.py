@@ -481,3 +481,20 @@ def test_own_lines_come_last_in_a_file_of_their_own(tmp_path: Path) -> None:
     assert files == ["xoriancnc.hal", "custom.hal"]
     assert not (tmp_path / "c" / "custom.hal").exists()
     assert "custom.hal" not in without.ini_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("board", BOARDS)
+def test_the_guide_names_every_part_that_is_already_loaded(
+    repository_root: Path, tmp_path: Path, board: str
+) -> None:
+    """LinuxCNC lädt keinen zweimal. Wer eigene Zeilen schreibt, muss wissen, welche fehlen."""
+    guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
+    (names,) = re.findall(r"LinuxCNC lädt keinen Baustein zweimal\.(.*?)\n\n", guide, re.DOTALL)
+    free = 9 if board == "7i96s" else 15
+    both = {"probe": probe(closed(free)), "toolsetter": toolsetter(closed(free + 1))}
+    wiring = _wiring(tmp_path, board, **both)
+    loaded = {line.split()[1] for line in wiring.lines if line.startswith("loadrt ")}
+    own = {name for name in loaded if "[" not in name} - {"hostmot2", "hm2_eth"}
+
+    assert own <= set(re.findall(r"`(\w+)`", names))
+    assert "mux4" in own, "Sonst sähe das hier nach nichts."

@@ -41,6 +41,7 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | **„Nicht referenziert“** | Die Steuerung kennt die Lage der Achsen nicht | **„Referenzfahrt“** |
 | **„Bereit“** | Alles steht, die Maschine wartet | – |
 | **„Joggen“**, **„Referenzfahrt“**, **„Antasten“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
+| **„Probelauf“** | Ein Programm fährt ab, ohne zu fräsen: Z ist ganz oben gesperrt, X und Y fahren wirklich | Hände weg. [Mehr dazu](programme.md#probelauf) |
 | **„Pause“** | Ein Programm ist angehalten und geht auf Druck weiter | **„Fortsetzen“** oder **„Stopp“** |
 | **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
 | **„Störung“** | LinuxCNC ist ausgefallen. In der Ansicht steht **„Steuerung ausgefallen“** mit der Ursache | [Störungen](stoerungen.md#was-ich-sehe) |
@@ -167,6 +168,13 @@ alles an. Die Meldung sagt es, vor dem nächsten Schnitt `M3 S…` neu eingeben.
 4. Fahrbereich, Nullpunkt und Werkzeuge vergleichen. Was die Anzeigen bedeuten, steht unter
    [Programme](programme.md#der-startdialog).
 5. **„Programm starten“** drücken.
+
+**Ein neues Programm zuerst als [Probelauf](programme.md#probelauf) fahren.** Die Taste **„Probelauf“** liegt zwischen
+**„Neu laden“** und **„Start“**. Z bleibt dabei ganz oben, und man sieht, ob X und Y an der richtigen Stelle arbeiten.
+
+Steht das Werkzeug noch über einem anderen Teil oder tief, im Startdialog
+[**„Sicher anfahren“**](programme.md#sicher-anfahren) wählen. Dann fährt die Maschine zuerst ganz nach oben und über das
+Teil.
 
 Beim Laden macht XorianCNC eine Kopie, und nur die wird gefahren. Das Original darf man währenddessen ändern
 oder löschen.

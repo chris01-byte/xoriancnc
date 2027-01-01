@@ -199,6 +199,32 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
 11. Eine Ecke aus zwei langen Wegen mit 3000 mm/min in ein Reststück fräsen. Sie muss auf 0,05 mm
     scharf sein. Ist sie runder, folgt die Achse ihrem Sollweg nicht.
 
+## Probelauf und „Sicher anfahren"
+
+Bisher nur im Simulator und mit einer nachgebildeten Karte geprüft. **Vor dem ersten echten Programm.** Ohne Rohteil und
+ohne Spannmittel, mit einem kurzen Werkzeug, die Hand am Not-Aus. Eine Messuhr an der Z-Achse zeigt, ob sie wirklich steht.
+
+1. Ein Programm laden, das `M3` und `M8` enthält und mehrere Zentimeter tief geht. Z in MDI auf halbe Höhe fahren und
+   „Probelauf" starten. Zuerst fährt nur Z, ganz nach oben. X und Y dürfen erst losfahren, wenn oben links „Probelauf"
+   steht. Dann die Messuhr ansetzen: **Sie darf sich bis zum Ende nicht rühren.** Spindel und Pumpe bleiben aus.
+2. Am Ende verschwindet „Probelauf", und „Bereit" steht da. Dabei darf Z nicht zucken. Danach in MDI `G53 G0 Z-5`: Z muss
+   genau 5 mm fahren.
+3. Denselben Probelauf mit „Stopp" abbrechen, während der Bildschirm für Z eine große Tiefe nennt. Danach wieder
+   `G53 G0 Z-5`.
+4. Dasselbe mit dem Not-Aus. Nach dem Entriegeln und Einschalten darf Z nicht zucken. Neu referenzieren und die Höhe
+   nachmessen.
+5. Während eines Probelaufs in einem Terminal `sudo pkill -KILL milltask`. X und Y halten an, Z bleibt oben, und die
+   Spindel läuft nicht an. Nach dem Neustart der Steuerung steht „Probelauf" nicht mehr da.
+6. Die Spindel in MDI mit `M3 S…` einschalten und einen Probelauf starten. Sie muss ausgehen, bevor X und Y fahren, und
+   danach aus bleiben.
+7. Ein Programm mit zwei Werkzeugen als Probelauf fahren. Niemand wird nach einem Werkzeug gefragt. Danach nennt der
+   Bildschirm noch das, was steckt, und der echte Start verlangt das erste des Programms.
+8. Jetzt ein Spannmittel aufspannen, das höher ist als das Teil, aber sicher unter der obersten Stellung der Spitze bleibt,
+   und den Probelauf mit wenig Eilgang darüber hinweg fahren lassen.
+9. „Sicher anfahren": Z auf halbe Höhe, X und Y weit weg vom Teil. Im Startdialog „Start", dann „Sicher anfahren" wählen
+   und die Stelle mit dem Programm vergleichen. Zuerst muss Z **ganz** oben sein, erst dann dürfen X und Y fahren, und die
+   Spitze muss über dem ersten Schnitt ankommen. Erst dort beginnt das Programm.
+
 ## Nullpunkte, Werkzeuge und Profilwechsel
 
 Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
@@ -221,6 +247,7 @@ Bisher nur im Simulator geprüft. Ohne Rohteil, die Spindel aus:
 7. Zwei verschieden hohe Teile in G54 und G55. Das Programm am höheren laufen lassen, dann eines für das flachere laden,
    das mit `G0 Z5` beginnt und erst danach X und Y fährt. Der Startdialog muss fragen, auch wenn Z ganz oben steht.
    **Abbrechen**, Z ganz nach oben und X und Y von Hand über das flachere fahren, neu prüfen: Jetzt darf er nicht fragen.
+   Wieder zurück über das hohe fahren, „Start" und dann „Sicher anfahren" wählen: Auch jetzt darf er nicht fragen.
    Dann laufen lassen, Z ganz nach oben und X und Y so stellen, dass das hohe Teil zwischen Werkzeug und flachem liegt,
    neu prüfen: Jetzt muss er wieder fragen.
 8. Nur wenn Z von Hand referenziert: Bezugshöhe merken, ausschalten, einschalten, neu referenzieren. „Länge aus

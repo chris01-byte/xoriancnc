@@ -38,6 +38,7 @@ kann.
 | **Referenz verfällt beim Ausschalten** | Eine von Hand verschobene Achse fährt nicht an die falsche Stelle |
 | **Startprüfung:** Ohne sie startet kein Programm | Wege außerhalb des Verfahrwegs und fehlende Werkzeuge sperren den Start. Nach einem vergessenen `G43`, einem unbekannten Werkzeug und einem Start aus der Tiefe fragt sie, soweit das Programm es erkennen lässt. Entscheiden muss ein Mensch |
 | **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
+| **Probelauf:** Der Echtzeitteil hält Z ganz oben fest, und Spindel und Kühlung bleiben aus. Nichts im Programm kommt daran vorbei | Ob ein Programm an der richtigen Stelle arbeitet, zeigt sich, ohne dass etwas eintaucht |
 | **Halten statt Tippen** beim Werkzeugwechsel und bei „Fortsetzen“ | Ein Versehen setzt die Spindel nicht in Gang |
 | **Alte Werte verschwinden** nach 2 s | Niemand verlässt sich auf eine eingefrorene Anzeige |
 
@@ -68,9 +69,13 @@ und Teil zerstören.
 - **Ob Vorschub und Drehzahl zum Werkstoff passen.**
 - **Ob ein Mensch in der Maschine steht.**
 
-Deshalb: neue Programme zuerst in der Luft fahren. Dazu Z dort auf 0 setzen, wo die Spitze 50 mm über dem
-Werkstück steht, und danach Z neu einrichten. Die Regler für **Vorschub und Eilgang** auf 10 bis 20 % stellen,
-eine Hand an den Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.
+Deshalb ein neues Programm in drei Schritten fahren, jedes Mal die Regler für **Vorschub und Eilgang** auf 10 bis 20 %
+und eine Hand am Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.
+
+1. **Als [Probelauf](programme.md#probelauf).** Z bleibt ganz oben, und man sieht, ob X und Y stimmen.
+2. **In der Luft.** Z dort auf 0 setzen, wo die Spitze höher über dem Werkstück steht, als das Programm tief geht, und
+   normal starten. So sieht man auch die Tiefe. Danach Z neu einrichten.
+3. **Im Werkstück.**
 
 ## Zugang: Wer darf die Maschine bewegen?
 
@@ -96,7 +101,7 @@ Warum es so gebaut ist, steht in
 |---|---|
 | Nichts ist an einer Maschine geprüft | mit den Freigabestufen F2 bis F4, siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine) |
 | Die Ansteuerung der Mesa-Karte lief bisher nur mit dem echten Treiber und einer nachgebildeten Karte | mit der Freigabestufe F2 |
-| Der Probelauf ist gesperrt, weil er gefährlich falsch arbeitete | LP-12 |
+| Der Probelauf zeigt nicht, wie tief ein Programm geht, und X und Y fahren dabei wirklich | bleibt so |
 | Antasten und Längen messen lief noch nie mit einem echten Taster. Ob seine Kugel rund läuft und wie weit er wirklich nachgibt, weiß die Software nicht | mit der Freigabestufe F3 |
 | Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
 
