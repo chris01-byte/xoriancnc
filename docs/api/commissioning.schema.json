@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "commissioning.schema.json",
+  "title": "XorianCNC commissioning (v1, draft)",
+  "description": "Inbetriebnahme einer Maschine mit Nachweisen (ADR-0042). Ein Nachweis zählt erst, wenn der Service das Signal wirklich gesehen hat. Er gehört zur Maschine und gilt nur für die Werte aus dem Profil, mit denen er entstand.",
+  "$defs": {
+    "page": {
+      "enum": ["card", "estop", "switches", "drives", "direction", "scale", "homing", "spindle", "probes"],
+      "description": "Seite der Inbetriebnahme, in dieser Reihenfolge. card = Karte; estop = Not-Aus; switches = Schalter und Störungsmeldungen; drives = Antriebe; direction = Drehrichtung; scale = Maßstab; homing = Referenzfahrt; spindle = Spindel; probes = Taster und Messtaster. Eine Seite geht erst auf, wenn alle davor fertig sind."
+    },
+    "proof_id": {
+      "type": "string",
+      "pattern": "^(card|cable|estop|switch\\.([xyz]\\.(min|max|home)|probe|toolsetter)|fault\\.([xyz]|spindle)|wire\\.[0-9]{1,2}|drive\\.[xyz]|rest\\.z|direction\\.[xyz]|scale\\.[xyz]|stop\\.[xyz]|reference\\.[xyz]|spindle\\.(cw|ccw))$",
+      "description": "Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum."
+    },
+    "person": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "\\S",
+      "description": "Wer das prüft, Name oder Kürzel. Steht danach im Protokoll."
+    },
+    "answer": {
+      "enum": ["this_switch", "inverted", "compared", "as_shown", "reversed", "did_not_move", "right_way", "wrong_way", "did_not_turn"],
+      "description": "Was nur ein Mensch sieht. Bei switch.* und fault.*: this_switch = es war der verlangte, obwohl sich ein anderer Eingang gemeldet hat; inverted = er meldet sich, solange ihn niemand betätigt. Bei drive.*: compared = mit dem Datenblatt verglichen. Bei direction.*: as_shown = in Richtung des Pfeils; reversed = andersherum; did_not_move = gar nicht. Bei spindle.*: right_way = richtig herum; wrong_way = falsch herum; did_not_turn = gar nicht."
+    },
+    "step": {
+      "enum": ["unplug", "trip", "clear", "pull_wire", "reconnect", "pull_wires", "compare", "switch_on", "switch_off", "drive", "home", "stop_it", "run", "answer", "measure"],
+      "description": "Was jetzt zu tun ist. unplug = Netzwerkkabel der Karte abziehen; trip = auslösen, beim Not-Aus drücken; clear = loslassen, beim Not-Aus entriegeln; pull_wire = den Draht abziehen; reconnect = ihn wieder anklemmen; pull_wires = jeden Draht, der noch offen ist, einmal abziehen, in beliebiger Reihenfolge; compare = mit dem Datenblatt vergleichen; switch_on, switch_off = Maschine ein- und ausschalten; drive = Schritte im Einrichtbetrieb fahren; home = Referenzfahrt dieser Achse beginnen; stop_it = jetzt, während sie fährt, ihren Endschalter auslösen; run = die Spindel laufen lassen; answer = sagen, was zu sehen war; measure = den Messwert eingeben."
+    },
+    "running": {
+      "type": "object",
+      "description": "Worauf der Service gerade achtet.",
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "proof": {
+          "description": "Der Punkt, der an der Reihe ist. null bei pull_wires: Dann zählt jeder Draht, der noch offen ist.",
+          "anyOf": [{ "$ref": "#/$defs/proof_id" }, { "type": "null" }]
+        },
+        "by": { "$ref": "#/$defs/person" },
+        "step": { "$ref": "#/$defs/step" },
+        "tripped": { "type": ["boolean", "null"], "description": "Meldet sich der verlangte Eingang gerade? null, wenn es hier um keinen geht." },
+        "other_terminal": { "type": ["integer", "null"], "minimum": 0, "maximum": 31, "description": "Stattdessen hat sich dieser Eingang gemeldet. Mit commissioning.answer sagt der Bediener, ob es trotzdem der verlangte Schalter war." },
+        "moved_mm": { "type": ["number", "null"], "description": "So weit ist die Achse seit dem Beginn gefahren, mit Vorzeichen. null, wenn es hier um keine Fahrt geht." },
+        "hint": { "type": ["string", "null"], "description": "Was dabei aufgefallen ist, auf Deutsch." }
+      },
+      "required": ["page", "proof", "by", "step", "tripped", "other_terminal", "moved_mm", "hint"],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "description": "Statusfeld commissioning. Die Punkte selbst liefert commissioning.get.",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0, "description": "Steigt mit jeder Änderung an Nachweisen oder Berichtigungen. Dann lädt die UI commissioning.get neu." },
+        "pages": {
+          "type": "object",
+          "description": "Stand jeder Seite. done = alles nachgewiesen oder übergangen; open = es fehlt noch etwas; absent = an dieser Maschine gibt es dazu nichts zu prüfen, im Simulator die ersten vier.",
+          "properties": {
+            "card": { "$ref": "#/$defs/page_state" },
+            "estop": { "$ref": "#/$defs/page_state" },
+            "switches": { "$ref": "#/$defs/page_state" },
+            "drives": { "$ref": "#/$defs/page_state" },
+            "direction": { "$ref": "#/$defs/page_state" },
+            "scale": { "$ref": "#/$defs/page_state" },
+            "homing": { "$ref": "#/$defs/page_state" },
+            "spindle": { "$ref": "#/$defs/page_state" },
+            "probes": { "$ref": "#/$defs/page_state" }
+          },
+          "required": ["card", "estop", "switches", "drives", "direction", "scale", "homing", "spindle", "probes"],
+          "additionalProperties": false
+        },
+        "next": {
+          "description": "Diese Seite ist dran. null, wenn alle fertig sind.",
+          "anyOf": [{ "$ref": "#/$defs/page" }, { "type": "null" }]
+        },
+        "running": {
+          "description": "null, wenn gerade niemand etwas prüft.",
+          "anyOf": [{ "$ref": "#/$defs/running" }, { "type": "null" }]
+        },
+        "required": { "type": "boolean", "description": "true an einer Karte: Ohne die Nachweise lässt sich die Maschine nicht einschalten. Im Simulator false." },
+        "directions_unproven": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/axis" },
+          "uniqueItems": true,
+          "description": "Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm und nimmt beide Richtungen. Im Simulator leer."
+        }
+      },
+      "required": ["revision", "pages", "next", "running", "required", "directions_unproven"],
+      "additionalProperties": false
+    },
+    "page_state": { "enum": ["done", "open", "absent"] },
+    "proof": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/proof_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "state": {
+          "enum": ["open", "proven", "outdated", "skipped"],
+          "description": "open = fehlt noch; proven = nachgewiesen; outdated = nachgewiesen, aber das Profil nennt inzwischen andere Werte; skipped = übergangen."
+        },
+        "can_skip": { "type": "boolean", "description": "Lässt sich mit commissioning.skip übergehen." },
+        "terminals": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 31 }, "description": "Eingänge, um die es geht." },
+        "about": { "type": ["string", "null"], "description": "Was dazu im Profil steht oder sich daraus ergibt, auf Deutsch, etwa die Rechnung zu einem Antrieb." },
+        "result": { "type": ["string", "null"], "description": "Was gesehen oder gemessen wurde, auf Deutsch, oder der Grund, aus dem jemand es übergangen hat." },
+        "by": { "anyOf": [{ "$ref": "#/$defs/person" }, { "type": "null" }], "description": "null, wenn die Steuerung es selbst festgestellt hat oder es noch fehlt." },
+        "at": { "type": ["string", "null"], "format": "date-time", "description": "ISO 8601, UTC." }
+      },
+      "required": ["id", "page", "state", "can_skip", "terminals", "about", "result", "by", "at"],
+      "additionalProperties": false
+    },
+    "correction": {
+      "type": "object",
+      "description": "Was im Profil anders heißen muss. Erst ein neuer Entwurf und seine Aktivierung ändern etwas.",
+      "properties": {
+        "proof": { "$ref": "#/$defs/proof_id" },
+        "path": { "$ref": "profile-management.schema.json#/$defs/value_path" },
+        "value": { "type": ["number", "boolean", "string"] },
+        "before": { "type": ["number", "boolean", "string", "null"], "description": "null, wenn dort bisher nichts stand." },
+        "text": { "type": "string", "minLength": 1, "description": "Was das bedeutet, auf Deutsch." }
+      },
+      "required": ["proof", "path", "value", "before", "text"],
+      "additionalProperties": false
+    },
+    "document": {
+      "type": "object",
+      "description": "Antwort auf commissioning.get.",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "machine": { "type": "string", "minLength": 1, "description": "machine.name aus dem Profil. Zu ihr gehören die Nachweise." },
+        "proofs": { "type": "array", "items": { "$ref": "#/$defs/proof" }, "description": "Alle Punkte dieser Maschine in der Reihenfolge, in der sie an der Reihe sind." },
+        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" }, "description": "Was sich bisher als falsch herausgestellt hat. Leer nach jedem Start der Steuerung." }
+      },
+      "required": ["revision", "machine", "proofs", "corrections"],
+      "additionalProperties": false
+    },
+    "params.begin": {
+      "type": "object",
+      "description": "Ab jetzt achtet der Service auf die Signale dieser Seite. Bei switches und probes geht es danach von selbst zum nächsten offenen Punkt. Was vorher lief, endet ohne Ergebnis. Auf Nachweise achtet er nur für die Verbindung, von der das Kommando kam.",
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "proof": { "$ref": "#/$defs/proof_id", "description": "Damit beginnen. Ohne Angabe mit dem ersten, der noch fehlt. Ein schon nachgewiesener gilt weiter, bis er neu nachgewiesen ist. Bei scale.* heißt das Kommando: Die Messuhr steht jetzt auf null." },
+        "by": { "$ref": "#/$defs/person" }
+      },
+      "required": ["page", "by"],
+      "additionalProperties": false
+    },
+    "params.answer": {
+      "type": "object",
+      "description": "Was der Bediener gesehen oder gemessen hat. Zählt nur für den Punkt, der gerade läuft, und nur, wenn vorher wirklich etwas gefahren, gelaufen oder ausgelöst ist.",
+      "properties": {
+        "proof": { "$ref": "#/$defs/proof_id" },
+        "answer": { "$ref": "#/$defs/answer" },
+        "measured_mm": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Bei scale.* die Messuhr, ohne Vorzeichen; bei rest.z, wie weit Z gesunken ist." }
+      },
+      "required": ["proof"],
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["answer"] }, { "required": ["measured_mm"] }]
+    },
+    "params.skip": {
+      "type": "object",
+      "description": "Übergeht einen Punkt, der sich an dieser Maschine nicht prüfen lässt. Geht nur, wo can_skip gilt.",
+      "properties": {
+        "proof": { "$ref": "#/$defs/proof_id" },
+        "by": { "$ref": "#/$defs/person" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 200, "pattern": "\\S", "description": "Warum. Steht danach im Protokoll." }
+      },
+      "required": ["proof", "by", "reason"],
+      "additionalProperties": false
+    },
+    "params.discard": {
+      "type": "object",
+      "description": "Dieser Punkt ist neu nachzuweisen, etwa weil jemand umgeklemmt hat.",
+      "properties": { "proof": { "$ref": "#/$defs/proof_id" } },
+      "required": ["proof"],
+      "additionalProperties": false
+    }
+  }
+}

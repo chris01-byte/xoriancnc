@@ -17,9 +17,9 @@ Werte: Liste aus: Text
 
 ## `activity`
 
-Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; probing = ein Antastablauf läuft (ADR-0031); jogging = gehaltener Jog, bis die Achse steht; program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe.
+Was die Maschine gerade tut (ADR-0025), genau ein belegter Wert. starting = die Steuerung startet; failed = sie ist ausgefallen; estop = Not-Aus; off = ausgeschaltet; tool_change = LinuxCNC wartet auf ein Werkzeug; homing = Referenzfahrt; probing = ein Antastablauf läuft (ADR-0031); jogging = gehaltener Jog, bis die Achse steht; setup = Einrichtbetrieb: einzelne Schritte auch ohne Referenz, sonst nichts (ADR-0041); program_paused = Programm angehalten, alle Achsen stehen, nichts bewegt sich von selbst; program = Programm läuft; moving = eine andere Bewegung oder ein Ablauf ist noch nicht fertig; idle = bereit für die nächste Aufgabe.
 
-Werte: `"starting"`, `"failed"`, `"estop"`, `"off"`, `"tool_change"`, `"homing"`, `"probing"`, `"jogging"`, `"program_paused"`, `"program"`, `"moving"`, `"idle"`
+Werte: `"starting"`, `"failed"`, `"estop"`, `"off"`, `"tool_change"`, `"homing"`, `"probing"`, `"jogging"`, `"setup"`, `"program_paused"`, `"program"`, `"moving"`, `"idle"`
 
 ## `machine_state`
 
@@ -194,6 +194,7 @@ Was an den Ein- und Ausgängen anliegt, nur zum Ansehen. false bedeutet nicht ak
 | `io.estop_feedback` | `true`, `false` | Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt. |
 | `io.spindle_enable` | `true`, `false` | true, solange die Spindel freigegeben ist. |
 | `io.warnings` | Liste aus: Text | Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt. |
+| `io.terminals` | Liste oder `null` | Alle Eingangsklemmen der Karte, auch die unbenutzten, gezählt ab 0 wie in ihrem Handbuch. null im Simulator. |
 
 ## `probing`
 
@@ -317,6 +318,58 @@ Was das aktive Profil über jede Achse festlegt. Es ändert sich nur mit dem Pro
 | `axes.x, y, z.homing.method` | `"switch"`, `"manual"` | switch = sie sucht ihren Referenzschalter. manual = der Bediener stellt sie an ihre Marke, sie bewegt sich nicht. |
 | `axes.x, y, z.homing.sequence` | ganze Zahl ab 0 | Die kleinste Nummer fährt zuerst, gleiche Nummern fahren zusammen. Lücken gibt es nicht. Achsen von Hand kommen zuletzt. |
 | `axes.x, y, z.homing.direction` | `"plus"`, `"minus"`, `null` | In diese Richtung sucht die Achse ihren Schalter. Ist er schon ausgelöst (io.limits.*.home), fährt sie zuerst in die andere, bis er frei wird. null bei manual. |
+| `axes.x, y, z.holds_without_power` | `true`, `false` oder `null` | Nur bei Z: false = sie sinkt ohne Strom ab; true = sie bleibt stehen. null, wenn es im Profil nicht steht, und bei X und Y. |
+
+## `setup`
+
+Einrichtbetrieb (ADR-0041). null, wenn er aus ist.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `setup.moving` | `"x"`, `"y"`, `"z"` oder `null` | Diese Achse fährt gerade einen Schritt. |
+| `setup.moved_mm` | Abschnitt | So weit ist jede Achse gefahren, seit er eingeschaltet ist. |
+| `setup.moved_mm.x, y, z` | Zahl | Wert der Achse in mm. |
+
+## `parking`
+
+Wohin machine.park_and_disable fährt (ADR-0043). null, wenn im Profil keine Parkstelle steht: Dann gibt es das Kommando nicht.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `parking.x_mm` | Zahl oder `null` | In Maschinenkoordinaten. null: X bleibt, wo es ist. |
+| `parking.y_mm` | Zahl oder `null` | Ebenso für Y. |
+| `parking.z_mm` | Zahl | Höhe der leeren Spindel. |
+| `parking.max_tool_mm` | Zahl ab 0 | So lang darf ein Werkzeug dabei höchstens sein. |
+
+## `commissioning`
+
+Statusfeld commissioning. Die Punkte selbst liefert commissioning.get.
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `commissioning.revision` | ganze Zahl ab 0 | Steigt mit jeder Änderung an Nachweisen oder Berichtigungen. Dann lädt die UI commissioning.get neu. |
+| `commissioning.pages` | Abschnitt | Stand jeder Seite. done = alles nachgewiesen oder übergangen; open = es fehlt noch etwas; absent = an dieser Maschine gibt es dazu nichts zu prüfen, im Simulator die ersten vier. |
+| `commissioning.pages.card` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.estop` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.switches` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.drives` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.direction` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.scale` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.homing` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.spindle` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.pages.probes` | `"done"`, `"open"`, `"absent"` |  |
+| `commissioning.next` | `"card"`, `"estop"`, `"switches"`, `"drives"`, `"direction"`, `"scale"`, `"homing"`, `"spindle"`, `"probes"` oder `null` | Diese Seite ist dran. null, wenn alle fertig sind. |
+| `commissioning.running` | Abschnitt oder `null` | null, wenn gerade niemand etwas prüft. |
+| `commissioning.running.page` | `"card"`, `"estop"`, `"switches"`, `"drives"`, `"direction"`, `"scale"`, `"homing"`, `"spindle"`, `"probes"` | Seite der Inbetriebnahme, in dieser Reihenfolge. card = Karte; estop = Not-Aus; switches = Schalter und Störungsmeldungen; drives = Antriebe; direction = Drehrichtung; scale = Maßstab; homing = Referenzfahrt; spindle = Spindel; probes = Taster und Messtaster. Eine Seite geht erst auf, wenn alle davor fertig sind. |
+| `commissioning.running.proof` | Text oder `null` | Der Punkt, der an der Reihe ist. null bei pull_wires: Dann zählt jeder Draht, der noch offen ist. |
+| `commissioning.running.by` | Text bis 40 Zeichen | Wer das prüft, Name oder Kürzel. Steht danach im Protokoll. |
+| `commissioning.running.step` | `"unplug"`, `"trip"`, `"clear"`, `"pull_wire"`, `"reconnect"`, `"pull_wires"`, `"compare"`, `"switch_on"`, `"switch_off"`, `"drive"`, `"home"`, `"stop_it"`, `"run"`, `"answer"`, `"measure"` | Was jetzt zu tun ist. unplug = Netzwerkkabel der Karte abziehen; trip = auslösen, beim Not-Aus drücken; clear = loslassen, beim Not-Aus entriegeln; pull_wire = den Draht abziehen; reconnect = ihn wieder anklemmen; pull_wires = jeden Draht, der noch offen ist, einmal abziehen, in beliebiger Reihenfolge; compare = mit dem Datenblatt vergleichen; switch_on, switch_off = Maschine ein- und ausschalten; drive = Schritte im Einrichtbetrieb fahren; home = Referenzfahrt dieser Achse beginnen; stop_it = jetzt, während sie fährt, ihren Endschalter auslösen; run = die Spindel laufen lassen; answer = sagen, was zu sehen war; measure = den Messwert eingeben. |
+| `commissioning.running.tripped` | `true`, `false` oder `null` | Meldet sich der verlangte Eingang gerade? null, wenn es hier um keinen geht. |
+| `commissioning.running.other_terminal` | ganze Zahl von 0 bis 31 oder `null` | Stattdessen hat sich dieser Eingang gemeldet. Mit commissioning.answer sagt der Bediener, ob es trotzdem der verlangte Schalter war. |
+| `commissioning.running.moved_mm` | Zahl oder `null` | So weit ist die Achse seit dem Beginn gefahren, mit Vorzeichen. null, wenn es hier um keine Fahrt geht. |
+| `commissioning.running.hint` | Text oder `null` | Was dabei aufgefallen ist, auf Deutsch. |
+| `commissioning.required` | `true`, `false` | true an einer Karte: Ohne die Nachweise lässt sich die Maschine nicht einschalten. Im Simulator false. |
+| `commissioning.directions_unproven` | Liste aus: `"x"`, `"y"`, `"z"` | Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm und nimmt beide Richtungen. Im Simulator leer. |
 
 ## `access`
 

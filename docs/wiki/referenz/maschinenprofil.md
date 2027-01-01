@@ -54,6 +54,7 @@ Pflicht: ja.
 | `travel_max_mm` | Zahl | ja | Obere Grenze des Verfahrwegs in Maschinenkoordinaten, in mm. |
 | `max_velocity_mm_min` | Zahl über 0, höchstens 200000 | ja | Höchste Geschwindigkeit der Achse in mm/min, auch im Eilgang. |
 | `max_accel_mm_s2` | Zahl von 20 bis 50000 | ja | Beschleunigung beim Anfahren und Bremsen in mm/s², 20 bis 50000. Unter 20 bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet. |
+| `holds_without_power` | `true`, `false` | nein | Nur bei Z. true: Ohne Strom bleibt sie stehen, etwa durch eine Bremse, einen Gewichtsausgleich oder eine flache Steigung. false: Sie sinkt ab, und davor warnt die Prüfung. Die Inbetriebnahme misst es. Ohne Angabe weiß es niemand (ADR-0043). |
 
 #### `[axes.x.homing]`
 
@@ -220,6 +221,17 @@ Pflicht: nein. Der Messtaster: ein fester Schalter auf dem Tisch, der Werkzeugl�
 | `fast_feed_mm_min` | Zahl ab 5 | ja | Vorschub der ersten Suche und auf dem letzten Stück zu ihm hin. Danach muss die Achse innerhalb von overtravel_mm stehen. |
 | `fine_feed_mm_min` | Zahl ab 5 | ja | Vorschub der zweiten, genauen Suche. |
 | `retract_distance_mm` | Zahl von 0.5 bis 50 | ja | So weit hebt Z nach der ersten Berührung ab. |
+
+## `[parking]`
+
+Pflicht: nein. Wohin „Parken und ausschalten“ fährt (ADR-0043): Z ganz nach oben, dann X und Y, dann Z hinunter, und erst dann geht die Maschine aus. Ohne den Abschnitt gibt es diese Taste nicht.
+
+| Feld | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `x_mm` | Zahl | nein | Stelle in Maschinenkoordinaten, an der unter der Spindel Platz ist oder ihre Stütze steht. Mit y_mm zusammen. Ohne beide bleiben X und Y, wo sie sind. |
+| `y_mm` | Zahl | nein | Ebenso für Y. |
+| `z_mm` | Zahl | ja | Höhe der leeren Spindel beim Ausschalten, in Maschinenkoordinaten. 0 ist ganz oben. |
+| `max_tool_mm` | Zahl von 0 bis 500 | ja | So lang darf ein Werkzeug dabei höchstens sein. 0: nur mit leerer Spindel. Ein längeres träfe zuerst auf, dann lehnt die Steuerung ab. |
 
 ## Bausteine
 

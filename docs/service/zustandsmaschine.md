@@ -22,6 +22,7 @@ Das Statusfeld `activity` hat immer genau einen Wert. Die erste zutreffende Zeil
 | `homing` | Referenzfahrt | ein Gelenk referenziert, oder der Ablauf ist noch offen |
 | `probing` | Antasten | ein Antastablauf ist offen (ADR-0031) |
 | `jogging` | Joggen | ein gehaltener Jog läuft oder bremst noch. Steht seine Achse, ist er zu Ende |
+| `setup` | Einrichtbetrieb | jemand hat ihn eingeschaltet, und er ist noch nicht zu Ende, auch während ein Schritt fährt (ADR-0041) |
 | `program_paused` | Pause | LinuxCNC meldet Pause, alle Achsen stehen, keine Bewegung steht aus, der letzte Einzelschritt ist zu Ende, seit drei Takten. Oder der Bediener hat die Fahrt zum Anfang des Programms angehalten, und alles steht |
 | `program` | Programm läuft | gestartet, und das Ende ist noch nicht festgestellt |
 | `moving` | Vorgang läuft | Interpreter, Ausführung, Warteschlange, Position oder Geschwindigkeit sagen „noch nicht fertig", oder ein Ablauf ist offen |
@@ -46,11 +47,16 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `program.stop` | immer | nein | nein |
 | `jog.stop` | immer | nein | nein |
 | `machine.enable` | immer | nein | nein |
-| `axis.home` | `idle` | nein | nein |
+| `machine.park_and_disable` | `idle` | ja | nein |
+| `axis.home` | `idle`, `setup` | nein | nein |
 | `axis.leave_limit` | `off`, `estop` | nein | nein |
 | `jog.start` | `idle`, `jogging` | ja | nein |
 | `jog.renew` | `jogging` | nein | nein |
 | `jog.increment` | `idle` | ja | nein |
+| `setup.enter` | `idle` | nein | nein |
+| `setup.step` | `setup` | nein | nein |
+| `setup.leave` | immer | nein | nein |
+| `spindle.try` | `idle` | ja | nein |
 | `wcs.set_active` | `idle` | ja | nein |
 | `wcs.zero_axis` | `idle` | ja | nein |
 | `wcs.take_back` | `idle` | ja | nein |
@@ -82,12 +88,25 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 `machine.enable` hat bei eingeschalteter Maschine keine Wirkung, die Oberfläche bietet es dann
 nicht an. `jog.start` gilt bei `jogging` nur für weitere Achsen derselben Verbindung. Solange ein
 Vorgang offen ist, etwa das Einschalten, folgt auf alles andere `busy`, ausgenommen Anhalten,
-`override.set`, `jog.renew` und `tool_change.confirm`. Neben dem Start eines Programms gehen auch
+`override.set`, `jog.renew`, `setup.leave` und `tool_change.confirm`. Neben dem Start eines Programms gehen auch
 `program.pause`, `program.resume` und `program.set_single_block`, denn er fährt vielleicht erst
 dorthin, wo es beginnt.
 
-Drei Fälle beantwortet der Service allein: `tool.table.get` immer, `program.check` nach
-der Tabelle und `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`).
+Diese Fälle beantwortet der Service allein: `tool.table.get`, `wcs.history.get` und alles unter `commissioning.` immer,
+`program.check` nach der Tabelle und `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mode`).
+
+### Was an einer Karte dazukommt
+
+Ohne Nachweise geht an einer Karte weniger (ADR-0042). Der Service lehnt dann mit `not_available` ab und nennt, was fehlt:
+
+| Aktion | verlangt in der Inbetriebnahme |
+|---|---|
+| `machine.enable`, `axis.leave_limit` | Seite 1 bis 3: Karte, Not-Aus, Schalter |
+| `setup.enter` | Seite 1 bis 4, also auch die Antriebe |
+| `axis.home` | die Drehrichtung jeder Achse, die dabei ihren Schalter sucht |
+| `program.start` | nichts, aber die Startprüfung fragt mit `commissioning_open`, solange auf Seite 1 bis 8 etwas fehlt |
+
+Im Simulator gilt davon nichts.
 
 ### Ablehnungsgründe
 
@@ -100,7 +119,7 @@ der Tabelle und `control.restart` nur bei `failed` (sonst `busy` oder `wrong_mod
 
 Bei jeder anderen Tätigkeit ist der Grund `busy`, bei `program.pause`, `program.resume`
 und `tool_change.confirm` `wrong_program_state`, bei `jog.renew` `jog_ended` und bei
-`axis.leave_limit` `wrong_mode`.
+`axis.leave_limit` und `setup.step` `wrong_mode`.
 
 Die Reihenfolge ist fest: zuerst die Tätigkeit, dann `not_homed`, dann
 `program_not_loaded`. Danach prüft der Service Parameter, Profilgrenzen und beim Start die
@@ -119,13 +138,18 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 |---|---|---|
 | `machine.enable` | Not-Aus zurücksetzen, alte Referenz verwerfen, Freigabekette schärfen, einschalten. Meldet ein Antrieb eine Störung oder ist Z noch vom Probelauf gesperrt, lehnt er mit `not_executed` ab. Konnte sich die Freigabekette beim Start der Steuerung noch nicht beweisen, holt er das vorher nach (ADR-0029) | Die Maschine ist ein |
 | `machine.disable` | Alles abbrechen, bremsen, ausschalten, auch wenn eine Achse nicht zum Stehen kommt | Die Maschine ist aus |
+| `machine.park_and_disable` | Die Spindel ausschalten, Z ganz nach oben fahren, X und Y zur Parkstelle, warten, bis die Spindel sicher steht, Z langsam hinunter und erst dann ausschalten (ADR-0043). Mit `wrong_tool` lehnt er ab, wenn ein längeres Werkzeug steckt, als dort Platz hat, oder niemand weiß, was steckt. Gelingt es nicht ganz, oder kommt ein „Stopp“, bleibt die Maschine an | Sie fährt |
 | `program.stop` | Stopp-Leiter ab Stufe 2. Danach rechnet LinuxCNC wieder mit dem angezeigten Nullpunkt (ADR-0025) | Alle Achsen stehen, nichts steht mehr aus. Im Probelauf ist Z dann noch gesperrt, bis LinuxCNC sie wieder oben vermutet |
 | `jog.stop` | Stopp-Leiter ab Stufe 1 | Die Achse bremst, das wird überwacht |
 | `axis.home` | Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Ist Taster oder Messtaster ausgelöst, und eine Achse führe zur Seite oder nach unten, bevor Z oben ist, muss `untouched` ihn nennen, sonst `confirmation_required` (ADR-0031). Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025) | Sie hat begonnen |
-| `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
+| `axis.leave_limit` | Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Auch nur 1 mm, und dann in beide Richtungen, solange niemand ihre Drehrichtung nachgewiesen hat (ADR-0042). Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029) | Sie fährt |
 | `jog.start` | Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft. In die Richtung, in der gerade etwas gegen Taster oder Messtaster drückt, lehnt er mit `not_available` ab, ebenso bei `jog.increment`. Nach oben geht es immer (ADR-0031) | Die Achse fährt |
 | `jog.renew` | Frist verlängern, startet nie eine Bewegung | Der Jog läuft noch |
 | `jog.increment` | Ein Schritt. Ob er ganz gefahren wurde, wird geprüft | Er hat begonnen |
+| `setup.enter` | Einrichtbetrieb einschalten: LinuxCNC führt ab jetzt einzelne Gelenke, auch ohne Referenz (ADR-0041). Mit `busy` lehnt er ab, solange die Spindel eingeschaltet ist. Er endet mit jedem Anhalten, jeder Referenzfahrt, der Verbindung, von der er kam, und nach fünf Minuten ohne Schritt | Er ist eingeschaltet |
+| `setup.step` | Genau eine Achse fährt 0,01, 0,1 oder 1 mm, mit höchstens 2 mm/s. Solange ein Schritt fährt, folgt auf den nächsten `busy`, ebenso, wenn ein anderes Gerät den Einrichtbetrieb eingeschaltet hat. In die Richtung, in der gerade etwas gegen den Taster drückt, lehnt er mit `not_available` ab | Die Achse fährt |
+| `setup.leave` | Einrichtbetrieb beenden. Ein Schritt, der noch fährt, kommt an sein Ende | Er ist aus |
+| `spindle.try` | Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, höchstens 10 s nach dem Hochlauf, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt | Sie ist eingeschaltet |
 | `mdi.execute` | Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available`. Ebenso, solange Taster oder Messtaster ausgelöst ist, jede Zeile, die eine Achse zur Seite oder nach unten bewegen kann (ADR-0031) | LinuxCNC hat die Zeile angenommen |
 | `wcs.set_active` | Koordinatensystem wählen, keine Bewegung | Es gilt |
 | `wcs.zero_axis` | Die Achse bekommt an ihrer jetzigen Lage im genannten Koordinatensystem den genannten Wert, meist 0. Gilt ein anderes, wählt er dieses zuerst. Keine Bewegung. Eine Verschiebung dieser Achse (`G52`, `G92`) nimmt er vorher zurück. Mit `not_executed` lehnt er ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt, etwa nach einem abgebrochenen Wechsel | Der Nullpunkt gilt |
@@ -184,7 +208,7 @@ jedem Kommando, das Lage, Nullpunkt, Werkzeug oder Programm ändern kann:
 
 | Verfällt mit | Verfällt nicht mit |
 |---|---|
-| `machine.enable`, `machine.disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `wcs.set_active`, `wcs.zero_axis`, `wcs.take_back`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update`, `tool.set_in_spindle`, `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate_length`, `probe.calibrate_tip`, `probe.calibrate_toolsetter`, `probe.apply` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
+| `machine.enable`, `machine.disable`, `machine.park_and_disable`, `axis.home`, `axis.leave_limit`, `jog.start`, `jog.increment`, `setup.enter`, `setup.step`, `setup.leave`, `spindle.try`, `wcs.set_active`, `wcs.zero_axis`, `wcs.take_back`, `mdi.execute`, `program.load`, `program.start`, `program.stop`, `tool.table.update`, `tool.set_in_spindle`, `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate_length`, `probe.calibrate_tip`, `probe.calibrate_toolsetter`, `probe.apply` | `jog.stop`, `jog.renew`, `override.set`, `program.set_single_block`, `program.pause`, `program.resume`, `tool_change.confirm` |
 
 Gezählt wird im Maschinenprozess, dem einzigen, durch den jedes Kommando geht. Er
 vergleicht den Zähler im selben Takt, in dem das Programm startet. Hat ein Programm mit

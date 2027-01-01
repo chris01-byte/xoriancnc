@@ -1,6 +1,6 @@
 # ADR-0007: Geführter Einrichtungsassistent statt Konfigurationsdateien-Handarbeit
 
-- Status: angenommen
+- Status: angenommen, die Schrittfolge abgelöst durch ADR-0042
 - Datum: 2026-07-10
 
 ## Kontext

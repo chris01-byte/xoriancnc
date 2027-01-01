@@ -17,13 +17,18 @@ ausprobieren.
 |---|---|---|---|---|
 | [`machine.enable`](#machineenable) | immer, solange die Steuerung bereit ist | nein | nein | verfällt |
 | [`machine.disable`](#machinedisable) | immer, solange die Steuerung bereit ist | nein | nein | verfällt |
+| [`machine.park_and_disable`](#machinepark_and_disable) | `idle` | ja | nein | verfällt |
 | [`control.restart`](#controlrestart) | `failed` | nein | nein | verfällt |
-| [`axis.home`](#axishome) | `idle` | nein | nein | verfällt |
+| [`axis.home`](#axishome) | `idle`, `setup` | nein | nein | verfällt |
 | [`axis.leave_limit`](#axisleave_limit) | `estop`, `off` | nein | nein | verfällt |
 | [`jog.start`](#jogstart) | `idle`, `jogging` | ja | nein | verfällt |
 | [`jog.renew`](#jogrenew) | `jogging` | nein | nein | gilt weiter |
 | [`jog.stop`](#jogstop) | immer, solange die Steuerung bereit ist | nein | nein | gilt weiter |
 | [`jog.increment`](#jogincrement) | `idle` | ja | nein | verfällt |
+| [`setup.enter`](#setupenter) | `idle` | nein | nein | verfällt |
+| [`setup.step`](#setupstep) | `setup` | nein | nein | verfällt |
+| [`setup.leave`](#setupleave) | `estop`, `homing`, `idle`, `jogging`, `moving`, `off`, `probing`, `program`, `program_paused`, `setup`, `tool_change` | nein | nein | verfällt |
+| [`spindle.try`](#spindletry) | `idle` | ja | nein | verfällt |
 | [`wcs.set_active`](#wcsset_active) | `idle` | ja | nein | verfällt |
 | [`wcs.zero_axis`](#wcszero_axis) | `idle` | ja | nein | verfällt |
 | [`wcs.history.get`](#wcshistoryget) | immer | nein | nein | gilt weiter |
@@ -54,6 +59,12 @@ ausprobieren.
 | [`probe.calibrate_tip`](#probecalibrate_tip) | `idle` | ja | nein | verfällt |
 | [`probe.calibrate_toolsetter`](#probecalibrate_toolsetter) | `idle` | ja | nein | verfällt |
 | [`probe.apply`](#probeapply) | `idle` | ja | nein | verfällt |
+| [`commissioning.get`](#commissioningget) | immer | nein | nein | gilt weiter |
+| [`commissioning.begin`](#commissioningbegin) | immer, solange die Steuerung bereit ist | nein | nein | gilt weiter |
+| [`commissioning.answer`](#commissioninganswer) | immer | nein | nein | gilt weiter |
+| [`commissioning.skip`](#commissioningskip) | immer | nein | nein | gilt weiter |
+| [`commissioning.discard`](#commissioningdiscard) | immer | nein | nein | gilt weiter |
+| [`commissioning.end`](#commissioningend) | immer | nein | nein | gilt weiter |
 
 „Verfällt“ heißt: `program.start` braucht danach eine neue `program.check`.
 
@@ -75,6 +86,16 @@ Angenommen heißt: Die Maschine ist aus.
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "machine.disable", "params": {}}
+```
+
+## `machine.park_and_disable`
+
+Die Spindel ausschalten, Z ganz nach oben fahren, X und Y zur Parkstelle, warten, bis die Spindel sicher steht, Z langsam hinunter und erst dann ausschalten (ADR-0043). Mit `wrong_tool` lehnt er ab, wenn ein längeres Werkzeug steckt, als dort Platz hat, oder niemand weiß, was steckt. Gelingt es nicht ganz, oder kommt ein „Stopp“, bleibt die Maschine an.
+
+Angenommen heißt: Sie fährt.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "machine.park_and_disable", "params": {}}
 ```
 
 ## `control.restart`
@@ -106,7 +127,7 @@ Angenommen heißt: Sie hat begonnen.
 
 ## `axis.leave_limit`
 
-Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029).
+Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Auch nur 1 mm, und dann in beide Richtungen, solange niemand ihre Drehrichtung nachgewiesen hat (ADR-0042). Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029).
 
 Angenommen heißt: Sie fährt.
 
@@ -115,7 +136,7 @@ Fährt eine Achse langsam von ihrem ausgelösten Endschalter weg (io.limits.*). 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `axis` | `"x"`, `"y"`, `"z"` | ja | Achse. |
-| `direction` | `"plus"`, `"minus"` | ja | Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, weiß nur der Bediener die Richtung, und sie fährt 1 mm. |
+| `direction` | `"plus"`, `"minus"` | ja | Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder hat noch niemand nachgewiesen, dass sie in die richtige Richtung fährt (commissioning.directions_unproven), weiß nur der Bediener die Richtung, und sie fährt 1 mm. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "axis.leave_limit", "params": {"axis": "x", "direction": "plus"}}
@@ -184,6 +205,61 @@ Angenommen heißt: Er hat begonnen.
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "jog.increment", "params": {"axis": "z", "direction": "minus", "distance_mm": 0.1, "velocity_mm_min": 60}}
+```
+
+## `setup.enter`
+
+Einrichtbetrieb einschalten: LinuxCNC führt ab jetzt einzelne Gelenke, auch ohne Referenz (ADR-0041). Mit `busy` lehnt er ab, solange die Spindel eingeschaltet ist. Er endet mit jedem Anhalten, jeder Referenzfahrt, der Verbindung, von der er kam, und nach fünf Minuten ohne Schritt.
+
+Angenommen heißt: Er ist eingeschaltet.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "setup.enter", "params": {}}
+```
+
+## `setup.step`
+
+Genau eine Achse fährt 0,01, 0,1 oder 1 mm, mit höchstens 2 mm/s. Solange ein Schritt fährt, folgt auf den nächsten `busy`, ebenso, wenn ein anderes Gerät den Einrichtbetrieb eingeschaltet hat. In die Richtung, in der gerade etwas gegen den Taster drückt, lehnt er mit `not_available` ab.
+
+Angenommen heißt: Die Achse fährt.
+
+Ein Schritt im Einrichtbetrieb, auch ohne Referenz (ADR-0041): genau eine Achse, mit 2 mm/s oder langsamer, wenn sie laut Profil nicht so schnell kann. Solange einer fährt, folgt auf den nächsten busy. Nur die Verbindung, die den Einrichtbetrieb eingeschaltet hat, darf darin fahren.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `axis` | `"x"`, `"y"`, `"z"` | ja | Achse. |
+| `direction` | `"plus"`, `"minus"` | ja | In Maschinenkoordinaten. |
+| `distance_mm` | `0.01`, `0.1`, `1` | ja | Schrittweite in mm. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "setup.step", "params": {"axis": "x", "direction": "plus", "distance_mm": 0.1}}
+```
+
+## `setup.leave`
+
+Einrichtbetrieb beenden. Ein Schritt, der noch fährt, kommt an sein Ende.
+
+Angenommen heißt: Er ist aus.
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "setup.leave", "params": {}}
+```
+
+## `spindle.try`
+
+Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, höchstens 10 s nach dem Hochlauf, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt.
+
+Angenommen heißt: Sie ist eingeschaltet.
+
+Lässt die Spindel zur Probe laufen, ohne Werkzeug: höchstens 10 s nach dem Hochlauf, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `direction` | `"cw"`, `"ccw"` | ja | cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4. |
+| `rpm` | Zahl über 0 | ja | Drehzahl in U/min, im Bereich aus dem Profil. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "spindle.try", "params": {"direction": "cw", "rpm": 6000}}
 ```
 
 ## `wcs.set_active`
@@ -338,7 +414,7 @@ Die Antwort trägt in `data`:
 | `first_cut.x_mm` | Zahl | Lage in X. |
 | `first_cut.y_mm` | Zahl | Lage in Y. |
 | `findings` | Liste | Sperrende zuerst. Leer, wenn nichts auffiel. |
-| `findings[].code` | `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"`, `"depends_on_start"` | Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle, im Probelauf auch das in der Spindel; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; unsupported_code = ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau; spindle_unable = so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0; probe_in_spindle = die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann, oder das Programm fährt mit ihm im Vorschub und tastet nirgends mit ihm an, oder ein Probelauf oder „Sicher anfahren“ führe mit ihm zur Seite; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an; tool_length_mismatch = ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite; tool_length_unused = das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt; tool_data_differs = LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen; tool_length_changed = Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet; tool_table_changed = das Programm ändert Werkzeuglängen; tool_change_aborted = der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren; low_start = das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt. In jeder Laufart auch, wenn ein Werkzeug selbst ganz oben noch in ein bekanntes oder das eigene Teil hineinreicht und darüber fährt; zero_from_position = das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht; slanting_move = X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann; slanting_move_in_air = dasselbe, aber nach den Schnitten davor über dem Werkstück; wcs_changed = das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet; shift_active = es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie; shift_ignored = es gilt eine, und das Programm fährt trotzdem ohne sie; shift_changed = seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen; origin_changed = ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar; probing = das Programm tastet an, die Bahn danach ist unbekannt; tapping = Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert; tapping_cycle = Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen; spindle_off = das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5, nach einem Werkzeugwechsel oder weil M72 oder M73 sie ausgeschaltet hat; spindle_speed_unset = die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der Drehzahl oder in der Richtung des Werkzeugs davor; spindle_speed_limited = das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt oder in der wohl ein Punkt die Tausender trennen sollte (S12.000 sind 12 U/min), oder es rechnet eine erst aus, und niemand erfährt, welche; unset_parameter = das Programm liest einen Wert, den es nicht selbst gesetzt hat; preview_failed = ohne Vorschau ist nichts davon geprüft; corners_rounded = das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht; depends_on_start = in dieser Laufart geht es nicht: Das Programm zählt oder tastet von dort aus, wo das Werkzeug beim Start steht, und sei es erst bei einem späteren Schnitt, es steht nicht fest, wo es zum ersten Mal schneidet, oder es tastet an, und im Probelauf berührt der Taster nichts. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start. |
+| `findings[].code` | `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"commissioning_open"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"`, `"depends_on_start"` | Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle, im Probelauf auch das in der Spindel; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; unsupported_code = ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau; spindle_unable = so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0; probe_in_spindle = die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann, oder das Programm fährt mit ihm im Vorschub und tastet nirgends mit ihm an, oder ein Probelauf oder „Sicher anfahren“ führe mit ihm zur Seite; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an; tool_length_mismatch = ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite; tool_length_unused = das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt; tool_data_differs = LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen; tool_length_changed = Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet; tool_table_changed = das Programm ändert Werkzeuglängen; tool_change_aborted = der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren; low_start = das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt. In jeder Laufart auch, wenn ein Werkzeug selbst ganz oben noch in ein bekanntes oder das eigene Teil hineinreicht und darüber fährt; zero_from_position = das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht; slanting_move = X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann; slanting_move_in_air = dasselbe, aber nach den Schnitten davor über dem Werkstück; wcs_changed = das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet; shift_active = es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie; shift_ignored = es gilt eine, und das Programm fährt trotzdem ohne sie; shift_changed = seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen; origin_changed = ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar; commissioning_open = an dieser Maschine ist noch nicht alles nachgewiesen, was ein Programm voraussetzt (ADR-0042); probing = das Programm tastet an, die Bahn danach ist unbekannt; tapping = Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert; tapping_cycle = Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen; spindle_off = das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5, nach einem Werkzeugwechsel oder weil M72 oder M73 sie ausgeschaltet hat; spindle_speed_unset = die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der Drehzahl oder in der Richtung des Werkzeugs davor; spindle_speed_limited = das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt oder in der wohl ein Punkt die Tausender trennen sollte (S12.000 sind 12 U/min), oder es rechnet eine erst aus, und niemand erfährt, welche; unset_parameter = das Programm liest einen Wert, den es nicht selbst gesetzt hat; preview_failed = ohne Vorschau ist nichts davon geprüft; corners_rounded = das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht; depends_on_start = in dieser Laufart geht es nicht: Das Programm zählt oder tastet von dort aus, wo das Werkzeug beim Start steht, und sei es erst bei einem späteren Schnitt, es steht nicht fest, wo es zum ersten Mal schneidet, oder es tastet an, und im Probelauf berührt der Taster nichts. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start. |
 | `findings[].severity` | `"block"`, `"confirm"`, `"note"` | block = der Start ist gesperrt; confirm = er verlangt eine ausdrückliche Bestätigung; note = nur ein Hinweis. |
 | `findings[].message` | Text | Ein deutscher Satz für den Bediener. |
 | `findings[].line` | ganze Zahl ab 1 oder `null` | Zeile, die den Befund auslöst; null, wenn es keine einzelne ist. |
@@ -375,7 +451,7 @@ Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Best
 |---|---|---|---|
 | `check_id` | Text bis 64 Zeichen | ja | Kennung aus program_check. Sie verfällt, sobald sich Lage, Nullpunkt, Werkzeug oder Programm ändern können. |
 | `mode` | `"normal"`, `"z_locked"`, `"safe_approach"` | ja | Muss dieselbe sein wie bei der Prüfung, sonst folgt check_outdated. |
-| `confirmed` | Liste aus: `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"`, `"depends_on_start"` | ja | Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required. |
+| `confirmed` | Liste aus: `"travel_exceeded"`, `"tool_missing"`, `"unsafe_code"`, `"unsupported_code"`, `"spindle_unable"`, `"probe_in_spindle"`, `"tool_length_zero"`, `"tool_length_mismatch"`, `"tool_length_unused"`, `"tool_data_differs"`, `"tool_length_changed"`, `"tool_table_changed"`, `"tool_change_aborted"`, `"low_start"`, `"zero_from_position"`, `"slanting_move"`, `"slanting_move_in_air"`, `"wcs_changed"`, `"shift_active"`, `"shift_ignored"`, `"shift_changed"`, `"origin_changed"`, `"commissioning_open"`, `"probing"`, `"tapping"`, `"tapping_cycle"`, `"spindle_off"`, `"spindle_speed_unset"`, `"spindle_speed_limited"`, `"unset_parameter"`, `"preview_failed"`, `"corners_rounded"`, `"depends_on_start"` | ja | Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "program.start", "params": {"check_id": "<aus program.check>", "mode": "normal", "confirmed": []}}
@@ -708,4 +784,63 @@ Macht aus dem letzten Ergebnis einen Nullpunkt, gleich wo die Achsen jetzt stehe
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "probe.apply", "params": {"result_id": "<aus probing.result>", "wcs": "g54", "position_mm": {"x": 0}}}
+```
+
+## `commissioning.get`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.get", "params": {}}
+```
+
+Die Antwort trägt in `data`:
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `revision` | ganze Zahl ab 0 |  |
+| `machine` | Text | machine.name aus dem Profil. Zu ihr gehören die Nachweise. |
+| `proofs` | Liste | Alle Punkte dieser Maschine in der Reihenfolge, in der sie an der Reihe sind. |
+| `proofs[].id` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
+| `proofs[].page` | `"card"`, `"estop"`, `"switches"`, `"drives"`, `"direction"`, `"scale"`, `"homing"`, `"spindle"`, `"probes"` | Seite der Inbetriebnahme, in dieser Reihenfolge. card = Karte; estop = Not-Aus; switches = Schalter und Störungsmeldungen; drives = Antriebe; direction = Drehrichtung; scale = Maßstab; homing = Referenzfahrt; spindle = Spindel; probes = Taster und Messtaster. Eine Seite geht erst auf, wenn alle davor fertig sind. |
+| `proofs[].state` | `"open"`, `"proven"`, `"outdated"`, `"skipped"` | open = fehlt noch; proven = nachgewiesen; outdated = nachgewiesen, aber das Profil nennt inzwischen andere Werte; skipped = übergangen. |
+| `proofs[].can_skip` | `true`, `false` | Lässt sich mit commissioning.skip übergehen. |
+| `proofs[].terminals` | Liste aus: ganze Zahl von 0 bis 31 | Eingänge, um die es geht. |
+| `proofs[].about` | Text oder `null` | Was dazu im Profil steht oder sich daraus ergibt, auf Deutsch, etwa die Rechnung zu einem Antrieb. |
+| `proofs[].result` | Text oder `null` | Was gesehen oder gemessen wurde, auf Deutsch, oder der Grund, aus dem jemand es übergangen hat. |
+| `proofs[].by` | Text bis 40 Zeichen oder `null` | null, wenn die Steuerung es selbst festgestellt hat oder es noch fehlt. |
+| `proofs[].at` | Text oder `null` | ISO 8601, UTC. |
+| `corrections` | Liste | Was sich bisher als falsch herausgestellt hat. Leer nach jedem Start der Steuerung. |
+| `corrections[].proof` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
+| `corrections[].path` | Text bis 100 Zeichen | Stelle im Profil nach profile.schema.json, etwa axes.x.drive.steps_per_mm. |
+| `corrections[].value` | Zahl oder `true`, `false` oder Text |  |
+| `corrections[].before` | Zahl oder `true`, `false` oder Text oder `null` | null, wenn dort bisher nichts stand. |
+| `corrections[].text` | Text | Was das bedeutet, auf Deutsch. |
+
+## `commissioning.begin`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.begin", "params": {"page": "switches", "by": "CB"}}
+```
+
+## `commissioning.answer`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.answer", "params": {"proof": "direction.x", "answer": "as_shown"}}
+```
+
+## `commissioning.skip`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.skip", "params": {"proof": "fault.x", "by": "CB", "reason": "Kein Testknopf am Antrieb"}}
+```
+
+## `commissioning.discard`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.discard", "params": {"proof": "switch.x.min"}}
+```
+
+## `commissioning.end`
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.end", "params": {}}
 ```

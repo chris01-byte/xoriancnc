@@ -15,7 +15,7 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `not_enabled` | Die Maschine ist nicht eingeschaltet. | erst einschalten |
 | `not_homed` | Nicht alle Achsen sind referenziert. | nach jedem Einschalten ist zuerst eine Referenzfahrt nötig |
 | `wrong_mode` | Das Kommando ist im aktuellen Modus nicht zulässig. | control.restart geht nur nach einem Ausfall, eine Profilaktivierung und axis.leave_limit nur bei ausgeschalteter Maschine |
-| `busy` | Die Maschine ist beschäftigt. | die Maschine tut gerade etwas anderes, oder auf dieser Verbindung sind zu viele Kommandos offen |
+| `busy` | Die Maschine ist beschäftigt. | die Maschine tut gerade etwas anderes, im Einrichtbetrieb fährt schon ein anderes Gerät, oder auf dieser Verbindung sind zu viele Kommandos offen |
 | `limit_violation` | Die angeforderte Bewegung überschreitet eine Maschinenbegrenzung. | Geschwindigkeit oder Ziel liegen außerhalb der Grenzen aus dem Profil, oder die Achse führe weiter auf ihren Endschalter |
 | `program_not_loaded` | Es ist kein Programm geladen. | erst ein Programm laden |
 | `wrong_program_state` | Das Programm ist nicht im erforderlichen Zustand. | es läuft, pausiert oder wartet gerade nichts, wozu das Kommando passt |
@@ -27,9 +27,9 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `forbidden` | Diese Verbindung darf nicht bedienen. | diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite |
 | `invalid_params` | Die Kommando-Parameter sind ungültig. | ein Parameter fehlt oder hat einen unzulässigen Wert |
 | `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
-| `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, oder für die Bezugshöhe steckt ein anderes als genannt, message nennt es |
-| `table_outdated` | Die Werkzeugtabelle hat sich inzwischen geändert. Bitte noch einmal ansehen und dann ändern. | die Werkzeugtabelle hat sich geändert, seit der Bediener sie vor sich hatte, neu laden und noch einmal ändern |
-| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, der Taster berührt gerade etwas, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
+| `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, für die Bezugshöhe steckt ein anderes als genannt, oder mit dem in der Spindel geht es nicht, message nennt es |
+| `table_outdated` | Die Werkzeugtabelle hat sich inzwischen geändert. Bitte noch einmal ansehen und dann ändern. | die Werkzeugtabelle oder der Entwurf eines Profils hat sich geändert, seit der Bediener ihn vor sich hatte, neu laden und noch einmal ändern |
+| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, in der Inbetriebnahme fehlt davor noch ein Nachweis, der Taster berührt gerade etwas, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
 | `control_starting` | Die Steuerung startet noch. | die Steuerung startet noch |
 | `control_failed` | Die Steuerung ist ausgefallen, das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken. | die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache |
 | `profile_invalid` | Das Profil ist nicht gültig. | das Profil ist nicht vollständig und gültig |
@@ -63,6 +63,7 @@ Was zu tun ist, steht in [Programme](../programme.md#der-startdialog).
 | `shift_ignored` | es gilt eine, und das Programm fährt trotzdem ohne sie |
 | `shift_changed` | seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen |
 | `origin_changed` | ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar |
+| `commissioning_open` | an dieser Maschine ist noch nicht alles nachgewiesen, was ein Programm voraussetzt (ADR-0042) |
 | `probing` | das Programm tastet an, die Bahn danach ist unbekannt |
 | `tapping` | Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert |
 | `tapping_cycle` | Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen |

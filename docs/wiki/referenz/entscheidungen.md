@@ -15,7 +15,7 @@ Jede Entscheidung steht mit Grund und verworfenen Wegen in einer eigenen Datei (
 | 0004 | [Web-Frontend im Kiosk-Modus, Hybrid-Bedienung](../../adr/ADR-0004-web-kiosk-frontend.md) | 2026-07-10 | angenommen, die Regel zu den Tastenkürzeln geändert durch ADR-0035 |
 | 0005 | [Projektname XorianCNC und Namensschema](../../adr/ADR-0005-name-xoriancnc.md) | 2026-07-10 | angenommen |
 | 0006 | [Serverseitige Bahnvorschau über den LinuxCNC-Interpreter](../../adr/ADR-0006-serverseitige-bahnvorschau.md) | 2026-07-10 | angenommen, ergänzt durch ADR-0026 (eigener Prozess, Startlage, Startprüfung) |
-| 0007 | [Geführter Einrichtungsassistent statt Konfigurationsdateien-Handarbeit](../../adr/ADR-0007-einrichtungsassistent.md) | 2026-07-10 | angenommen |
+| 0007 | [Geführter Einrichtungsassistent statt Konfigurationsdateien-Handarbeit](../../adr/ADR-0007-einrichtungsassistent.md) | 2026-07-10 | angenommen, die Schrittfolge abgelöst durch ADR-0042 |
 | 0008 | [Python-Laufzeitabhängigkeiten des Machine-Service](../../adr/ADR-0008-python-laufzeitabhaengigkeiten-service.md) | 2026-07-10 | angenommen |
 | 0009 | [Kopflose LinuxCNC-Simulator-Sitzung mit HALUI](../../adr/ADR-0009-headless-linuxcnc-simulator.md) | 2026-07-10 | abgelöst durch [ADR-0023](../../adr/ADR-0023-maschinenprozess-als-display-programm.md) |
 | 0010 | [Präzisierung des Kommandovertrags vor Meilenstein 2](../../adr/ADR-0010-command-contract-milestone-2.md) | 2026-07-10 | angenommen, geändert durch [ADR-0025](../../adr/ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md): Die Zulässigkeit prüft der Maschinenprozess gegen `activity` |
@@ -45,3 +45,6 @@ Jede Entscheidung steht mit Grund und verworfenen Wegen in einer eigenen Datei (
 | 0035 | [Fester Rahmen, ein „Stopp", Tastenreihen](../../adr/ADR-0035-fester-rahmen-ein-stopp-tastenreihen.md) | 2026-12-25 | angenommen |
 | 0036 | [Gestaltung nach dem Vorbild von CNC-Steuerungen](../../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md) | 2026-12-25 | angenommen |
 | 0037 | [Programme starten nur ohne Verschiebung](../../adr/ADR-0037-programme-starten-ohne-verschiebung.md) | 2026-12-27 | angenommen |
+| 0041 | [Einrichtbetrieb für die erste Bewegung](../../adr/ADR-0041-einrichtbetrieb.md) | 2027-01-01 | angenommen |
+| 0042 | [Inbetriebnahme mit Nachweis statt Häkchen](../../adr/ADR-0042-inbetriebnahme-mit-nachweis.md) | 2027-01-01 | angenommen |
+| 0043 | [„Parken und ausschalten“ als Einstellung im Profil](../../adr/ADR-0043-parken-und-ausschalten.md) | 2027-01-01 | angenommen |

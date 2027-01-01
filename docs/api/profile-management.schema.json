@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile-management.schema.json",
   "title": "XorianCNC profile management HTTP resources (v1)",
-  "description": "Vertrag für gespeicherte Maschinenprofile, Entwürfe, Validierung, Aktivierung und Karten-Erkennung. TOML selbst wird bei GET/PUT als text/plain übertragen.",
+  "description": "Vertrag für gespeicherte Maschinenprofile, Entwürfe, Validierung, Aktivierung und Karten-Erkennung. TOML selbst wird bei GET/PUT als text/plain übertragen, einzelne Werte bei /values als JSON.",
   "$defs": {
     "profile_name": {
       "type": "string",
@@ -72,9 +72,17 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "description": "Kennung dieser Warnung an dieser Stelle. Sie ändert sich, wenn sich die Angabe ändert." },
         "path": { "type": "string", "minLength": 1, "description": "Stelle im Profil, etwa axes.x.switches.min." },
-        "message": { "type": "string", "minLength": 1, "description": "Was es bedeutet, auf Deutsch." }
+        "message": { "type": "string", "minLength": 1, "description": "Was es bedeutet, auf Deutsch." },
+        "confirmed": {
+          "type": "boolean",
+          "description": "true: Genau diese Warnung ist für das geltende Profil schon bestätigt. Beim Aktivieren muss sie trotzdem genannt sein."
+        },
+        "asks_for_identity": {
+          "const": true,
+          "description": "Nur bei der Warnung, dass es zum Namen der Maschine noch keine Daten gibt. Dann muss der Bediener sagen, ob es dieselbe unter einem neuen Namen ist oder eine andere. Seine Antwort steht in same_machine."
+        }
       },
-      "required": ["id", "path", "message"],
+      "required": ["id", "path", "message", "confirmed"],
       "additionalProperties": false
     },
     "profile_validation": {
@@ -93,6 +101,71 @@
       "required": ["v", "name", "valid", "errors", "warnings", "machine"],
       "additionalProperties": false
     },
+    "value_path": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,5}$",
+      "maxLength": 100,
+      "description": "Stelle im Profil nach profile.schema.json, etwa axes.x.drive.steps_per_mm."
+    },
+    "profile_values": {
+      "type": "object",
+      "description": "Antwort auf GET und POST /profiles/{name}/values: Was im Profil steht, auch wenn noch etwas fehlt, und was die Prüfung dazu sagt (ADR-0042).",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "profile": { "$ref": "#/$defs/profile_descriptor" },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Prüfsumme des Wortlauts. Wer etwas ändert, nennt sie in based_on."
+        },
+        "values": {
+          "type": "object",
+          "description": "Der Inhalt nach dem TOML-Parsen. Felder, deren Zeile ein TODO enthält, fehlen: Ihr Wert ist nur ein Beispiel. Leer, wenn der Text kein TOML ist."
+        },
+        "unreadable": {
+          "type": ["string", "null"],
+          "description": "Warum sich der Text nicht lesen lässt, sonst null. Dann hilft nur der Expertenmodus."
+        },
+        "validation": { "$ref": "#/$defs/profile_validation" }
+      },
+      "required": ["v", "profile", "sha256", "values", "unreadable", "validation"],
+      "additionalProperties": false
+    },
+    "profile_change_request": {
+      "type": "object",
+      "description": "POST /profiles/{name}/values: {name} ist der Entwurf, der danach so lautet. Kommentare bleiben stehen, nur ein TODO neben einer geänderten Angabe verschwindet.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "from": {
+          "description": "Von diesem Profil ausgehen. Derselbe Name ändert den Entwurf selbst, ein anderer legt {name} neu an. null: mit einem leeren Profil beginnen.",
+          "anyOf": [{ "$ref": "#/$defs/profile_name" }, { "type": "null" }]
+        },
+        "based_on": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 des Profils from, das der Bediener vor sich hatte. Lautet es inzwischen anders, folgt table_outdated. null nur bei from = null."
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "$ref": "#/$defs/value_path" },
+              "value": {
+                "type": ["number", "boolean", "string", "object", "null"],
+                "description": "null entfernt die Angabe oder den ganzen Abschnitt."
+              }
+            },
+            "required": ["path", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["v", "from", "based_on", "changes"],
+      "additionalProperties": false
+    },
     "machine_facts": {
       "type": "object",
       "description": "Was an einer Maschine schon eingerichtet ist.",
@@ -100,9 +173,14 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "machine.name aus dem Profil. Zwei Profile mit demselben Namen sind dieselbe Maschine." },
         "new": { "type": "boolean", "description": "true: Noch hat niemand etwas eingerichtet. Alles beginnt bei 0." },
         "tools": { "type": ["integer", "null"], "minimum": 0, "description": "Anzahl der Werkzeuge in ihrer Tabelle, null, wenn die nicht zu lesen ist." },
-        "systems": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/wcs" }, "uniqueItems": true, "description": "Nullpunktsysteme, in denen ein Nullpunkt liegt." }
+        "systems": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/wcs" }, "uniqueItems": true, "description": "Nullpunktsysteme, in denen ein Nullpunkt liegt." },
+        "proofs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "So viele Nachweise der Inbetriebnahme gibt es schon (ADR-0042)."
+        }
       },
-      "required": ["name", "new", "tools", "systems"],
+      "required": ["name", "new", "tools", "systems", "proofs"],
       "additionalProperties": false
     },
     "profile_activation_request": {
@@ -111,7 +189,11 @@
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "content": { "type": "string", "minLength": 1, "description": "Was der Bediener geprüft und bestätigt hat, so wie es GET liefert." },
-        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true, "description": "Kennungen aller Warnungen, die er bestätigt hat." }
+        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true, "description": "Kennungen aller Warnungen, die er bestätigt hat." },
+        "same_machine": {
+          "type": "boolean",
+          "description": "true: Es ist die Maschine, die bisher galt, sie heißt nur anders. Nullpunkte, Werkzeuge und Nachweise gelten weiter. Zählt nur, wenn eine Warnung mit asks_for_identity da ist. Ohne Angabe beginnt sie bei null."
+        }
       },
       "required": ["v", "content", "confirmed"],
       "additionalProperties": false

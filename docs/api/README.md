@@ -19,6 +19,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
 | `zero.schema.json`    | Nullpunkte und ihr Verlauf (ADR-0030) |
 | `probe.schema.json`   | Antasten: Abläufe, Signale und Ergebnis (ADR-0031) |
+| `commissioning.schema.json` | Inbetriebnahme: Nachweise, was gerade zu tun ist, Berichtigungen (ADR-0042) |
 | `program.schema.json` | HTTP-Programmablage, Fehlerantworten und Ergebnis der Startprüfung |
 | `profile.schema.json` | Schema der TOML-Maschinenprofile (ADR-0003) |
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
@@ -489,6 +490,70 @@ eine Warnung, die niemand bestätigt hat, bleibt die Steuerung aus, bis jemand d
 Kommentare und Leerzeichen zählen nicht. `file_missing` sagt, dass seine Datei weg, leer oder nicht zu lesen ist. Dann
 startet die Steuerung damit nicht noch einmal. Was sich geändert hat, zeigt der Vergleich mit `GET /profiles/{name}/activated`:
 Diesen Wortlaut hebt der Service beim Aktivieren auf. Fehlt er noch, etwa gleich nach einem Update, kommt `404`.
+
+### Einzelne Werte ändern
+
+Die UI kennt kein TOML. `GET /profiles/{name}/values` liefert den Inhalt als JSON, dazu seine Prüfsumme und das Ergebnis
+von `validate`. Felder, neben denen noch ein `TODO` steht, fehlen darin: Ihr Wert ist nur ein Beispiel.
+
+`POST /profiles/{name}/values` ändert einen Entwurf oder legt ihn an. `changes` nennt Stellen und neue Werte, `null`
+entfernt eine Angabe oder einen ganzen Abschnitt. `from` nennt das Profil, von dem aus es losgeht: derselbe Name ändert
+den Entwurf selbst, ein anderer legt eine Kopie an, `null` beginnt mit einem leeren Profil. Kommentare bleiben stehen.
+`based_on` ist die Prüfsumme, die der Bediener vor sich hatte. Lautet das Profil inzwischen anders, folgt
+`table_outdated` mit `409`, und nichts ändert sich.
+
+SAFETY: Der Service liest jeden neuen Text zurück. Steht darin etwas anderes als die alten Werte mit genau diesen
+Änderungen, schreibt er nicht.
+
+Eine Warnung mit `confirmed: true` ist für das geltende Profil derselben Maschine schon bestätigt. Die UI muss nicht
+noch einmal nach ihr fragen, `activate` verlangt sie trotzdem in `confirmed`.
+
+Eine Warnung mit `asks_for_identity` sagt, dass es zum Namen der Maschine noch keine Daten gibt. Die UI fragt dann, ob es
+dieselbe unter einem neuen Namen ist. `same_machine: true` nimmt Nullpunkte, Werkzeuge und Nachweise mit, ohne diese Angabe
+beginnt sie bei null (ADR-0030).
+
+## Einrichtbetrieb
+
+Grundlage ist ADR-0041. `setup.enter` schaltet ihn ein, `setup.step` fährt genau einen Schritt von 0,01, 0,1 oder 1 mm,
+auch ohne Referenz, `setup.leave` beendet ihn. `activity` ist so lange `setup`, und `setup` im Status nennt den Weg jeder
+Achse seit dem Einschalten.
+
+SAFETY: Er gehört der Verbindung, die ihn eingeschaltet hat, und endet mit ihr, ebenso mit `program.stop`, mit
+`machine.disable`, mit jedem `axis.home` und nach fünf Minuten ohne Schritt. Darin geht sonst nichts. An einer Karte lehnt der
+Service ihn mit `not_available` ab, solange in der Inbetriebnahme eine der ersten vier Seiten offen ist.
+
+## Parken und ausschalten
+
+Grundlage ist ADR-0043. `machine.park_and_disable` gibt es nur, wenn `parking` im Status nicht `null` ist. Die Maschine
+fährt Z ganz nach oben, X und Y zur Parkstelle, Z langsam hinunter und geht dann aus. Die Antwort kommt, sobald sie
+losfährt. SAFETY: Steckt ein längeres Werkzeug als `max_tool_mm` oder weiß niemand, was steckt, folgt `wrong_tool`.
+Scheitert es unterwegs oder drückt jemand „Stopp“, bleibt die Maschine an. `machine.disable` schaltet weiter sofort aus.
+
+## Inbetriebnahme
+
+Grundlage ist ADR-0042. `commissioning` im Status nennt den Stand jeder Seite und worauf der Service gerade achtet, die
+einzelnen Punkte liefert `commissioning.get`. Ändert sich `revision`, lädt die UI sie neu.
+
+| Aktion | Wirkung |
+|---|---|
+| `commissioning.begin` | Ab jetzt achtet der Service auf die Signale dieser Seite. `running.step` sagt, was zu tun ist, und rückt von selbst weiter, sobald das Signal da war |
+| `commissioning.answer` | Was nur ein Mensch sieht: Richtung, Messwert, „verglichen“ |
+| `commissioning.skip` | Übergeht einen Punkt, der sich hier nicht prüfen lässt, mit Name und Grund |
+| `commissioning.discard` | Der Punkt ist neu nachzuweisen |
+| `commissioning.end` | Nicht weiter darauf achten. Was nachgewiesen ist, bleibt |
+
+`commissioning.begin` lehnt mit `not_available` ab, solange eine Seite davor nicht fertig ist. Bei den Seiten 1 bis 3 und 9
+muss die Maschine aus sein (`busy`): Dabei zieht jemand Drähte ab.
+
+SAFETY: An einer Karte (`required`) hängt daran, was sonst geht. Der Service lehnt mit `not_available` ab:
+`machine.enable` und `axis.leave_limit`, solange Karte, Not-Aus oder Schalter nicht nachgewiesen sind, `setup.enter` auch bei
+den Antrieben, und `axis.home` für eine Achse, die ihren Schalter sucht, solange ihre Drehrichtung fehlt. Vor einem
+Programmstart fragt die Prüfung mit `commissioning_open`.
+
+Was sich als falsch herausgestellt hat, steht in `corrections`. Die UI macht daraus mit `POST /profiles/{name}/values` einen
+neuen Entwurf.
+
+`spindle.try` lässt die Spindel zur Probe laufen, höchstens 10 s nach dem Hochlauf und nur ohne Werkzeug.
 
 ## Antasten und Werkzeuglänge
 

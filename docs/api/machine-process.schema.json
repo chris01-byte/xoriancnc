@@ -36,12 +36,17 @@
           "enum": [
             "machine.enable",
             "machine.disable",
+            "machine.park_and_disable",
             "axis.home",
             "axis.leave_limit",
             "jog.start",
             "jog.renew",
             "jog.stop",
             "jog.increment",
+            "setup.enter",
+            "setup.step",
+            "setup.leave",
+            "spindle.try",
             "wcs.set_active",
             "wcs.zero_axis",
             "wcs.take_back",
@@ -109,7 +114,7 @@
         },
         {
           "if": { "properties": { "name": { "const": "axis.leave_limit" } } },
-          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.leave_limit" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.leave_limit" } } }
         },
         {
           "if": { "properties": { "name": { "const": "jog.start" } } },
@@ -198,8 +203,85 @@
         {
           "if": { "properties": { "name": { "const": "probe.apply" } } },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "machine.park_and_disable" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.machine.park_and_disable" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "setup.enter" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.setup.enter" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "setup.step" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.setup.step" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "setup.leave" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.setup.leave" } } }
+        },
+        {
+          "if": { "properties": { "name": { "const": "spindle.try" } } },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.spindle.try" } } }
         }
       ]
+    },
+    "params.axis.leave_limit": {
+      "type": "object",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"] },
+        "is_proven": { "type": "boolean", "description": "false: Niemand hat bisher nachgewiesen, dass die Achse in die richtige Richtung fährt. Dann gelten beide, und sie fährt nur 1 mm." }
+      },
+      "required": ["axis", "direction", "is_proven"],
+      "additionalProperties": false
+    },
+    "params.setup.enter": {
+      "type": "object",
+      "properties": { "owner": { "$ref": "#/$defs/owner" } },
+      "required": ["owner"],
+      "additionalProperties": false
+    },
+    "params.setup.leave": {
+      "type": "object",
+      "description": "Mit owner nur, wenn er von dort kam: Dessen Verbindung ist weg.",
+      "properties": { "owner": { "$ref": "#/$defs/owner" } },
+      "additionalProperties": false
+    },
+    "params.setup.step": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner" },
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"] },
+        "distance_mm": { "enum": [0.01, 0.1, 1] }
+      },
+      "required": ["owner", "axis", "direction", "distance_mm"],
+      "additionalProperties": false
+    },
+    "params.spindle.try": {
+      "type": "object",
+      "properties": {
+        "direction": { "enum": ["cw", "ccw"] },
+        "rpm": { "type": "number", "exclusiveMinimum": 0 },
+        "seconds": { "type": "number", "exclusiveMinimum": 0, "description": "So lange läuft sie, den Hochlauf eingerechnet." },
+        "coasts_s": { "type": "number", "minimum": 0, "description": "So lange läuft sie nach dem Ausschalten aus. Vorher beginnt keine neue Probe, sonst kehrte sie sich aus voller Fahrt um." }
+      },
+      "required": ["direction", "rpm", "seconds", "coasts_s"],
+      "additionalProperties": false
+    },
+    "params.machine.park_and_disable": {
+      "type": "object",
+      "properties": {
+        "x_mm": { "type": ["number", "null"] },
+        "y_mm": { "type": ["number", "null"] },
+        "z_mm": { "type": "number", "maximum": 0 },
+        "max_tool_mm": { "type": "number", "minimum": 0 },
+        "down_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "So schnell fährt Z hinunter." },
+        "spindle_coasts_s": { "type": "number", "minimum": 0, "description": "So lange läuft die Spindel nach dem Ausschalten höchstens noch aus." }
+      },
+      "required": ["x_mm", "y_mm", "z_mm", "max_tool_mm", "down_mm_min", "spindle_coasts_s"],
+      "additionalProperties": false
     },
     "params.probe.search": {
       "type": "object",
@@ -487,8 +569,8 @@
         "release": { "$ref": "common.schema.json#/$defs/release" },
         "inputs": {
           "type": "object",
-          "description": "Eingänge der Karte, benannt nach ihrer Aufgabe: x-min, x-home, x-fault, spindle-fault, at-speed, probe, toolsetter. true = ausgelöst, gemeldet oder erreicht. Im Simulator nur die beiden letzten.",
-          "propertyNames": { "pattern": "^([xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe|toolsetter)$" },
+          "description": "Eingänge der Karte, benannt nach ihrer Aufgabe: x-min, x-home, x-fault, spindle-fault, at-speed, probe, toolsetter. true = ausgelöst, gemeldet oder erreicht. Dazu jede Klemme ohne Aufgabe, etwa input-07: true = hier fließt Strom. Im Simulator nur Taster und Messtaster.",
+          "propertyNames": { "pattern": "^([xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe|toolsetter|input-[0-9]{2})$" },
           "additionalProperties": { "type": "boolean" }
         },
         "longest_gap_ms": {
@@ -632,6 +714,7 @@
           "type": "boolean",
           "description": "Der letzte Lauf endete vor dem Ende seines Programms. Das Werkzeug kann noch im Werkstück stehen. Gilt auch nach dem Laden eines anderen Programms, bis Z ganz oben war oder ein Programm zu Ende läuft, das mit height_confirmed begann."
         },
+        "setup": { "$ref": "status.schema.json#/$defs/status_data/properties/setup" },
         "probing": {
           "type": "object",
           "description": "Der laufende oder letzte Antastablauf (ADR-0031). Was seine Berührungen bedeuten, rechnet der Service aus.",
@@ -654,7 +737,7 @@
       "required": [
         "machine_state", "mode", "homed", "home_switches", "position", "z_lock", "commanded_position", "active_wcs",
         "tool_offset", "offsets", "revision", "finished_command",
-        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "probing", "active_gcodes",
+        "tool", "overrides", "spindle", "program", "tool_change", "aborted_change", "tool_told", "run_interrupted", "setup", "probing", "active_gcodes",
         "active_mcodes", "feed_rate_set"
       ],
       "additionalProperties": false
@@ -686,9 +769,9 @@
         "name": {
           "enum": [
             "control_failed", "sequence_failed", "release_lost", "deadman_stop", "program_ended",
-            "tool_change_aborted", "tool_change_passed", "linuxcnc_message", "notes_omitted"
+            "tool_change_aborted", "tool_change_passed", "setup_ended", "parked", "linuxcnc_message", "notes_omitted"
           ],
-          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, eine Stufe der Stopp-Leiter hat nicht gewirkt, oder die Spindel ist nach einer MDI-Zeile wieder aus, obwohl sie ein Unterprogramm eingeschaltet hatte; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; tool_change_passed = im Probelauf ist das Programm an einem Werkzeugwechsel vorbei, ohne dass jemand gewechselt hat; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
+          "description": "control_failed = Steuerung ausgefallen, der Maschinenprozess beendet sich; sequence_failed = ein angenommenes Kommando ist gescheitert, eine Stufe der Stopp-Leiter hat nicht gewirkt, oder die Spindel ist nach einer MDI-Zeile wieder aus, obwohl sie ein Unterprogramm eingeschaltet hatte; release_lost = die Freigabekette hat ausgelöst, die Steuerung läuft weiter; deadman_stop = ein Jog wurde nicht erneuert und angehalten; program_ended = das Programm ist zu Ende, data nennt das Ergebnis; tool_change_aborted = LinuxCNC hat das verlangte Werkzeug nicht bekommen und rechnet weiter mit dem vorigen, siehe aborted_change im Status; tool_change_passed = im Probelauf ist das Programm an einem Werkzeugwechsel vorbei, ohne dass jemand gewechselt hat; setup_ended = der Einrichtbetrieb ist zu Ende, weil ihn niemand mehr benutzt hat; parked = machine.park_and_disable ist angekommen und hat ausgeschaltet; linuxcnc_message = Meldung von LinuxCNC im Wortlaut; notes_omitted = so viele Meldungen des Programms sind weggefallen."
         },
         "severity": { "enum": ["info", "warning", "error"] },
         "message": { "type": "string", "minLength": 1 },

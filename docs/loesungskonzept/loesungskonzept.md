@@ -106,7 +106,7 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E4 | Eigener Referenzschalter je Achse, getrennt vom Endschalter? | ja | der Endschalter bleibt in der Referenzfahrt wirksam | gemeinsamer Schalter nur mit eigener Freigabe im Profil | **Einstellung im Profil,** 29.12.2026 |
 | E5 | Störungsausgang der CL57Y-Antriebe anschließen? | ja, je Achse ein Eingang | eine Achse mit Fehler hält alle an | Schrittverlust bliebe unbemerkt | **Einstellung im Profil,** 29.12.2026 |
 | E6 | Woher kommt „Drehzahl erreicht“? | Klemme am S3a | der Vorschub wartet auf die Spindel | feste Hochlaufzeit im Profil | **Einstellung im Profil,** 29.12.2026 |
-| E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren, als Pflichtschritt | offen |
+| E7 | Z gegen Absinken sichern, bevor sie zum ersten Mal fährt? | ja, Gewichtsausgleich vor F3 | 20 kg ohne Bremse. Software kann das Absinken nur melden, nicht verhindern | Z vor jedem Ausschalten auf eine Stütze fahren | **Einstellung im Profil,** „Parken und ausschalten“ (ADR-0043), 01.01.2027 |
 | E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
 | E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | **ja,** 01.01.2027 |
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk | **ja,** 26.12.2026 |
@@ -115,7 +115,7 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
 | E14 | Soll die Steuerung auf Knopfdruck selbst über das Teil fahren, bevor ein Programm beginnt? | ja, mit einem Knopf „Sicher anfahren“ im Startdialog | Z geht ganz nach oben, dann über den ersten Schnitt, und erst dort beginnt das Programm. Bei Programmen, die mit `G0 Z5` beginnen, entfällt damit rund die Hälfte der Fragen nach anderen Teilen | Der Bediener fährt weiter selbst dorthin oder ändert den Anfang des Programms | **ja,** 01.01.2027 |
 
-E7 braucht es vor Etappe 3, E13 vor LP-16. E9 und E14 gehören beide zu LP-12.
+E13 braucht es vor LP-16. E7 gehört zu LP-13, E9 und E14 zu LP-12.
 
 **E1 bis E6 sind seit dem 29.12.2026 keine Entscheidungen für diese eine Maschine mehr.** Die Software soll frei
 verfügbar sein und zu verschiedenen Maschinen passen. Karte, Kontaktart, Schalter, Störungsmeldungen und Ansteuerung
@@ -1133,6 +1133,9 @@ schaltet aus und beendet LinuxCNC.
 | 0038 | KI-Agenten bereiten vor: Rolle, Auftrag, MCP-Server | ergänzt 0028 | LP-16 |
 | 0039 | Zwei Motoren an einer Achse | ändert 0025 und 0029 | LP-17 |
 | 0040 | Glasmaßstäbe: überwachen, dann regeln | ändert 0024 und 0029 | LP-18 |
+| 0041 | Einrichtbetrieb für die erste Bewegung | ergänzt 0025 und 0035 | LP-13 |
+| 0042 | Inbetriebnahme mit Nachweis statt Häkchen | ersetzt die Schrittfolge aus 0007 | LP-13 |
+| 0043 | „Parken und ausschalten“ als Einstellung im Profil | ergänzt 0025 und 0029 | LP-13 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1571,8 +1574,8 @@ Hinweise aus LP-10 für die nächsten Pakete:
   nennt sein Nullpunktsystem wie `wcs.zero_axis`. Eine gemessene Werkzeuglänge speichert sich nur mit `based_on`.
 - LP-11: Neben dem Messtaster gibt es jetzt den Weg von Hand, gegen die Bezugshöhe. Beide müssen dieselbe Länge
   ergeben, sonst passen alte und neue Werkzeuge nicht zueinander. Das gehört in die Abnahme.
-- LP-13: Wer den Namen der Maschine ändert, beginnt mit leeren Daten. Der Assistent sagt es vorher, kann sie aber noch
-  nicht mitnehmen. Ein Knopf „umbenennen“ wäre der richtige Ort dafür.
+- LP-13 (erledigt): Wer den Namen der Maschine ändert, begann mit leeren Daten. Jetzt fragt das Aktivieren, ob es
+  dieselbe ist, und nimmt sie dann mit.
 - LP-15: Zum Sichern genügen `machines/`, `profiles/` und `programs/`. Beim Zurückholen fragt der Startdialog einmal nach
   jedem Nullpunkt, wenn die Achsen im Profil inzwischen anders sind.
 - LP-15: Bekommt der Kiosk eine Bildschirmtastatur, braucht sie für Zahlen ein Minus. An einer Kante ist die Zahl beim

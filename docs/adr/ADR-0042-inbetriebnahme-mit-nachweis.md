@@ -1,0 +1,119 @@
+# ADR-0042: Inbetriebnahme mit Nachweis statt Häkchen
+
+- Status: angenommen
+- Datum: 2027-01-01
+- Beziehungen: ersetzt die Schrittfolge des Assistenten aus ADR-0007, baut auf ADR-0029 (Profil mit Klemmen), ADR-0030
+  (Daten der Maschine) und ADR-0041 (Einrichtbetrieb) auf
+
+## Kontext
+
+Der Assistent kannte nur Name, Karte und Adresse (B-53). Alles andere trug man in den Text ein, und die Vorlage dafür
+lag im Repository. Danach hakte man ab, was man geprüft haben wollte. Ein Häkchen beweist nichts: Ein vertauschter
+Endschalter fällt damit erst auf, wenn er nicht hält (B-45).
+
+Die Software soll zu jeder Fräse passen und von Menschen eingerichtet werden, die keinen Code lesen.
+
+## Entscheidung
+
+### Zwei Teile
+
+1. **Angaben,** am Schreibtisch: Der Assistent füllt das Profil aus, Seite für Seite, mit Klemmen, Kontakten, Antrieben
+   und Spindel. Heraus kommt wie bisher ein vollständig geprüftes Profil, nie ein halbes.
+2. **Inbetriebnahme,** an der Maschine: Die Steuerung läuft mit diesem Profil, und Seite für Seite zeigt sich, ob es
+   stimmt.
+
+### Was als Nachweis zählt
+
+Der Service sieht zu. Fertig ist ein Punkt erst, wenn er das Signal wirklich gesehen hat:
+
+| Seite | Punkt | Nachweis |
+|---|---|---|
+| 1 Karte | Karte | Die Steuerung läuft mit ihr. Ihr Treiber findet nur die Klemmen der Karte aus dem Profil |
+| | Netzwerkkabel | Es wird abgezogen, und die Steuerung fällt mit dieser Ursache aus |
+| 2 Not-Aus | Not-Aus | Gedrückt, entriegelt, Draht abgezogen, angeklemmt: alle vier Wechsel gesehen |
+| 3 Schalter | jeder End- und Referenzschalter | Verlangt ist genau dieser, und genau sein Eingang meldet sich und wird wieder frei |
+| | jede Störungsmeldung | ebenso |
+| | jeder Draht an einem Öffner | Abgezogen meldet sich der Eingang, angeklemmt ist er wieder frei |
+| 4 Antriebe | jeder Antrieb | Die Rechnung geht auf, und jemand hat die Zeiten mit dem Datenblatt verglichen |
+| | Z ohne Strom | Ein- und ausgeschaltet, und jemand nennt, wie weit Z gesunken ist |
+| 5 Drehrichtung | jede Achse | Ein Schritt im Einrichtbetrieb ist gefahren, und jemand sagt, wohin |
+| 6 Maßstab | jede Achse | Mindestens 5 mm gefahren, und die Messuhr weicht um weniger als 0,5 % ab |
+| 7 Referenzfahrt | Halt am Endschalter | Während die Achse ihre Referenz sucht, löst jemand ihn aus, und sie steht |
+| | Referenz | Die Achse hat ihren Schalter gefunden, und er ist danach wieder frei |
+| 8 Spindel | jede Drehrichtung | Sie lief, „Drehzahl erreicht“ kam und ging, und jemand sagt, wie herum |
+| 9 Taster | Taster, Messtaster | wie ein Schalter |
+
+Was im Profil nicht vorkommt, fehlt auch hier. Im Simulator gibt es nur die Seiten 5 bis 8, zum Üben.
+
+**Was nur ein Mensch sieht, sagt er.** Wohin eine Achse fährt und was die Messuhr zeigt, kann die Steuerung nicht wissen.
+Seine Antwort zählt aber nur, wenn vorher wirklich etwas gefahren ist.
+
+**Jeder Nachweis hält Datum, Name und Messwert fest.** Sie liegen bei den Daten der Maschine und stehen im Protokoll.
+
+### Die Reihenfolge ist verbindlich
+
+Eine Seite geht erst auf, wenn alle davor fertig sind. SAFETY: Das prüft der Service und nicht der Bildschirm. An einer
+Karte hängt daran auch, was sonst geht:
+
+| Kommando | verlangt |
+|---|---|
+| Maschine einschalten | Seite 1 bis 3: Karte, Not-Aus und jeder Schalter |
+| Einrichtbetrieb | dazu Seite 4 |
+| Referenzfahrt einer Achse, die ihren Schalter sucht | ihre Drehrichtung |
+| Programm starten | fehlt auf Seite 1 bis 8 noch etwas, fragt der Startdialog jedes Mal |
+
+Vom Endschalter wegfahren geht auch vorher, sobald sich die Maschine einschalten lässt. Ist die Drehrichtung noch
+nicht nachgewiesen, aber nur 1 mm und in beide Richtungen: Welche die richtige ist, sieht dann nur der Bediener.
+
+**Übergehen** lässt sich, was an mancher Maschine nicht geht, etwa eine Störungsmeldung, die sich nicht auslösen lässt,
+oder ein gelöteter Draht. Name und Grund stehen danach im Protokoll. Nicht übergehen lassen sich Not-Aus, Schalter,
+Antriebe, Drehrichtung, Maßstab und Referenz.
+
+### Ein Nachweis gilt für die Werte, mit denen er entstand
+
+Zu jedem ist festgehalten, wovon er abhängt, beim Schalter etwa Karte, Eingang und Kontakt. Nennt das Profil etwas anderes,
+ist er veraltet und muss neu erbracht werden. Ein anderer Vorschub ändert daran nichts.
+
+Zugeordnet sind Nachweise der Maschine, also ihrem Namen, und nicht dem Profil. Wer im Profil nur eine Geschwindigkeit
+ändert, beginnt nicht von vorn.
+
+### Stimmt etwas nicht, berichtigt es ein neues Profil
+
+Meldet sich ein anderer Eingang, fährt die Achse andersherum oder stimmt der Maßstab nicht, kennt der Service den richtigen
+Wert. Er sammelt diese Berichtigungen, und auf einen Druck entsteht daraus ein neuer Entwurf, der denselben Weg geht wie
+jeder andere: prüfen, Warnungen bestätigen, aktivieren. Das bisherige Profil bleibt, wie es ist. Warnungen, die für das
+geltende Profil schon bestätigt sind, kreuzt der Bildschirm nicht noch einmal einzeln an, er zählt sie auf.
+
+Dafür liest der Maschinenprozess **jede** Eingangsklemme der Karte, auch die unbenutzten. Die Diagnose zeigt sie.
+
+### Das Profil ändert der Service
+
+Der Bildschirm kennt die Werte eines Profils nur als JSON (`GET`/`POST /profiles/{name}/values`) und nennt Änderungen nach
+ihrem Pfad. Geschrieben wird der TOML-Text im Service, und Kommentare bleiben dabei stehen. Bisher änderte der
+Bildschirm den Text selbst, mit eigenen Regeln für TOML.
+
+Dafür kommt **tomlkit** dazu (MIT-Lizenz, reines Python). Die Standardbibliothek liest TOML nur. SAFETY: Nach jeder
+Änderung liest der Service den neuen Text mit `tomllib` zurück. Steht darin etwas anderes als die alten Werte mit genau
+dieser Änderung, schreibt er nichts.
+
+Was noch fehlt, bleibt leer und wird nicht geraten, auch nicht mit einem Beispielwert. Vorbelegt ist nur, was für jede
+Fräse gilt: Die Null von Z liegt oben, Z referenziert zuerst und nach oben, und Kontakte sind Öffner, bis jemand etwas
+anderes wählt.
+
+## Was die Inbetriebnahme nicht weiß
+
+- **Ob der Draht oder der Schalter es war.** Beides unterbricht denselben Strom. Der Bildschirm sagt, was zu tun ist, und
+  der Service sieht nur, dass sich der Eingang meldet.
+- **Welcher von mehreren Schaltern an einem Eingang es war.** Der Bildschirm sagt es dazu.
+- **Ob später jemand umklemmt.** Ändert sich im Profil nichts, bleibt der Nachweis. „Noch einmal prüfen“ gibt es für jeden
+  Punkt.
+- **Ob die Maschine sicher ist.** Das entscheidet eine qualifizierte Person an der Hardware.
+
+## Verworfen
+
+- **Jede Seite mit Angaben und Nachweis zusammen.** Für den ersten Nachweis müsste die Steuerung mit einem halben Profil
+  starten, in dem noch keine Antriebe stehen.
+- **Fehlende Nachweise nur anzeigen.** Wer es eilig hat, schaltet ein. Not-Aus und Endschalter wären dann das Letzte, was
+  jemand prüft.
+- **Nachweise nach einer Frist verfallen lassen.** Nichts spricht dafür, dass eine Maschine nach einem Jahr anders
+  verdrahtet ist. Es würde nur zur Gewohnheit, sie wegzudrücken.

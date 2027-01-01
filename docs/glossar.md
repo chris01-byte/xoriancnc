@@ -14,7 +14,8 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Abgleich                 | `align`             | Nach jedem Lauf rechnet der Interpreter von LinuxCNC wieder mit dem, was der Status nennt (ADR-0025). |
 | Alter der Werte          | `sent_at`, `seen_at` | Zeit seit der Messung, nicht seit der Ankunft. Ab 0,5 s sind Werte grau, ab 2 s wird nur noch angehalten (ADR-0034). |
 | Aktivierung              | `activate`          | Kontrolliertes Übernehmen eines vollständig validierten Maschinenprofils. |
-| Assistent                | `wizard`            | Geführte Einrichtung (ADR-0007). |
+| Assistent                | `wizard`            | Füllt ein Profil Seite für Seite aus. Danach folgt die Inbetriebnahme (ADR-0042). |
+| Angaben                  | `values`            | Was in einem Profil steht, Feld für Feld (ADR-0042). |
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Bahnplaner               | `planner`           | Teil von LinuxCNC, der aus den Bewegungen eines Programms den Weg der Achsen rechnet (ADR-0026). |
 | Bahntoleranz             | `G64 P`             | So weit darf die Maschine an einer Ecke neben der programmierten Bahn fahren. Ohne Angabe 0,05 mm (ADR-0025). |
@@ -23,6 +24,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Dauernd                  | `continuous`        | Joggen, solange jemand die Taste hält. Gegenstück: ein Schritt je Druck. |
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bekannter Nullpunkt      | `known`             | Dorthin hat der Bediener die Null selbst gelegt, oder er hat sie im Startdialog bestätigt. Führt ein anderer Stand das Programm woandershin, fragt die Startprüfung (ADR-0026). |
+| Berichtigung             | `correction`        | Was im Profil anders heißen muss, weil sich an der Maschine etwas anderes gezeigt hat (ADR-0042). |
 | Bereit                   | `activity: idle`    | Nichts bewegt sich, nichts steht aus, Betriebsart Manuell. Nur dann nimmt die Maschine neue Aufgaben an. |
 | Bezugshöhe               | `length_reference`  | Die gemerkte Höhe, in der die leere Spindel oder ein Werkzeug bekannter Länge einen festen Punkt berührt. Dagegen rechnet der Service jede andere Werkzeuglänge, solange sie stimmt (ADR-0030). |
 | Arbeitsplatz             | `work_place`        | Eine Stelle auf dem Tisch, an der ein Programm gefräst oder jemand genullt hat: wo sie liegt, an welchem Nullpunkt und ab welcher Höhe dort Luft war. Führt ein Programm tiefer daran vorbei, fragt die Startprüfung (ADR-0030). |
@@ -34,7 +36,9 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |
+| Einrichtbetrieb          | `setup`             | Einzelne Achsen in Schritten bis 1 mm fahren, auch ohne Referenz, mit 2 mm/s. Sonst geht darin nichts (ADR-0041). |
 | Endschalter              | `limit_switch`      | Hardware-Schalter am Achsende. |
+| Inbetriebnahme           | `commissioning`     | Seite für Seite an der Maschine nachweisen, dass ihr Profil stimmt (ADR-0042). |
 | Ereignis                 | `event`             | Nachricht des Service, dass etwas geschehen ist. Was gerade gilt, steht nur im Status. |
 | Erkennung                | `detect`            | Lesende Bestimmung von Steuerungstyp, Erreichbarkeit und Firmware. |
 | Fehler                   | `error`             | Zustand/Meldung, die den Betrieb stoppt oder verhindert. |
@@ -72,12 +76,15 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Modbus-RTU                | `modbus`            | Lesender RS485-Komfortkanal für Umrichtertelemetrie, kein Sicherheitskanal. |
 | Motorstrom                | `current_a`         | Vom Umrichter gemessener Motorstrom in A. |
 | Nullpunkt                | `origin` / `zero`   | Werkstücknullpunkt eines WCS. |
+| Nachweis                 | `proof`             | Ein Punkt der Inbetriebnahme, bei dem der Service das Signal wirklich gesehen hat, mit Datum, Name und Messwert (ADR-0042). |
 | Nicht lesbar             | `invalid`           | Feld des Status, das gerade fehlt, weil es sich nicht lesen lässt. Alle anderen gelten weiter (ADR-0034). |
 | Not-Aus                  | `estop`             | Hardware-Notabschaltung; UI spiegelt nur den Zustand. |
 | Offene Bestätigung       | `pending`           | Worauf die Maschine wartet, bis jemand bestätigt, etwa ein Werkzeugwechsel. Steht im Status. |
 | Öffner                   | `normally_closed`   | Kontakt, der im Ruhezustand leitet. Ein abgerissener Draht wirkt wie ausgelöst und fällt auf. |
 | Original                 | `source`            | Gespeichertes Programm, aus dem eine Laufkopie entstand. Es darf sich danach ändern. |
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
+| Parken und ausschalten   | `park_and_disable`  | Z dorthin fahren, wo es ohne Strom nichts trifft, und erst dann ausschalten (ADR-0043). |
+| Parkstelle               | `parking`           | Stelle und Höhe dafür, aus dem Profil. |
 | Programm                 | `program`           | G-Code-Datei. |
 | Probelauf                | `dry_run`, `z_locked` | Laufart, bei der Z ganz oben festgehalten ist. X und Y fahren, Spindel und Kühlmittel bleiben aus, und niemand wechselt Werkzeuge (ADR-0032). |
 | Rahmen                   | `frame`             | Was in jeder Ansicht an derselben Stelle steht: Kopfzeile, Istwerte, Tastenreihen (ADR-0035). |
@@ -93,6 +100,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
+| Spindelprobe             | `spindle.try`       | Die Spindel läuft ein paar Sekunden ohne Werkzeug und geht von selbst wieder aus. |
 | Spindel steht            | `at_rest`, `spindle_at_rest` | Der Umrichter misst unter 5 U/min, und zwar nach dem letzten Ein- oder Ausschalten. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Auslauf                  | `at_rest: false`    | Die Spindel ist ausgeschaltet und dreht noch. |
 | Störungsmeldung          | `fault`             | Signal eines Antriebs oder des Umrichters, dass er nicht mehr kann. Es hält alle Achsen an. |

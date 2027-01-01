@@ -45,7 +45,8 @@
     "spindle": { "$ref": "#/$defs/spindle" },
     "coolant": { "$ref": "#/$defs/coolant" },
     "probe": { "$ref": "#/$defs/probe" },
-    "toolsetter": { "$ref": "#/$defs/toolsetter" }
+    "toolsetter": { "$ref": "#/$defs/toolsetter" },
+    "parking": { "$ref": "#/$defs/parking" }
   },
   "required": ["profile_version", "machine", "controller", "axes", "spindle"],
   "additionalProperties": false,
@@ -174,7 +175,8 @@
         "max_accel_mm_s2": { "type": "number", "minimum": 20, "maximum": 50000, "description": "Beschleunigung beim Anfahren und Bremsen in mm/s², 20 bis 50000. Unter 20 bremste die Achse länger, als die Steuerung auf ihren Stillstand wartet. Einzelne Zeilen und Eilgänge bremst LinuxCNC nur mit der halben, der Bremsweg ist dann länger als berechnet." },
         "homing": { "$ref": "#/$defs/homing" },
         "drive": { "$ref": "#/$defs/step_dir_drive", "description": "Bei mesa Pflicht." },
-        "switches": { "$ref": "#/$defs/switches", "description": "Bei mesa Pflicht." }
+        "switches": { "$ref": "#/$defs/switches", "description": "Bei mesa Pflicht." },
+        "holds_without_power": { "type": "boolean", "description": "Nur bei Z. true: Ohne Strom bleibt sie stehen, etwa durch eine Bremse, einen Gewichtsausgleich oder eine flache Steigung. false: Sie sinkt ab, und davor warnt die Prüfung. Die Inbetriebnahme misst es. Ohne Angabe weiß es niemand (ADR-0043)." }
       },
       "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "max_accel_mm_s2", "homing"],
       "additionalProperties": false
@@ -332,6 +334,19 @@
       },
       "required": ["x_mm", "y_mm", "plate_diameter_mm", "input", "overtravel_mm", "fast_feed_mm_min", "fine_feed_mm_min", "retract_distance_mm"],
       "additionalProperties": false
+    },
+    "parking": {
+      "type": "object",
+      "description": "Wohin „Parken und ausschalten“ fährt (ADR-0043): Z ganz nach oben, dann X und Y, dann Z hinunter, und erst dann geht die Maschine aus. Ohne den Abschnitt gibt es diese Taste nicht.",
+      "properties": {
+        "x_mm": { "type": "number", "description": "Stelle in Maschinenkoordinaten, an der unter der Spindel Platz ist oder ihre Stütze steht. Mit y_mm zusammen. Ohne beide bleiben X und Y, wo sie sind." },
+        "y_mm": { "type": "number", "description": "Ebenso für Y." },
+        "z_mm": { "type": "number", "maximum": 0, "description": "Höhe der leeren Spindel beim Ausschalten, in Maschinenkoordinaten. 0 ist ganz oben." },
+        "max_tool_mm": { "type": "number", "minimum": 0, "maximum": 500, "description": "So lang darf ein Werkzeug dabei höchstens sein. 0: nur mit leerer Spindel. Ein längeres träfe zuerst auf, dann lehnt die Steuerung ab." }
+      },
+      "required": ["z_mm", "max_tool_mm"],
+      "additionalProperties": false,
+      "dependentRequired": { "x_mm": ["y_mm"], "y_mm": ["x_mm"] }
     },
     "overtravel": { "type": "number", "minimum": 0.5, "maximum": 50, "description": "So weit gibt er nach der Berührung nach, ohne Schaden zu nehmen. Steht im Datenblatt, bei verschiedenen Werten zählt der kleinste." }
   }

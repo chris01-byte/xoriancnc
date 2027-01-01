@@ -22,6 +22,7 @@
           "enum": [
             "machine.enable",
             "machine.disable",
+            "machine.park_and_disable",
             "control.restart",
             "axis.home",
             "axis.leave_limit",
@@ -29,6 +30,10 @@
             "jog.renew",
             "jog.stop",
             "jog.increment",
+            "setup.enter",
+            "setup.step",
+            "setup.leave",
+            "spindle.try",
             "wcs.set_active",
             "wcs.zero_axis",
             "wcs.history.get",
@@ -58,7 +63,13 @@
             "probe.calibrate_length",
             "probe.calibrate_tip",
             "probe.calibrate_toolsetter",
-            "probe.apply"
+            "probe.apply",
+            "commissioning.get",
+            "commissioning.begin",
+            "commissioning.answer",
+            "commissioning.skip",
+            "commissioning.discard",
+            "commissioning.end"
           ]
         },
         "params": { "type": "object" },
@@ -231,6 +242,50 @@
         {
           "if": { "properties": { "action": { "const": "probe.apply" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "machine.park_and_disable" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.enter" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.step" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.setup.step" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.leave" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "spindle.try" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.spindle.try" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.get" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.end" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.begin" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.begin" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.answer" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.answer" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.skip" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.skip" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.discard" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.discard" } } }
         }
       ]
     },
@@ -265,7 +320,7 @@
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei position.measure_from_here die gemerkte Stelle in Maschinenkoordinaten (common.schema.json#/$defs/position), bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history."
+          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei position.measure_from_here die gemerkte Stelle in Maschinenkoordinaten (common.schema.json#/$defs/position), bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history, bei commissioning.get commissioning.schema.json#/$defs/document."
         }
       },
       "required": ["v", "type", "id", "status"],
@@ -316,7 +371,7 @@
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
         "direction": {
           "enum": ["plus", "minus"],
-          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, weiß nur der Bediener die Richtung, und sie fährt 1 mm."
+          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder hat noch niemand nachgewiesen, dass sie in die richtige Richtung fährt (commissioning.directions_unproven), weiß nur der Bediener die Richtung, und sie fährt 1 mm."
         }
       },
       "required": ["axis", "direction"],
@@ -355,6 +410,27 @@
         "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchstens die Geschwindigkeit der Achse im Profil." }
       },
       "required": ["axis", "direction", "distance_mm", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.setup.step": {
+      "type": "object",
+      "description": "Ein Schritt im Einrichtbetrieb, auch ohne Referenz (ADR-0041): genau eine Achse, mit 2 mm/s oder langsamer, wenn sie laut Profil nicht so schnell kann. Solange einer fährt, folgt auf den nächsten busy. Nur die Verbindung, die den Einrichtbetrieb eingeschaltet hat, darf darin fahren.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "distance_mm": { "enum": [0.01, 0.1, 1], "description": "Schrittweite in mm." }
+      },
+      "required": ["axis", "direction", "distance_mm"],
+      "additionalProperties": false
+    },
+    "params.spindle.try": {
+      "type": "object",
+      "description": "Lässt die Spindel zur Probe laufen, ohne Werkzeug: höchstens 10 s nach dem Hochlauf, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.",
+      "properties": {
+        "direction": { "enum": ["cw", "ccw"], "description": "cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4." },
+        "rpm": { "type": "number", "exclusiveMinimum": 0, "description": "Drehzahl in U/min, im Bereich aus dem Profil." }
+      },
+      "required": ["direction", "rpm"],
       "additionalProperties": false
     },
     "params.wcs.set_active": {

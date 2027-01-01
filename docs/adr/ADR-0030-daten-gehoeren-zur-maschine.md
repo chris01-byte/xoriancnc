@@ -27,7 +27,10 @@ Profil für eine zweite Fräse kopiert, behielte sie, und T1 der einen gälte st
 Assistenten, beim Aktivieren und an der Steuerung.
 
 - Hat eine Maschine noch keine Daten, und bisher galt eine andere, steht das vor dem Aktivieren als Warnung da, die
-  jemand bestätigen muss. Dort steht auch, wie es dieselbe bleibt: mit demselben Namen.
+  jemand bestätigen muss. Seit 01.01.2027 fragt sie dabei, ob es dieselbe Maschine unter einem neuen Namen ist. Dann
+  zeigt der neue Name auf denselben Ordner (ein Verweis, `machines/<neu>` auf `<alt>`), und der alte gilt weiter. Eine
+  Kopie wäre gefährlich: Wer zum alten Profil zurückkehrt, fände die Nullpunkte von dem Tag, an dem jemand sie umbenannt
+  hat.
 - Simulator und Karte teilen sich nie etwas, auch unter demselben Namen.
 - Laufordner, INI und HAL bleiben unter `runtime/<Profil>/`. Sie entstehen bei jedem Start neu.
 - Beim ersten Start übernimmt der Service die Daten aus dem Ordner des Profils, mit `--runtime-directory` auch die eine
@@ -326,8 +329,10 @@ der Bediener selbst sehen.
 ## Folgen
 
 - Eine Kopie des Profils mit einer Änderung kostet weder Nullpunkte noch Werkzeuge.
-- Wer den Namen der Maschine ändert, fängt neu an. Das steht vorher da, und mit dem alten Namen ist alles wieder da.
+- Wer den Namen der Maschine ändert, sagt vor dem Aktivieren, ob es dieselbe bleibt. Ist es eine andere, fängt sie neu
+  an, und mit dem alten Namen ist alles wieder da.
 - Wer zwei Maschinen gleich nennt, mischt ihre Werkzeuge. Beim Aktivieren steht deshalb, wessen Daten gelten und wie
   viele Werkzeuge es sind.
-- Zum Sichern genügt es, `machines/`, `profiles/` und `programs/` zu kopieren (LP-15).
+- Zum Sichern genügt es, `machines/`, `profiles/` und `programs/` zu kopieren (LP-15). Verweise in `machines/` müssen
+  dabei Verweise bleiben.
 - Das Protokoll bleibt eines je Rechner. Es sagt, was geschah, und nicht, was an einer Maschine eingerichtet ist.

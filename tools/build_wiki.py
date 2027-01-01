@@ -56,6 +56,8 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "jog.renew": {"axis": "x"},
     "jog.stop": {"axis": "x"},
     "jog.increment": {"axis": "z", "direction": "minus", "distance_mm": 0.1, "velocity_mm_min": 60},
+    "setup.step": {"axis": "x", "direction": "plus", "distance_mm": 0.1},
+    "spindle.try": {"direction": "cw", "rpm": 6000},
     "wcs.set_active": {"wcs": "g54"},
     "wcs.zero_axis": {"axis": "x", "wcs": "g54", "position_mm": 0},
     "wcs.take_back": {"change": 17},
@@ -88,6 +90,10 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "probe.calibrate_tip": {"diameter_mm": 30},
     "probe.calibrate_toolsetter": {"tool": 1},
     "probe.apply": {"result_id": "<aus probing.result>", "wcs": "g54", "position_mm": {"x": 0}},
+    "commissioning.begin": {"page": "switches", "by": "CB"},
+    "commissioning.answer": {"proof": "direction.x", "answer": "as_shown"},
+    "commissioning.skip": {"proof": "fault.x", "by": "CB", "reason": "Kein Testknopf am Antrieb"},
+    "commissioning.discard": {"proof": "switch.x.min"},
 }
 # Aktionen, deren Antwort in ``data`` etwas mitbringt: Datei und Baustein des Vertrags.
 ANSWERS: Mapping[str, tuple[str, str]] = {
@@ -96,7 +102,13 @@ ANSWERS: Mapping[str, tuple[str, str]] = {
     "tool.table.update": ("tool.schema.json", "tool_table"),
     "tool.length_from_position": ("tool.schema.json", "length_from_position"),
     "wcs.history.get": ("zero.schema.json", "zero_history"),
+    "commissioning.get": ("commissioning.schema.json", "document"),
 }
+
+
+_COMMISSIONING = tuple(
+    f"commissioning.{name}" for name in ("get", "answer", "skip", "discard", "end")
+)
 
 
 class Contract:
@@ -227,10 +239,13 @@ def _rule(action: str) -> tuple[str, str, str, str]:
         "control.restart": "`failed`",
         "tool.table.get": "immer",
         "wcs.history.get": "immer",
+        # An der Maschine ändern sie nichts.
+        **dict.fromkeys(_COMMISSIONING, "immer"),
+        "commissioning.begin": "immer, solange die Steuerung bereit ist",
     }
     rule = COMMAND_RULES.get(action)
     if rule is None:
-        keeps = "gilt weiter" if action.endswith(".get") else "verfällt"
+        keeps = "verfällt" if action == "control.restart" else "gilt weiter"
         return special[action], "nein", "nein", keeps
     if action in STOPPING_ACTIONS or action == "machine.enable":
         allowed = "immer, solange die Steuerung bereit ist"

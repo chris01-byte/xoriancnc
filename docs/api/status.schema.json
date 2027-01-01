@@ -48,7 +48,10 @@
           { "anyOf": [{ "required": ["pending"] }, { "properties": { "invalid": { "contains": { "const": "pending" } } } }] },
           { "anyOf": [{ "required": ["tool_table_checksum"] }, { "properties": { "invalid": { "contains": { "const": "tool_table_checksum" } } } }] },
           { "anyOf": [{ "required": ["profile_activation"] }, { "properties": { "invalid": { "contains": { "const": "profile_activation" } } } }] },
-          { "anyOf": [{ "required": ["axes"] }, { "properties": { "invalid": { "contains": { "const": "axes" } } } }] }
+          { "anyOf": [{ "required": ["axes"] }, { "properties": { "invalid": { "contains": { "const": "axes" } } } }] },
+          { "anyOf": [{ "required": ["setup"] }, { "properties": { "invalid": { "contains": { "const": "setup" } } } }] },
+          { "anyOf": [{ "required": ["parking"] }, { "properties": { "invalid": { "contains": { "const": "parking" } } } }] },
+          { "anyOf": [{ "required": ["commissioning"] }, { "properties": { "invalid": { "contains": { "const": "commissioning" } } } }] }
         ]
       }
     }
@@ -270,9 +273,13 @@
               "description": "Die Rückmeldung der Not-Aus-Kette kommt an, Not-Aus ist also nicht gedrückt."
             },
             "spindle_enable": { "type": "boolean", "description": "true, solange die Spindel freigegeben ist." },
-            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt." }
+            "warnings": { "type": "array", "items": { "type": "string" }, "description": "Die Warnungen zum aktiven Profil, auf Deutsch. Der Bediener hat sie beim Aktivieren bestätigt." },
+            "terminals": {
+              "description": "Alle Eingangsklemmen der Karte, auch die unbenutzten, gezählt ab 0 wie in ihrem Handbuch. null im Simulator.",
+              "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/terminal" } }, { "type": "null" }]
+            }
           },
-          "required": ["limits", "drive_faults", "spindle_fault", "spindle_at_speed", "estop_feedback", "spindle_enable", "warnings"],
+          "required": ["limits", "drive_faults", "spindle_fault", "spindle_at_speed", "estop_feedback", "spindle_enable", "warnings", "terminals"],
           "additionalProperties": false
         },
         "probing": { "$ref": "probe.schema.json#/$defs/state", "description": "Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031)." },
@@ -325,6 +332,39 @@
           "required": ["x", "y", "z"],
           "additionalProperties": false
         },
+        "setup": {
+          "description": "Einrichtbetrieb (ADR-0041). null, wenn er aus ist.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "moving": { "description": "Diese Achse fährt gerade einen Schritt.", "anyOf": [{ "$ref": "common.schema.json#/$defs/axis" }, { "type": "null" }] },
+                "moved_mm": { "$ref": "common.schema.json#/$defs/position", "description": "So weit ist jede Achse gefahren, seit er eingeschaltet ist." }
+              },
+              "required": ["moving", "moved_mm"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "parking": {
+          "description": "Wohin machine.park_and_disable fährt (ADR-0043). null, wenn im Profil keine Parkstelle steht: Dann gibt es das Kommando nicht.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "x_mm": { "type": ["number", "null"], "description": "In Maschinenkoordinaten. null: X bleibt, wo es ist." },
+                "y_mm": { "type": ["number", "null"], "description": "Ebenso für Y." },
+                "z_mm": { "type": "number", "description": "Höhe der leeren Spindel." },
+                "max_tool_mm": { "type": "number", "minimum": 0, "description": "So lang darf ein Werkzeug dabei höchstens sein." }
+              },
+              "required": ["x_mm", "y_mm", "z_mm", "max_tool_mm"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "commissioning": { "$ref": "commissioning.schema.json#/$defs/summary" },
         "access": {
           "type": "object",
           "description": "Rolle dieser Verbindung und der Zugang aus dem Netz (ADR-0028). Beides bestimmt der Service.",
@@ -367,9 +407,10 @@
           },
           "required": ["method", "sequence", "direction"],
           "additionalProperties": false
-        }
+        },
+        "holds_without_power": { "type": ["boolean", "null"], "description": "Nur bei Z: false = sie sinkt ohne Strom ab; true = sie bleibt stehen. null, wenn es im Profil nicht steht, und bei X und Y." }
       },
-      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "homing"],
+      "required": ["travel_min_mm", "travel_max_mm", "max_velocity_mm_min", "homing", "holds_without_power"],
       "additionalProperties": false
     },
     "pending": {
@@ -426,6 +467,21 @@
         }
       },
       "required": ["name", "state", "message"],
+      "additionalProperties": false
+    },
+    "terminal": {
+      "type": "object",
+      "description": "Eine Eingangsklemme der Karte.",
+      "properties": {
+        "current": { "type": "boolean", "description": "true, solange hier Strom fließt." },
+        "uses": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^(estop|[xyz]-(min|max|home|fault)|spindle-fault|at-speed|probe|toolsetter)$" },
+          "description": "Was laut Profil daran hängt. Leer: nichts."
+        },
+        "normally_closed": { "type": ["boolean", "null"], "description": "true bei einem Öffner, false bei einem Schließer, null ohne Verwendung." }
+      },
+      "required": ["current", "uses", "normally_closed"],
       "additionalProperties": false
     },
     "axis_limit_states": {

@@ -139,8 +139,7 @@ Karte lehnt er ab und nennt den Grund: Gelaufen ist noch keines, und was fehlt, 
 - **Glasmaßstäbe,** die messen, wo eine Achse wirklich steht. Sie kommen mit LP-18.
 - **Servos mit Drehgeber an der Karte.** Der bisherige Weg passte zu keiner dieser Karten. Er entfällt, bis es
   eine Karte in der Tabelle gibt, die ihn hat. Servos mit Takt und Richtung gehen.
-- **„Parken und ausschalten“.** Es hängt daran, ob Z gegen Absinken gesichert ist (E7), und ein langes Werkzeug
-  träfe zuerst auf. Bis dahin sagt die Warnung zur Freigabe des Z-Antriebs, was beim Ausschalten geschieht.
+- **„Parken und ausschalten“.** Seit LP-13 gibt es das als Einstellung im Profil (ADR-0043).
 
 ## Verworfen
 
