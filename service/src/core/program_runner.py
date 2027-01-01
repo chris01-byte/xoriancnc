@@ -79,7 +79,7 @@ from core.zero_questions import (
     no_start_with_shift,
     that_matter,
 )
-from core.zeroed_with import Shortened, ZeroedWith, accept, shortened, with_new
+from core.zeroed_with import OtherLength, ZeroedWith, accept, shortened, with_new
 
 # Mehrere Bediengeräte dürfen gleichzeitig prüfen. Gemerkt sind nur Prüfungen, die noch gelten.
 _REMEMBERED_CHECKS: Final = 20
@@ -171,7 +171,7 @@ class _Checked:
     """In diesen Nullpunktsystemen fräst es, soweit das feststeht."""
     work: Whereabouts | None = None
     """Wo es arbeitet, soweit das feststeht."""
-    shortened: tuple[Shortened, ...] = ()
+    shortened: tuple[OtherLength, ...] = ()
     """Mit diesen Werkzeugen rechnet LinuxCNC kürzer als beim Nullen, und er bestätigt es."""
 
 
@@ -324,6 +324,7 @@ class ProgramRunner:
         if any(finding.code.startswith("shift_") for finding in about_zero_points):
             self._machine.zero_points.tells_about_shifts(zero)
         work = result.whereabouts if isinstance(result, Summary) else None
+        probe = None if self._profile.probe is None else self._profile.probe.tool
         zeroed_with = self._machine.notes.now.zeroed_with
         shorter = shortened(zeroed_with, zero, basis.tools, [use.system for use in uses])
         check = ProgramCheck(
@@ -339,6 +340,9 @@ class ProgramRunner:
                     stored_tools={tool.number: tool for tool in stored},
                     in_spindle=basis.start.tool,
                     last_tools=() if basis.tool_told else self._machine.notes.now.last_tools,
+                    maybe_in=()
+                    if basis.tool_told
+                    else self._machine.notes.now.maybe_in(probe, is_real=self._profile.has_card),
                     aborted=basis.aborted_change,
                     run_interrupted=basis.run_interrupted,
                     shortened=shorter,
@@ -348,7 +352,7 @@ class ProgramRunner:
                     spindle=self._profile.spindle,
                     rpm_word=basis.rpm_word,
                     spindle_is_on=basis.spindle_is_on,
-                    probe_tool=None if self._profile.probe is None else self._profile.probe.tool,
+                    probe_tool=probe,
                     brake_line=line_that_releases_the_brake(copy.content),
                     asks_of_the_spindle=spindle_use(copy.content)
                     if isinstance(result, PreviewError)

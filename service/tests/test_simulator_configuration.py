@@ -342,7 +342,12 @@ def test_nobody_calls_a_probe_free_whose_signal_is_unknown(
     """# SAFETY: Solange die Steuerung nichts gemeldet hat, weiß niemand, ob er frei ist."""
     profile = load_profile(repository_root / "profiles/sim.toml")
     runtime = SimulatorRuntime(profile, runtime_directory=tmp_path)
-    probing = {"running": "edge", "proven": ["toolsetter"], "jog_limit_mm_min": 120.0}
+    probing = {
+        "running": "edge",
+        "proven": ["toolsetter"],
+        "jog_limit_mm_min": 120.0,
+        "touching": "probe",
+    }
 
     seen = runtime._read_probing(
         {"probing": probing}, None if inputs is None else {"inputs": inputs}
@@ -351,6 +356,7 @@ def test_nobody_calls_a_probe_free_whose_signal_is_unknown(
     assert seen == {
         "running": "edge",
         "jog_limit_mm_min": 120.0,
+        "touching": "probe",
         "probe": {"tool": 99, "tripped": tripped[0], "proven": False},
         "toolsetter": {"tripped": tripped[1], "proven": True},
     }

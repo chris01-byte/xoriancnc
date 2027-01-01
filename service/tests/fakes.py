@@ -142,8 +142,11 @@ class FakeMachineControl:
             "failure": None,
             "proven": ["probe", "toolsetter"],
             "jog_limit_mm_min": None,
+            "touching": None,
         }
         """Der laufende oder letzte Antastablauf, siehe ``ends_probing``."""
+        self.tripped: set[str] = set()
+        """Wer von Taster und Messtaster ausgelöst ist."""
         self.measured: dict[str, Any] = {"rpm_actual": 12000.0, "stale": False}
         """Was der Umrichter über die Spindel sagt."""
         self.spindle_direction = "stopped"
@@ -401,8 +404,9 @@ class FakeMachineControl:
             "probing": {
                 "running": self.probing["running"],
                 "jog_limit_mm_min": self.probing["jog_limit_mm_min"],
-                "probe": {"tool": 99, "tripped": False, "proven": True},
-                "toolsetter": {"tripped": False, "proven": True},
+                "touching": self.probing["touching"],
+                "probe": {"tool": 99, "tripped": "probe" in self.tripped, "proven": True},
+                "toolsetter": {"tripped": "toolsetter" in self.tripped, "proven": True},
             },
             "link": {
                 "service": "connected",

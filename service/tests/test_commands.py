@@ -130,6 +130,76 @@ def test_an_axis_without_a_home_switch_counts_only_where_somebody_put_her(
         assert control.requests == []
 
 
+_Z_GOES: dict[str, dict[str, object]] = {
+    "up first": {},
+    "down": {"axes__z__homing__direction": "minus"},
+    "with x": {"axes__z__homing__sequence": 1},
+    "by hand": {
+        "axes__z__homing": {"method": "manual", "at_mm": 0},
+        "axes__z__switches__home": None,
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("z_goes", "params", "asks"),
+    [
+        ("up first", {"axis": "x"}, True),
+        ("up first", {"axis": "all"}, False),
+        ("up first", {"axis": "z"}, False),
+        ("down", {"axis": "all"}, True),
+        ("down", {"axis": "z"}, True),
+        ("with x", {"axis": "all"}, True),
+        ("by hand", {"axis": "all", "at_mark": ["z"]}, True),
+        # Dabei bewegt sich nichts.
+        ("by hand", {"axis": "z", "at_mark": ["z"]}, False),
+    ],
+)
+@pytest.mark.parametrize("name", ["probe", "toolsetter"])
+def test_no_axis_homes_into_what_presses_already(
+    tmp_path: Path, name: str, z_goes: str, params: dict[str, object], asks: bool
+) -> None:
+    """# SAFETY: LinuxCNC hält nur an, wo eine Berührung beginnt. Beim ersten Versuch stand X neben
+    dem Teil, der zweite schob den Taster 45 mm daran entlang (B-378)."""
+    profile = mesa_profiles.load(tmp_path, **_Z_GOES[z_goes])
+    control = FakeMachineControl("idle")
+    control.tripped = {name}
+    control.probing["touching"] = "probe" if name == "probe" else None
+
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", params))
+
+    if not asks:
+        assert response["status"] == "accepted"
+        return
+    assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
+    called = "Der Taster" if name == "probe" else "Der Messtaster"
+    way_out = (
+        "zuerst Z allein referenzieren, das fährt nach oben"
+        if z_goes in {"up first", "with x"}
+        else "Z zuerst von Hand nach oben drehen, bis er frei ist"
+    )
+    assert str(response["message"]).startswith(f"{called} ist ausgelöst.")
+    assert way_out in str(response["message"])
+    assert control.requests == []
+    seen = {**params, "untouched": [name]}
+    response = asyncio.run(execute(command_service(control, profile), "axis.home", seen))
+    assert response["status"] == "accepted"
+    # Der Maschinenprozess weiß davon nichts. Er fährt einfach.
+    assert control.requests == [("axis.home", {"axis": params["axis"]})]
+
+
+def test_a_probe_in_the_cupboard_stops_no_homing(profile: MachineProfile) -> None:
+    """Ausgesteckt meldet ein Öffner dauernd „ausgelöst“. Und ohne Auskunft fährt nichts."""
+    control = FakeMachineControl("idle")
+    control.tripped = {"probe"}
+    service = command_service(control, profile)
+    assert asyncio.run(execute(service, "axis.home", {"axis": "x"}))["status"] == "accepted"
+    control.unreadable_fields = {"probing"}
+    response = asyncio.run(execute(service, "axis.home", {"axis": "x"}))
+    assert (response["status"], response["reason"]) == ("rejected", "internal_error")
+    assert len(control.requests) == 1
+
+
 @pytest.mark.parametrize(
     ("activity", "reason"),
     [("off", None), ("estop", None), ("idle", "wrong_mode"), ("program", "wrong_mode")],

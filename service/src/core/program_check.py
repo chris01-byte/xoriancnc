@@ -37,7 +37,7 @@ from core.tool_data import (
 )
 from core.work_place import Meeting
 from core.zero_history import Change
-from core.zeroed_with import Shortened
+from core.zeroed_with import OtherLength
 
 FindingCode = Literal[
     "travel_exceeded",
@@ -295,10 +295,12 @@ class Situation:
     """Dieses Werkzeug steckt laut Steuerung, 0 für keines."""
     last_tools: tuple[int, ...] = ()
     """Eines davon steckte vor dem Neustart. Seither hat noch niemand gesagt, was jetzt steckt."""
+    maybe_in: tuple[int, ...] = ()
+    """Auch das kann dann noch stecken, siehe ``Notes.maybe_in``."""
     aborted: AbortedChange | None = None
     run_interrupted: bool = False
     """Der letzte Lauf endete, bevor sein Programm zu Ende war, und Z war seither nicht oben."""
-    shortened: tuple[Shortened, ...] = ()
+    shortened: tuple[OtherLength, ...] = ()
     """Damit ist Z in den Nullpunktsystemen genullt, die es benutzt, und jetzt ist es kürzer."""
     meetings: tuple[Meeting, ...] = ()
     """Hier fährt es tiefer an einem anderen Teil vorbei, als dort Luft war, oder niemand weiß, was
@@ -318,7 +320,8 @@ class Situation:
     @property
     def may_hold_the_probe(self) -> bool:
         """Melde, ob der Taster beim Start steckt oder stecken kann."""
-        return may_be_in(self.probe_tool, self.in_spindle, self.aborted, self.last_tools)
+        before = (*self.last_tools, *self.maybe_in)
+        return may_be_in(self.probe_tool, self.in_spindle, self.aborted, before)
 
 
 @dataclass(frozen=True)
@@ -778,7 +781,7 @@ def _changed_tools(
         )
 
 
-def _zeroed_with_a_longer_one(found: Shortened) -> Finding:
+def _zeroed_with_a_longer_one(found: OtherLength) -> Finding:
     """Frage, ob seit dem Nullen ein anderer Fräser unter dieser Nummer steckt."""
     tool = f"T{found.zeroed.tool}"
     was, now, deeper = (

@@ -16,12 +16,12 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 
 from config.profile import MachineProfile, SwitchHoming
 from core.configuration import LIMIT_MARGIN_MM
@@ -56,7 +56,6 @@ from core.state_machine import (
 from core.status_fields import add_field
 from core.texts import decimal_text, seconds_text
 from core.tool_data import (
-    SAY_WHAT_IS_IN_IT,
     ToolData,
     ToolsInUse,
     deviations,
@@ -73,7 +72,7 @@ from core.tool_table import (
 from core.typed_line import act_of, obstacle_to
 from core.zero_history import PLACES, Cause, Change, by_axis
 from core.zero_points import Act, ZeroPoints, origin_number
-from core.zeroed_with import NEGLIGIBLE_MM, is_zeroed_with
+from core.zeroed_with import NewLength, doubt_about_z, new_length
 
 _LOGGER = logging.getLogger("xoriand.commands")
 
@@ -169,29 +168,6 @@ class _PendingToolChange:
             "since": self.since,
             "spindle_at_rest": spindle_at_rest,
         }
-
-
-@dataclass(frozen=True)
-class _NewLength:
-    """Das Werkzeug in der Spindel steht jetzt mit einer anderen Länge in der Tabelle."""
-
-    tool: int
-    was_mm: float
-    is_mm: float
-    zeroed_in: str | None
-    """In diesem Nullpunktsystem ist Z mit ihm und der alten Länge genullt. Dann gilt sie weiter."""
-
-    @property
-    def text(self) -> str:
-        """Sage dem Bediener, womit die Steuerung jetzt rechnet."""
-        was, now = (decimal_text(round(mm, 3)) for mm in (self.was_mm, self.is_mm))
-        if self.zeroed_in is None:
-            return f"T{self.tool} ist jetzt {now} mm lang, und so rechnet die Steuerung ab sofort."
-        return (
-            f"T{self.tool} ist jetzt {now} mm lang. Z in {self.zeroed_in.upper()} ist aber mit "
-            f"{was} mm genullt, und so rechnet die Steuerung vorerst weiter. Bitte "
-            f"{SAY_WHAT_IS_IN_IT}, und Z danach neu setzen."
-        )
 
 
 class _InvalidCommandParametersError(ValueError):
@@ -326,9 +302,10 @@ class MachineCommandService:
         elif action == "mdi.execute":
             line, basis = str(params["line"]), self._control.basis()
             loaded, probe = self.programs.copy, self._profile.probe
-            last_tools = () if basis.tool_told else self._control.notes.now.last_tools
             number = None if probe is None else probe.tool
-            is_in = may_be_in(number, basis.start.tool, basis.aborted_change, last_tools)
+            notes, is_real = self._control.notes.now, self._profile.has_card
+            maybe_in = () if basis.tool_told else notes.maybe_in(number, is_real=is_real)
+            is_in = may_be_in(number, basis.start.tool, basis.aborted_change, maybe_in)
             obstacle = obstacle_to(
                 line,
                 self._profile.spindle,
@@ -502,12 +479,58 @@ class MachineCommandService:
                     "nicht ausgelöst. Bitte Schalter und Kabel prüfen."
                 )
                 raise CommandRejectedError("confirmation_required", text)
-        wanted = {name: value for name, value in params.items() if name != "at_mark"}
+        self._refuse_to_push(moving, cast(Sequence[str], params.get("untouched", ())))
+        confirmed_here = {"at_mark", "untouched"}
+        wanted = {name: value for name, value in params.items() if name not in confirmed_here}
         await self._send("axis.home", wanted, sent_at)
         if "z" in moving and self._homes_z_by_hand:
             # SAFETY: Nobody stops twice at exactly the same mark. Half a millimetre beside it would
             # be in every length measured from now on.
             self._control.notes.change(length_reference=None, toolsetter_reference=None)
+
+    def _refuse_to_push(self, moving: Collection[AxisName], untouched: Collection[str]) -> None:
+        """Lehne ab, solange eine dieser Achsen etwas weiter gegen Taster oder Messtaster drückte.
+
+        SAFETY: LinuxCNC ends homing only where a contact begins. Its first try stopped beside the
+        part, the second one drove the probe 45 mm on along it (B-378). So Z goes up first. Or
+        somebody has seen that it touches nothing, for its cable may be torn.
+        """
+        homing = {
+            axis: how
+            for axis in moving
+            if isinstance(how := self._profile.axes[axis].homing, SwitchHoming)
+        }
+        z = homing.pop("z", None)
+        goes_up_first = z is not None and z.direction == "plus"
+        if goes_up_first and all(z.sequence < other.sequence for other in homing.values()):
+            return
+        if z is None and not homing:
+            return
+        probing = cast(Mapping[str, Any] | None, self._control.snapshot().get("probing"))
+        if probing is None:
+            text = "Ob der Taster etwas berührt, lässt sich gerade nicht lesen."
+            raise CommandRejectedError("internal_error", text)
+        toolsetter = probing["toolsetter"]
+        tripped = {
+            # Liegt er im Schrank, zählt er nicht.
+            "probe": probing["touching"] == "probe",
+            "toolsetter": toolsetter is not None and bool(toolsetter["tripped"]),
+        }
+        for name, called in (("probe", "Der Taster"), ("toolsetter", "Der Messtaster")):
+            if not tripped[name] or name in untouched:
+                continue
+            by_itself = isinstance(how := self._profile.axes["z"].homing, SwitchHoming)
+            way_out = (
+                "zuerst Z allein referenzieren, das fährt nach oben"
+                if by_itself and how.direction == "plus"
+                else "Z zuerst von Hand nach oben drehen, bis er frei ist"
+            )
+            text = (
+                f"{called} ist ausgelöst. Berührt er etwas, hält davor nichts mehr an. Bitte "
+                f"{way_out}. Berührt er nichts, ist wohl sein Kabel ab, und jemand muss das "
+                "bestätigen."
+            )
+            raise CommandRejectedError("confirmation_required", text)
 
     @property
     def _homes_z_by_hand(self) -> bool:
@@ -578,7 +601,7 @@ class MachineCommandService:
         content = table.as_linuxcnc_file().encode("utf-8")
         previous = await asyncio.to_thread(self._control.write_tool_file, content)
         try:
-            counts = change is None or change.zeroed_in is None
+            counts = change is None or change.counts
             await self._load_tools(table.as_tool_data(), sent_at, length_counts=counts)
             await asyncio.to_thread(staged.put_in_force)
         except Exception:
@@ -589,9 +612,10 @@ class MachineCommandService:
                 await self._return_to(before)
             raise
         if change is not None:
-            self._events.append(new_event("message", "info" if counts else "warning", change.text))
+            severity = "info" if change.is_harmless else "warning"
+            self._events.append(new_event("message", severity, change.text))
 
-    def _new_length(self, wanted: ToolTableSnapshot) -> _NewLength | None:
+    def _new_length(self, wanted: ToolTableSnapshot) -> NewLength | None:
         """Nenne die neue Länge des Werkzeugs in der Spindel, falls bisher seine alte gilt."""
         basis = self._control.basis()
         number, offsets = basis.start.tool, basis.start.offsets
@@ -602,16 +626,10 @@ class MachineCommandService:
         its = was.x_mm, was.y_mm, was.length_mm
         if any(abs(a - b) > _SAME_LENGTH_MM for a, b in zip(offsets.tool, its, strict=True)):
             return None
-        differs_by = abs(now.length_mm - was.length_mm)
-        if differs_by <= _SAME_LENGTH_MM:
+        if abs(now.length_mm - was.length_mm) <= _SAME_LENGTH_MM:
             return None
-        # SAFETY: Zero point and length belong together. With a shorter one the next typed line
-        # would go too deep by the difference. Who only adjusts a worn cutter wants exactly that.
-        belong_together = differs_by > NEGLIGIBLE_MM and is_zeroed_with(
-            self._control.notes.now.zeroed_with, basis.zero, offsets.system, number, was.length_mm
-        )
-        zeroed_in = offsets.wcs if belong_together else None
-        return _NewLength(number, was.length_mm, now.length_mm, zeroed_in)
+        known = self._control.notes.now.zeroed_with
+        return new_length(known, basis.zero, number, was.length_mm, now.length_mm)
 
     async def _return_to(self, before: ToolsInUse) -> None:
         """LinuxCNC rechnet schon mit der neuen Tabelle, gespeichert ist weiter die alte."""
@@ -664,6 +682,12 @@ class MachineCommandService:
             raise CommandRejectedError("not_found", text)
         length_mm = 0.0 if entry is None else entry.length_mm
         await self._send("tool.set_in_spindle", {"tool": tool, "length_mm": length_mm}, sent_at)
+        # SAFETY: This is how a length comes into force that had to wait before. Without a word Z
+        # said 5, and the tip stood 4 mm in the part (B-377).
+        known, zero = self._control.notes.now.zeroed_with, self._control.basis().zero
+        doubt = doubt_about_z(known, zero, tool, length_mm, {})
+        if doubt is not None:
+            self._events.append(new_event("message", "warning", doubt.text))
 
     async def _set_length_reference(self, tool: int) -> None:
         """Merke dir die Höhe des festen Punkts, den die leere Spindel oder dieses Werkzeug berührt.
@@ -972,8 +996,9 @@ class MachineCommandService:
         if wanted:
             before = {known} if machine["tool_told"] else {*now.last_tools}
             known, doubt = None, tuple(sorted(before | wanted))
-        if (known, doubt) != (now.tool_in_spindle, now.tools_in_doubt):
-            notes.change(tool_in_spindle=known, tools_in_doubt=doubt)
+        probe = None if self._profile.probe is None else self._profile.probe.tool
+        if (known, doubt, probe) != (now.tool_in_spindle, now.tools_in_doubt, now.probe_tool):
+            notes.change(tool_in_spindle=known, tools_in_doubt=doubt, probe_tool=probe)
 
     def _pending(self, spindle: Mapping[str, object] | None) -> list[dict[str, object]]:
         """Nenne, worauf die Maschine wartet, bis jemand bestätigt."""
@@ -1027,7 +1052,12 @@ class MachineCommandService:
         notes = self._control.notes.now
         if "position" in snapshot:
             position = cast(Mapping[str, object], snapshot["position"])
-            snapshot["position"] = {**position, **self._measured(position)}
+            add_field(
+                snapshot,
+                "position",
+                lambda: {**position, **self._measured(position), "z_doubt": self._z_doubt()},
+                self._faults,
+            )
         if "tool" in snapshot:
             tool = cast(Mapping[str, object], snapshot["tool"])
             last = None if tool["confirmed"] else notes.tool_in_spindle
@@ -1061,6 +1091,24 @@ class MachineCommandService:
         # Von einer Aktivierung weiß nur die Aufsicht über die Steuerung. Sie trägt sie ein.
         snapshot["profile_activation"] = None
         return snapshot
+
+    def _z_doubt(self) -> dict[str, object] | None:
+        """Nenne, warum der Istwert von Z vielleicht nicht stimmt. Ein Programm ist darüber hinaus:
+        Danach hat die Startprüfung schon gefragt."""
+        machine, record = self._control.machine, self._control.zero_history.record
+        if machine is None or record is None or record.now is None:
+            return None
+        if cast(Mapping[str, object], machine["program"])["state"] == "active":
+            return None
+        tool = cast(Mapping[str, Any], machine["tool"])
+        doubt = doubt_about_z(
+            self._control.notes.now.zeroed_with,
+            record.now,
+            tool["number"],
+            tool["length_offset_mm"],
+            {one.number: one for one in self._control.tools.tools},
+        )
+        return None if doubt is None else doubt.as_document()
 
     def _origins(self, active: str | None) -> dict[str, object]:
         """Nenne die Nullpunktsysteme, die jemand benutzt, und woran ein neuer Verlauf zu erkennen

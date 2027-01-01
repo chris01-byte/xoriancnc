@@ -296,6 +296,9 @@ def test_without_a_measured_speed_it_waits_as_long_as_she_runs_up(
         "Die Spindel ist gerade erst ausgeschaltet, und niemand misst, ob sie schon steht. Bitte "
         "noch 3 s warten."
     )
+    # Auch in der letzten Sekunde davon noch nicht.
+    place.control.spindle_switched_at = 999.3
+    assert "Bitte noch 1 s warten." in str(place.request(action)["message"])
     place.control.spindle_switched_at = 999.0
     assert place.request(action)["status"] == "accepted"
 
@@ -829,6 +832,8 @@ def test_nobody_switches_the_spindle_on_with_the_probe(
         # LinuxCNC beginnt nach jedem Neustart mit einer leeren Spindel, was auch steckt.
         ("the probe before the restart", "M3 S9000", True),
         ("a mill before the restart", "M3 S9000", False),
+        # Damals stand der Taster im Profil unter einer anderen Nummer, oder noch gar nicht.
+        ("a mill before the restart with another profile", "M3 S9000", True),
         ("nothing before the restart", "M3 S9000", False),
         ("a change to the probe that was stopped", "M3 S9000", True),
     ],
@@ -840,8 +845,9 @@ def test_the_number_of_linuxcnc_alone_does_not_tell_what_is_in(
     control = at_the_setter.control
     if "restart" in known:
         control.tool_told, control.tool_number = False, 0
-        last = {"the probe": PROBE, "a mill": MILL}.get(known.removesuffix(" before the restart"))
-        control.notes.change(tool_in_spindle=last)
+        last = {"the probe": PROBE, "a mill": MILL}.get(known.partition(" before the restart")[0])
+        was_its_number = None if "another profile" in known else PROBE
+        control.notes.change(tool_in_spindle=last, probe_tool=was_its_number)
     elif "stopped" in known:
         control.aborted_change = AbortedChange((PROBE,), MILL)
     answer = at_the_setter.request("mdi.execute", {"line": line})

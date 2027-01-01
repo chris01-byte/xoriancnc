@@ -50,11 +50,6 @@ class HeldJogs:
     def __bool__(self) -> bool:
         return bool(self._jogs)
 
-    @property
-    def directions(self) -> dict[AxisName, int]:
-        """Nenne, wohin die Achsen gerade joggen."""
-        return {axis: 1 if jog.velocity_mm_s > 0 else -1 for axis, jog in self._jogs.items()}
-
     def start(
         self, owner: str, axis: AxisName, velocity_mm_s: float, sent_at: float
     ) -> RejectionReason | None:

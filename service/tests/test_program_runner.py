@@ -328,6 +328,24 @@ def test_the_dialog_says_which_tool_was_in_the_spindle_before_the_restart(shop: 
     assert says().startswith("Laut Steuerung ist kein Werkzeug in der Spindel.")
 
 
+@pytest.mark.parametrize(
+    ("notes", "is_blocked"),
+    [
+        ({"tool_in_spindle": 98, "probe_tool": 98}, True),
+        ({"tool_in_spindle": 3, "probe_tool": 99}, False),
+    ],
+)
+def test_a_probe_that_had_another_number_may_still_be_in(
+    shop: Shop, notes: dict[str, int], is_blocked: bool
+) -> None:
+    """# SAFETY: Was unter einem anderen Profil aufgeschrieben ist, sagt nicht, ob er steckt."""
+    shop.control.notes.change(**notes)
+    shop.previews.summary = replace(FITS, turning_tools=(UsedTool(0, 2),))
+    shop.load()
+    shop.control.tool_told, shop.control.tool_number = False, 0
+    assert ("probe_in_spindle" in _codes(shop.check())) is is_blocked
+
+
 def test_a_check_uses_the_tools_linuxcnc_has(tmp_path: Path) -> None:
     """# SAFETY: Nicht die einer Tabelle, die erst unterwegs ist oder abgelehnt wird."""
     shop = Shop(tmp_path)

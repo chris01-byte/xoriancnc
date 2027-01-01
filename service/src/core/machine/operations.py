@@ -113,10 +113,6 @@ _SETS_THE_ZERO_POINT = frozenset(
     {"wcs.zero_axis", "wcs.set_active", "wcs.take_back", "probe.apply"}
 )
 _JOGS = frozenset({"jog.start", "jog.increment"})
-# Wohin sie fahren, weiß erst LinuxCNC.
-_MOVES_ANYWHERE = frozenset(
-    {"mdi.execute", "program.start", "program.resume", "axis.home", "axis.leave_limit"}
-)
 # Danach läuft ein Programm weiter. Alle anderen Vorgänge enden mit einer bereiten Maschine.
 _BELONGS_TO_A_RUN = frozenset({"program.start", "program.pause", "program.resume"})
 
@@ -426,8 +422,12 @@ class Operations:
             else:
                 reason = check_command(name, self._state())
         if reason is None and name == "mdi.execute":
-            text = _why_unusable(message["params"]["line"])
+            line = message["params"]["line"]
+            text = _why_unusable(line)
             reason = "invalid_params" if text is not None else None
+            if reason is None and ProgramText(line.encode("utf-8")).may_hit_something(1):
+                text = self._probing.obstacle_to_moving()
+                reason = "not_available" if text is not None else None
         if reason is None and name in PROBING_ACTIONS:
             reason, text = self._obstacle_to_probing(_kind_of(name)) or (None, None)
         if reason is None and name in _JOGS:
@@ -438,6 +438,9 @@ class Operations:
             # SAFETY: Compared in the very tick that starts the program. Nothing can come between.
             outdated = message["params"]["revision"] != self._revision
             reason = "check_outdated" if outdated else None
+            if reason is None:
+                text = self._probing.obstacle_to_moving()
+                reason = "not_available" if text is not None else None
         if reason is not None:
             self._respond(command_id, reason, text, begun=False)
             return
@@ -563,14 +566,11 @@ class Operations:
             # last steps would never come.
             running.waiting.append(command_id)
             return
-        if name in _MOVES_ANYWHERE:
-            self._probing.heads_to({})
         if name == "machine.enable" and self._driver.powered and self._chain.released:
             pass  # Schon ein. Ein laufendes Programm bleibt unberührt.
         elif name == "jog.start":
             velocity = _signed(params["direction"], self._jog_speed(params["velocity_mm_min"]))
             reason = self._jogs.start(params["owner"], params["axis"], velocity, sent_at)
-            self._probing.heads_to(self._jogs.directions)
         elif name == "jog.renew":
             reason = self._jogs.renew(params["owner"], params["axis"], sent_at)
         elif name == "jog.stop":
@@ -1004,7 +1004,6 @@ class Operations:
         # SAFETY: LinuxCNC takes the direction from the sign of the velocity alone. A negative
         # distance on top would turn the step around (B-66).
         velocity = _signed(direction, self._jog_speed(velocity_mm_min))
-        self._probing.heads_to({axis: int(_signed(direction, 1))})
         driver.jog(driver.linuxcnc.JOG_INCREMENT, False, index, velocity, distance_mm)
         self._accept_early()
         yield from driver.until_settled()

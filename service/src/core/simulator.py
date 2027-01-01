@@ -101,6 +101,7 @@ _INTERNAL_PLACEHOLDER: Mapping[str, object] = {
         "failure": None,
         "proven": [],
         "jog_limit_mm_min": None,
+        "touching": None,
     },
 }
 
@@ -185,7 +186,10 @@ class SimulatorRuntime:
             self._tool_table_snapshot,
             [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
             notes.tool_deviations,
-            notes.last_tools,
+            notes.maybe_in(
+                None if self._profile.probe is None else self._profile.probe.tool,
+                is_real=self._profile.has_card,
+            ),
         )
         return self._generated
 
@@ -487,6 +491,7 @@ class SimulatorRuntime:
         return {
             "running": probing["running"],
             "jog_limit_mm_min": probing["jog_limit_mm_min"],
+            "touching": probing["touching"],
             "probe": None if probe is None else {"tool": probe.tool, **seen("probe")},
             "toolsetter": None if toolsetter is None else seen("toolsetter"),
         }

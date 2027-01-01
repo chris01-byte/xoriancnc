@@ -16,6 +16,29 @@ def test_they_outlive_a_restart() -> None:
     assert Notes.from_text(notes.now.as_text()) == notes.now
 
 
+@pytest.mark.parametrize(
+    ("notes", "probe", "is_real", "expected"),
+    [
+        (Notes(tool_in_spindle=1, probe_tool=99), 99, True, (1,)),
+        (Notes(tools_in_doubt=(1, 99), probe_tool=99), 99, True, (1, 99)),
+        # Damals stand er unter einer anderen Nummer im Profil, oder es gab noch keinen.
+        (Notes(tool_in_spindle=99, probe_tool=99), 98, False, (99, 98)),
+        (Notes(tool_in_spindle=1), 99, False, (1, 99)),
+        # Gar nichts aufgeschrieben: Vielleicht heißt nur die Maschine jetzt anders.
+        (Notes(), 99, True, (99,)),
+        (Notes(), 99, False, ()),
+        (Notes(tool_in_spindle=1, probe_tool=99), None, True, (1,)),
+        (Notes(), None, True, ()),
+    ],
+)
+def test_the_probe_may_still_be_in_as_long_as_nobody_knows_better(
+    notes: Notes, probe: int | None, is_real: bool, expected: tuple[int, ...]
+) -> None:
+    """# SAFETY: T99 steckt, und im neuen Profil ist T98 der Taster. Das erste „M3“ risse ihn ab
+    (B-379)."""
+    assert notes.maybe_in(probe, is_real=is_real) == expected
+
+
 @pytest.mark.parametrize("damaged", [b"", b"{", b"[]", b'{"last_programs": 5}', b"\xff"])
 def test_damaged_ones_say_so(damaged: bytes) -> None:
     """Dann weiß auch niemand mehr, mit welchen Achsen gemessen ist."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.preview.program_text import ProgramText
 from core.typed_line import act_of
 from core.zero_points import (
     FIXED_PLACES,
@@ -93,3 +94,45 @@ def test_what_a_line_hides_may_be_a_shift(line: str) -> None:
     assert act_of(line, NOW) == Act(3, is_typed=True, sets_shift=True)
     for harmless in ("(M98 P100)", "M9", "G0 X98"):
         assert act_of(harmless, NOW) == Act(3, is_typed=True)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("G0 X10", True),
+        ("y-3", True),
+        ("G1 Z[#1+2] F100", True),
+        ("G0 @10 ^45", True),
+        ("G2 I5", True),
+        ("G28", True),
+        ("G30 Z5", True),
+        # Was darin steht, sieht man der Zeile nicht an.
+        ("o<tasche> call [5]", True),
+        ("M98 P100", True),
+        # Ganz nach oben geht es immer, aber nur das.
+        ("G53 G0 Z0", False),
+        ("N5 G53 G1 Z0.00 F500", False),
+        ("G53 G0 Z0 X10", True),
+        ("G53 G0 Z-1", True),
+        ("G53 G0 Z[0]", True),
+        ("G0 Z0", True),
+        # Hier sind es nur Zahlen.
+        ("G10 L20 P1 X0 Y0 Z0", False),
+        ("G92 Z0", False),
+        ("G92.1", False),
+        ("G52 X0", False),
+        ("G43.1 Z50", False),
+        ("T1 M6 G43", False),
+        ("M3 S1000", False),
+        ("G4 P1 (X10)", False),
+        ("#<x>=FIX[3.5]", False),
+        ("", False),
+    ],
+)
+def test_which_lines_may_run_into_something(line: str, expected: bool) -> None:
+    """Solange der Taster gegen etwas drückt, hält eine Berührung keine Fahrt mehr an (B-376)."""
+    assert ProgramText(line.encode("utf-8")).may_hit_something(1) is expected
+
+
+def test_a_line_that_does_not_exist_hits_nothing() -> None:
+    assert not ProgramText(b"G0 X10").may_hit_something(2)

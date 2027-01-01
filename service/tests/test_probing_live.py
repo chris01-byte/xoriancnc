@@ -348,7 +348,48 @@ def test_a_measured_length_counts_at_once(mill: Mill) -> None:
     mill.heard.clear()
     _save(mill, OTHER, 35.0)
     assert mill.status["tool"]["length_offset_mm"] == pytest.approx(real, abs=ACCURATE_MM)
-    assert any("Z in G54 ist aber mit" in text for text in mill.heard), mill.heard
+    assert any("Z ist aber in G54 mit" in text for text in mill.heard), mill.heard
+
+
+@pytest.mark.parametrize("how", ["in two steps", "in another system", "typed"])
+def test_the_tip_never_stands_deeper_than_the_screen_says(mill: Mill, how: str) -> None:
+    """# SAFETY: T2 steht mit 50 mm in der Tabelle, wirklich sind es 41, und Z ist damit genullt.
+    Auf jedem dieser Wege galt danach sofort die kürzere Länge: Der Bildschirm zeigte Z 5, und die
+    Spitze stand 4 mm im Teil (B-377)."""
+    real, wcs = tool_length_mm(OTHER), "g55" if how == "in another system" else "g54"
+    mill.accept("tool.set_in_spindle", tool=OTHER)
+    _save(mill, OTHER, 50.0)
+    mill.stand_at(300, 200, TOP_MM + real)
+    if how == "typed":
+        mill.type("G10 L20 P1 Z0")
+    else:
+        mill.accept("wcs.zero_axis", axis="z", wcs=wcs, position_mm=0)
+        mill.rig.until("idle")
+    mill.type("G54")
+    mill.heard.clear()
+
+    for length_mm in (49.7, 41.0) if how == "in two steps" else (41.0,):
+        _save(mill, OTHER, length_mm)
+
+    mill.type(f"{wcs.upper()} G0 Z5")
+    status = mill.status
+    assert status["position"]["work"]["z"] == pytest.approx(5.0, abs=0.001)
+    assert mill.here["z"] - real - TOP_MM > 4.6
+    assert status["position"]["z_doubt"] is None
+    assert any("vorerst mit" in text for text in mill.heard), mill.heard
+    if how == "typed":
+        return  # Womit da genullt ist, weiß niemand.
+
+    # Jetzt sagt jemand, dass T2 steckt. Damit gilt die neue, und der Bildschirm warnt.
+    mill.heard.clear()
+    mill.accept("tool.set_in_spindle", tool=OTHER)
+    mill.rig.until("idle")
+    doubt = {"tool": OTHER, "zeroed_length_mm": 50.0, "length_mm": 41.0}
+    assert mill.status["position"]["z_doubt"] == doubt
+    assert any("9 mm tiefer, als Z anzeigt" in text for text in mill.heard), mill.heard
+    mill.accept("wcs.zero_axis", axis="z", wcs=wcs, position_mm=5)
+    mill.rig.until("idle")
+    assert mill.status["position"]["z_doubt"] is None
 
 
 def test_a_new_length_waits_for_the_reference(mill: Mill) -> None:
@@ -380,6 +421,11 @@ def test_a_tool_that_hangs_too_low_only_nudges_the_toolsetter(mill: Mill) -> Non
     assert setter is not None
     into = mill.here["y"] - (setter.y_mm - setter.plate_diameter_mm / 2.0)
     assert 0.0 < into < 1.0, "So weit bremst Y aus 600 mm/min."
+    # Höher kommt es nicht, also zurück, woher es kam.
+    assert mill.status["probing"]["touching"] == "toolsetter"
+    assert _step(mill, "y", "plus") == "not_available"
+    assert _step(mill, "y", "minus") is None
+    mill.rig.wait(lambda: mill.status["probing"]["touching"] is None, "wieder frei")
     # Laut Tabelle zu lang: Dann fährt es gar nicht erst los.
     _save(mill, LONG, 115.0)
     refused = mill.request("probe.tool_length", tool=LONG)
@@ -507,15 +553,82 @@ def test_a_jog_into_the_part_ends_softly(mill: Mill) -> None:
     mill.rig.until("idle")
 
 
+def _step(mill: Mill, axis: str, direction: str) -> object:
+    """Jogge einen Schritt von 1 mm. Zurück kommt, warum es nicht ging."""
+    step = {"axis": axis, "direction": direction, "distance_mm": 1.0, "velocity_mm_min": 600.0}
+    answer = mill.request("jog.increment", **step)
+    mill.rig.until("idle", 20.0)
+    return answer.get("reason")
+
+
+def test_after_a_typed_line_into_the_part_nothing_goes_further(mill: Mill) -> None:
+    """# SAFETY: Zwölf Schritte danach gingen 12 mm in das Teil und noch eine Zeile 4,6 mm, beides
+    ohne ein Wort (B-376)."""
+    mill.stand_at(90, 130, DEEP)
+    mill.rig.request("mdi.execute", line="G53 G1 X110 F600")
+    mill.rig.until("idle", 10.0)
+    place = mill.here["x"]
+    assert 0.0 < place - (PLATE.left - TIP_DIAMETER_MM / 2) < 1.0
+    assert mill.status["probing"]["touching"] == "probe"
+
+    assert _step(mill, "x", "plus") == "not_available"
+    refused = mill.request("mdi.execute", line="G53 G1 X115 F600")
+    assert refused["reason"] == "not_available" and "ausgelöst" in refused["message"]
+    assert mill.here["x"] == pytest.approx(place, abs=0.001)
+
+    mill.type("G53 G0 Z0")
+    mill.rig.wait(lambda: mill.status["probing"]["touching"] is None, "wieder frei")
+    assert _step(mill, "x", "plus") is None
+
+
+def test_homing_never_pushes_the_probe_along_the_part(mill: Mill) -> None:
+    """# SAFETY: Aus und Ein, und der Taster steht tief neben dem Teil. LinuxCNC hält X an, wo die
+    Berührung beginnt. Beim zweiten Versuch war sie schon da, und X fuhr 45 mm weiter (B-378)."""
+    mill.stand_at(230, 130, DEEP)
+    mill.accept("machine.disable")
+    mill.rig.until("off")
+    mill.accept("machine.enable")
+    mill.rig.until("idle")
+    mill.rig.request("axis.home", axis="x")
+    mill.rig.until("idle", 20.0)
+    contact = PLATE.right + TIP_DIAMETER_MM / 2
+    place = _stat().joint_actual_position[0]
+    assert 0.0 < contact - place < 1.0
+
+    refused = mill.request("axis.home", axis="x")
+
+    assert refused["reason"] == "confirmation_required" and "zuerst Z" in refused["message"]
+    assert _stat().joint_actual_position[0] == place
+    # Alle zusammen beginnen mit Z, und damit ist er frei.
+    mill.rig.make_ready()
+    assert mill.status["probing"]["touching"] is None
+
+
 @contextmanager
-def _a_broken_wire_at_the_toolsetter() -> Iterator[None]:
+def _a_broken_wire_at(name: str) -> Iterator[None]:
     """Ein Öffner meldet dann dauernd „ausgelöst“."""
-    halcmd("unlinkp", "xorian-sim-toolsetter.and")
-    halcmd("sets", "xorian-sim-toolsetter", "1")
+    halcmd("unlinkp", f"xorian-sim-{name}.and")
+    halcmd("sets", f"xorian-sim-{name}", "1")
     try:
         yield
     finally:
-        halcmd("net", "xorian-sim-toolsetter", "xorian-sim-toolsetter.and")
+        halcmd("net", f"xorian-sim-{name}", f"xorian-sim-{name}.and")
+
+
+@pytest.mark.parametrize(("name", "tool"), [("probe", PROBE), ("toolsetter", MILL)])
+def test_a_wire_that_breaks_on_the_way_up_leaves_it_free(mill: Mill, name: str, tool: int) -> None:
+    """# SAFETY: Gesperrt war „Z+“, und „Bitte zurück“ schickte den Bediener 21 mm hinunter, wo
+    nichts mehr anhielt (B-376)."""
+    mill.accept("tool.set_in_spindle", tool=tool)
+    mill.stand_at(300, 200, -60)
+    mill.rig.start_jog("z", "plus", 600.0)
+    time.sleep(0.3)
+    with _a_broken_wire_at(name):
+        mill.rig.until("idle", 5.0)
+        place = mill.here["z"]
+        assert -60.0 < place < -50.0
+        assert _step(mill, "z", "plus") is None
+        assert mill.here["z"] == pytest.approx(place + 1.0, abs=0.01)
 
 
 def test_a_broken_wire_at_the_toolsetter_takes_nothing_from_the_probe(mill: Mill) -> None:
@@ -523,17 +636,15 @@ def test_a_broken_wire_at_the_toolsetter_takes_nothing_from_the_probe(mill: Mill
     solange der eine ausgelöst war, fuhr der andere 36 mm in das Teil (B-371)."""
     contact = PLATE.left - TIP_DIAMETER_MM / 2
     mill.stand_at(96.5, 130, DEEP)
-    with _a_broken_wire_at_the_toolsetter():
+    with _a_broken_wire_at("toolsetter"):
         mill.rig.wait(lambda: mill.status["probing"]["jog_limit_mm_min"] == 120, "langsam")
         _jog(mill, "plus", 6000.0, 3.0)
         assert 0.0 < mill.here["x"] - contact < 0.2
-        # Und schnell, so wie eine getippte Zeile.
-        for line, seconds in (("G53 G0 X80", 5.0), ("G53 G1 X120 F1500", 9.0)):
-            mill.rig.request("mdi.execute", line=line)
-            mill.rig.until("idle", seconds)
-        assert 0.0 < mill.here["x"] - contact < 3.0
-        mill.rig.request("mdi.execute", line="G53 G0 X80")
-        mill.rig.until("idle", 5.0)
+        # Schneller geht es so nicht: Erst muss jemand nach dem Messtaster sehen.
+        mill.type("G53 G0 Z0")
+        mill.rig.wait(lambda: mill.status["probing"]["touching"] == "toolsetter", "Taster frei")
+        refused = mill.request("mdi.execute", line="G53 G0 X80")
+        assert refused["reason"] == "not_available" and "Der Messtaster" in refused["message"]
     assert any("Taster" in text for text in mill.heard), mill.heard
 
 

@@ -210,6 +210,7 @@ def status(activity: str) -> dict[str, object]:
                 "failure": None,
                 "proven": [],
                 "jog_limit_mm_min": None,
+                "touching": None,
             },
             "active_gcodes": [],
             "active_mcodes": [],

@@ -179,7 +179,7 @@ jobs:
           - name: Antasten und Werkzeuglänge
             platform-tests: false
             selection: tests/test_probing_live.py
-            minimum: 26
+            minimum: 33
           - name: Bewegung
             platform-tests: false
             # Alles Übrige: Eine neue Testdatei läuft so von allein mit.

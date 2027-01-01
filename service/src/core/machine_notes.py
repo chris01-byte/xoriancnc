@@ -98,6 +98,8 @@ class Notes:
     tools_in_doubt: tuple[int, ...] = ()
     """Dann ist es eines von diesen: LinuxCNC hatte ein anderes verlangt, und niemand hat bestätigt,
     dass es steckt. Leer: Nicht einmal das weiß jemand."""
+    probe_tool: int | None = None
+    """Unter dieser Nummer stand dabei der Taster im Profil."""
     tool_deviations: tuple[ToolData, ...] = ()
     """Mit diesen Werkzeugen rechnete LinuxCNC zuletzt anders, als sie in der Tabelle stehen."""
     length_reference: LengthReference | None = None
@@ -114,6 +116,19 @@ class Notes:
     def last_tools(self) -> tuple[int, ...]:
         """Nenne, was zuletzt gesteckt haben kann. Leer: Das weiß niemand."""
         return self.tools_in_doubt if self.tool_in_spindle is None else (self.tool_in_spindle,)
+
+    def maybe_in(self, probe: int | None, *, is_real: bool) -> tuple[int, ...]:
+        """Nenne, was nach einem Neustart noch stecken kann, bis jemand nachgesehen hat.
+
+        SAFETY: Written down while the profile had another number for the probe, or none yet, it
+        does not say whether the probe is in. With T99 in the spindle and now T98 in the profile,
+        „M3“ would tear it off. On a real machine an empty sheet says as little, for one because
+        the machine has got a new name (B-379). Nothing tears in the simulator.
+        """
+        says_nothing = self.probe_tool != probe if self.last_tools else is_real
+        if probe is None or not says_nothing:
+            return self.last_tools
+        return (*self.last_tools, probe)
 
     def as_text(self) -> bytes:
         """Schreibe es auf."""
@@ -143,6 +158,7 @@ class Notes:
             {str(wcs): str(name) for wcs, name in programs.items()},
             tool if isinstance(tool, int) and tool >= 0 else None,
             tuple(map(int, document.get("tools_in_doubt", ()))),
+            probe if isinstance(probe := document.get("probe_tool"), int) else None,
             tuple(
                 ToolData(int(number), *map(float, measures))
                 for number, *measures in document.get("tool_deviations", ())

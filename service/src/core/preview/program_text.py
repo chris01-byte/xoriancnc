@@ -108,6 +108,10 @@ _COMPUTED_AXES: Final = tuple(re.compile(rb"(?<![a-z])%c" % axis + _COMPUTED) fo
 _COMPUTED_HEIGHT: Final = _COMPUTED_AXES[2]
 _COMPUTED_SPEED: Final = re.compile(rb"(?<![a-z])s" + _COMPUTED)
 _POLAR: Final = re.compile(rb"[@^]")
+# Wer davon etwas nennt, fährt. Steht kein G dabei, gilt das letzte.
+_ANY_PLACE: Final = re.compile(rb"(?<![a-z])[xyzijk](?!or)|[@^]")
+# Hier sind es nur Zahlen, und nichts bewegt sich.
+_SETS_NUMBERS: Final = re.compile(rb"g0*(?:10|43\.[12]|52|92(?:\.\d)?)(?![\d.])")
 # Hier liest LinuxCNC vor, wo die Achsen gerade stehen.
 _READS_POSITION: Final = re.compile(rb"#(?:0*(?:542[0-8]|502[1-9])(?!\d)|<_(?:abs_)?[xyzabcuvw]>)")
 _MACHINE_COORDINATES: Final = re.compile(rb"g0*53(?![\d.])")
@@ -427,6 +431,27 @@ class ProgramText:
     def calls_another(self, number: int) -> bool:
         """Melde, ob ein Satz ein Unterprogramm aufruft. Was darin steht, sieht man ihm nicht an."""
         return 0 < number <= len(self._codes) and _CALL.search(self._codes[number - 1]) is not None
+
+    def may_hit_something(self, number: int) -> bool:
+        """Melde, ob ein Satz vielleicht eine Achse dorthin bewegt, wo etwas im Weg sein kann.
+
+        Nicht dazu zählt ``G53 G0 Z0``, ganz nach oben, und auch kein Werkzeugwechsel: Dabei fährt Z
+        zuerst dorthin.
+        """
+        if not 0 < number <= len(self._codes):
+            return False
+        code = self._codes[number - 1]
+        if self.calls_another(number) or _FIXED_PLACE.search(code) is not None:
+            return True
+        if _ANY_PLACE.search(code) is None or _SETS_NUMBERS.search(code) is not None:
+            return False
+        block = _parsed(code)
+        goes_up_only = (
+            block.has("g", 53.0)
+            and block.number("z") == 0.0
+            and all(letter in "fgnz" for letter, _ in block.words)
+        )
+        return not goes_up_only
 
     def goes_on_as_before(self, number: int) -> bool:
         """Melde, ob ein Satz Achsen nennt, aber nicht, wie sie fahren. Das steht dann davor."""

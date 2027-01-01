@@ -24,7 +24,7 @@ from core.simulated_part import (
     TOOLSETTER_TOP_MM,
     TOP_MM,
 )
-from tests.linuxcnc_double import ToolEntry
+from tests.linuxcnc_double import Move, ToolEntry
 from tests.machine_bench import Bench
 
 MOTION = {"fast_mm_min": 600.0, "fine_mm_min": 60.0, "search_mm": 50.0, "retract_mm": 2.0}
@@ -302,7 +302,7 @@ def test_a_tool_that_hangs_too_low_stops_at_the_side_of_the_toolsetter() -> None
 
     assert result["failure"] == (
         "Das Werkzeug stößt schon ganz oben seitlich an den Messtaster. Es ist zu lang, um "
-        "darüberzufahren."
+        "darüberzufahren. Bitte mit den Jog-Tasten zurück, bis er wieder frei ist."
     )
     assert result["contacts"] == []
     assert bench.here[0] == pytest.approx(382.0, abs=0.7) and bench.here[1:] == (290.0, 0.0)
@@ -875,7 +875,8 @@ def _refused(bench: ProbeBench) -> list[str]:
             assert answers[0]["status"] == answers[1]["status"]
             if answers[0]["status"] == "rejected":
                 assert {answer["reason"] for answer in answers} == {"not_available"}
-                assert "zurück, bis er wieder frei ist" in str(answers[0]["message"])
+                advice = "Bitte zurück oder nach oben, bis er wieder frei ist."
+                assert str(answers[0]["message"]).endswith(advice)
                 refused.append(f"{axis} {direction}")
     return refused
 
@@ -910,9 +911,12 @@ def test_nothing_jogs_further_into_what_it_touches(
     assert speeds == {120 if refused else 3000}
 
     # Er prellt beim Loslassen. Erst danach ist er frei.
+    touching = _machine(bench)["probing"]["touching"]
+    assert touching == (name if refused else None)
     for _ in range(5):
         bench.fingers = set()
-        bench.run_for(0.02)
+        bench.run_for(0.04)
+        assert _machine(bench)["probing"]["touching"] == touching
         bench.fingers = {name}
         bench.run_for(0.02)
     assert _refused(bench) == refused
@@ -931,25 +935,104 @@ def test_a_step_into_something_counts_as_well() -> None:
     assert _refused(bench) == ["y minus"]
 
 
-def test_where_it_drives_by_itself_nobody_guesses_a_direction() -> None:
-    """In MDI und im Eilgang geht es irgendwohin. Eine gesperrte Richtung wäre dann vielleicht die
-    einzige, die hinausführt. Ebenso, wenn ihn nach der Messung jemand antippt."""
+@pytest.mark.parametrize(
+    ("line", "refused"),
+    [("G53 G0 X190", ["x minus"]), ("G53 G0 X190 Y170", ["x minus", "y plus"])],
+)
+def test_what_a_typed_line_runs_into_counts_as_well(line: str, refused: list[str]) -> None:
+    """# SAFETY: Danach gingen zwölf Schritte 12 mm in das Teil (B-376). Gemeint ist die Richtung,
+    in die die Achse wirklich fuhr, und nicht die des Schritts davor."""
     bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
     step = {"axis": "x", "direction": "plus", "distance_mm": 0.1, "velocity_mm_min": 600.0}
     assert bench.request("jog.increment", **step)["status"] == "accepted"
     bench.run_until("idle")
-    bench.send("mdi.execute", line="G0 X190")
+    bench.send("mdi.execute", line=line)
     bench.run_for(0.1)
     bench.fingers = {"probe"}
     bench.run_until("idle")
-    assert _refused(bench) == []
+    assert _refused(bench) == refused
 
-    bench.fingers = set()
-    bench.stand_at(90.0, 130.0, DEEP)
+
+def test_a_finger_blocks_nothing() -> None:
+    """Gefahren ist dabei niemand, auch wenn es kurz nach einer Messung ist."""
+    bench = ProbeBench().stand_at(90.0, 130.0, DEEP)
     assert bench.probe("edge", axis="x", direction="plus")["failure"] is None
+    bench.run_for(0.1)
     bench.fingers = {"probe"}
     bench.run_for(0.1)
+    assert _machine(bench)["probing"]["touching"] == "probe"
     assert _refused(bench) == []
+
+
+@pytest.mark.parametrize(("tool", "name"), [(PROBE, "probe"), (1, "toolsetter")])
+def test_the_way_up_is_always_free(tool: int, name: str) -> None:
+    """# SAFETY: Reißt das Kabel auf dem Weg nach oben, war „Z+“ gesperrt. „Bitte zurück“ schickte
+    den Bediener 21 mm hinunter, und dort hielt nichts mehr an (B-376)."""
+    bench = ProbeBench(tool).stand_at(300.0, 250.0, -60.0)
+    bench.fingers = {name}
+    _press(bench, ("z", "plus"))
+    assert _refused(bench) == []
+    bench = ProbeBench(tool).stand_at(300.0, 250.0, -60.0)
+    bench.fingers = {name}
+    _press(bench, ("z", "plus"), ("x", "minus"))
+    assert _refused(bench) == ["x minus"]
+
+
+def test_a_contact_while_it_still_brakes_blocks_the_way_it_went() -> None:
+    """# SAFETY: Losgelassen, und sofort zurück. Da war der Weg hinaus gesperrt und der in das Teil
+    frei (B-376)."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    bench.request("jog.start", **_jog("x", "plus"))
+    bench.run_for(0.2)
+    bench.send("jog.stop", axis="x")
+    bench.send("jog.start", **_jog("x", "minus"))
+    bench.fingers = {"probe"}
+    bench.run_for(0.02)
+    furthest = bench.here[0]
+    # Erst in diesem Takt sieht es jemand, und da fährt sie schon zurück.
+    bench.run_for(0.02)
+    assert bench.here[0] < furthest
+    bench.request("jog.stop", axis="x")
+    bench.run_until("idle")
+    assert _refused(bench) == ["x plus"]
+
+
+@pytest.mark.parametrize(("back_mm", "refused"), [(0.5, ["x minus", "x plus"]), (3.0, ["x minus"])])
+def test_closing_again_on_the_way_off_never_leaves_only_the_way_into_it(
+    back_mm: float, refused: list[str]
+) -> None:
+    """# SAFETY: Er prellt beim Wegfahren noch einmal. Nur diese Richtung gesperrt, bliebe allein
+    die in das Teil. Nach oben geht es ja immer. Weiter weg ist es eine neue Stelle."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    bench.fingers = {"probe"}
+    _press(bench, ("x", "plus"))
+    bench.fingers = set()
+    bench.run_for(0.2)
+    bench.stand_at(bench.here[0] - back_mm + 0.1, 150.0, -20.0)
+    step = {"axis": "x", "direction": "minus", "distance_mm": 0.1, "velocity_mm_min": 60.0}
+    bench.send("jog.increment", **step)
+    bench.run_for(0.06)
+    bench.fingers = {"probe"}
+    bench.run_until("idle")
+    assert _refused(bench) == refused
+
+
+@pytest.mark.parametrize("ends", ["power", "homing"])
+def test_what_is_no_drive_tells_no_direction(ends: str) -> None:
+    """Ohne Strom verstellt jemand die Achse von Hand, und beim Referenzieren springt die Zahl."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    if ends == "power":
+        bench.request("machine.disable")
+        bench.run_until("off")
+    else:
+        bench.request("axis.home", axis="x")
+        bench.run_for(0.1)
+        assert bench.activity == "homing"
+    bench.chain.inputs["probe"] = True
+    bench.machine.axes[1].position += 5.0
+    bench.run_for(0.02)
+    contact = bench.process._operations._probing._contacts["probe"]
+    assert (contact.is_tripped, contact.blocked) == (True, frozenset())
 
 
 def test_a_stopped_search_counts_as_well() -> None:
@@ -975,9 +1058,29 @@ def test_a_broken_wire_blocks_no_direction_for_ever(tool: int) -> None:
     for distance, refused in ((19.0, ["x plus"]), (6.0, []), (-50.0, [])):
         bench.stand_at(bench.here[0] - distance, 150.0, -20.0)
         assert _refused(bench) == refused
-    limit = _machine(bench)["probing"]["jog_limit_mm_min"]
+    probing = _machine(bench)["probing"]
     # Der Taster selbst spürt dann nichts mehr. Mit einem Fräser braucht ihn niemand.
-    assert limit == (120.0 if tool == PROBE else None)
+    assert (probing["jog_limit_mm_min"], probing["touching"]) == (
+        (120.0, "probe") if tool == PROBE else (None, None)
+    )
+
+
+@pytest.mark.parametrize(
+    ("way", "begins_at", "ends_at"),
+    [(("z", "minus"), -8.0, 0.0), (("y", "plus"), 8.0, 0.0), (("y", "minus"), 292.0, 300.0)],
+)
+def test_at_the_end_of_the_travel_nothing_stays_blocked(
+    way: tuple[str, str], begins_at: float, ends_at: float
+) -> None:
+    """Hinter der Achse sind keine 20 mm mehr. Sonst käme sie dort nie wieder herunter."""
+    places = {"x": 200.0, "y": 150.0, "z": -20.0, way[0]: begins_at}
+    bench = ProbeBench(1).stand_at(**places)
+    bench.fingers = {"toolsetter"}
+    _press(bench, way)
+    assert _refused(bench) == [" ".join(way)]
+    places[way[0]] = ends_at
+    bench.stand_at(**places)
+    assert _refused(bench) == []
 
 
 def test_a_toolsetter_in_the_drawer_disturbs_nobody() -> None:
@@ -1015,6 +1118,83 @@ def test_a_second_axis_never_goes_on_with_full_speed(direction: str) -> None:
     assert _refused(bench) == [f"x {direction}", f"y {direction}"]
 
 
+@pytest.mark.parametrize(
+    ("line", "moves"),
+    [
+        ("G0 X190", True),
+        ("X190", True),
+        ("G53 G1 Z-10 F100", True),
+        ("G53 G0 Z0 X10", True),
+        ("G0 Z0", True),
+        ("G2 I5", True),
+        ("G28", True),
+        ("G38.5 Z-20 F100", True),
+        ("G53 G0 Z0", False),
+        ("G53 G1 Z0.000 F500", False),
+        ("T1 M6", False),
+        ("G55", False),
+        ("G10 L2 P1 X5", False),
+        ("G52 X0 Y0", False),
+        ("M5", False),
+    ],
+)
+def test_nothing_drives_off_while_a_contact_stops_nothing(line: str, moves: bool) -> None:
+    """# SAFETY: LinuxCNC bricht eine Fahrt nur ab, wo eine Berührung beginnt. Drückte er schon,
+    fuhr eine getippte Zeile ihn 4,6 mm weiter in das Teil, ohne ein Wort (B-376)."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    bench.fingers = {"probe"}
+    bench.run_for(0.1)
+    bench.machine.lines.clear()
+
+    answer = bench.request("mdi.execute", line=line)
+
+    if moves:
+        assert (answer["status"], answer["reason"]) == ("rejected", "not_available")
+        assert str(answer["message"]).startswith("Der Taster ist ausgelöst. So lange hält")
+        assert bench.machine.lines == []
+        bench.fingers = set()
+        bench.run_for(0.1)
+        answer = bench.request("mdi.execute", line=line)
+    assert answer["status"] == "accepted"
+
+
+def test_no_program_begins_while_a_contact_stops_nothing() -> None:
+    """Auch der Messtaster zählt, aber nur, solange etwas auf ihn drückt."""
+    bench = ProbeBench(1).stand_at(200.0, 150.0, -20.0)
+    bench.loaded([Move(1, 210.0)])
+    bench.fingers = {"toolsetter"}
+    _press(bench, ("x", "plus"))
+
+    answer = bench.request("program.start")
+
+    assert (answer["status"], answer["reason"]) == ("rejected", "not_available")
+    assert str(answer["message"]).startswith("Der Messtaster ist ausgelöst.")
+    bench.stand_at(bench.here[0] - 25.0, 150.0, -20.0)
+    assert bench.request("program.start")["status"] == "accepted"
+
+
+def test_a_program_that_probes_lifts_off_after_its_own_contact() -> None:
+    """Im Einzelsatz steht es nach ``G38.2`` genau dort, und der nächste Satz führt hinaus."""
+    bench = ProbeBench().stand_at(200.0, 150.0, -20.0)
+    bench.loaded([Move(1, 210.0), Move(2, 190.0)])
+    bench.request("program.set_single_block", enabled=True)
+    bench.request("program.start")
+    bench.run_for(1.0)
+    # Der erste Schritt liest nur den ersten Satz ein.
+    for _ in range(2):
+        bench.request("program.resume")
+        bench.run_for(1.0)
+    assert bench.here[0] == 210.0
+    bench.fingers = {"probe"}
+    bench.run_for(0.1)
+    assert _machine(bench)["probing"]["touching"] == "probe"
+
+    assert bench.request("program.resume")["status"] == "accepted"
+    bench.run_for(1.0)
+
+    assert bench.here[0] == 190.0
+
+
 def test_until_its_signal_has_shown_up_the_probe_only_creeps() -> None:
     """# SAFETY: Ist sein Stecker nicht drin, hält ihn auch beim Joggen nichts an (B-369)."""
     bench = ProbeBench(proven=False)
@@ -1026,6 +1206,22 @@ def test_until_its_signal_has_shown_up_the_probe_only_creeps() -> None:
     bench.clock.on_sleep = lambda _now: bench.chain.inputs.update(probe=False, toolsetter=True)
     bench.run_for(0.1)
     assert _machine(bench)["probing"]["jog_limit_mm_min"] == 120.0
+    assert _machine(bench)["probing"]["touching"] == "toolsetter"
+
+
+def test_the_probe_that_may_be_in_runs_into_something_as_well() -> None:
+    """# SAFETY: LinuxCNC rechnet nach dem abgebrochenen Wechsel weiter mit T1. Steckt schon der
+    Taster, drückt jeder weitere Schritt ihn tiefer hinein."""
+    bench = ProbeBench(1).stand_at(200.0, 150.0, -20.0)
+    bench.request("mdi.execute", line=f"T{PROBE} M6")
+    bench.run_for(0.2)
+    bench.request("program.stop")
+    bench.run_until("idle")
+    assert bench.machine.tool_in_spindle == 1
+    bench.fingers = {"probe"}
+    _press(bench, ("x", "minus"))
+    assert _machine(bench)["probing"]["touching"] == "probe"
+    assert _refused(bench) == ["x minus"]
 
 
 # ---- Die Spindel und der Taster ------------------------------------------------------------------

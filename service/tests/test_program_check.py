@@ -40,7 +40,7 @@ from core.program_check import (
 )
 from core.tool_data import AbortedChange, ToolData
 from core.work_place import Area, Leg, Meeting, Program, WorkPlace
-from core.zeroed_with import Shortened, ZeroedWith
+from core.zeroed_with import OtherLength, ZeroedWith
 
 INSIDE = (Extent(0.0, 400.0), Extent(10.0, 20.0), Extent(-120.0, 0.0))
 """Verfahrweg im Simulatorprofil: X 0 bis 400, Y 0 bis 300, Z -120 bis 0."""
@@ -471,7 +471,7 @@ def test_a_tool_that_became_shorter_since_z_was_zeroed_must_be_confirmed(
 ) -> None:
     """# SAFETY: Entweder die Länge oder der Nullpunkt stimmt nicht mehr, und beides fährt zu tief.
     Nur wer einen anderen Fräser eingesetzt hat, darf bestätigen (B-311)."""
-    found = (Shortened(ZeroedWith(7, -86.25, 2, 36.25), 30.0),)
+    found = (OtherLength(ZeroedWith(7, -86.25, 2, 36.25), 30.0),)
     for preview in (Summary(INSIDE, tools=(UsedTool(5, 1),)), PreviewError("Zu lang.")):
         *_, finding = _find(profile, preview, TOOLS, shortened=found)
         assert (finding.code, finding.line, finding.severity) == (

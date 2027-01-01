@@ -448,7 +448,8 @@ def test_which_tool_is_in_the_spindle_outlives_a_restart(desk: Desk) -> None:
     behauptet nicht, dass es noch so ist."""
     desk.control.tool_number = 2
     desk.service.drain_events()
-    assert desk.notes.tool_in_spindle == 2
+    # Und unter welcher Nummer dabei der Taster im Profil stand.
+    assert (desk.notes.tool_in_spindle, desk.notes.probe_tool) == (2, 99)
     assert (desk.tool["confirmed"], desk.tool["last_number"]) == (True, None)
 
     desk.control.tool_number, desk.control.tool_told = 0, False
@@ -516,44 +517,63 @@ def test_a_new_length_of_the_tool_in_the_spindle_counts_at_once(
     """# SAFETY: T1 ist eben gemessen und in die Tabelle übernommen. Bisher rechnete LinuxCNC mit
     der alten Länge weiter, und die Spitze stand tiefer, als auf dem Bildschirm stand (B-360)."""
     desk.control.tool_number, desk.control.tool_length_mm = 1, 12.5
+    # Z ist mit dem Taster gesetzt.
+    desk.control.notes.change(zeroed_with=(ZeroedWith(1, -60.0, 99, 89.5),))
     order, said = _saves(desk, length_mm)
     assert order["length_counts"] is True
     text = f"T1 ist jetzt {length_mm:g} mm lang, und so rechnet die Steuerung ab sofort."
     assert said == [("info", text)]
 
 
-@pytest.mark.parametrize(
-    ("zeroed", "length_mm", "counts"),
-    [
-        (ZeroedWith(1, -60.0, 1, 12.5), 8.0, False),
-        (ZeroedWith(1, -60.0, 1, 12.5), 43.0, False),
-        # Wer nur einen abgenutzten Fräser nachstellt, will genau das.
-        (ZeroedWith(1, -60.0, 1, 12.5), 12.0, True),
-        # Mit einem anderen Werkzeug, einer anderen Länge, in einem anderen System, oder der
-        # Nullpunkt liegt längst woanders.
-        (ZeroedWith(1, -60.0, 2, 12.5), 8.0, True),
-        (ZeroedWith(1, -60.0, 1, 30.0), 8.0, True),
-        (ZeroedWith(2, -60.0, 1, 12.5), 8.0, True),
-        (ZeroedWith(1, -67.0, 1, 12.5), 8.0, True),
-    ],
-)
-def test_a_zero_point_keeps_the_length_it_was_set_with(
-    desk: Desk, zeroed: ZeroedWith, length_mm: float, counts: bool
-) -> None:
+def test_a_shorter_length_waits_for_a_new_zero_point(desk: Desk) -> None:
     """# SAFETY: Beide gehören zusammen. Z ist mit 12,5 mm genullt. Gälte jetzt 8, führe schon die
-    nächste getippte Zeile um 4,5 mm zu tief."""
+    nächste getippte Zeile um 4,5 mm zu tief. Wer dann sagt, was steckt, bekommt die neue, und
+    dabei hört er es noch einmal (B-377)."""
     desk.control.tool_number, desk.control.tool_length_mm = 1, 12.5
-    desk.control.notes.change(zeroed_with=(zeroed,))
-    order, said = _saves(desk, length_mm)
-    assert order["length_counts"] is counts
-    ((severity, message),) = said
-    assert severity == ("info" if counts else "warning")
-    if not counts:
-        assert message == (
-            f"T1 ist jetzt {length_mm:g} mm lang. Z in G54 ist aber mit 12,5 mm genullt, und so "
-            "rechnet die Steuerung vorerst weiter. Bitte unter „Werkzeuge“ angeben, was wirklich "
-            "in der Spindel steckt, und Z danach neu setzen."
-        )
+    desk.control.notes.change(zeroed_with=(ZeroedWith(1, -60.0, 1, 12.5),))
+
+    order, said = _saves(desk, 8.0)
+
+    assert order["length_counts"] is False
+    (event,) = said
+    assert event == (
+        "warning",
+        "T1 ist jetzt 8 mm lang. Z ist aber in G54 mit 12,5 mm genullt. Damit die Spitze nicht zu "
+        "tief steht, rechnet die Steuerung vorerst mit 12,5 mm weiter. Bitte unter „Werkzeuge“ "
+        "angeben, was wirklich in der Spindel steckt, und danach dort Z neu setzen.",
+    )
+    assert desk.service.snapshot()["position"]["z_doubt"] is None  # type: ignore[index]
+
+    desk.measures(ToolData(1, 8.0, 6.0))
+    answer = asyncio.run(execute(desk.service, "tool.set_in_spindle", {"tool": 1}))
+    assert answer["status"] == "accepted"
+
+    (event,) = desk.service.drain_events()
+    assert (event["severity"], event["message"]) == (
+        "warning",
+        "T1 ist für die Steuerung 8 mm lang. Z in G54 ist aber mit 12,5 mm genullt. Ist es noch "
+        "derselbe Fräser, steht die Spitze 4,5 mm tiefer, als Z anzeigt. Dann bitte Z neu setzen.",
+    )
+    desk.control.tool_length_mm = 8.0
+    snapshot = desk.service.snapshot()
+    validate_snapshot(snapshot)
+    assert snapshot["position"]["z_doubt"] == {  # type: ignore[index]
+        "tool": 1,
+        "zeroed_length_mm": 12.5,
+        "length_mm": 8.0,
+    }
+    # Im Lauf ist das geklärt: Danach hat die Startprüfung schon gefragt.
+    desk.control.program["state"] = "active"
+    assert desk.service.snapshot()["position"]["z_doubt"] is None  # type: ignore[index]
+
+
+def test_what_fits_is_named_without_a_word(desk: Desk) -> None:
+    desk.control.notes.change(
+        zeroed_with=(ZeroedWith(1, -60.0, 1, 12.5), ZeroedWith(2, 0.0, 2, 99.0))
+    )
+    for tool in (0, 1, 2):
+        answer = asyncio.run(execute(desk.service, "tool.set_in_spindle", {"tool": tool}))
+        assert (answer["status"], desk.service.drain_events()) == ("accepted", [])
 
 
 @pytest.mark.parametrize(
@@ -567,7 +587,7 @@ def test_only_a_length_in_force_is_worth_a_message(desk: Desk, case: str) -> Non
     desk.control.tool_side_mm = 5.0 if case == "sideways" else 0.0
     if case == "refused":
         desk.control.answers["tool.table.update"] = Answer("not_executed", "Probe")
-    order, said = _saves(desk, 12.5 if case == "the same" else 8.0)
+    order, said = _saves(desk, 12.5 if case == "the same" else 43.0)
     assert (order["length_counts"], said) == (True, [])
 
 
