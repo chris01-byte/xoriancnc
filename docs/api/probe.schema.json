@@ -30,6 +30,7 @@
           "additionalProperties": false
         },
         "jog_limit_mm_min": { "$ref": "#/$defs/jog_limit" },
+        "touching": { "$ref": "#/$defs/touching" },
         "result": {
           "anyOf": [{ "$ref": "#/$defs/result" }, { "type": "null" }],
           "description": "Das letzte Ergebnis, solange es gilt. Es gibt immer nur eines."
@@ -73,13 +74,18 @@
           ]
         }
       },
-      "required": ["running", "directions", "jog_limit_mm_min", "result", "probe", "toolsetter"],
+      "required": ["running", "directions", "jog_limit_mm_min", "touching", "result", "probe", "toolsetter"],
       "additionalProperties": false
     },
     "jog_limit": {
       "type": ["number", "null"],
       "exclusiveMinimum": 0,
       "description": "Schneller joggt gerade keine Achse, was auch immer verlangt ist: Der Taster steckt oder kann stecken, oder etwas drückt auf den Messtaster. Solange einer ausgelöst ist und bis sich das Signal des Tasters gezeigt hat, sind es 120 mm/min. null: Es gibt keine eigene Grenze."
+    },
+    "feeler": { "enum": ["probe", "toolsetter"], "description": "probe: der Taster. toolsetter: der Messtaster." },
+    "touching": {
+      "anyOf": [{ "$ref": "#/$defs/feeler" }, { "type": "null" }],
+      "description": "Dieser berührt etwas, und jemand muss zuerst wegfahren. Der Taster zählt, solange er ausgelöst ist und in der Spindel steckt oder stecken kann, der Messtaster, seit eine Achse gegen ihn gefahren ist, und mit dem Taster in der Spindel immer, wenn er ausgelöst ist. Ein Öffner, der ausgesteckt im Schrank liegt, zählt nicht. null: Nichts davon."
     },
     "tripped": { "type": ["boolean", "null"], "description": "Er ist gerade ausgelöst. null, solange es niemand weiß." },
     "proven": {

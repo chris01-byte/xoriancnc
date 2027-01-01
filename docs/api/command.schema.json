@@ -298,6 +298,12 @@
           "items": { "$ref": "common.schema.json#/$defs/axis" },
           "uniqueItems": true,
           "description": "Achsen mit Referenz von Hand (axes.*.homing.method), die der Bediener an ihre Marke gestellt hat. Fehlt eine davon, folgt confirmation_required."
+        },
+        "untouched": {
+          "type": "array",
+          "items": { "$ref": "probe.schema.json#/$defs/feeler" },
+          "uniqueItems": true,
+          "description": "Taster und Messtaster, die nach Augenschein des Bedieners nichts berühren, obwohl sie ausgelöst sind, etwa weil ein Kabel ab ist. Fehlt einer, folgt confirmation_required, sobald eine Achse zur Seite oder nach unten fährt, bevor Z oben ist: LinuxCNC hält nur an, wo eine Berührung beginnt. Der Taster zählt nur, wenn er in der Spindel steckt oder stecken kann."
         }
       },
       "required": ["axis"],

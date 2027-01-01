@@ -89,7 +89,7 @@ Angenommen heißt: Sie startet. Danach gilt Not-Aus, nichts ist referenziert, ke
 
 ## `axis.home`
 
-Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025).
+Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Ist Taster oder Messtaster ausgelöst, und eine Achse führe zur Seite oder nach unten, bevor Z oben ist, muss `untouched` ihn nennen, sonst `confirmation_required` (ADR-0031). Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025).
 
 Angenommen heißt: Sie hat begonnen.
 
@@ -98,6 +98,7 @@ Angenommen heißt: Sie hat begonnen.
 | `axis` | `"x"`, `"y"`, `"z"`, `"all"` | ja | Eine Achse oder all für alle, in der Reihenfolge aus dem Profil. |
 | `on_switch` | Liste aus: `"x"`, `"y"`, `"z"` | nein | Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Nennt es andere als die ausgelösten, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil, und ein Schalter, der trotz Achse nicht auslöst, ist defekt. Achsen, die nicht fahren, zählen nicht. |
 | `at_mark` | Liste aus: `"x"`, `"y"`, `"z"` | nein | Achsen mit Referenz von Hand (axes.*.homing.method), die der Bediener an ihre Marke gestellt hat. Fehlt eine davon, folgt confirmation_required. |
+| `untouched` | Liste aus: `"probe"`, `"toolsetter"` | nein | Taster und Messtaster, die nach Augenschein des Bedieners nichts berühren, obwohl sie ausgelöst sind, etwa weil ein Kabel ab ist. Fehlt einer, folgt confirmation_required, sobald eine Achse zur Seite oder nach unten fährt, bevor Z oben ist: LinuxCNC hält nur an, wo eine Berührung beginnt. Der Taster zählt nur, wenn er in der Spindel steckt oder stecken kann. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "axis.home", "params": {"axis": "all"}}
@@ -122,7 +123,7 @@ Fährt eine Achse langsam von ihrem ausgelösten Endschalter weg (io.limits.*). 
 
 ## `jog.start`
 
-Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft. In die Richtung, in der gerade etwas gegen Taster oder Messtaster drückt, lehnt er mit `not_available` ab, ebenso bei `jog.increment` (ADR-0031).
+Achse fährt, bis `jog.stop` kommt oder die Frist von 0,5 s abläuft. In die Richtung, in der gerade etwas gegen Taster oder Messtaster drückt, lehnt er mit `not_available` ab, ebenso bei `jog.increment`. Nach oben geht es immer (ADR-0031).
 
 Angenommen heißt: Die Achse fährt.
 
@@ -271,7 +272,7 @@ Angenommen heißt: Sie ist gemerkt.
 
 ## `mdi.execute`
 
-Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available`.
+Eine G-Code-Zeile in der Betriebsart MDI, danach zurück auf Manuell. Zu lange Zeilen, `M99` und Zeilen, die Dateien schreiben oder Befehle des Rechners ausführen, lehnt er mit `invalid_params` ab, was die Spindel laut Profil nicht kann (ADR-0029), mit `not_available`. Ebenso, solange Taster oder Messtaster ausgelöst ist, jede Zeile, die eine Achse zur Seite oder nach unten bewegen kann (ADR-0031).
 
 Angenommen heißt: LinuxCNC hat die Zeile angenommen.
 
@@ -356,7 +357,7 @@ Die Antwort trägt in `data`:
 
 ## `program.start`
 
-Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten.
+Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, dann das Programm von vorn, im Einzelsatz zuerst angehalten. Solange Taster oder Messtaster ausgelöst ist, lehnt er mit `not_available` ab (ADR-0031).
 
 Angenommen heißt: Es läuft.
 
@@ -448,7 +449,7 @@ Die Antwort trägt in `data`:
 
 ## `tool.table.update`
 
-Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet. Hat das Werkzeug in der Spindel danach eine andere Länge, gilt sie sofort, außer Z ist mit ihm und seiner alten genullt.
+Tabelle speichern und in LinuxCNC laden. Ein Stopp hält das nicht mehr auf, sobald es begonnen hat. Mit `table_outdated` lehnt der Service ab, wenn sie sich geändert hat, seit der Bediener sie vor sich hatte, und mit `confirmation_required`, wenn dabei Maße verschwänden, mit denen nur LinuxCNC rechnet. Hat das Werkzeug in der Spindel danach eine andere Länge, gilt sie sofort, außer sie ist kürzer und die Spitze stünde damit vielleicht tiefer, als Z anzeigt (ADR-0031).
 
 Angenommen heißt: LinuxCNC rechnet mit ihr.
 
@@ -491,7 +492,7 @@ Die Antwort trägt in `data`:
 
 ## `tool.set_in_spindle`
 
-LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr.
+LinuxCNC sagen, welches Werkzeug steckt, mit Nummer und Länge. Nichts bewegt sich. Steht die Spindel, und ist es ein anderes als bisher, gilt danach keine Drehzahl mehr. Passt seine Länge nicht zu der, mit der Z genullt ist, sagt es eine Warnung, und im Status steht `position.z_doubt`.
 
 Angenommen heißt: Beides gilt.
 

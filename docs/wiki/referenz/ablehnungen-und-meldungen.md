@@ -23,13 +23,13 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `not_executed` | LinuxCNC hat das Kommando nicht ausgeführt. | LinuxCNC hat das Kommando nicht ausgeführt, Stopp hat es beendet, oder die Anzeige davor war zu alt, message nennt den Grund |
 | `check_outdated` | Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen. | seit der Startprüfung hat sich etwas geändert, neu prüfen |
 | `start_blocked` | Die Startprüfung hat den Start gesperrt. | ein Befund der Startprüfung sperrt den Start |
-| `confirmation_required` | Ein Befund der Startprüfung ist noch nicht bestätigt. | ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, at_mark nennt eine Achse ohne Referenzschalter nicht, oder eine Warnung zum Profil ist nicht bestätigt, message nennt es |
+| `confirmation_required` | Ein Befund der Startprüfung ist noch nicht bestätigt. | ein Befund der Startprüfung ist nicht bestätigt, oder vor einer Referenzfahrt passt on_switch nicht zu den ausgelösten Referenzschaltern, at_mark nennt eine Achse ohne Referenzschalter nicht, untouched einen ausgelösten Taster nicht, oder eine Warnung zum Profil ist nicht bestätigt, message nennt es |
 | `forbidden` | Diese Verbindung darf nicht bedienen. | diese Verbindung darf nur zusehen, ist nicht angemeldet, oder die Anfrage kommt von einer fremden Seite |
 | `invalid_params` | Die Kommando-Parameter sind ungültig. | ein Parameter fehlt oder hat einen unzulässigen Wert |
 | `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
 | `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, oder für die Bezugshöhe steckt ein anderes als genannt, message nennt es |
 | `table_outdated` | Die Werkzeugtabelle hat sich inzwischen geändert. Bitte noch einmal ansehen und dann ändern. | die Werkzeugtabelle hat sich geändert, seit der Bediener sie vor sich hatte, neu laden und noch einmal ändern |
-| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
+| `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, der Taster berührt gerade etwas, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
 | `control_starting` | Die Steuerung startet noch. | die Steuerung startet noch |
 | `control_failed` | Die Steuerung ist ausgefallen, das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken. | die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache |
 | `profile_invalid` | Das Profil ist nicht gültig. | das Profil ist nicht vollständig und gültig |

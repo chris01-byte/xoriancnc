@@ -158,6 +158,11 @@ SAFETY: Eine Achse ohne Referenzschalter (`homing.method` ist `manual`) bekommt 
 steht, und bewegt sich dabei nicht. `axis.home` lehnt mit `confirmation_required` ab, bis `at_mark` sie nennt. Das
 heißt: Jemand hat sie an ihre Marke gestellt.
 
+SAFETY: Drückt der Taster gegen ein Teil oder ein Werkzeug auf den Messtaster, hält LinuxCNC auch eine Referenzfahrt nicht
+an: Es achtet nur darauf, wo eine Berührung beginnt (B-378). Fährt dabei X, Y oder Z nach unten, bevor Z oben ist, lehnt
+`axis.home` deshalb mit `confirmation_required` ab, bis `untouched` jeden nennt, der ausgelöst ist. Das heißt: Jemand hat
+nachgesehen, er berührt nichts, und nur sein Kabel ist ab. Der bessere Weg ist, zuerst Z zu referenzieren.
+
 Ist ein Endschalter ausgelöst, lässt sich die Maschine nicht einschalten. `axis.leave_limit` fährt die Achse dann
 langsam ein kurzes Stück von ihm weg. Hängen beide Endschalter an einem Eingang, kann nur der Bediener wissen, wohin.
 
@@ -505,8 +510,15 @@ Die Antwort auf einen Ablauf kommt, sobald er losfährt. Danach steht er in `pro
 `probing`, und am Ende steht `probing.result` da, auch wenn er gescheitert ist (`failure`). Wohin er gerade sucht, steht
 in `probing.directions`. Messen ändert keinen Nullpunkt und keine Werkzeugtabelle. `probe.apply` nennt das Ergebnis, das
 der Bediener vor sich hatte. Eine gemessene Länge und den Durchmesser der Kugel speichert die UI mit
-`tool.table.update`, also mit `based_on`. Steckt das Werkzeug, gilt seine neue Länge sofort, außer Z ist mit ihm und
-seiner alten genullt. Dann bleibt die alte, und eine Meldung sagt es.
+`tool.table.update`, also mit `based_on`.
+
+**Länge und Nullpunkt gehören zusammen.** Steckt das Werkzeug, gilt seine neue Länge sofort. SAFETY: Ist sie kürzer, stünde
+die Spitze aber tiefer, als die Anzeige sagt, falls Z mit demselben Fräser und der alten genullt ist, gleich in welchem
+System. Dann rechnet LinuxCNC vorerst mit der längeren weiter, bis jemand mit `tool.set_in_spindle` sagt, was steckt.
+Ebenso, wenn niemand weiß, womit Z im geltenden System genullt ist, etwa nach `G10` oder `G92` in MDI (B-377). Bis zu
+0,5 mm gelten als Nachstellen eines abgenutzten Fräsers, gezählt ab der Länge beim Nullen. Eine Meldung nennt jedes System,
+in dem beides nicht mehr zusammenpasst. Im geltenden steht es danach in `position.z_doubt`, bis jemand Z neu setzt oder ein Programm, das danach
+gefragt hat, zu Ende läuft.
 
 Anhalten lässt sich ein Ablauf mit `program.stop`, wie alles andere. Danach fährt nichts von selbst.
 
@@ -519,8 +531,13 @@ SAFETY: Der Service lehnt einen Ablauf ab, solange
   Länge des Tasters (`not_available`, `message` nennt den Grund).
 
 SAFETY: Solange der Taster steckt oder stecken kann, joggt keine Achse schneller als `probing.jog_limit_mm_min`, was auch
-immer verlangt ist. Berührt er etwas, während eine Achse joggt oder sucht, joggt sie in dieselbe Richtung nicht weiter, bis
-er wieder frei ist (`not_available`). Alle anderen Richtungen gehen, mit höchstens 120 mm/min.
+immer verlangt ist. Kommt eine Berührung, während eine Achse fährt, joggt sie in dieselbe Richtung nicht weiter, bis er
+wieder frei ist (`not_available`). Gemeint ist die Richtung, in die sie wirklich fuhr, auch in MDI und in einem Programm.
+Alle anderen Richtungen gehen, mit höchstens 120 mm/min, und nach oben geht es immer.
+
+SAFETY: Wer etwas berührt, steht in `probing.touching`. So lange lehnt der Service auch einen Programmstart und jede
+getippte Zeile ab, die eine Achse bewegt (`not_available`): LinuxCNC hält eine Fahrt nur an, wo eine Berührung beginnt.
+Ausgenommen sind `G53 G0 Z0`, also ganz nach oben, und ein Werkzeugwechsel, der dasselbe tut.
 
 ## Meilenstein 11: Probelauf und Restzeit
 

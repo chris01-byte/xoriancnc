@@ -613,10 +613,11 @@
             "running": { "anyOf": [{ "$ref": "probe.schema.json#/$defs/kind" }, { "type": "null" }] },
             "contacts": { "type": "array", "items": { "$ref": "probe.schema.json#/$defs/contact" }, "description": "Jede zweite, genaue Berührung, in der Reihenfolge des Ablaufs." },
             "failure": { "type": ["string", "null"], "description": "Warum er vorzeitig endete." },
-            "proven": { "type": "array", "items": { "enum": ["probe", "toolsetter"] }, "uniqueItems": true, "description": "Deren Signal hat sich gezeigt, siehe probe.schema.json." },
-            "jog_limit_mm_min": { "$ref": "probe.schema.json#/$defs/jog_limit" }
+            "proven": { "type": "array", "items": { "$ref": "probe.schema.json#/$defs/feeler" }, "uniqueItems": true, "description": "Deren Signal hat sich gezeigt, siehe probe.schema.json." },
+            "jog_limit_mm_min": { "$ref": "probe.schema.json#/$defs/jog_limit" },
+            "touching": { "$ref": "probe.schema.json#/$defs/touching" }
           },
-          "required": ["number", "running", "contacts", "failure", "proven", "jog_limit_mm_min"],
+          "required": ["number", "running", "contacts", "failure", "proven", "jog_limit_mm_min", "touching"],
           "additionalProperties": false
         },
         "active_gcodes": { "type": "array", "items": { "type": "string" } },

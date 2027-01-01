@@ -54,6 +54,10 @@ Istwerte der Achsen in mm.
 | `position.dtg` | Abschnitt | Restweg des laufenden Satzes. |
 | `position.dtg.x, y, z` | Zahl | Wert der Achse in mm. |
 | `position.shifted` | `true`, `false` | true, wenn eine Verschiebung gilt (G52 oder G92). Sie ist in work eingerechnet und wirkt in allen Koordinatensystemen. |
+| `position.z_doubt` | Abschnitt oder `null` | Warum work.z vielleicht nicht stimmt: Z ist im geltenden Koordinatensystem mit einem Werkzeug genullt, mit dessen Länge LinuxCNC seither um mehr als 0,5 mm anders rechnet. Länge und Nullpunkt gehören zusammen. Steckt unter dieser Nummer inzwischen ein anderes Werkzeug, stimmt work.z trotzdem. null: Es passt zusammen, niemand weiß, womit genullt ist, oder ein Programm läuft. |
+| `position.z_doubt.tool` | ganze Zahl ab 1 | Mit diesem Werkzeug ist Z genullt. |
+| `position.z_doubt.zeroed_length_mm` | Zahl | So lang war es dabei für LinuxCNC, 0 ohne Längenkorrektur. |
+| `position.z_doubt.length_mm` | Zahl | Mit dieser Länge rechnet LinuxCNC jetzt. Ist es noch dasselbe Werkzeug, steht die Spitze um den Unterschied tiefer, als work.z sagt, wenn sie kleiner ist als zeroed_length_mm, sonst höher. |
 | `position.measured` | Abschnitt oder `null` | Weg je Achse seit position.measure_from_here, entlang der Achsen der Maschine und ohne Werkzeuglänge. null, solange niemand misst, und sobald eine Achse ihre Referenz verliert. |
 | `position.measured.x, y, z` | Zahl | Wert der Achse in mm. |
 | `position.measured_from` | Abschnitt oder `null` | Die Stelle, ab der measured zählt, in Maschinenkoordinaten. Es gibt nur eine: Misst ein anderes Gerät neu, gilt seine. null genau dann, wenn measured null ist. |
@@ -192,6 +196,7 @@ Taster, Messtaster, laufender Ablauf und letztes Ergebnis (ADR-0031).
 | `probing.directions.x` | `"plus"`, `"minus"` | In diese Richtung sucht der Taster, also zum Teil hin. |
 | `probing.directions.y` | `"plus"`, `"minus"` | In diese Richtung sucht der Taster, also zum Teil hin. |
 | `probing.jog_limit_mm_min` | Zahl über 0 oder `null` | Schneller joggt gerade keine Achse, was auch immer verlangt ist: Der Taster steckt oder kann stecken, oder etwas drückt auf den Messtaster. Solange einer ausgelöst ist und bis sich das Signal des Tasters gezeigt hat, sind es 120 mm/min. null: Es gibt keine eigene Grenze. |
+| `probing.touching` | `"probe"`, `"toolsetter"` oder `null` | Dieser berührt etwas, und jemand muss zuerst wegfahren. Der Taster zählt, solange er ausgelöst ist und in der Spindel steckt oder stecken kann, der Messtaster, seit eine Achse gegen ihn gefahren ist, und mit dem Taster in der Spindel immer, wenn er ausgelöst ist. Ein Öffner, der ausgesteckt im Schrank liegt, zählt nicht. null: Nichts davon. |
 | `probing.result` | Abschnitt oder `null` | Das letzte Ergebnis, solange es gilt. Es gibt immer nur eines. |
 | `probing.result.result_id` | Text bis 64 Zeichen |  |
 | `probing.result.kind` | `"edge"`, `"surface"`, `"corner_outside"`, `"corner_inside"`, `"bore"`, `"tool_length"`, `"calibrate_length"`, `"calibrate_tip"`, `"calibrate_toolsetter"` | edge: Kante in X oder Y. surface: Oberfläche in Z. corner_outside, corner_inside: Außen- und Innenecke. bore: Mitte einer Bohrung. tool_length: Werkzeuglänge am Messtaster. calibrate_length: Länge des Tasters an der Fläche, an der die Bezugshöhe gemerkt ist. calibrate_tip: wirksamer Durchmesser der Tastkugel in einem Ring. calibrate_toolsetter: Bezugshöhe des Messtasters. |
