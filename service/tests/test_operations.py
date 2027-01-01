@@ -3067,7 +3067,7 @@ def test_a_tool_change_from_a_typed_line_can_be_confirmed() -> None:
 def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float) -> None:
     """# SAFETY: „M3 S18000“, „T5 M6“, „M3“: Der große Fräser lief so schnell wie der kleine davor,
     und anders als im Programm fragte niemand (B-244)."""
-    bench = Bench().ready().homed()
+    bench = _with_tools((5, 0.0))
     # Die erste Zeile stellt den Grundzustand her.
     bench.request("mdi.execute", line="G0 X2")
     bench.run_until("idle")
@@ -3082,6 +3082,9 @@ def test_after_a_typed_tool_change_a_new_speed_is_needed(line: str, speed: float
     # Wer sie eben noch laufen sah, muss es erfahren. Sonst führe er mit stehendem Fräser ins Teil.
     told = bench.events("sequence_failed")
     assert ["Die Spindel ist wieder aus" in text for text in told] == [True] * ("CHANGE" in line)
+    if line == "M61 Q5":
+        # Kennt LinuxCNC das Werkzeug nicht, hält es alles an, und die Drehzahl ist auch weg.
+        assert bench.machine.tool_in_spindle == 5
 
 
 @pytest.mark.parametrize("resting_speed", [0.0, 24000.0], ids=["Drehzahl", "Relais"])
