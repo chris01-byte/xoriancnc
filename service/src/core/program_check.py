@@ -239,10 +239,15 @@ _MAYBE_STUCK: Final = (
     "Steckt der Fräser noch im Werkstück, oder ragt es höher auf, als dieses Programm annimmt, "
     "fährt er hinein."
 )
+_GO_UP: Final = "Dann abbrechen, Z nach oben fahren und neu prüfen."
 _GO_TO_THE_TOP: Final = "Dann abbrechen, Z ganz nach oben fahren und neu prüfen."
 _GO_OVER_THIS_PART: Final = (
     "Dann abbrechen, Z ganz nach oben und dort X und Y über das Teil dieses Programms fahren und "
     "neu prüfen."
+)
+_APPROACH_SAFELY: Final = (
+    "Dann „Sicher anfahren“ wählen: Z fährt ganz nach oben, danach fahren X und Y über das Teil "
+    "dieses Programms."
 )
 _LIFT_IN_THE_PROGRAM: Final = (
     "Dann abbrechen und im Programm vor dieser Fahrt mit G53 G0 Z0 ganz nach oben fahren oder im "
@@ -542,6 +547,8 @@ def find_problems(
         findings.extend(_doubtful_tool(preview, situation.aborted))
     if situation.mode == "z_locked":
         findings = [finding for finding in findings if finding.code not in _ONLY_WHILE_CUTTING]
+        if all(finding.code != "probe_in_spindle" for finding in findings):
+            findings.extend(_with_the_probe_all_the_way(situation))
         if isinstance(preview, Summary) and preview.sideways_offset is not None:
             findings.append(_pushed_sideways(preview.sideways_offset))  # Das betrifft X und Y.
     if situation.about_the_beginning is not None:
@@ -587,6 +594,24 @@ def _with_the_probe(preview: Summary, situation: Situation) -> Iterator[Finding]
                 f"{SAY_WHAT_IS_IN_IT}.",
                 tool.line,
             )
+
+
+def _with_the_probe_all_the_way(situation: Situation) -> Iterator[Finding]:
+    """Sperre einen Probelauf, solange der Taster steckt oder stecken kann.
+
+    SAFETY: Nobody changes tools there, even if the program begins with the cutter. X and Y went
+    past every clamp as fast as always, and the probe with them.
+    """
+    if not situation.may_hold_the_probe:
+        return
+    probe = situation.probe_tool
+    danger = "Im Probelauf wechselt niemand, und X und Y führen mit ihm so schnell wie sonst."
+    if situation.in_spindle == probe:
+        text = f"In der Spindel steckt T{probe}, der Taster. {danger} Vorher muss er heraus."
+    else:
+        text = f"In der Spindel steckt vielleicht noch T{probe}, der Taster. {danger} Bitte "
+        text += f"{SAY_WHAT_IS_IN_IT}."
+    yield Finding("probe_in_spindle", text)
 
 
 def _beyond_the_spindle(preview: Summary | SpindleUse, situation: Situation) -> Iterator[Finding]:
@@ -857,25 +882,31 @@ def _zeroed_with_a_longer_one(found: OtherLength) -> Finding:
 
 def _low_start(preview: Summary, situation: Situation) -> Iterator[Finding]:
     """Frage, ob das Werkzeug überall frei ist, wo das Programm entlangfährt."""
+    can_approach = situation.mode == "normal" and preview.whereabouts.first_cut is not None
+    over_this_part = _APPROACH_SAFELY if can_approach else _GO_OVER_THIS_PART
+    if situation.mode == "safe_approach":
+        over_this_part = _LIFT_IN_THE_PROGRAM  # Dort beginnt es schon.
     meetings = _that_matter(situation.meetings, preview.zero_from_start_line)
     leaves = preview.low_start_line_after_a_stop
     if situation.run_interrupted and leaves is not None:
         # SAFETY: The cutter is probably still in the workpiece, and nobody but its own program
         # knows how high that is: 15 mm above a part that is 40 mm lower are 25 mm deep in this one.
         later = [meeting for meeting in meetings if not meeting.is_early]
-        advice = _GO_TO_THE_TOP if len(later) == len(meetings) else _GO_OVER_THIS_PART
+        is_about_the_top = not can_approach and len(later) == len(meetings)
+        advice = _GO_TO_THE_TOP if is_about_the_top else over_this_part
         yield Finding("low_start", f"{_INTERRUPTED} {_MAYBE_STUCK} {advice}", leaves)
         if later:
             # SAFETY: What it passes further on, that advice does not help against (B-344).
-            yield Finding("low_start", _what_it_meets(later), later[0].leg.line)
+            yield Finding("low_start", _what_it_meets(later, over_this_part), later[0].leg.line)
     elif meetings:
-        yield Finding("low_start", _what_it_meets(meetings), meetings[0].leg.line)
+        says = _what_it_meets(meetings, over_this_part)
+        yield Finding("low_start", says, meetings[0].leg.line)
     elif preview.low_start_line is not None:
         yield Finding(
             "low_start",
             "Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht, "
             "und erst danach nach oben. Steht der Fräser noch im Werkstück, zieht er quer "
-            "hindurch. Dann abbrechen, Z nach oben fahren und neu prüfen.",
+            f"hindurch. {_APPROACH_SAFELY if can_approach else _GO_UP}",
             preview.low_start_line,
         )
 
@@ -901,10 +932,13 @@ def has_asked_about_the_table(findings: Iterable[Finding]) -> bool:
     return any(finding.message.startswith(_NOBODY_KNOWS_THE_TABLE) for finding in findings)
 
 
-def _what_it_meets(meetings: Sequence[Meeting]) -> str:
-    """Sage, woran das Programm zu tief vorbeifährt, und was man dagegen tut."""
+def _what_it_meets(meetings: Sequence[Meeting], over_this_part: str) -> str:
+    """Sage, woran das Programm zu tief vorbeifährt, und was man dagegen tut.
+
+    ``over_this_part`` ist der Rat, wenn es auf dem Weg zu seinem ersten Schnitt geschieht.
+    """
     first, place = meetings[0], meetings[0].place
-    advice = _GO_OVER_THIS_PART if first.is_early else _LIFT_IN_THE_PROGRAM
+    advice = over_this_part if first.is_early else _LIFT_IN_THE_PROGRAM
     if place is None:
         return f"{_NOBODY_KNOWS_THE_TABLE} {advice} {_AFTER_THIS_HE_KNOWS}"
     deeper = (

@@ -228,6 +228,37 @@ def test_over_the_first_cut_no_cutter_is_stuck_any_more(shop: Shop) -> None:
     assert _codes(_check(shop, ABOVE)) == ["low_start"]
 
 
+def test_the_question_names_the_way_out_that_helps(shop: Shop) -> None:
+    """Auf dem Weg zum ersten Schnitt hilft „Sicher anfahren“. Später, und wenn es schon gewählt
+    ist, hilft nur das Programm. Ohne ersten Schnitt fährt man von Hand."""
+    part = WorkPlace(1, (10.0, 20.0, -60.0, 0.0), (Area((0.0, 9.0), (0.0, 9.0)),), -50.0)
+    leg = Leg(3, (0.0, 0.0, -9.0), (9.0, 9.0, -9.0))
+    by_button, by_hand, in_the_text = "„Sicher anfahren“ wählen", "Dann abbrechen, Z", "mit G53 G0"
+    for mode, is_early, at, advice in (
+        ("normal", True, FIRST, by_button),
+        ("normal", True, None, by_hand),
+        ("normal", False, FIRST, in_the_text),
+        (ABOVE, True, FIRST, in_the_text),
+    ):
+        meeting = Meeting(leg, part, 5.0, is_early=is_early)
+        shop.previews.whereabouts = lambda _job, at=at, meeting=meeting: Whereabouts(  # type: ignore[misc]
+            (part,), (meeting,), at
+        )
+        text = _message(_check(shop, mode))  # type: ignore[arg-type]
+        found = [one for one in (by_button, by_hand, in_the_text) if one in text]
+        assert found == [advice], (mode, is_early, at)
+
+    # Auch nach einem Abbruch und wenn der Fräser noch tief steht.
+    for interrupted, summary in (
+        (True, Summary(INSIDE, low_start_line_after_a_stop=3)),
+        (False, Summary(INSIDE, low_start_line=3)),
+    ):
+        shop.control.run_interrupted, shop.previews.summary = interrupted, summary
+        for at, advice in ((FIRST, by_button), (None, by_hand)):
+            shop.previews.whereabouts = _always(at)
+            assert advice in _message(_check(shop, "normal"))
+
+
 # ---- Wonach ein Probelauf fragt ------------------------------------------------------------------
 
 
@@ -303,6 +334,35 @@ def test_the_brake_stays_on_in_a_dry_run_too(shop: Shop) -> None:
     shop.store.put("part.ngc", "M53 P0\nG0 X1\nM2\n")
     shop.load()
     assert _message(_check(shop, DRY)) == BRAKE_STAYS_ON
+
+
+@pytest.mark.parametrize("has_preview", [True, False])
+@pytest.mark.parametrize(
+    ("in_spindle", "told", "says"),
+    [(99, True, "steckt T99, der Taster"), (5, False, "vielleicht noch T99, der Taster")],
+)
+def test_the_probe_never_rides_along(
+    shop: Shop, has_preview: bool, in_spindle: int, told: bool, says: str
+) -> None:
+    """# SAFETY: Das Programm wechselt zuerst auf den Fräser, im Probelauf aber niemand. X und Y
+    führen mit dem Taster so schnell wie sonst, an allem vorbei, was hoch genug ist."""
+    shop.control.tools = ToolsInUse((ToolData(5, 50.0, 6.0), ToolData(99, 80.0, 4.0)))
+    shop.control.tool_number, shop.control.tool_told = in_spindle, told
+    shop.control.notes.change(tool_in_spindle=99, probe_tool=99)
+    shop.previews.summary = Summary(INSIDE, tools=(UsedTool(5, 1),))
+    if not has_preview:
+        shop.previews.error = PreviewError("Zu groß.", reason="preview_limit")
+    blocking = [
+        finding
+        for finding in _check(shop, DRY)["findings"]  # type: ignore[attr-defined]
+        if finding["severity"] == "block"
+    ]
+
+    assert [finding["code"] for finding in blocking] == ["probe_in_spindle"]
+    assert says in blocking[0]["message"]
+    assert _start(shop, DRY, "preview_failed")["reason"] == "start_blocked"
+    # Beim echten Start ist er da schon gewechselt.
+    assert "probe_in_spindle" not in _codes(_check(shop, "normal"))
 
 
 def test_who_looks_for_a_contact_finds_none(shop: Shop) -> None:

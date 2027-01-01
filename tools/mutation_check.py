@@ -2639,8 +2639,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach einem „Stopp“ nennt der Dialog ein Teil, gegen das der Rat davor schon hilft",
         PROGRAM_CHECK,
-        '            yield Finding("low_start", _what_it_meets(later), later[0].leg.line)\n',
-        '            yield Finding("low_start", _what_it_meets(meetings), meetings[0].leg.line)\n',
+        "_what_it_meets(later, over_this_part), later[0].leg.line)",
+        "_what_it_meets(meetings, over_this_part), meetings[0].leg.line)",
     ),
     Mutation(
         "Auch wer nach etwas anderem gefragt wurde, hat angeblich nach dem Tisch gesehen",
@@ -3288,14 +3288,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Dialog rät, nur Z hochzufahren, und das Programm kommt über dem hohen Teil herunter",
         PROGRAM_CHECK,
-        "advice = _GO_TO_THE_TOP if len(later) == len(meetings) else _GO_OVER_THIS_PART",
-        "advice = _GO_TO_THE_TOP",
+        "advice = _GO_TO_THE_TOP if is_about_the_top else over_this_part",
+        "advice = over_this_part if can_approach else _GO_TO_THE_TOP",
     ),
     Mutation(
         "Mitten im Programm rät der Dialog etwas, was nicht hilft",
         PROGRAM_CHECK,
-        "advice = _GO_OVER_THIS_PART if first.is_early else _LIFT_IN_THE_PROGRAM",
-        "advice = _GO_OVER_THIS_PART",
+        "advice = over_this_part if first.is_early else _LIFT_IN_THE_PROGRAM",
+        "advice = over_this_part",
     ),
     Mutation(
         "Zuerst nennt der Dialog, was niemand weiß, und nicht das bekannte Teil",
@@ -15763,6 +15763,30 @@ FAULTS: tuple[Mutation, ...] = (
         PROGRAM_CHECK,
         "        if isinstance(preview, Summary) and preview.sideways_offset is not None:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Wer schon „Sicher anfahren“ gewählt hat, bekommt den Rat noch einmal",
+        PROGRAM_CHECK,
+        '    if situation.mode == "safe_approach":\n        over_this_part',
+        "    if False:\n        over_this_part",
+    ),
+    Mutation(
+        "Der Startdialog schickt den Bediener von Hand hin, obwohl es einen Knopf gibt",
+        PROGRAM_CHECK,
+        'can_approach = situation.mode == "normal" and ',
+        'can_approach = situation.mode == "z_locked" and ',
+    ),
+    Mutation(
+        "Im Probelauf fährt der Taster mit, auch wenn das Programm mit dem Fräser beginnt",
+        PROGRAM_CHECK,
+        "            findings.extend(_with_the_probe_all_the_way(situation))\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Vielleicht steckt noch der Taster, und der Probelauf fährt trotzdem",
+        PROGRAM_CHECK,
+        "    if not situation.may_hold_the_probe:\n",
+        "    if situation.in_spindle != situation.probe_tool:\n",
     ),
     Mutation(
         "Der Probelauf verspricht einen Messwert",
