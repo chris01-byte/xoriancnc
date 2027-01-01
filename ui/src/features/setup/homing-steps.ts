@@ -1,4 +1,4 @@
-import { axes, type Axis, type StatusFields } from '../../api/protocol';
+import { axes, type Axis, type Feeler, type StatusFields } from '../../api/protocol';
 import { de, interpolate } from '../../i18n/de';
 
 export type HomingTarget = Axis | 'all';
@@ -17,6 +17,27 @@ export function axesOnSwitch(io: StatusFields['io'], target: HomingTarget): read
 /** Welche davon keinen Referenzschalter haben. Sie gelten als referenziert, wo sie gerade stehen. */
 export function axesByHand(setup: StatusFields['axes'], target: HomingTarget): readonly Axis[] {
   return homingAxes(target).filter((axis) => setup[axis].homing.method === 'manual');
+}
+
+/**
+ * Ob dabei eine Achse zur Seite oder nach unten fährt, bevor Z oben ist. Dann darf nichts gegen den
+ * Taster drücken. Verbindlich prüft es der Service.
+ */
+export function movesBeforeZIsUp(setup: StatusFields['axes'], target: HomingTarget): boolean {
+  const moving = homingAxes(target).filter((axis) => setup[axis].homing.method === 'switch');
+  const others = moving.filter((axis) => axis !== 'z');
+  if (!moving.includes('z')) return others.length > 0;
+  const { direction, sequence } = setup.z.homing;
+  return direction !== 'plus' || others.some((axis) => setup[axis].homing.sequence <= sequence);
+}
+
+/** Wer gerade ausgelöst ist, sodass ihn eine Achse vielleicht weiter eindrückt. */
+export function trippedFeelers(probing: StatusFields['probing']): readonly Feeler[] {
+  return [
+    // Liegt der Taster im Schrank, zählt er nicht.
+    ...(probing.touching === 'probe' ? (['probe'] as const) : []),
+    ...(probing.toolsetter?.tripped === true ? (['toolsetter'] as const) : []),
+  ];
 }
 
 /**

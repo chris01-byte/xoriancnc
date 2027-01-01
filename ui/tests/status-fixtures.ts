@@ -27,6 +27,7 @@ export const baseStatus: StatusFields = {
     work: { x: 1, y: 2, z: -0.5 },
     dtg: { x: 0, y: 0, z: 0 },
     shifted: false,
+    z_doubt: null,
     measured: null,
     measured_from: null,
   },
@@ -90,6 +91,7 @@ export const baseStatus: StatusFields = {
     running: null,
     directions: {},
     jog_limit_mm_min: null,
+    touching: null,
     result: null,
     probe: { tool: 99, tripped: false, proven: true, max_search_distance_mm: 50 },
     toolsetter: {

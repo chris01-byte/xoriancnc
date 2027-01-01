@@ -5,6 +5,7 @@ import {
   isPosition,
   wcsValues,
   type Axis,
+  type Feeler,
   type Position,
   type ProbingKind,
   type StatusData,
@@ -14,10 +15,8 @@ import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
-import { touching, type Feeler } from '../features/probing/obstacle';
 import { ProbingDialog } from '../features/probing/probing-dialog';
-import { HomingDialog } from '../features/setup/homing-dialog';
-import type { HomingTarget } from '../features/setup/homing-steps';
+import { HomingDialog, type HomingOrder } from '../features/setup/homing-dialog';
 import { jogSpeeds, jogSteps, jogVelocity, stepText } from '../features/setup/jog-choices';
 import { JogPad } from '../features/setup/jog-pad';
 import { LeaveLimitDialog } from '../features/setup/leave-limit-dialog';
@@ -69,6 +68,7 @@ export function SetupView({
   // SAFETY: With the probe in the spindle the service jogs no faster than that. What the page shows
   // and what the axis does stay the same.
   const jogLimit = status?.probing?.jog_limit_mm_min ?? null;
+  const touching = status?.probing?.touching ?? null;
   const velocity = useCallback(
     (axis: Axis) => jogVelocity(status?.axes, axis, speed, jogLimit),
     [jogLimit, speed, status?.axes],
@@ -107,19 +107,20 @@ export function SetupView({
     }
   };
   const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
-  const home = (target: HomingTarget, onSwitch: readonly Axis[], atMark: readonly Axis[]) => {
+  const home = ({ atMark, onSwitch, target, untouched }: HomingOrder) => {
     setHoming(false);
     send('axis.home', {
       axis: target,
       ...(onSwitch.length === 0 ? {} : { on_switch: onSwitch }),
       ...(atMark.length === 0 ? {} : { at_mark: atMark }),
+      ...(untouched.length === 0 ? {} : { untouched }),
     });
   };
 
   return (
     <section aria-label={de.setup.title} className="setup-view">
       <Pane
-        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} touches={touching(status)} />}
+        aside={<JogHint keys={keyJog.isOn} needsHoming={needsHoming} touches={touching} />}
         className="jog"
         title={de.setup.jogging}
       >
@@ -234,6 +235,7 @@ export function SetupView({
           io={status?.io}
           onCancel={() => setHoming(false)}
           onConfirm={home}
+          probing={status?.probing}
           setup={status?.axes}
         />
       ) : null}
@@ -323,9 +325,13 @@ const atThePart = [
 function limitText(status: StatusData | null): string | null {
   const probing = status?.probing;
   if (probing === undefined || probing.jog_limit_mm_min === null) return null;
-  const { slowly, untilTapped, withProbe } = de.setup.limited;
-  const isTouching = touching(status) !== null;
-  const text = isTouching ? slowly : probing.probe?.proven === false ? untilTapped : withProbe;
+  const { slowly, untilKnown, untilTapped, withProbe } = de.setup.limited;
+  const { probe } = probing;
+  let text: string = withProbe;
+  if (probing.touching !== null) text = slowly;
+  // Nach einem Neustart kann er noch stecken. Antippen zählt erst, wenn das jemand gesagt hat.
+  else if (probe?.proven === false)
+    text = status?.tool?.number === probe.tool ? untilTapped : untilKnown;
   return interpolate(text, { limit: formatWhole(probing.jog_limit_mm_min) });
 }
 

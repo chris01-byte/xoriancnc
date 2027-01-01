@@ -588,6 +588,26 @@ export const frameFaults: readonly FaultyFile[] = [
     tests: ['frame'],
     faults: [
       [
+        'Z steht da, als stimmte es, obwohl genullt ist mit einer anderen Länge',
+        'doubt !== null ? (',
+        'status === null && doubt !== null ? (',
+      ],
+      [
+        'Neben einem Hinweis steht nicht mehr da, dass es nur der Simulator ist',
+        'isTold ? de.dro.simulatedShort : de.dro.simulated',
+        'isTold ? de.dro.title : de.dro.simulated',
+      ],
+      [
+        'Auf einem kleinen Bildschirm verdeckt der Simulator den Hinweis',
+        'const isTold = doubt !== null || isShifted;',
+        'const isTold = isShifted;',
+      ],
+      [
+        'Auch in Maschinenkoordinaten zweifelt die Anzeige am Nullpunkt',
+        "mode === 'work' ? (status?.position?.z_doubt ?? null) : null",
+        'status?.position?.z_doubt ?? null',
+      ],
+      [
         'Eine Strecke sieht aus wie eine Stelle am Werkstück',
         "mode === 'measured' ? (",
         "status === null && mode === 'measured' ? (",
@@ -638,6 +658,11 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'components/technology-panel.tsx',
     tests: ['frame'],
     faults: [
+      [
+        'Neben T1 steht die Länge, mit der T2 genullt hat',
+        'doubt?.tool === tool.number ? (',
+        'doubt !== null ? (',
+      ],
       [
         'Nach einem Neustart steht nur „kein Werkzeug“ da',
         '{tool.last_number ? (',

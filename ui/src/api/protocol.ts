@@ -164,6 +164,17 @@ export interface ProbingResult {
   shift_mm: number | null;
 }
 
+/** Der Taster in der Spindel oder der Messtaster auf dem Tisch. */
+export type Feeler = (typeof feelers)[number];
+export const feelers = ['probe', 'toolsetter'] as const;
+
+/** Warum `work.z` vielleicht nicht stimmt: Beim Nullen war dieses Werkzeug anders lang. */
+export interface ZDoubt {
+  tool: number;
+  zeroed_length_mm: number;
+  length_mm: number;
+}
+
 /** Alles zum Antasten (ADR-0031). `probe` und `toolsetter` sind `null`, wenn es sie nicht gibt. */
 export interface ProbingState {
   running: ProbingKind | null;
@@ -171,6 +182,8 @@ export interface ProbingState {
   directions: { x?: Direction; y?: Direction };
   /** Schneller joggt gerade keine Achse, weil der Taster steckt oder stecken kann. */
   jog_limit_mm_min: number | null;
+  /** Dieser berührt etwas, und jemand muss zuerst wegfahren. */
+  touching: Feeler | null;
   result: ProbingResult | null;
   probe: ProbeState | null;
   toolsetter: ToolsetterState | null;
@@ -249,6 +262,8 @@ export interface StatusFields {
     dtg: Position;
     /** Eine Verschiebung mit G52 oder G92 ist in `work` eingerechnet. */
     shifted: boolean;
+    /** `null`, wenn Nullpunkt und Werkzeuglänge zusammenpassen oder es niemand weiß. */
+    z_doubt: ZDoubt | null;
     /** Weg je Achse, seit jemand „Ab hier messen“ gedrückt hat, `null`, solange niemand misst. */
     measured: Position | null;
     /** Ab hier zählt `measured`, in Maschinenkoordinaten. */
@@ -778,8 +793,18 @@ function isPositionGroup(value: unknown): value is StatusFields['position'] {
     isPosition(value.work) &&
     isPosition(value.dtg) &&
     typeof value.shifted === 'boolean' &&
+    (value.z_doubt === null || isZDoubt(value.z_doubt)) &&
     (value.measured === null || isPosition(value.measured)) &&
     (value.measured_from === null || isPosition(value.measured_from))
+  );
+}
+
+function isZDoubt(value: unknown): value is ZDoubt {
+  return (
+    isRecord(value) &&
+    isCount(value.tool) &&
+    isNumber(value.zeroed_length_mm) &&
+    isNumber(value.length_mm)
   );
 }
 
@@ -918,6 +943,7 @@ function isProbing(value: unknown): value is ProbingState {
       ([axis, direction]) => isOneOf(axis, ['x', 'y']) && isOneOf(direction, ['plus', 'minus']),
     ) &&
     isNumberOrNull(value.jog_limit_mm_min) &&
+    (value.touching === null || isOneOf(value.touching, feelers)) &&
     (value.result === null || isProbingResult(value.result)) &&
     (value.probe === null ||
       (isFeeler(value.probe) &&

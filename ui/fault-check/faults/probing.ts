@@ -62,11 +62,6 @@ export const probingFaults: readonly FaultyFile[] = [
         '',
       ],
       [
-        'Dass der Taster noch gegen etwas drückt, sagt niemand',
-        "  if (probing.probe?.tripped === true) return 'probe';\n",
-        '',
-      ],
-      [
         'Ein Signal, das niemand kennt, gilt als frei',
         '  if (feeler.tripped === null) return why.unknown;\n',
         '',
@@ -226,10 +221,15 @@ export const probingFaults: readonly FaultyFile[] = [
       ],
       [
         'Zweimal gedrückt startet er zweimal',
-        "'params' in order && !isUnderway;",
-        "'params' in order;",
+        "'params' in order && !isUnderway &&",
+        "'params' in order &&",
       ],
-      ['Antasten startet ungelesen', 'disabled={!canStart || !isSettled}', 'disabled={!canStart}'],
+      ['Antasten startet ungelesen', ' && isSettled && isExpected;', ' && isExpected;'],
+      [
+        'Nennt jemand ein anderes Werkzeug, misst der nächste Druck schon dieses',
+        ' && isSettled && isExpected;',
+        ' && isSettled;',
+      ],
       [
         'Niemand sagt, dass die Achsen inzwischen woanders stehen',
         "hasMoved: feeler === 'probe' && (x.hasMoved || y.hasMoved || z.hasMoved)",
@@ -251,6 +251,11 @@ export const probingFaults: readonly FaultyFile[] = [
     file: 'features/probing/probing-dialog.tsx',
     tests: ['probing-dialog'],
     faults: [
+      [
+        'Dass der Taster noch gegen etwas drückt, sagt niemand',
+        'touches={status?.probing?.touching ?? null}',
+        'touches={null}',
+      ],
       [
         'Ein altes Ergebnis steht da wie ein neues',
         'useState(result?.result_id ?? null)',
@@ -462,8 +467,13 @@ export const probingFaults: readonly FaultyFile[] = [
       ],
       [
         'Warum es nur 120 mm/min sind, steht falsch da',
-        'probing.probe?.proven === false ? untilTapped : withProbe',
-        'withProbe',
+        '? untilTapped : untilKnown',
+        '? withProbe : withProbe',
+      ],
+      [
+        'Antippen, steht da, obwohl es noch gar nicht zählt',
+        'status?.tool?.number === probe.tool ? untilTapped : untilKnown',
+        'untilTapped',
       ],
     ],
   },
@@ -513,6 +523,21 @@ export const probingFaults: readonly FaultyFile[] = [
     file: 'api/protocol.ts',
     tests: ['protocol'],
     faults: [
+      [
+        'Wer etwas berührt, steht unlesbar da, und niemand merkt es',
+        '    (value.touching === null || isOneOf(value.touching, feelers)) &&\n',
+        '',
+      ],
+      [
+        'Ein Istwert gilt, obwohl niemand lesen kann, ob er stimmt',
+        '    (value.z_doubt === null || isZDoubt(value.z_doubt)) &&\n',
+        '',
+      ],
+      [
+        'Eine Länge beim Nullen, die keine Zahl ist, steht am Istwert',
+        '    isNumber(value.zeroed_length_mm) &&\n',
+        '',
+      ],
       [
         'Eine gemessene Stelle ohne Zahl gilt',
         'isOneOf(axis, axes) && isNumber(at)',

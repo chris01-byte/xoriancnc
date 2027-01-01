@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import {
   axes,
   type Axis,
+  type Feeler,
   type ProbingResult,
   type StatusFields,
   type ToolEntry,
@@ -17,7 +18,6 @@ import { SystemChoice } from '../setup/system-choice';
 import type { CommandSender } from '../setup/use-continuous-jog';
 import { useSystemChoice } from '../setup/use-system-choice';
 import { farthest } from '../setup/zero-dialog';
-import type { Feeler } from './obstacle';
 
 interface OutcomeProps {
   /** `false`, sobald es laut Status gerade nicht geht. */

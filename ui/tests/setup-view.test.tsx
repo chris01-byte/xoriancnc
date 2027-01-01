@@ -680,6 +680,97 @@ describe('Achse ohne Referenzschalter', () => {
   });
 });
 
+describe('Referenzfahrt mit ausgelöstem Taster', () => {
+  const open = () => fireEvent.click(button(de.setup.home));
+  const start = () => button(de.homing.start);
+  const only = (axis: string) =>
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: axis }));
+  const pressed = (touching: 'probe' | null, toolsetter: boolean): StatusData => ({
+    ...baseStatus,
+    probing: {
+      ...baseStatus.probing,
+      probe: { ...baseStatus.probing.probe, tripped: true },
+      toolsetter: { ...baseStatus.probing.toolsetter, tripped: toolsetter },
+      touching,
+    } as StatusFields['probing'],
+  });
+  const question = () => screen.queryByRole('group', { name: de.homing.touching });
+
+  it('SAFETY: fährt X erst, wenn jemand nachgesehen hat', () => {
+    // LinuxCNC hält nur an, wo eine Berührung beginnt. Beim zweiten Mal fuhr X 45 mm weiter (B-378).
+    render(view(available, pressed('probe', true)));
+    open();
+    // Alle zusammen beginnen mit Z, und das fährt nach oben.
+    expect(question()).toBeNull();
+    expect(start()).toBeEnabled();
+    only('Z');
+    expect(question()).toBeNull();
+    only('X');
+    expect(question()).toHaveTextContent(de.homing.touchingHint.up);
+    expect(start()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: de.homing.untouched.probe }));
+    expect(start()).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: de.homing.untouched.toolsetter }));
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', {
+      axis: 'x',
+      untouched: ['probe', 'toolsetter'],
+    });
+  });
+
+  it('fragt nicht nach einem Taster, der im Schrank liegt', () => {
+    render(view(available, pressed(null, false)));
+    open();
+    only('X');
+    expect(question()).toBeNull();
+    fireEvent.click(start());
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('axis.home', { axis: 'x' });
+  });
+
+  it.each([
+    ['nach unten', { z: { method: 'switch', sequence: 0, direction: 'minus' } }, 'byHand'],
+    ['mit X zusammen', { z: { method: 'switch', sequence: 1, direction: 'plus' } }, 'up'],
+    ['von Hand', { z: { method: 'manual', sequence: 2, direction: null } }, 'byHand'],
+  ] as const)(
+    'SAFETY: fragt auch bei allen Achsen, wenn Z %s referenziert',
+    (_how, homing, hint) => {
+      const status = pressed('probe', false);
+      const axes = { ...baseStatus.axes, z: { ...baseStatus.axes.z, homing: homing.z } };
+      render(view(available, { ...status, axes } as StatusData));
+      open();
+      expect(question()).toHaveTextContent(de.homing.touchingHint[hint]);
+      expect(start()).toBeDisabled();
+      only('Z');
+      // Ohne Referenzschalter bewegt sich Z dabei nicht.
+      if (homing.z.direction === 'minus') expect(question()).not.toBeNull();
+      else expect(question()).toBeNull();
+    },
+  );
+
+  it('SAFETY: vergisst die Antwort, sobald sich etwas geändert hat', () => {
+    const { rerender } = render(view(available, pressed('probe', false)));
+    open();
+    only('X');
+    const unreadable: StatusData = pressed('probe', false);
+    delete unreadable.probing;
+    const busy = { ...available, home: false };
+    for (const between of [
+      view(available, baseStatus),
+      view(available, unreadable),
+      view(busy, pressed('probe', false)),
+    ]) {
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(start()).toBeEnabled();
+      rerender(between);
+      rerender(view(available, pressed('probe', false)));
+      expect(start()).toBeDisabled();
+    }
+    rerender(view(available, unreadable));
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.homing.touchingUnknown);
+    expect(start()).toBeDisabled();
+  });
+});
+
 describe('Vom Endschalter wegfahren', () => {
   const off = { ...available, home: false, jog: false, leaveLimit: true, step: false };
   const tripped = (limits: Partial<StatusFields['io']['limits']>): StatusData => ({
@@ -1038,36 +1129,39 @@ describe('Einrichten', () => {
     expect(screen.queryByText(/Mit dem Taster/)).toBeNull();
   });
 
-  const { probe, toolsetter } = baseStatus.probing;
-  it.each([
-    ['der Taster', { probe: { ...probe, tripped: true } }, de.setup.touches.probe],
-    [
-      'etwas auf den Messtaster',
-      { toolsetter: { ...toolsetter, tripped: true } },
-      de.setup.touches.toolsetter,
-    ],
-  ])('SAFETY: sagt beim Joggen, dass %s gegen etwas drückt', (_who, change, says) => {
-    // Zwölf Schritte weiter gingen 12 mm in das Teil, und nichts auf dem Schirm verriet es (B-364).
-    const touching = {
-      ...baseStatus.probing,
-      ...change,
-      jog_limit_mm_min: 120,
-    } as StatusFields['probing'];
-    const seen = { ...baseStatus, probing: touching };
-    const { rerender } = render(view(available, seen));
-    expect(screen.getByText(says)).toBeVisible();
-    expect(screen.getByText('So lange höchstens 120 mm/min')).toBeVisible();
-    // Der Taster hängt ausgesteckt im Schrank, oder am Messtaster ist nur ein Kabel ab.
-    rerender(view(available, { ...seen, probing: { ...touching, jog_limit_mm_min: null } }));
-    expect(screen.queryByText(says)).toBeNull();
-    expect(screen.queryByText(/höchstens/)).toBeNull();
-  });
+  /** Der Taster liegt ausgesteckt im Schrank, und auch am Messtaster meldet sich etwas. */
+  const bothTripped = {
+    ...baseStatus.probing,
+    probe: { ...baseStatus.probing.probe, tripped: true },
+    toolsetter: { ...baseStatus.probing.toolsetter, tripped: true },
+  } as StatusFields['probing'];
+  it.each(['probe', 'toolsetter'] as const)(
+    'SAFETY: sagt beim Joggen, wer gegen etwas drückt (%s)',
+    (touching) => {
+      // Zwölf Schritte weiter gingen 12 mm in das Teil, und nichts auf dem Schirm verriet es
+      // (B-364). Und drückte T1 auf den Messtaster, hieß es „Taster berührt etwas“ (B-380).
+      const probing = { ...bothTripped, jog_limit_mm_min: 120, touching };
+      const { rerender } = render(view(available, { ...baseStatus, probing }));
+      const other = touching === 'probe' ? 'toolsetter' : 'probe';
+      expect(screen.getByText(de.setup.touches[touching])).toBeVisible();
+      expect(screen.queryByText(de.setup.touches[other])).toBeNull();
+      expect(screen.getByText('So lange höchstens 120 mm/min')).toBeVisible();
+      rerender(view(available, { ...baseStatus, probing: bothTripped }));
+      expect(screen.queryByText(de.setup.touches[touching])).toBeNull();
+      expect(screen.queryByText(/höchstens/)).toBeNull();
+    },
+  );
 
-  it('SAFETY: sagt, dass er nur kriecht, bis ihn jemand antippt', () => {
-    const untapped = { ...probe, proven: false } as StatusFields['probing']['probe'];
+  it.each([
+    [99, 'Bis jemand den Taster antippt, höchstens 120 mm/min'],
+    // Nach einem Neustart zählt Antippen erst, wenn jemand gesagt hat, dass er steckt (B-380).
+    [0, 'Bis feststeht, was steckt, höchstens 120 mm/min'],
+  ])('SAFETY: sagt, was fehlt, solange er nur kriecht (T%d)', (number, says) => {
+    const untapped = { ...baseStatus.probing.probe, proven: false };
     const probing = { ...baseStatus.probing, jog_limit_mm_min: 120, probe: untapped };
-    render(view(available, { ...baseStatus, probing }));
-    expect(screen.getByText('Bis jemand den Taster antippt, höchstens 120 mm/min')).toBeVisible();
+    const tool = { ...baseStatus.tool, number };
+    render(view(available, { ...baseStatus, probing: probing as StatusFields['probing'], tool }));
+    expect(screen.getByText(says)).toBeVisible();
   });
 
   it('misst eine Strecke ab hier und lässt die Istwerte sie zeigen', async () => {

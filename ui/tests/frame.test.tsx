@@ -291,6 +291,25 @@ describe('Istwerte', () => {
     expect(screen.queryByText(de.dro.shifted)).not.toBeInTheDocument();
   });
 
+  it('SAFETY: sagen, wenn Z nicht mehr zur Länge des Werkzeugs passt', () => {
+    // Z zeigte 5, und die Spitze stand 4 mm im Teil (B-377). Das geht vor einer Verschiebung.
+    const z_doubt = { tool: 2, zeroed_length_mm: 50, length_mm: 41 };
+    const withDoubt = (shifted: boolean) => ({
+      ...baseStatus,
+      position: { ...baseStatus.position, shifted, z_doubt },
+    });
+    const { rerender } = render(<Positions status={withDoubt(false)} />);
+    for (const shifted of [false, true]) {
+      rerender(<Positions status={withDoubt(shifted)} />);
+      expect(screen.getByText('Z passt nicht zu T2')).toBeInTheDocument();
+      // Dass es der Simulator ist, steht trotzdem noch da (B-263).
+      expect(screen.getByRole('heading')).toHaveTextContent(/^Simulator$/);
+    }
+    // In Maschinenkoordinaten zählt weder ein Nullpunkt noch eine Länge.
+    fireEvent.click(screen.getByRole('button', { name: de.dro.modes.machine }));
+    expect(screen.queryByText('Z passt nicht zu T2')).not.toBeInTheDocument();
+  });
+
   it('SAFETY: zeigen eine Strecke nie wie eine Stelle am Werkstück', () => {
     // Wer sie dafür hält, fährt um den Abstand daneben.
     const measured = { x: 50.5, y: 0, z: -1 };
@@ -397,6 +416,21 @@ describe('Werkzeug, Vorschub, Spindel', () => {
     render(panel({ status: { ...baseStatus, tool } }));
     expect(fact(de.technology.tool)).toHaveTextContent(de.technology.noTool);
     expect(document.querySelector('mark')).toBeNull();
+  });
+
+  it('SAFETY: sagen, mit welcher Länge Z genullt ist, wenn es nicht diese ist', () => {
+    const see = (number: number) => {
+      const tool = { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 41, number };
+      const z_doubt = { tool: 2, zeroed_length_mm: 50, length_mm: 41 };
+      const position = { ...baseStatus.position, z_doubt };
+      render(panel({ status: { ...baseStatus, position, tool } }));
+      const { textContent } = fact(de.technology.tool);
+      cleanup();
+      return textContent;
+    };
+    expect(see(2)).toMatch(/Länge 41\.000 beim Nullen 50\.000$/);
+    // Genullt ist mit T2. Neben T1 wäre das eine falsche Aussage.
+    expect(see(1)).toMatch(/Länge 41\.000$/);
   });
 
   it('SAFETY: sagen nach einem abgebrochenen Wechsel, was vielleicht schon steckt', () => {

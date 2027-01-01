@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { Axis, StatusFields } from '../../api/protocol';
+import type { Axis, Feeler, StatusFields } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { de, interpolate } from '../../i18n/de';
@@ -10,8 +10,21 @@ import {
   homingAxes,
   homingSteps,
   homingTargets,
+  movesBeforeZIsUp,
+  trippedFeelers,
   type HomingTarget,
 } from './homing-steps';
+
+/** Was jemand dafür angesehen und bestätigt hat. */
+export interface HomingOrder {
+  /** Achsen ohne Schalter, die jemand an ihre Marke gestellt hat. */
+  atMark: readonly Axis[];
+  /** Achsen, die wirklich auf ihrem ausgelösten Schalter stehen. */
+  onSwitch: readonly Axis[];
+  target: HomingTarget;
+  /** Sie sind ausgelöst und berühren trotzdem nichts. */
+  untouched: readonly Feeler[];
+}
 
 interface HomingDialogProps {
   /** Ob gerade überhaupt jemand referenzieren kann. */
@@ -19,11 +32,9 @@ interface HomingDialogProps {
   /** `undefined`, wenn nicht zu lesen ist, welche Schalter ausgelöst sind. */
   io: StatusFields['io'] | undefined;
   onCancel: () => void;
-  /**
-   * `onSwitch` nennt die Achsen, bei denen jemand nachgesehen hat, `atMark` die ohne Schalter, die
-   * jemand an ihre Marke gestellt hat.
-   */
-  onConfirm: (target: HomingTarget, onSwitch: readonly Axis[], atMark: readonly Axis[]) => void;
+  onConfirm: (order: HomingOrder) => void;
+  /** `undefined`, wenn nicht zu lesen ist, ob der Taster etwas berührt. */
+  probing: StatusFields['probing'] | undefined;
   /** `undefined`, wenn nicht zu lesen ist, was das Profil festlegt. */
   setup: StatusFields['axes'] | undefined;
 }
@@ -34,10 +45,19 @@ interface HomingDialogProps {
  * SAFETY: The axes move by themselves and over their whole travel. „Alle Achsen referenzieren“ used
  * to start right away, with a clamp or a hand in the way (B-43).
  */
-export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: HomingDialogProps) {
+export function HomingDialog({
+  canHome,
+  io,
+  onCancel,
+  onConfirm,
+  probing,
+  setup,
+}: HomingDialogProps) {
   const [target, setTarget] = useState<HomingTarget>('all');
   const [checked, setChecked] = useState<readonly Axis[]>([]);
   const [placed, setPlaced] = useState<readonly Axis[]>([]);
+  /** Hier hat jemand nachgesehen, dass nichts dagegen drückt. */
+  const [untouched, setUntouched] = useState<readonly Feeler[]>([]);
   /** Hier war der Schalter ausgelöst, seit der Dialog offen ist. */
   const [seen, setSeen] = useState<readonly Axis[]>([]);
   /**
@@ -63,6 +83,12 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
     const lost = seen.filter((axis) => !tripped.includes(axis) && !unsteady.includes(axis));
     if (lost.length > 0) setUnsteady([...unsteady, ...lost]);
   }
+  const tripped = probing === undefined ? [] : trippedFeelers(probing);
+  // Was danach wieder auslöst, hat noch niemand angesehen.
+  const outdated = untouched.filter((name) => !canHome || !tripped.includes(name));
+  if (outdated.length > 0) setUntouched(untouched.filter((name) => !outdated.includes(name)));
+  const mayPush = setup !== undefined && movesBeforeZIsUp(setup, target);
+  const pressed = mayPush ? tripped : [];
   const onSwitch = io === undefined ? [] : axesOnSwitch(io, target);
   const byHand = setup === undefined ? [] : axesByHand(setup, target);
   const loose = homingAxes(target).filter((axis) => unsteady.includes(axis));
@@ -70,6 +96,7 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
   if (!canHome) problem = de.homing.notNow;
   else if (setup === undefined) problem = de.homing.unknown;
   else if (io === undefined) problem = de.homing.switchesUnknown;
+  else if (mayPush && probing === undefined) problem = de.homing.touchingUnknown;
   else if (loose.length > 0) {
     const names = loose.map((axis) => de.axis[axis]).join(', ');
     problem = interpolate(de.homing.loose, { axes: names });
@@ -79,13 +106,14 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
       canConfirm={
         problem === null &&
         onSwitch.every((axis) => checked.includes(axis)) &&
+        pressed.every((name) => untouched.includes(name)) &&
         byHand.every((axis) => placed.includes(axis))
       }
       confirmLabel={de.homing.start}
       // Löst inzwischen ein Schalter aus, ist ohnehin erst ein Haken zu setzen.
       content={target}
       onCancel={onCancel}
-      onConfirm={() => onConfirm(target, onSwitch, byHand)}
+      onConfirm={() => onConfirm({ atMark: byHand, onSwitch, target, untouched: pressed })}
       title={de.homing.title}
     >
       <Choice
@@ -114,11 +142,10 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
         <fieldset className="note" data-tone="danger">
           <legend>{de.homing.onSwitch}</legend>
           <p>{de.homing.onSwitchHint}</p>
-          <AxisChecks
-            axes={onSwitch}
+          <Checks
             checked={checked}
             onChange={setChecked}
-            text={de.homing.onSwitchChecked}
+            options={onSwitch.map((axis) => [axis, textFor(de.homing.onSwitchChecked, axis)])}
           />
         </fieldset>
       )}
@@ -128,11 +155,23 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
         <fieldset className="note" data-tone="danger">
           <legend>{de.homing.withoutSwitch}</legend>
           <p>{de.homing.withoutSwitchHint}</p>
-          <AxisChecks
-            axes={byHand}
+          <Checks
             checked={placed}
             onChange={setPlaced}
-            text={de.homing.atMarkChecked}
+            options={byHand.map((axis) => [axis, textFor(de.homing.atMarkChecked, axis)])}
+          />
+        </fieldset>
+      )}
+      {pressed.length === 0 || problem !== null ? null : (
+        // SAFETY: LinuxCNC ends homing only where a contact begins. The second try drove the probe
+        // 45 mm on along the part.
+        <fieldset className="note" data-tone="danger">
+          <legend>{de.homing.touching}</legend>
+          <p>{de.homing.touchingHint[setup?.z.homing.direction === 'plus' ? 'up' : 'byHand']}</p>
+          <Checks
+            checked={untouched}
+            onChange={setUntouched}
+            options={pressed.map((name) => [name, de.homing.untouched[name]])}
           />
         </fieldset>
       )}
@@ -145,30 +184,32 @@ export function HomingDialog({ canHome, io, onCancel, onConfirm, setup }: Homing
   );
 }
 
-/** Ein Haken je Achse. */
-function AxisChecks({
-  axes,
+function textFor(text: string, axis: Axis): string {
+  return interpolate(text, { axis: de.axis[axis] });
+}
+
+/** Ein Haken je Achse oder Taster. */
+function Checks<T extends string>({
   checked,
   onChange,
-  text,
+  options,
 }: {
-  axes: readonly Axis[];
-  checked: readonly Axis[];
-  onChange: (update: (before: readonly Axis[]) => readonly Axis[]) => void;
-  text: string;
+  checked: readonly T[];
+  onChange: (update: (before: readonly T[]) => readonly T[]) => void;
+  options: readonly (readonly [T, string])[];
 }) {
-  return axes.map((axis) => (
-    <label className="check" key={axis}>
+  return options.map(([name, text]) => (
+    <label className="check" key={name}>
       <input
-        checked={checked.includes(axis)}
+        checked={checked.includes(name)}
         onChange={() =>
           onChange((before) =>
-            before.includes(axis) ? before.filter((other) => other !== axis) : [...before, axis],
+            before.includes(name) ? before.filter((other) => other !== name) : [...before, name],
           )
         }
         type="checkbox"
       />
-      <span>{interpolate(text, { axis: de.axis[axis] })}</span>
+      <span>{text}</span>
     </label>
   ));
 }

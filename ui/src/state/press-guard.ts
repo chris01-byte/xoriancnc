@@ -308,3 +308,16 @@ export function useSettled(key: string | null, wait: Wait = 'quietMs'): boolean 
   }, [key, wait]);
   return key !== null && settled === key;
 }
+
+/**
+ * Sagt, ob `key` noch ist wie beim ersten Blick oder die Änderung schon jemand gelesen haben kann.
+ *
+ * SAFETY: The finger may be on its way to „T1 messen“ while somebody at a second screen names T2. What
+ * was there from the beginning needs no such wait, for that there is `useSettled`.
+ */
+export function useUnsurprised(key: string): boolean {
+  const [known, setKnown] = useState(key);
+  const isRead = useSettled(key === known ? null : key, 'surpriseMs');
+  if (isRead) setKnown(key);
+  return key === known;
+}

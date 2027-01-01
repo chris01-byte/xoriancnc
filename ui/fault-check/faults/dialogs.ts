@@ -233,9 +233,39 @@ export const dialogFaults: readonly FaultyFile[] = [
     tests: ['setup-view'],
     faults: [
       [
+        'Referenzfahrt: beginnt, obwohl niemand nach dem Taster gesehen hat',
+        '        pressed.every((name) => untouched.includes(name)) &&\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: dass jemand nach dem Taster gesehen hat, erfährt der Service nicht',
+        'target, untouched: pressed })',
+        'target, untouched: [] })',
+      ],
+      [
+        'Referenzfahrt: der Haken am Taster gilt weiter, obwohl er inzwischen frei war',
+        '(name) => !canHome || !tripped.includes(name)',
+        '() => !canHome',
+      ],
+      [
+        'Referenzfahrt: der Haken am Taster gilt weiter, obwohl inzwischen jemand anderes fuhr',
+        '(name) => !canHome || !tripped.includes(name)',
+        '(name) => !tripped.includes(name)',
+      ],
+      [
+        'Referenzfahrt: beginnt, obwohl niemand weiß, ob der Taster etwas berührt',
+        '  else if (mayPush && probing === undefined) problem = de.homing.touchingUnknown;\n',
+        '',
+      ],
+      [
+        'Referenzfahrt: rät zu Z, obwohl es nach unten oder gar nicht fährt',
+        "setup?.z.homing.direction === 'plus' ? 'up' : 'byHand'",
+        "'up'",
+      ],
+      [
         'Referenzfahrt: fährt immer alle Achsen',
-        'onConfirm(target, onSwitch, byHand)}',
-        "onConfirm('all', onSwitch, byHand)}",
+        'onConfirm({ atMark: byHand, onSwitch, target, untouched: pressed })}',
+        "onConfirm({ atMark: byHand, onSwitch, target: 'all', untouched: pressed })}",
       ],
       ['Referenzfahrt: andere Achse gewählt, sofort zu bestätigen', '      content={target}\n', ''],
       ['Referenzfahrt: niemand warnt', '        {de.homing.warning}\n', ''],
@@ -256,7 +286,7 @@ export const dialogFaults: readonly FaultyFile[] = [
       ],
       [
         'Referenzfahrt: ein Haken lässt sich nicht zurücknehmen',
-        'before.filter((other) => other !== axis)',
+        'before.filter((other) => other !== name)',
         'before',
       ],
       [
@@ -315,6 +345,31 @@ export const dialogFaults: readonly FaultyFile[] = [
     file: 'features/setup/homing-steps.ts',
     tests: ['setup-view'],
     faults: [
+      [
+        'Referenzfahrt: Z nach unten drückt den Taster in das Teil, und niemand fragt',
+        "direction !== 'plus' || others.some(",
+        'others.some(',
+      ],
+      [
+        'Referenzfahrt: fährt X mit Z zusammen los, fragt niemand',
+        'homing.sequence <= sequence)',
+        'homing.sequence < sequence)',
+      ],
+      [
+        'Referenzfahrt: nur X gewählt, und niemand fragt nach dem Taster',
+        "  if (!moving.includes('z')) return others.length > 0;\n",
+        "  if (!moving.includes('z')) return false;\n",
+      ],
+      [
+        'Referenzfahrt: fragt nach einem Taster, der im Schrank liegt',
+        "probing.touching === 'probe'",
+        'probing.probe?.tripped === true',
+      ],
+      [
+        'Referenzfahrt: auf den Messtaster achtet niemand',
+        "...(probing.toolsetter?.tripped === true ? (['toolsetter'] as const) : []),",
+        '',
+      ],
       ['Referenzfahrt: Reihenfolge verkehrt herum', 'one - other', 'other - one'],
       [
         'Referenzfahrt: Z heißt „nach plus“ statt „nach oben“',

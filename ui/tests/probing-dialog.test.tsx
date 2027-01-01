@@ -530,6 +530,27 @@ describe('Antasten vorbereiten', () => {
   });
 });
 
+describe('Ein anderes Werkzeug, während der Dialog offen ist', () => {
+  it('SAFETY: gibt die Taste erst wieder frei, wenn jemand es gelesen haben kann', async () => {
+    pressGuard.quietMs = 700;
+    pressGuard.surpriseMs = 2000;
+    vi.useFakeTimers();
+    const pass = (milliseconds: number) => act(() => vi.advanceTimersByTimeAsync(milliseconds));
+    const { show } = open(withTool(1), ofTheTool);
+    await pass(750);
+    press(texts.kinds.tool_length);
+    await pass(3000);
+    expect(button('T1 messen')).toBeEnabled();
+    // Ein zweites Gerät nennt eben T2. Der Finger ist schon unterwegs und meint T1.
+    show(withTool(2));
+    expect(button('T2 messen')).toBeDisabled();
+    await pass(1900);
+    expect(button('T2 messen')).toBeDisabled();
+    await pass(150);
+    expect(button('T2 messen')).toBeEnabled();
+  });
+});
+
 describe('Während er fährt', () => {
   it('SAFETY: gibt es nichts zu drücken, wer ihn auch gestartet hat', () => {
     const { onClose, show } = open();
@@ -573,8 +594,7 @@ describe('Während er fährt', () => {
   it('SAFETY: sagt nach „Stopp“, dass der Taster noch gegen etwas drückt', () => {
     const { show } = open();
     const stopped = withResult({ failure: 'Der Ablauf wurde angehalten.', spot: null });
-    const touching = { ...stopped.probing.probe, tripped: true } as typeof stopped.probing.probe;
-    show({ ...stopped, probing: { ...stopped.probing, probe: touching } });
+    show({ ...stopped, probing: { ...stopped.probing, touching: 'probe' } });
     expect(dialog()).toHaveTextContent(texts.touches.probe);
     show(stopped);
     expect(dialog()).not.toHaveTextContent(texts.touches.probe);

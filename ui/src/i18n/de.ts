@@ -182,6 +182,8 @@ export const de = {
   dro: {
     title: 'Istwerte',
     simulated: 'Istwerte im Simulator',
+    /** Neben einem Hinweis. Zusammen wäre auf einem kleinen Bildschirm beides nicht zu lesen. */
+    simulatedShort: 'Simulator',
     system: 'Koordinaten',
     modes: { work: 'Werkstück {wcs}', machine: 'Maschine', measured: 'Strecke' },
     distanceOnly: 'Strecke in mm',
@@ -191,6 +193,8 @@ export const de = {
     notHomed: 'nicht referenziert',
     unit: 'mm',
     shifted: 'verschoben (G52, G92)',
+    /** Genullt ist Z mit einer anderen Länge dieses Werkzeugs. */
+    zDoubt: 'Z passt nicht zu T{tool}',
   },
   technology: {
     title: 'Werkzeug, Vorschub, Spindel',
@@ -202,6 +206,7 @@ export const de = {
     or: ' oder ',
     length: 'Länge {length}',
     noLength: 'ohne Längenkorrektur',
+    zeroedWith: 'beim Nullen {length}',
     feed: 'Vorschub',
     feedUnit: 'mm/min',
     rapid: 'Eilgang',
@@ -274,13 +279,14 @@ export const de = {
     zeroConfirm: 'Nullpunkt setzen',
     limited: {
       slowly: 'So lange höchstens {limit} mm/min',
+      untilKnown: 'Bis feststeht, was steckt, höchstens {limit} mm/min',
       untilTapped: 'Bis jemand den Taster antippt, höchstens {limit} mm/min',
       withProbe: 'Mit dem Taster höchstens {limit} mm/min',
     },
     /** In der Titelzeile. Dort ist wenig Platz. */
     touches: {
-      probe: 'Taster berührt etwas, nur wegfahren',
-      toolsetter: 'Messtaster gedrückt, nur wegfahren',
+      probe: 'Taster berührt etwas: wegfahren',
+      toolsetter: 'Messtaster gedrückt: wegfahren',
     },
   },
   origins: {
@@ -341,6 +347,17 @@ export const de = {
     withoutSwitchHint:
       'Sie gilt als referenziert, wo sie gerade steht. Steht sie nicht an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht. Zum Verstellen den Not-Aus drücken, denn sonst halten die Motoren fest. Die Achse von Hand an die Marke drehen, entriegeln und wieder einschalten.',
     atMarkChecked: '{axis} steht genau an ihrer Marke',
+    touching: 'Taster ausgelöst',
+    touchingHint: {
+      up: 'Drückt etwas dagegen, hält die Achse davor nicht an. Besser zuerst nur Z wählen: Das fährt nach oben.',
+      byHand:
+        'Drückt etwas dagegen, hält die Achse davor nicht an. Besser zuerst Z von Hand nach oben drehen, bei gedrücktem Not-Aus.',
+    },
+    untouched: {
+      probe: 'Den Taster berührt nichts, vielleicht ist sein Kabel ab',
+      toolsetter: 'Auf den Messtaster drückt nichts, vielleicht ist er ausgesteckt',
+    },
+    touchingUnknown: 'Ob der Taster etwas berührt, ist gerade nicht zu lesen.',
     warning:
       'Die Achsen fahren gleich von selbst, vielleicht über den ganzen Verfahrweg. Es darf nichts im Weg sein, auch keine Hand.',
     start: 'Referenzfahrt starten',
@@ -439,8 +456,8 @@ export const de = {
     },
     toothIsThere: 'Eine Schneide zeigt dorthin',
     touches: {
-      probe: 'Der Taster berührt noch etwas. Nur von ihm weg fahren.',
-      toolsetter: 'Auf den Messtaster drückt noch etwas. Nur von ihm weg fahren.',
+      probe: 'Der Taster berührt noch etwas. Bitte wegfahren, am besten nach oben.',
+      toolsetter: 'Auf den Messtaster drückt noch etwas. Bitte wegfahren, am besten nach oben.',
     },
     warning: 'Die Achsen fahren gleich von selbst. Es darf nichts im Weg sein, auch keine Hand.',
     moved:

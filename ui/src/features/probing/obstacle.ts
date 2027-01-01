@@ -1,8 +1,6 @@
-import type { ProbingKind, StatusData } from '../../api/protocol';
+import type { Feeler, ProbingKind, StatusData } from '../../api/protocol';
 import { de, interpolate } from '../../i18n/de';
 import { isAllowed } from '../../state/action-availability';
-
-export type Feeler = 'probe' | 'toolsetter';
 
 /** Sagt, wer bei diesem Ablauf auslöst: der Taster in der Spindel oder der auf dem Tisch. */
 export function feelerOf(kind: ProbingKind): Feeler {
@@ -34,15 +32,6 @@ export function whyNot(status: StatusData | null, kind: ProbingKind): string | n
   if (kind === 'tool_length' && probing.toolsetter?.reference == null) return why.notSetUp;
   if (kind === 'calibrate_length' && status.length_reference == null) return why.noHeight;
   return null;
-}
-
-/** Nennt, wer gerade gegen etwas drückt, sodass nur noch langsam gejoggt wird. */
-export function touching(status: StatusData | null): Feeler | null {
-  const probing = status?.probing;
-  // Ohne diese Grenze hängt er im Schrank, oder am Messtaster ist nur ein Kabel ab.
-  if (probing === undefined || probing.jog_limit_mm_min === null) return null;
-  if (probing.probe?.tripped === true) return 'probe';
-  return probing.toolsetter?.tripped === true ? 'toolsetter' : null;
 }
 
 /** SAFETY: Every contact is calculated with the measures of the tool that is really in. */

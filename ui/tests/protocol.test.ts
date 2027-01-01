@@ -113,6 +113,8 @@ describe('Vertrag', () => {
       ({ toolsetter }) => ({ toolsetter: { ...toolsetter, tooth_direction: 'links' } }),
     ],
     ['eine Grenze, die keine ist', () => ({ jog_limit_mm_min: '1860' })],
+    ['einen Finger, der etwas berührt', () => ({ touching: 'finger' })],
+    ['niemanden, der etwas berührt', () => ({ touching: undefined })],
     ['eine Richtung, die es nicht gibt', () => ({ directions: { x: 'left' } })],
     ['eine Richtung in Z', () => ({ directions: { z: 'minus' } })],
     ['gar keine Richtungen', () => ({ directions: null })],
@@ -120,6 +122,18 @@ describe('Vertrag', () => {
     const { probing } = withResult();
     const broken = { ...probing, ...change(probing) };
     expect(parsed(statusDelta(1, { probing: broken } as object)).unreadable).toEqual(['probing']);
+  });
+
+  it.each([
+    [{ tool: 2, zeroed_length_mm: 50, length_mm: 41 }, true],
+    [{ tool: 2, zeroed_length_mm: '50', length_mm: 41 }, false],
+    [{ tool: 2, zeroed_length_mm: 50 }, false],
+    [{ tool: -2, zeroed_length_mm: 50, length_mm: 41 }, false],
+    [undefined, false],
+  ])('SAFETY: zeigt keinen Istwert ohne zu wissen, ob er stimmt (%o)', (z_doubt, isReadable) => {
+    const position = { ...baseStatus.position, z_doubt };
+    const message = parsed(statusDelta(1, { position } as object));
+    expect(message.unreadable).toEqual(isReadable ? [] : ['position']);
   });
 
   it('kennt jedes Feld einer Meldung aus dem Vertrag', () => {

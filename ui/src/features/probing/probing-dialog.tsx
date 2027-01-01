@@ -16,7 +16,6 @@ import { formatMoment } from '../../i18n/format';
 import { isAllowed } from '../../state/action-availability';
 import { useSettled } from '../../state/press-guard';
 import type { CommandSender } from '../setup/use-continuous-jog';
-import { touching } from './obstacle';
 import { emptyForm, sidesWhile, type OrderForm } from './order';
 import { Outcome } from './outcome';
 import { Preparation, SketchKey } from './preparation';
@@ -139,7 +138,7 @@ export function ProbingDialog({
               result={shown}
               sendCommand={sendCommand}
               tools={tools}
-              touches={touching(status)}
+              touches={status?.probing?.touching ?? null}
             />
           ) : kind !== null ? (
             <Preparation

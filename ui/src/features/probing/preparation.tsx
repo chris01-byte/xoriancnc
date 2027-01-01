@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import type {
   Direction,
+  Feeler,
   LowestPoint,
   ProbingKind,
   StatusData,
@@ -13,10 +14,10 @@ import { Signal } from '../../components/signal';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate } from '../../i18n/de';
 import { formatMillimetres } from '../../i18n/format';
-import { useSettled } from '../../state/press-guard';
+import { useSettled, useUnsurprised } from '../../state/press-guard';
 import { useStandingStill } from '../../state/use-standing-still';
 import { referenceText } from '../tools/reference-text';
-import { feelerOf, whyNot, type Feeler } from './obstacle';
+import { feelerOf, whyNot } from './obstacle';
 import { orderOf, type Order, type OrderForm, type WideTool } from './order';
 import { Sketch, type Sides } from './sketch';
 
@@ -59,8 +60,11 @@ export function Preparation({
   const why = whyNot(status, kind);
   const isProven = status?.probing?.[feeler]?.proven === true;
   const place = usePlace(status, feeler);
-  const isSettled = useSettled(JSON.stringify([kind, form, wide, place.text, number]));
-  const canStart = why === null && isProven && 'params' in order && !isUnderway;
+  const isSettled = useSettled(JSON.stringify([kind, form, wide]));
+  // Das ändert nie er selbst, solange der Dialog offen ist.
+  const isExpected = useUnsurprised(JSON.stringify([place.text, number]));
+  const canStart =
+    why === null && isProven && 'params' in order && !isUnderway && isSettled && isExpected;
   return (
     <>
       <Description
@@ -85,7 +89,7 @@ export function Preparation({
         />
         <TouchButton onClick={onBack}>{de.probing.back}</TouchButton>
         <TouchButton
-          disabled={!canStart || !isSettled}
+          disabled={!canStart}
           onClick={() => {
             if ('params' in order) onStart(order);
           }}

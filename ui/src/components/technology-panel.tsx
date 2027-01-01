@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 
-import type { CommandResponse, StatusData, StatusFields, ToolEntry } from '../api/protocol';
+import type { CommandResponse, StatusData, StatusFields, ToolEntry, ZDoubt } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { formatMillimetres, formatPosition, formatWhole } from '../i18n/format';
 import { OverrideSlider } from './override-slider';
@@ -42,7 +42,7 @@ export function TechnologyPanel({
     <Pane className="technology" title={de.technology.title}>
       <div className="technology__row">
         <abbr title={de.technology.tool}>T</abbr>
-        <ToolFacts tool={status?.tool} tools={tools} />
+        <ToolFacts doubt={status?.position?.z_doubt ?? null} tool={status?.tool} tools={tools} />
       </div>
       <div className="technology__row">
         <abbr title={de.technology.feed}>F</abbr>
@@ -71,9 +71,11 @@ export function TechnologyPanel({
 }
 
 function ToolFacts({
+  doubt,
   tool,
   tools,
 }: {
+  doubt: ZDoubt | null;
   tool: StatusData['tool'];
   tools: readonly ToolEntry[] | null;
 }) {
@@ -105,6 +107,16 @@ function ToolFacts({
         {tool.length_offset_active
           ? interpolate(de.technology.length, { length: formatPosition(tool.length_offset_mm) })
           : de.technology.noLength}
+        {doubt?.tool === tool.number ? (
+          <>
+            {' '}
+            <mark>
+              {interpolate(de.technology.zeroedWith, {
+                length: formatPosition(doubt.zeroed_length_mm),
+              })}
+            </mark>
+          </>
+        ) : null}
       </small>
     </p>
   );

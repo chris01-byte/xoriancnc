@@ -62,6 +62,15 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await button(page, 'Referenzfahrt').click();
     return service;
   },
+  'Referenzfahrt mit gedrücktem Taster': async (page) => {
+    const toolsetter = { ...probeStatus.probing.toolsetter!, tripped: true };
+    const probing = { ...probeStatus.probing, toolsetter, touching: 'probe' as const };
+    const service = await FakeService.open(page, { ...probeStatus, probing });
+    await button(page, 'Referenzfahrt').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'X', exact: true }).click();
+    await expect(page.getByText('Den Taster berührt nichts')).toBeVisible();
+    return service;
+  },
   'Nullpunkt setzen': async (page) => {
     const service = await FakeService.open(page);
     await button(page, 'X auf 0 setzen').click();
@@ -168,7 +177,8 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     const service = await covers['Antasten, während die Achsen fahren']!(page);
     const { probing } = withResult({ failure: 'Der Ablauf wurde angehalten.', spot: null });
     const probe = { ...probing.probe!, tripped: true };
-    service.show({ activity: 'idle', probing: { ...probing, jog_limit_mm_min: 120, probe } });
+    const touching = { jog_limit_mm_min: 120, probe, touching: 'probe' } as const;
+    service.show({ activity: 'idle', probing: { ...probing, ...touching } });
     await expect(page.getByText('Der Taster berührt noch etwas.')).toBeVisible();
     return service;
   },
@@ -368,6 +378,39 @@ for (const [name, size] of Object.entries(screens)) {
     test('Mit dem Taster in der Spindel passt auch „Einrichten“', async ({ page }) => {
       await FakeService.open(page, probeStatus);
       await expect(page.getByText('Mit dem Taster höchstens')).toBeVisible();
+      await expectNothingSticksOut(page);
+    });
+
+    test('SAFETY: Was an Istwert und Tasten nicht stimmt, ist ganz zu lesen', async ({ page }) => {
+      const z_doubt = { tool: 1, zeroed_length_mm: 150.125, length_mm: 141.5 };
+      const tool = { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 141.5 };
+      const probe = { ...baseStatus.probing.probe!, proven: false };
+      const limited = { ...baseStatus.probing, jog_limit_mm_min: 120, probe };
+      const service = await FakeService.open(page, {
+        ...baseStatus,
+        position: { ...baseStatus.position, z_doubt },
+        probing: limited,
+        tool,
+      });
+      const expectToRead = async (text: string) => {
+        const told = page.getByText(text).first();
+        await expect(told).toBeVisible();
+        await told.scrollIntoViewIfNeeded();
+        expect(await hiddenPartsOf(told), text).toEqual([]);
+        const isCut = await told.evaluate((box) => box.scrollWidth > box.clientWidth + 1);
+        expect(isCut, text).toBe(false);
+      };
+      await expectToRead('Simulator');
+      await expectToRead('Z passt nicht zu T1');
+      await expectToRead('beim Nullen 150.125');
+      await expectToRead('Bis feststeht, was steckt, höchstens 120 mm/min');
+      for (const [touching, says] of [
+        ['probe', 'Taster berührt etwas: wegfahren'],
+        ['toolsetter', 'Messtaster gedrückt: wegfahren'],
+      ] as const) {
+        service.show({ probing: { ...limited, touching } });
+        await expectToRead(says);
+      }
       await expectNothingSticksOut(page);
     });
 
