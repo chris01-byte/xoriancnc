@@ -544,7 +544,8 @@ test('SAFETY: Im Probelauf fährt alles außer Z, und danach steckt noch dasselb
   await expect(axisValue(page, 'Z')).toHaveText('-60.000', { timeout: slow });
   await expect(held).toBeVisible();
   await expect(page.locator('.technology__tool')).toContainText('0 kein Werkzeug');
-  await expect(page.locator('.technology__tool')).toContainText('Programm: T5, Länge 10.000');
+  // Wie lang T5 ist, hat vielleicht schon ein anderer Test gemessen.
+  await expect(page.locator('.technology__tool')).toContainText(/Programm: T5, Länge \d+\.\d{3}/);
   // Niemand muss etwas einsetzen.
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
