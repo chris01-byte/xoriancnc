@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-import { button, openMachine, openView } from './pages';
+import { button, openMachine, openView, pressStep } from './pages';
 
 /**
  * Jemand ohne Codekenntnis richtet eine Fräse ein. Er trägt ein, was in Schaltplan und Datenblatt steht,
@@ -306,11 +306,7 @@ class Person {
       .getByText(distance, { exact: true })
       .click();
     if (looks) this.before = await look();
-    const key = page.getByRole('button', { name: `${axis} plus, ${distance}` });
-    await expect(key).toBeEnabled();
-    await key.click();
-    await expect(key).toBeDisabled();
-    await expect(key).toBeEnabled();
+    await pressStep(page, `${axis} plus, ${distance}`);
   }
 
   /** Vergleicht, was sie an der Maschine gesehen hat, mit dem Pfeil. */

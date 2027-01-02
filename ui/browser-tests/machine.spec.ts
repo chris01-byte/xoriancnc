@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { button, middle, openMachine, openView, stopButton } from './pages';
+import { button, middle, openMachine, openView, pressStep, shownPlace, stopButton } from './pages';
 
 /**
  * Die wichtigsten Handgriffe an einem echten LinuxCNC im Simulator, so wie ein Bediener sie macht. Jeder
@@ -38,7 +38,7 @@ const wholeTravel = 60_000;
 const state = (page: Page) => page.locator('.state-field');
 const axisValue = (page: Page, axis: string) =>
   page.getByRole('status', { name: `Istwert ${axis}` });
-const read = async (page: Page, axis: string) => Number(await axisValue(page, axis).textContent());
+const read = shownPlace;
 
 async function home(page: Page): Promise<void> {
   await button(page, 'Referenzfahrt').click();
@@ -674,11 +674,7 @@ test('Im Simulator lässt sich die Inbetriebnahme üben', async ({ page }) => {
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
     await button(page, distance).click();
     // Z ist oben am Ende ihres Wegs, X und Y sind nach der Referenzfahrt am Anfang.
-    const key = button(page, `${axis} ${axis === 'Z' ? 'minus' : 'plus'}, ${distance}`);
-    await expect(key).toBeEnabled();
-    await key.click();
-    await expect(key).toBeDisabled();
-    await expect(key).toBeEnabled();
+    await pressStep(page, `${axis} ${axis === 'Z' ? 'minus' : 'plus'}, ${distance}`);
   };
 
   for (const axis of ['X', 'Y', 'Z']) {

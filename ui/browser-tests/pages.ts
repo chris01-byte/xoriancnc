@@ -63,3 +63,23 @@ export async function openView(page: Page, view: View): Promise<void> {
     await button(page, 'Konfiguration öffnen').click();
   }
 }
+
+/** Was für diese Achse als Istwert dasteht. */
+export const shownPlace = async (page: Page, axis: string) =>
+  Number(await page.getByRole('status', { name: `Istwert ${axis}` }).textContent());
+
+/**
+ * Drückt auf eine Taste des Einrichtbetriebs und wartet, bis ihr Schritt gefahren ist. Ein kurzer ist
+ * vorbei, bevor der Status ihn zeigt. Grau zu sehen ist die Taste dabei vielleicht nie.
+ */
+export async function pressStep(page: Page, label: string): Promise<void> {
+  const [, axis = '', distance = ''] = /^(.) .+, (.+) mm$/.exec(label) ?? [];
+  const key = button(page, label);
+  await expect(key).toBeEnabled();
+  const before = await shownPlace(page, axis);
+  await key.click();
+  await expect
+    .poll(async () => Math.abs((await shownPlace(page, axis)) - before))
+    .toBeGreaterThan(0.9 * Number(distance.replace(',', '.')));
+  await expect(key).toBeEnabled();
+}
