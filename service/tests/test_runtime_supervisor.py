@@ -150,6 +150,30 @@ def test_the_first_start_takes_over_what_lies_with_the_profile(
     assert ".before-1" in str(event["message"])
 
 
+def test_what_happened_before_the_start_reaches_the_screen(
+    repository_root: Path, tmp_path: Path
+) -> None:
+    """Beides geschieht, solange der Service nicht läuft. Gehen die Nullpunkte zurück, oder blieb
+    eine neue Version nicht, muss es auch wissen, wer nicht dabei war."""
+    profile = load_profile(repository_root / "profiles/sim.toml")
+    supervisor = _supervisor(profile, tmp_path, tmp_path / "run")
+
+    supervisor.tell_what_is_restored(
+        {"created_at": "2027-01-02T10:00:00+00:00", "kept_as": "/daten/backups/davor.tar.gz"}
+    )
+    supervisor.tell_that_the_update_failed("Die neue Version antwortet nicht.")
+
+    restored, failed = supervisor.drain_events()
+    for event in (restored, failed):
+        validate_event(event)
+        assert event["severity"] == "warning"
+    assert "stammen jetzt aus der Sicherung vom 02.01.2027" in str(restored["message"])
+    assert "Der Startdialog fragt nach jedem Nullpunkt" in str(restored["message"])
+    assert "/daten/backups/davor.tar.gz" in str(restored["message"])
+    assert failed["message"] == "Die neue Version antwortet nicht."
+    assert supervisor.drain_events() == []
+
+
 def test_without_its_data_the_control_does_not_start(
     repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -464,6 +488,32 @@ def test_activation_runs_in_the_background_and_marks_the_profile(run) -> None:  
         assert status["link"]["linuxcnc"] == "connected"
         assert plant.store.active_name() == "neu"
         assert len([call for call in fake_linuxcnc.calls(plant.fake) if "start" in call]) == 2
+
+    run(scenario)
+
+
+def test_the_service_may_only_end_with_the_machine_off(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Nachsehen und Sperren sind ein Schritt. Danach schaltet niemand mehr ein."""
+
+    async def scenario(plant: Plant) -> None:
+        assert not plant.supervisor.may_end_now()  # startet gerade
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        assert (await plant.command("machine.enable"))["status"] == "accepted"
+        await plant.until(lambda status: status["activity"] == "idle")
+        assert not plant.supervisor.may_end_now()
+        assert (await plant.command("machine.disable"))["status"] == "accepted"
+        await plant.until(lambda status: status["activity"] == "off")
+
+        assert plant.supervisor.may_end_now()
+
+        refused = await plant.command("machine.enable")
+        assert (refused["reason"], refused["message"]) == (
+            "control_failed",
+            "Der Service endet gerade.",
+        )
+        # Aus dem Zurückspielen wurde nichts. Dann geht es weiter wie vorher.
+        plant.supervisor.goes_on()
+        assert (await plant.command("machine.enable"))["status"] == "accepted"
 
     run(scenario)
 

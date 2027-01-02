@@ -44,12 +44,14 @@ from api.outbox import Outbox
 from api.schemas import ApiSchemaValidator, SchemaValidationError
 from api.status_reader import StatusReader, StatusSource
 from api.stop_memory import Stop, StopMemory
+from api.storage_http import BackupStore, StorageRoutes
 from config.profile_text import ProfileTextError, edited
 from core.operation_log import FaultLog, OperationLog, Severity, current_month, record
 from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import TOO_LONG, ProfileStoreError
 from core.program_store import ProgramStoreError
 from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
+from core.sticks import Sticks
 from core.stored_text import StoredText, UnseenTextError, version_of
 from core.texts import seconds_text
 
@@ -86,6 +88,8 @@ _LISTENS_EVERY_SECONDS = 0.5
 _MAXIMUM_OPEN_COMMANDS = 32
 # So oft fragt der Service, ob ein Gerät noch da ist. Es hat halb so lange Zeit für die Antwort.
 _PING_SECONDS = 5.0
+_SCREEN_AGENT = "XorianScreen"
+"""So nennt sich das Fenster am Bildschirm der Maschine. Rechte hat es davon keine."""
 _SILENT_AFTER_SECONDS = 10.0
 """Kam so lange nichts von einem Fenster, kann dort auch niemand mehr anhalten."""
 # Unter diesen Namen erreicht ein Browser den Zugang am Rechner. Von außen kommt niemand herein.
@@ -240,6 +244,8 @@ class _ClientSession:
     role: AccessRole | None = None
     access_token: str | None = None
     peer: str | None = None
+    is_screen: bool = False
+    """Ob es das Fenster am Bildschirm der Maschine ist (``deploy/screen``)."""
     commands: set[asyncio.Task[None]] = field(default_factory=set)
     heard_at: float = field(default_factory=time.monotonic)
     """Wann zuletzt etwas von ihr kam. Eine Oberfläche fragt jede Sekunde nach der Uhrzeit."""
@@ -277,7 +283,11 @@ class StatusWebSocketServer:
         rate_hz: float = 10.0,
         event_poll_interval_seconds: float = 0.1,
         static_directory: Path | None = None,
+        release: str = "dev",
+        backups: BackupStore | None = None,
+        sticks: Sticks | None = None,
     ) -> None:
+        """``release`` ist der Name der laufenden Version, siehe ``xoriand.release``."""
         if not 10.0 <= rate_hz <= 20.0:
             message = "rate_hz must be between 10 and 20."
             raise ValueError(message)
@@ -290,6 +300,12 @@ class StatusWebSocketServer:
         self._program_service = program_service
         self._profile_manager = profile_manager
         self._operation_log = operation_log
+        self._release = release
+        self._storage = (
+            None
+            if backups is None or sticks is None
+            else StorageRoutes(backups, sticks, schema_validator, self._request_role)
+        )
         self._faults = FaultLog(_LOGGER)
         self._source = source
         self._status = StatusReader(source, schema_validator, self._faults)
@@ -348,6 +364,8 @@ class StatusWebSocketServer:
                 web.get("/api/v1/loaded-program/preview", self._get_loaded_preview),
             ]
         )
+        if self._storage is not None:
+            application.add_routes(self._storage.routes())
         if self._static_directory is not None:
             application.add_routes(
                 [
@@ -543,6 +561,7 @@ class StatusWebSocketServer:
             outbox=Outbox(websocket.send_str, transport.abort),
             entrance=entrance,
             peer=request.remote,
+            is_screen=_SCREEN_AGENT in request.headers.get("User-Agent", "").split(),
         )
         self._sessions.add(session)
         sending = asyncio.create_task(self._send_to(session))
@@ -808,7 +827,7 @@ class StatusWebSocketServer:
         # SAFETY: The answer goes out before the first status. Whoever reads the status first would
         # not know yet whether „Stopp“ is allowed.
         session.outbox.post(
-            _json_text(_access_response(message_id, admission, session.access_token))
+            _json_text(_access_response(message_id, admission, session.access_token, self._release))
         )
         if session.role is not None:
             self._activate_session(session)
@@ -1173,11 +1192,18 @@ class StatusWebSocketServer:
             snapshot = {}
         # SAFETY: A page that hangs keeps its connection for minutes, but nobody can stop there.
         silent = time.monotonic() - _SILENT_AFTER_SECONDS
-        operators = sum(
-            session.role == "operator" and session.heard_at > silent for session in self._sessions
-        )
+        operators = [
+            session
+            for session in self._sessions
+            if session.role == "operator" and session.heard_at > silent
+        ]
+        about_us = {
+            "operators": len(operators),
+            "has_screen": any(session.is_screen for session in operators),
+            "release": self._release,
+        }
         if "activity" not in snapshot:
-            return {**_degraded_health_document(), "operators": operators}
+            return {**_degraded_health_document(), **about_us}
         raw_link = snapshot.get("link")
         raw_failure = raw_link.get("linuxcnc_failure") if isinstance(raw_link, Mapping) else None
         cause = raw_failure.get("cause") if isinstance(raw_failure, Mapping) else None
@@ -1192,7 +1218,7 @@ class StatusWebSocketServer:
             "link": link,
             "activity": snapshot["activity"],
             "spindle_turns": _spindle_turns(snapshot.get("spindle")),
-            "operators": operators,
+            **about_us,
         }
 
     async def _put_program(self, request: web.Request) -> web.Response:
@@ -1730,9 +1756,12 @@ def _network_problem(error: Exception, address: str | None, port: int) -> str:
     return "Unerwarteter Fehler, siehe Protokoll."
 
 
-def _access_response(message_id: str, admission: Admission, token: str | None) -> dict[str, object]:
+def _access_response(
+    message_id: str, admission: Admission, token: str | None, release: str
+) -> dict[str, object]:
     """Beantworte eine Anmeldung. Das Geheimnis selbst kommt in keiner Antwort vor."""
     answer = {
+        "release": None if admission.role is None else release,
         "role": admission.role,
         "access_token": token,
         "reason": admission.reason,

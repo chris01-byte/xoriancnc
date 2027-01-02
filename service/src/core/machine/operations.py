@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
+from pathlib import PurePath
 from typing import Any, Literal, Protocol, cast
 
 from core.linuxcnc_messages import says_nothing_new
@@ -36,6 +37,7 @@ from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.machine.setup_mode import SetupMode, into_joint_mode
 from core.machine.tool_change import ToolChange, ToolChanger
 from core.preview.program_text import ProgramText
+from core.run_copy import may_be_opened, may_be_started
 from core.state_machine import (
     AXES,
     COORDINATE_SYSTEMS,
@@ -223,8 +225,11 @@ class Operations:
         probe: ProbeSetup,
         fastest_mm_s: Sequence[float],
         send: Callable[[Mapping[str, object]], None],
+        programs: PurePath,
     ) -> None:
+        """``programs`` ist der Ordner mit den Laufkopien. Nur von dort öffnet LinuxCNC etwas."""
         self._driver = driver
+        self._programs = programs
         self._setup = SetupMode(driver, fastest_mm_s)
         self._resting_speed = resting_speed
         """Diese Drehzahl gilt nach jedem Lauf."""
@@ -1498,6 +1503,8 @@ class Operations:
     # ---- Programm und Werkzeugtabelle --------------------------------------------------------
 
     def _load(self, name: str, path: str) -> Steps:
+        if not may_be_opened(path, self._programs):
+            raise OperationError("Nur eine Laufkopie lässt sich laden.", "invalid_params")
         self._driver.send("program_open", path)
         yield
         self._driver.raise_on_error()
@@ -1512,6 +1519,10 @@ class Operations:
         driver, program, mode = self._driver, self._program, cast(RunMode, params["mode"])
         if program is None:
             raise OperationError("Es ist kein Programm geladen.", "program_not_loaded")
+        if not may_be_started(program.path, self._programs):
+            # SAFETY: The start dialog has said so long ago. This is for the case that somebody has
+            # taken over the service and asks here directly (ADR-0033).
+            raise OperationError("Das Programm enthält gesperrte Befehle.", "start_blocked")
         if driver.stat.file != program.path:
             # SAFETY: Only this process loads programs. Should another interface of LinuxCNC have
             # done it, nobody has checked what would run now.

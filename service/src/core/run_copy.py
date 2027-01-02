@@ -15,14 +15,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
-from pathlib import Path
-from typing import Final, Literal
+from pathlib import Path, PurePath
+from typing import Final, Literal, Protocol
 
-from core.errors import CommandRejectedError
+from core.errors import CommandRejectedError, SimulatorRuntimeError, plain_reason
+from core.unsafe_code import first_unsafe_line
 
 SourceState = Literal["unchanged", "changed", "deleted"]
 
-_FOLDER = "programs"
+_FOLDER: Final = "programs"
+_BLOCKED: Final = "blocked"
 
 
 def _in_a_thread(look: Callable[[], None]) -> None:
@@ -66,41 +68,101 @@ class RunCopy:
         return max(1, self.content.count(b"\n") + (not self.content.endswith(b"\n")))
 
 
+class CopyPlace(Protocol):
+    """Wo LinuxCNC seine Programme öffnet. An der Maschine gehört der Ordner einem anderen Konto."""
+
+    def put(self, name: str, content: bytes) -> Path:
+        """Lege eine Kopie an und nenne ihren Pfad."""
+
+    def forget(self, path: Path) -> None:
+        """Entferne sie."""
+
+
+class CopyFolder:
+    """Der Ordner im Arbeitsspeicher, aus dem LinuxCNC seine Programme öffnet (ADR-0033).
+
+    SAFETY: A text with a blocked command goes into a folder of its own, and the machine process
+    never starts anything from there. So that does not depend on the service alone, which is the one
+    that others can reach.
+    """
+
+    def __init__(self, place: Path) -> None:
+        self.folder = place / _FOLDER
+
+    def put(self, name: str, content: bytes) -> Path:
+        """Lege eine Kopie an."""
+        # Nie ein Pfad: Der Name kommt von einem anderen Konto.
+        if PurePath(name).name != name or name in {"", ".."}:
+            raise ValueError(f"Kein Name eines Programms: {name}")
+        is_blocked = first_unsafe_line(content.decode("utf-8", errors="replace")) is not None
+        folder = self.folder / _BLOCKED if is_blocked else self.folder
+        path = folder / os.urandom(4).hex() / name
+        try:
+            path.parent.mkdir(parents=True, mode=0o700)
+            path.write_bytes(for_linuxcnc(content))
+            path.chmod(0o400)
+        except OSError:
+            self.forget(path)
+            raise
+        return path
+
+    def forget(self, path: Path) -> None:
+        """Entferne eine Kopie samt ihrem Ordner. Was keine ist, bleibt."""
+        if may_be_opened(str(path), self.folder) and path.parent != self.folder:
+            shutil.rmtree(path.parent, ignore_errors=True)
+
+    def forget_all(self) -> None:
+        """Entferne alle. Nach dem Lauf öffnet sie niemand mehr."""
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def may_be_opened(path: str, folder: PurePath) -> bool:
+    """Melde, ob LinuxCNC diese Datei öffnen darf: nur eine Laufkopie, nie etwas anderes.
+
+    Nachgesehen wird dabei nicht: Im Takt des Maschinenprozesses wartet niemand auf eine Datei.
+    """
+    wanted = PurePath(path)
+    return wanted.is_relative_to(folder) and wanted != folder and ".." not in wanted.parts
+
+
+def may_be_started(path: str, folder: PurePath) -> bool:
+    """Melde, ob sie auch laufen darf."""
+    return may_be_opened(path, folder) and not PurePath(path).is_relative_to(folder / _BLOCKED)
+
+
 class RunCopies:
     """Legt Laufkopien an. Es gibt immer nur die des geladenen Programms."""
 
-    def __init__(self, place: Callable[[], Path]) -> None:
-        """``place`` nennt den Ordner, in dem auch LinuxCNC seine Dateien hat."""
+    def __init__(self, place: CopyPlace) -> None:
         self._place = place
+        self._paths: set[Path] = set()
 
     def create(self, name: str, content: bytes, source: Path) -> RunCopy:
         """Lege eine Kopie an. Die bisherige bleibt, bis :meth:`keep_only` sie entfernt."""
-        copy = RunCopy(name, self._folder / os.urandom(4).hex() / name, content, source)
         try:
-            copy.path.parent.mkdir(parents=True, mode=0o700)
-            copy.path.write_bytes(for_linuxcnc(content))
-            copy.path.chmod(0o400)
+            path = self._place.put(name, content)
         except OSError as error:
-            self.remove(copy)
+            reason = plain_reason(error, "Der Arbeitsspeicher")
             raise CommandRejectedError(
-                "internal_error",
-                f"Das Programm passt nicht in den Arbeitsspeicher ({error.strerror}).",
+                "internal_error", f"Das Programm lässt sich nicht laden. {reason}"
             ) from error
-        return copy
+        except SimulatorRuntimeError as error:
+            raise CommandRejectedError(
+                "internal_error", f"Das Programm lässt sich nicht laden. {error}"
+            ) from error
+        self._paths.add(path)
+        return RunCopy(name, path, content, source)
 
     def keep_only(self, copy: RunCopy) -> None:
         """Entferne alle anderen. Erst aufrufen, wenn LinuxCNC diese hier geöffnet hat."""
-        for folder in self._folder.glob("*"):
-            if folder != copy.path.parent:
-                shutil.rmtree(folder, ignore_errors=True)
+        for path in self._paths - {copy.path}:
+            self._place.forget(path)
+        self._paths = {copy.path}
 
     def remove(self, copy: RunCopy) -> None:
         """Entferne eine Kopie, die LinuxCNC nie geöffnet hat."""
-        shutil.rmtree(copy.path.parent, ignore_errors=True)
-
-    @property
-    def _folder(self) -> Path:
-        return self._place() / _FOLDER
+        self._place.forget(copy.path)
+        self._paths.discard(copy.path)
 
 
 class SourceWatch:

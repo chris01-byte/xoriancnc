@@ -9,7 +9,7 @@ import signal
 import socket
 import sys
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from core.machine.channel import SOCKET_TYPE, MessageChannel
 
@@ -18,7 +18,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """Verbinde Service und LinuxCNC und halte den Takt, bis eine Seite endet."""
     parser = argparse.ArgumentParser(description="XorianCNC machine process")
     parser.add_argument("-ini", required=True, help="INI file, passed by the LinuxCNC script")
-    parser.add_argument("--socket", required=True, help="Unix socket of the service")
+    parser.add_argument("--socket", required=True, help="Unix socket of the starter")
+    parser.add_argument("--programs", required=True, help="folder with the programs to be opened")
     options = parser.parse_args(arguments)
 
     # Damit er in ps und top nicht als eines von vielen „python" steht.
@@ -90,6 +91,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         Timing.from_ini(lambda name: float(configuration.find("XORIAN", name))),
         float(configuration.find("XORIAN", "RESTING_SPEED")),
         setup,
+        programs=PurePath(options.programs),
     )
     # Das Modul hal macht aus SIGTERM sonst ein KeyboardInterrupt mitten im Takt.
     for number in (signal.SIGTERM, signal.SIGINT):

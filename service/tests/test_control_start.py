@@ -20,7 +20,14 @@ from core.configuration import BUFFER_FILE_NAME
 from core.errors import SimulatorStartupError
 from core.machine.offsets import Offsets
 from core.simulator import linuxcnc_available
-from tests.hal.rig import MACHINE_PROCESS, Rig, halcmd, kill_everything, leftovers
+from tests.hal.rig import (
+    MACHINE_PROCESS,
+    Rig,
+    halcmd,
+    kill_everything,
+    leftovers,
+    start_script,
+)
 from tests.hal.workplace import Workplace, codes
 
 pytestmark = [
@@ -174,10 +181,7 @@ def test_a_zero_point_needs_no_disk_and_survives_a_crash(
 def test_linuxcnc_ends_even_without_its_start_script(repository_root: Path, tmp_path: Path) -> None:
     """Das Startskript räumt sonst auf. Ohne es liefe LinuxCNC unbemerkt weiter."""
     with Rig(repository_root, tmp_path) as rig:
-        control = rig.runtime._control
-        assert control is not None and control._process is not None
-
-        control._process.kill()
+        os.kill(start_script(rig.ini), signal.SIGKILL)
 
         rig.wait(lambda: rig.runtime.control_state == "failed", "als Ausfall erkannt", 1.0)
         rig.runtime.stop()

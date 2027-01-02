@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.starter_double import StarterInAThread
+
 
 @pytest.fixture(scope="session")
 def repository_root() -> Path:
@@ -19,5 +21,6 @@ def no_other_linuxcnc(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Die Aufsicht startet sonst zu Recht nicht. Tests am echten LinuxCNC benutzen das nicht.
     """
-    monkeypatch.setattr("core.machine.control.running_instances", dict)
-    monkeypatch.setattr("core.machine.control.hal_is_open", bool)
+    monkeypatch.setattr("core.machine.starter.running_instances", dict)
+    monkeypatch.setattr("core.machine.starter.hal_is_open", bool)
+    monkeypatch.setattr("core.simulator.OwnStarter", StarterInAThread)

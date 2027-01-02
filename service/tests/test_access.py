@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import grp
 import json
 import os
 import re
@@ -450,6 +451,27 @@ def test_the_key_of_the_installed_service_needs_no_disk(
     # Gehört er dem Dienst, geht er einen Entwickler am selben Rechner nichts an.
     monkeypatch.setattr("os.geteuid", lambda: os.getuid() + 1)
     assert default_access_directory() == tmp_path / "home" / ".xoriancnc" / "access"
+
+
+def test_the_window_may_read_the_start_page_and_nothing_else(
+    tmp_path: Path, boot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Das Fenster am Rechner läuft unter einem eigenen Konto (ADR-0033)."""
+    directory = tmp_path / "run"
+    directory.mkdir()
+    directory.chmod(0o711)  # So legt systemd ihn an.
+    monkeypatch.setattr("api.access_key._IN_MEMORY", directory)
+    key = load_or_create_key(directory)
+    group = grp.getgrgid(os.getgid()).gr_name
+
+    for _ in range(2):  # Auch wenn sie schon da ist.
+        page = write_start_page(directory, "http://127.0.0.1:8400", key, group)
+        assert stat.S_IMODE(page.stat().st_mode) == 0o640
+
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o711
+    assert stat.S_IMODE((directory / "key.json").stat().st_mode) == 0o600
+    with pytest.raises(AccessKeyError, match="nobody-knows-it"):
+        write_start_page(directory, "http://127.0.0.1:8400", key, "nobody-knows-it")
 
 
 def test_only_the_own_account_can_read_the_key(tmp_path: Path, boot: Path) -> None:

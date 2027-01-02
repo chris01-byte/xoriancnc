@@ -33,6 +33,7 @@ class ReadyControl:
         bench.run_for(0.1)
         self.state = "connected"
         self.failure = None
+        self.ini: str | None = None
         self.last = copy.deepcopy(bench.status)
         self.tools: ToolsInUse | None = None
         self.requests: list[tuple[str, Mapping[str, object]]] = []
@@ -288,18 +289,6 @@ def test_ending_during_the_start_neither_hangs_nor_starts(
     assert "abgebrochen" in str(failures[0])
 
 
-def test_the_tool_table_is_written_where_linuxcnc_reads_it(
-    runtime: SimulatorRuntime, tmp_path: Path
-) -> None:
-    previous = runtime.write_tool_file(b"T7 P3 Z81.5 D4\n")
-
-    generated = runtime.generated_configuration
-    assert generated is not None
-    assert generated.tool_table_path.read_bytes() == b"T7 P3 Z81.5 D4\n"
-    assert b"T1 " in previous
-    assert runtime.write_tool_file(previous) == b"T7 P3 Z81.5 D4\n"
-
-
 def test_the_basis_of_a_start_check_comes_from_one_status(
     runtime: SimulatorRuntime, control: ReadyControl
 ) -> None:
@@ -387,7 +376,6 @@ def test_the_basis_holds_the_tools_linuxcnc_reports(
     runtime: SimulatorRuntime, control: ReadyControl
 ) -> None:
     """# SAFETY: Eine Datei auf der Platte sagt nicht, womit LinuxCNC rechnet."""
-    runtime.write_tool_file(b"T9 P9 Z99 D9\n")
     assert list(runtime.basis().tools) == [1], "ohne Meldung gilt die gespeicherte Tabelle"
 
     longer = ToolData(7, 33.25, 4.0, 1.5)
@@ -396,17 +384,6 @@ def test_the_basis_holds_the_tools_linuxcnc_reports(
 
     assert basis.tools == {7: longer, 12: ToolData(12, -2.0, 0.0)}
     assert basis.start.spindle == longer
-
-
-def test_run_copies_lie_where_linuxcnc_keeps_its_parameters(
-    runtime: SimulatorRuntime, tmp_path: Path
-) -> None:
-    """Im Arbeitsspeicher: Eine stockende Platte hielte sonst die Maschine an."""
-    copy = runtime.run_copies.create("part.ngc", b"M2\n", tmp_path / "part.ngc")
-
-    assert copy.path.is_relative_to(runtime._parameters.path.parent)
-    runtime.run_copies.remove(copy)
-    assert not copy.path.exists()
 
 
 # ---- Was sich nicht lesen lässt ------------------------------------------------------------------

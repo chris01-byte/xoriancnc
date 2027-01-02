@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Final
 
 from core.errors import SimulatorRuntimeError
-from core.operation_log import record
 
 CUSTOM_HAL_FILE: Final = Path("/etc/xoriancnc/custom.hal")
 
@@ -45,5 +44,4 @@ def read_custom_hal(path: Path = CUSTOM_HAL_FILE, owner: int = 0) -> tuple[str, 
         return ()
     except (OSError, UnicodeDecodeError) as error:
         raise SimulatorRuntimeError(f"{path} lässt sich nicht lesen: {error}.") from error
-    record("control", "info", f"Eigene HAL-Zeilen aus {path}: {len(lines)}.")
     return lines

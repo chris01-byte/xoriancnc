@@ -26,8 +26,6 @@ from core.machine.release_chain import NAND, Timing
 from core.machine.z_lock import WHILE_Z_IS_FREE, ZLock
 from core.mesa_hal import FEED_GATES, MesaHal, feed_wiring_lines, number_text
 from core.simulated_part import SimulatedPart
-from core.tool_data import ToolData
-from core.tool_table import ToolTableSnapshot
 
 # LinuxCNC wechselt vor dem Start in den Ordner der INI. Der Name darf kein Leerzeichen enthalten,
 # denn das Startskript trennt dort Programm und Argumente.
@@ -80,14 +78,12 @@ def release_timing(profile: MachineProfile) -> Timing:
 def generate_machine_configuration(
     profile: MachineProfile,
     runtime_directory: Path,
-    tool_table: ToolTableSnapshot | None = None,
+    tool_table: str | None = None,
     custom_hal: Sequence[str] = (),
-    deviating_tools: Sequence[ToolData] = (),
     last_tools: Collection[int] = (),
 ) -> GeneratedConfiguration:
-    """Erzeuge alle Dateien, mit denen LinuxCNC startet. ``deviating_tools`` sind Werkzeuge, mit
-    denen es zuletzt anders rechnete, als sie in der Tabelle stehen. Eines der ``last_tools``
-    steckte zuletzt. Leer: Das weiß niemand."""
+    """Erzeuge alle Dateien, mit denen LinuxCNC startet. ``tool_table`` ist der Text seiner
+    Werkzeugdatei. Eines der ``last_tools`` steckte zuletzt. Leer: Das weiß niemand."""
     directory = runtime_directory.expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True)
     generated = GeneratedConfiguration(
@@ -116,9 +112,7 @@ def generate_machine_configuration(
     files = {generated.hal_path: hal}
     if custom_hal:
         files[directory / CUSTOM_HAL_FILE.name] = list(custom_hal)
-    table = _render_tool_table()
-    if tool_table is not None:
-        table = tool_table.as_linuxcnc_file(deviating_tools)
+    table = _render_tool_table() if tool_table is None else tool_table
     generated.ini_path.write_bytes(
         _render_ini(profile, [path.name for path in files], [*timing.ini_lines(), *notes]).encode()
     )

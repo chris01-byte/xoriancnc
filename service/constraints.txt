@@ -1,4 +1,4 @@
-# Mit genau diesen Fassungen laufen die Tests, und genau sie kommen auf die Maschine (deploy/build.sh).
+# Mit genau diesen Fassungen laufen die Tests, und genau sie kommen auf die Maschine (deploy/installer).
 # Der Auftrag „Abhängigkeiten" sucht jeden Monat darin nach bekannten Schwachstellen.
 #
 # Erneuern: eine frische Umgebung anlegen, "pip install ./service" und "pip freeze" ausführen.

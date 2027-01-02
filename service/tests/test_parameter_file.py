@@ -47,6 +47,7 @@ def stored(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def link(tmp_path: Path) -> Path:
+    """Der Ordner, in den LinuxCNC schreibt."""
     return tmp_path / "parameters"
 
 
@@ -59,8 +60,18 @@ def _linuxcnc_saves(link: Path, text: str) -> None:
 
 def _start(file: ParameterFile, link: Path) -> None:
     """Die Steuerung läuft damit an und ist sofort bereit."""
-    file.open(link)
+    _launch(file, link)
     file.control_is_ready()
+
+
+def _launch(file: ParameterFile, link: Path) -> None:
+    """Was der Starter tut: Jeder Lauf bekommt seinen Ordner mit dem Stand vom letzten Mal."""
+    content = file.prepare()
+    shutil.rmtree(link, ignore_errors=True)
+    link.mkdir()
+    if content:
+        (link / NAME).write_bytes(content)
+    file.open(link)
 
 
 def _soon(condition: Callable[[], bool]) -> bool:
@@ -77,7 +88,8 @@ def test_linuxcnc_works_in_memory_and_every_change_reaches_the_disk(
     _start(file, link)
 
     assert (link / NAME).read_text("utf-8") == _parameters(p5221=1.0)
-    assert file.path.resolve().is_relative_to(memory)
+    assert file._valid.read_text("utf-8") == _parameters(p5221=1.0)
+    assert file._valid.is_relative_to(memory)
     _linuxcnc_saves(link, _parameters(p5221=2.0))
     assert _soon(lambda: stored.read_text("utf-8") == _parameters(p5221=2.0))
 
@@ -241,8 +253,8 @@ def test_after_a_crash_of_the_service_the_newer_zero_points_count(
 def test_a_copy_left_in_memory_never_counts_twice(
     memory: Path, stored: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """# SAFETY: Nach einem Absturz war beim nächsten Start kein Platz im Speicher, und LinuxCNC
-    arbeitete auf der Platte. Beim übernächsten galt wieder die Kopie von vor dem Absturz."""
+    """# SAFETY: Nach einem Absturz war beim nächsten Start kein Platz im Speicher. Beim Start
+    danach galt wieder die Kopie von vor dem Absturz."""
     crashed = ParameterFile(stored, memory)
     _start(crashed, tmp_path / "first")
     with monkeypatch.context() as patch:
@@ -252,23 +264,43 @@ def test_a_copy_left_in_memory_never_counts_twice(
     _die(crashed)
 
     with monkeypatch.context() as patch:
-        patch.setattr("core.parameter_file.tempfile.mkdtemp", _full_memory)
+        patch.setattr("core.parameter_file._replace", _only_to_the_disk)
         file = ParameterFile(stored, memory)
         _start(file, tmp_path / "second")
-    assert file.path == stored
-    assert file.read() == _parameters(p5221=7.0).encode()
-    _linuxcnc_saves(tmp_path / "second", _parameters(p5221=8.0))
-    file.close()
+        assert file.read() == _parameters(p5221=7.0).encode()
+        _linuxcnc_saves(tmp_path / "second", _parameters(p5221=8.0))
+        assert _soon(lambda: stored.read_text("utf-8") == _parameters(p5221=8.0))
+        assert file.problem is not None and "voll" in file.problem
+        _die(file)
 
     file = ParameterFile(stored, memory)
     _start(file, tmp_path / "third")
-    assert file.path != stored
     assert file.read() == _parameters(p5221=8.0).encode()
+    assert file.problem is None
     file.close()
 
 
-def _full_memory(**_place: object) -> str:
-    raise OSError(28, "No space left on device")
+def test_a_start_that_fails_leaves_no_copy_from_before(
+    memory: Path, stored: Path, link: Path
+) -> None:
+    """LinuxCNC startet nicht, und inzwischen stellt jemand die Datei auf der Platte richtig."""
+    crashed = ParameterFile(stored, memory)
+    _start(crashed, link)
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
+    assert _soon(lambda: crashed._valid.read_text("utf-8") == _parameters(p5221=2.0))
+    _die(crashed)
+    assert ParameterFile(stored, memory).prepare() == _parameters(p5221=2.0).encode()
+
+    stored.write_text(_parameters(p5221=9.0), encoding="utf-8")
+
+    assert ParameterFile(stored, memory).prepare() == _parameters(p5221=9.0).encode()
+
+
+def _only_to_the_disk(path: Path, content: bytes, *, wait_for_the_disk: bool = False) -> None:
+    """Im Speicher ist kein Platz mehr."""
+    if not wait_for_the_disk:
+        raise OSError(28, "Der Arbeitsspeicher ist voll")
+    path.write_bytes(content)
 
 
 def _broken_disk(_descriptor: int) -> None:
@@ -394,7 +426,6 @@ def test_a_suspended_g92_stays_where_it_was(memory: Path, stored: Path, link: Pa
 def test_without_a_place_in_memory_the_last_word_is_still_right(
     memory: Path, stored: Path, link: Path
 ) -> None:
-    """Dann schreibt LinuxCNC selbst auf die Platte. Berichtigen lässt es sich erst am Ende."""
     file = ParameterFile(stored, memory / "missing", lambda: (_VALID, None))
     _start(file, link)
     _linuxcnc_saves(link, _parameters(**_READ_AHEAD))
@@ -429,19 +460,19 @@ def test_without_a_place_in_memory_the_disk_has_to_do(
     memory: Path, stored: Path, link: Path, caplog: pytest.LogCaptureFixture, why: str
 ) -> None:
     """In ``/dev/shm`` darf jeder Benutzer schreiben. Ein untergeschobener Ordner zählt nicht."""
+    file = ParameterFile(stored, memory)
     if why == "no memory":
         memory.rmdir()
-    file = ParameterFile(stored, memory)
-    if why == "somebody else was faster":
-        file.path.parent.symlink_to(memory)
+    else:
+        file._directory.symlink_to(stored.parent.parent)
 
     _start(file, link)
+    _linuxcnc_saves(link, _parameters(p5221=2.0))
 
-    assert file.path == stored
-    assert (link / NAME).samefile(stored)
-    assert "bleiben auf der Platte" in caplog.text
+    assert _soon(lambda: stored.read_text("utf-8") == _parameters(p5221=2.0))
+    assert "nicht zwischenspeichern" in caplog.text
     file.close()
-    assert stored.read_text("utf-8") == _parameters(p5221=1.0)
+    assert not list(stored.parent.glob("*.valid"))
 
 
 @pytest.mark.parametrize("content", ["", "5161\t0.000000\n5162\t0.000000\n"])
@@ -477,7 +508,7 @@ def test_the_first_start_ever_has_no_file_yet(memory: Path, tmp_path: Path, link
 def test_two_machines_do_not_share_their_zero_points(memory: Path, tmp_path: Path) -> None:
     first, second = (ParameterFile(tmp_path / name / NAME, memory) for name in ("a", "b"))
 
-    assert first.path != second.path
+    assert first._directory != second._directory
 
 
 # ---- Wann hat sich welcher Nullpunkt geändert? ---------------------------------------------------
@@ -735,7 +766,7 @@ def test_unreadable_notes_count_as_other_axes(memory: Path, stored: Path, link: 
 
 def _fails_to_start(stored: Path, memory: Path, link: Path, measured_with: str) -> None:
     file = ParameterFile(stored, memory, measured_with=measured_with)
-    file.open(link)
+    _launch(file, link)
     _linuxcnc_saves(link, _parameters(p5221=1.0))
     time.sleep(0.3)  # So oft kommt sonst alles auf die Platte.
     file.close()

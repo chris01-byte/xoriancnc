@@ -23,18 +23,22 @@ from pathlib import Path
 import pytest
 
 from api.schemas import ApiSchemaValidator
+from config.profile import load_profile
 from core import commands
 from core.errors import SimulatorStartupError
-from core.machine import control as control_module
 from core.machine import process
+from core.machine import starter as starter_module
 from core.machine.control import Answer, Control, ControlUnavailableError
+from core.machine.order import StartOrder
 from core.machine.run_directory import create_run_directory
 from core.machine.supervision import hal_is_open, processes_of, running_instances
 from core.operation_log import LOGGER_NAME
 from tests.hal import fake_linuxcnc
+from tests.starter_double import StarterInAThread
 
 _FAILED_STARTS = Path(__file__).parent / "fixtures" / "mesa_failed_starts.json"
 """Aufgezeichnet mit dem echten Treiber und einer nachgebildeten Karte."""
+_ORDER = StartOrder(load_profile(Path(__file__).parents[2] / "profiles/sim.toml").document, "")
 
 
 class Stage:
@@ -43,20 +47,27 @@ class Stage:
     def __init__(self, directory: Path, caplog: pytest.LogCaptureFixture) -> None:
         self.directory = directory / "fake"
         self.runtime = directory / "runtime"
+        self.memory = directory / "memory"
         self._caplog = caplog
         self.controls: list[Control] = []
+        self.starter: StarterInAThread | None = None
+        """Der zur letzten Steuerung gehört."""
 
     def control(self, scenario: str = fake_linuxcnc.SERVE, *, timeout: float = 10.0) -> Control:
-        run_directory = create_run_directory(self.runtime)
-        ini = run_directory / "xoriancnc.ini"
-        ini.write_text("[EMC]\n", encoding="utf-8")
-        control = Control(
-            ini,
-            executable=fake_linuxcnc.install(self.directory, scenario),
-            startup_timeout_seconds=timeout,
+        self.starter = StarterInAThread(
+            self.runtime, self.memory, executable=fake_linuxcnc.install(self.directory, scenario)
         )
+        control = Control(_ORDER, self.starter, startup_timeout_seconds=timeout)
         self.controls.append(control)
         return control
+
+    @property
+    def script(self) -> subprocess.Popen[bytes]:
+        """Das Startskript des laufenden LinuxCNC."""
+        assert self.starter is not None and self.starter.starter is not None
+        script = self.starter.starter._script
+        assert script is not None
+        return script
 
     def connected(self, scenario: str = fake_linuxcnc.SERVE) -> Control:
         control = self.control(scenario)
@@ -267,7 +278,7 @@ def test_on_a_full_disk_the_cause_is_the_disk(
 
 def test_a_start_without_end_is_given_up(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     """Wird es nicht bereit, endet das Warten nach der Frist, und LinuxCNC wird abgebrochen."""
-    monkeypatch.setattr("core.machine.control._ORDERLY_END_SECONDS", 0.2)
+    monkeypatch.setattr("core.machine.starter.ORDERLY_END_SECONDS", 0.2)
     control = stage.control("wait 30", timeout=0.5)
     control.start()
 
@@ -287,15 +298,16 @@ def test_a_heavy_machine_gets_the_time_it_needs_to_brake() -> None:
     braking = 50.0 / (0.225 * 50.0)
     switched_off = braking + process._SHUT_DOWN_LIMIT_SECONDS
 
-    assert switched_off < control_module._ORPHANED_END_SECONDS
-    assert switched_off + 2.0 < control_module._ORDERLY_END_SECONDS
-    assert switched_off + 2.0 < control_module._PREVIOUS_INSTANCE_SECONDS
+    assert switched_off < starter_module.ORPHANED_END_SECONDS
+    assert switched_off + 2.0 < starter_module.ORDERLY_END_SECONDS
+    assert switched_off + 2.0 < starter_module.PREVIOUS_INSTANCE_SECONDS
     assert 2 * braking < commands._ANSWER_TIMEOUT_SECONDS
 
 
 def test_missing_linuxcnc_is_a_readable_cause(tmp_path: Path, no_other_linuxcnc: None) -> None:
     """Ohne LinuxCNC läuft der Service trotzdem und sagt, was fehlt."""
-    control = Control(tmp_path / "xoriancnc.ini", executable="no-such-linuxcnc")
+    starter = StarterInAThread(tmp_path, tmp_path / "memory", executable="no-such-linuxcnc")
+    control = Control(_ORDER, starter)
     control.start()
 
     with pytest.raises(SimulatorStartupError, match="nicht installiert"):
@@ -490,7 +502,7 @@ def test_linuxcnc_cleans_up_itself_after_a_frozen_machine_process(
     stage: Stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Wer gleich alles tötet, lässt den Echtzeitteil und eine Sperrdatei zurück."""
-    monkeypatch.setattr("core.machine.control._FROZEN_END_SECONDS", 0.2)
+    monkeypatch.setattr("core.machine.starter.FROZEN_END_SECONDS", 0.2)
     control = stage.connected("ready\nhang")
 
     assert _until(lambda: control.state == "failed", 2.0)
@@ -504,11 +516,9 @@ def test_linuxcnc_cleans_up_itself_after_a_frozen_machine_process(
 def test_without_its_start_script_linuxcnc_is_ended_all_the_same(stage: Stage) -> None:
     """Das Startskript räumt sonst auf. Fehlt es, liefe LinuxCNC ohne Aufsicht weiter."""
     control = stage.connected()
-    process = control._process
-    assert process is not None
-    machine_process = int((stage.directory / fake_linuxcnc.PID_FILE).read_text(encoding="utf-8"))
-    ini = str(control._ini_path)
-    assert machine_process in processes_of(ini, process.pid)
+    process, ini = stage.script, control.ini
+    assert ini is not None
+    assert stage.machine_process in processes_of(ini, process.pid)
 
     process.kill()
 
@@ -582,7 +592,7 @@ def test_never_starts_beside_a_foreign_linuxcnc(
     assert _until(lambda: process.pid in running_instances())
     # Nur der eigene Stellvertreter zählt, nicht ein LinuxCNC, das hier zufällig läuft.
     monkeypatch.setattr(
-        "core.machine.control.running_instances",
+        "core.machine.starter.running_instances",
         lambda: {pid: ini for pid, ini in running_instances().items() if pid == process.pid},
     )
     try:
@@ -617,7 +627,7 @@ def test_never_starts_beside_an_open_halrun(
     halrun = tmp_path / "halrun"
     halrun.write_text("#!/bin/sh\nwhile :; do sleep 0.05; done\n", encoding="utf-8")
     halrun.chmod(0o755)
-    monkeypatch.setattr("core.machine.control.hal_is_open", hal_is_open)
+    monkeypatch.setattr("core.machine.starter.hal_is_open", hal_is_open)
     with subprocess.Popen([str(halrun), "-U"]) as tidying:  # So räumt der Service selbst auf.
         is_counted = _until(hal_is_open, 0.3)
         tidying.kill()

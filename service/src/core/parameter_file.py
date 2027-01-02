@@ -5,8 +5,9 @@ Werkzeugwechsel und wartet jedes Mal, bis sie auf der Platte ist (``fdatasync`` 
 ``Interp::save_parameters``). Ist die Platte gerade beschäftigt, steht ``milltask`` so lange. Nach
 0,3 s schaltet dann die Freigabekette ab, und das Werkstück ist verloren (ADR-0024).
 
-Im Speicher kostet das Schreiben nichts. Auf die Platte bringt die Datei der Service, auf den
-niemand wartet.
+Im Speicher kostet das Schreiben nichts. Den Ordner dafür legt der Starter an
+(:mod:`core.machine.starter`), und der Service liest dort nur. Er bringt die Datei dann auf die
+Platte, denn auf ihn wartet niemand.
 
 SAFETY: Nach einem Abbruch schreibt LinuxCNC hinein, was es schon gelesen hatte. Ein nie erreichtes
 ``G92`` wäre sonst nach Not-Aus und Ausschalten des Rechners für immer der Nullpunkt. Neben der
@@ -26,7 +27,6 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -125,11 +125,12 @@ class ParameterFile:
         self._in_force = in_force
         self._measured_with = measured_with
         self._directory = folder_in_memory(stored, memory)
-        self._run_directory = self._directory
+        self._path: Path | None = None
         self._seen: object = None
         """Daran ist zu erkennen, ob sich seit dem letzten Blick etwas geändert hat."""
         self._content: bytes | None = None
-        """Steht so in ``_valid``."""
+        """Was gilt. So steht es auch in ``_valid``, außer dort war kein Platz."""
+        self._is_copy_behind = False
         self._saved: bytes | None = None
         # ``open`` und ``close`` kommen aus verschiedenen Threads, manchmal zugleich.
         self._lock = threading.Lock()
@@ -165,13 +166,13 @@ class ParameterFile:
         return self._not_followed or self._not_saved
 
     @property
-    def path(self) -> Path:
-        """Nenne die Datei, die LinuxCNC benutzt."""
-        return self._run_directory / self._stored.name
+    def path(self) -> Path | None:
+        """Nenne die Datei, die LinuxCNC benutzt. An der Maschine gehört sie einem anderen Konto."""
+        return self._path
 
     @property
     def _valid(self) -> Path:
-        """Dieselbe Datei mit den Nullpunkten, die gelten. Auch sie liegt im Speicher."""
+        """Dieselbe Datei mit den Nullpunkten, die gelten, in einem eigenen Ordner im Speicher."""
         return self._directory / _valid_name(self._stored)
 
     @property
@@ -186,7 +187,7 @@ class ParameterFile:
         SAFETY: A file with holes would mean zero point 0 for whatever is missing. The check would
         calculate with that, the machine with the real one.
         """
-        for path in (self.path, self._stored):
+        for path in filter(None, (self.path, self._stored)):
             try:
                 content = path.read_bytes()
             except FileNotFoundError:
@@ -203,24 +204,30 @@ class ParameterFile:
             return Notes.from_text(self._notes.path.read_bytes()) or Notes()
         return Notes()
 
-    def open(self, link: Path) -> None:
-        """Lege die Arbeitskopie an und verweise von ``link`` auf ihren Ordner."""
+    def prepare(self) -> bytes:
+        """Erinnere dich an das letzte Mal und nenne, womit LinuxCNC beginnen soll."""
         with self._lock:
             self._recall()
             try:
-                self._fill_memory()
+                self._directory.mkdir(mode=0o700, exist_ok=True)
+                # In diesem Ordner darf jeder etwas anlegen.
+                found = self._directory.lstat()
+                if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+                    raise PermissionError(f"{self._directory} gehört jemand anderem")
+                return self._begin_with()
             except OSError as error:
-                # Lieber so als gar nicht: Dann ist es wie ohne Arbeitskopie.
-                _LOGGER.warning(
-                    "Die Nullpunkte bleiben auf der Platte (%s). Stockt sie, schaltet sich die "
-                    "Maschine ab.",
-                    error,
-                )
-                self._directory = self._run_directory = self._stored.parent
+                # Lieber so als gar nicht: Dann steht auf der Platte erst am Ende, was gilt.
+                _LOGGER.warning("Die Nullpunkte lassen sich nicht zwischenspeichern (%s).", error)
+                self._directory = self._stored.parent
+                return self._begin_with()
+
+    def open(self, place: Path) -> None:
+        """Folge ab jetzt der Datei, die LinuxCNC in den Ordner ``place`` schreibt."""
+        with self._lock:
+            self._path = place / self._stored.name
             self._leave_a_mark()
-            link.unlink(missing_ok=True)
-            link.symlink_to(self._run_directory, target_is_directory=True)
-            self.read()
+            self._follow()
+            self._save()
             for work, seconds in (
                 (self._follow, _LOOK_EVERY_SECONDS),
                 # SAFETY: On its own. A disk that hangs must not keep the valid copy from following.
@@ -252,45 +259,36 @@ class ParameterFile:
             for thread in self._threads:
                 thread.join()
             self._threads.clear()
-            followed, saved = self._follow(), self._save(last=True)
+            followed, saved = self._follow(), self._save()
             if followed and saved:
                 if self._is_ready or not self._lost_power:  # Sonst hat noch niemand davon gehört.
                     self._left_open.unlink(missing_ok=True)
                 if self._has_copy:
                     shutil.rmtree(self._directory, ignore_errors=True)
 
-    def _fill_memory(self) -> None:
+    def _begin_with(self) -> bytes:
+        """Lies, was zuletzt galt, und bringe es auf die Platte, falls es dort noch fehlt."""
         self._stored.parent.mkdir(parents=True, exist_ok=True)
-        self._directory.mkdir(mode=0o700, exist_ok=True)
-        # In diesem Ordner darf jeder etwas anlegen.
-        found = self._directory.lstat()
-        if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
-            raise PermissionError(f"{self._directory} gehört jemand anderem")
         # Kam der vorige Service nicht mehr zum Sichern, liegt hier noch eine Datei, und sie ist die
         # neuere. Unvollständig oder gar nicht da, zählt die von der Platte.
-        source = self._stored
         if _is_usable(self._valid):
-            source = self._valid
-            # SAFETY: First to the disk, then away with it. If there is no room in the memory below,
-            # LinuxCNC works on the disk, and by the next start this copy would be an old one.
+            content = self._valid.read_bytes()
+            # SAFETY: First to the disk, then away with it. Otherwise this copy would be an old one
+            # by the next start.
             with suppress(OSError):
-                _write(self._stored, source.read_bytes())
-                source.unlink()
-                source = self._stored
-        if source.exists() and not _is_usable(source):
+                _write(self._stored, content)
+                self._valid.unlink()
+            return content
+        if not self._stored.exists():
+            return b""
+        if not _is_usable(self._stored):
             # SAFETY: LinuxCNC would take 0 for whatever is missing.
-            raise StoredParametersError(source)
-        # SAFETY: Every run has its own directory. After a crash of the service LinuxCNC still ends,
-        # and then it writes once more what it has read ahead. That must not reach this file.
-        self._run_directory = Path(tempfile.mkdtemp(prefix="run-", dir=self._directory))
-        if source.exists():
-            shutil.copyfile(source, self.path)
-        self._follow()
-        self._save()
+            raise StoredParametersError(self._stored)
+        return self._stored.read_bytes()
 
     @property
     def _has_copy(self) -> bool:
-        """Melde, ob LinuxCNC im Speicher schreibt. Sonst schreibt es selbst auf die Platte."""
+        """Melde, ob das, was gilt, auch im Speicher liegt. Dort übersteht es einen Absturz."""
         return self._directory != self._stored.parent
 
     def _repeat(self, work: Callable[[], bool], seconds: float) -> None:
@@ -299,17 +297,20 @@ class ParameterFile:
 
     def _follow(self) -> bool:
         """Halte fest, was jetzt gilt, falls sich etwas geändert hat. Melde, ob das ging."""
+        path = self.path
+        if path is None:
+            return True
         try:
-            stamp, (offsets, finished) = self.path.stat(), self._in_force()
+            stamp, (offsets, finished) = path.stat(), self._in_force()
             seen = (offsets, finished, stamp.st_ino, stamp.st_mtime_ns, stamp.st_size)
             if seen == self._seen and not self.zero_points.is_behind:
                 return True
-            content = _corrected(self.path.read_bytes(), offsets)
+            content = _corrected(path.read_bytes(), offsets)
             self._notice(content, finished)
-            if content != self._content:
-                if self._has_copy:
-                    _replace(self._valid, content)
+            if content != self._content or self._is_copy_behind:
+                # Zuerst das hier: Auf die Platte kommt es auch, wenn im Speicher kein Platz ist.
                 self._content = content
+                self._keep_copy(content)
             self._seen = seen
         except FileNotFoundError:
             pass  # LinuxCNC hat noch keine geschrieben.
@@ -320,14 +321,31 @@ class ParameterFile:
         self._not_followed = None
         return True
 
-    def _save(self, *, last: bool = False) -> bool:
+    def _keep_copy(self, content: bytes) -> None:
+        """Lege im Speicher ab, was gilt.
+
+        SAFETY: Or nothing at all. After a crash this copy counts as the newer one, and an old one
+        would take back what has reached the disk meanwhile.
+        """
+        if not self._has_copy:
+            return
+        self._is_copy_behind = True
+        try:
+            _replace(self._valid, content)
+        except OSError:
+            with suppress(OSError):
+                self._valid.unlink(missing_ok=True)
+            raise
+        self._is_copy_behind = False
+
+    def _save(self) -> bool:
         """Bringe auf die Platte, was gilt. Melde, ob sie auf dem Stand ist."""
         if not self._is_ready:
             return True
         with self._saving:
             content = self._content
             try:
-                if content is not None and content != self._saved and (self._has_copy or last):
+                if content is not None and content != self._saved:
                     _write(self._stored, content)
                     self._saved = content
                 for kept in (self._known, self._history, self._notes):
@@ -366,7 +384,11 @@ class ParameterFile:
         self._notes.saved = None if found is None else Notes.from_text(found)
         notes = self._notes.saved or Notes()
         self.notes.recall(notes)
-        self.notes.change(measured_with=self._measured_with, is_from_older=False)
+        self.notes.change(measured_with=self._measured_with, is_from_older=False, is_restored=False)
+        if notes.is_restored:
+            # SAFETY: The backup may be weeks old. Since then somebody has clamped another part.
+            self.notes.change(**_MEASURED_ON_THE_TABLE)
+            return "restored"
         if notes.is_from_older:
             # SAFETY: He went back to the older version, chose G55 there and came back. The zero
             # points of the day of the update were in force again, without a word (B-309).

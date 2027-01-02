@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import stat
 import tempfile
 from contextlib import suppress
@@ -54,7 +55,8 @@ def load_or_create_key(directory: Path) -> str:
     key = secrets.token_urlsafe(32)
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        directory.chmod(0o700)
+        if directory != _IN_MEMORY:  # Den legt systemd an, und hindurch muss auch das Fenster.
+            directory.chmod(0o700)
         _write(directory / _KEY_FILE, json.dumps({"boot_id": boot, "key": key}))
     except OSError as error:
         reason = f"nicht in {directory} ablegen: {error.strerror}."
@@ -92,10 +94,11 @@ def login_message(key: str) -> str:
     return json.dumps(login)
 
 
-def write_start_page(directory: Path, address: str, key: str) -> Path:
+def write_start_page(directory: Path, address: str, key: str, group: str | None = None) -> Path:
     """Schreibe die Seite, die ein Browserfenster mit dem Schlüssel zur Oberfläche schickt.
 
-    So steht der Schlüssel nicht auf der Kommandozeile des Browsers, die jeder lesen kann.
+    So steht der Schlüssel nicht auf der Kommandozeile des Browsers, die jeder lesen kann. Außer
+    diesem Konto darf sie nur ``group`` lesen.
     """
     target = html.escape(operator_link(address, key))
     text = (
@@ -103,11 +106,19 @@ def write_start_page(directory: Path, address: str, key: str) -> Path:
         f'<meta http-equiv="refresh" content="0; url={target}">\n</html>\n'
     )
     page = directory / _START_PAGE
+    is_there = False
     with suppress(OSError, UnicodeDecodeError):
-        if page.read_text(encoding="utf-8") == text:
-            return page  # Nach einem Absturz ist vielleicht kein Platz mehr, sie neu zu schreiben.
+        # Nach einem Absturz ist vielleicht kein Platz mehr, sie neu zu schreiben.
+        is_there = page.read_text(encoding="utf-8") == text
     try:
-        _write(page, text)
+        if not is_there:
+            _write(page, text)
+        if group is not None:
+            # SAFETY: First whom it belongs to, then who may read it. Never the other way round.
+            shutil.chown(page, group=group)
+            page.chmod(0o640)
+    except LookupError as error:
+        raise AccessKeyError(f"Die Gruppe {group} für die Startseite gibt es nicht.") from error
     except OSError as error:
         raise AccessKeyError(
             f"Die Startseite lässt sich nicht in {directory} ablegen: {error.strerror}."

@@ -511,7 +511,7 @@ def test_the_guide_names_every_part_that_is_already_loaded(
     repository_root: Path, tmp_path: Path, board: str
 ) -> None:
     """LinuxCNC lädt keinen zweimal. Wer eigene Zeilen schreibt, muss wissen, welche fehlen."""
-    guide = (repository_root / "docs/service/kiosk-betrieb.md").read_text(encoding="utf-8")
+    guide = (repository_root / "docs/service/installation.md").read_text(encoding="utf-8")
     (names,) = re.findall(r"LinuxCNC lädt keinen Baustein zweimal\.(.*?)\n\n", guide, re.DOTALL)
     free = 9 if board == "7i96s" else 15
     both = {"probe": probe(closed(free)), "toolsetter": toolsetter(closed(free + 1))}

@@ -8,6 +8,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -67,9 +68,9 @@ class Rig:
 
     @property
     def ini(self) -> Path:
-        configuration = self.runtime.generated_configuration
-        assert configuration is not None
-        return configuration.ini_path
+        ini = self.runtime.ini
+        assert ini is not None
+        return Path(ini)
 
     @property
     def activity(self) -> str:
@@ -194,9 +195,10 @@ class Rig:
 
     def load_program(self, text: str) -> None:
         """Lade ein Programm."""
-        path = self.directory / "program.ngc"
-        path.write_text(text, encoding="utf-8")
-        self.accept("program.load", name=path.name, path=str(path))
+        source = self.directory / "program.ngc"
+        copy = self.runtime.run_copies.create(source.name, text.encode("utf-8"), source)
+        self.accept("program.load", name=copy.name, path=str(copy.path))
+        self.runtime.run_copies.keep_only(copy)
 
     def start_program(self, text: str = LONG_PROGRAM) -> None:
         """Lade und starte ein Programm."""
@@ -292,3 +294,13 @@ def _profile(
     path = directory / "sim.toml"
     path.write_text(source, encoding="utf-8")
     return load_profile(path)
+
+
+def start_script(ini: Path) -> int:
+    """Nenne die Nummer des Startskripts von LinuxCNC. Gestartet hat es der Starter."""
+    for entry in Path("/proc").iterdir():
+        with suppress(OSError):
+            arguments = (entry / "cmdline").read_bytes().split(b"\0")
+            if arguments[-3:-1] == [b"-r", os.fsencode(ini)]:
+                return int(entry.name)
+    raise AssertionError(f"Zu {ini} läuft kein Startskript")

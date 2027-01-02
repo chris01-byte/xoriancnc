@@ -34,7 +34,7 @@ from core.preview.job import (
 from core.preview.service import Preview, PreviewOutdatedError, Purpose
 from core.program_runner import MachineBasis
 from core.program_store import ProgramStore
-from core.run_copy import RunCopies
+from core.run_copy import CopyFolder, RunCopies
 from core.state_machine import (
     COORDINATE_SYSTEMS,
     KEEPS_THE_CHECK_VALID,
@@ -130,6 +130,7 @@ class FakeMachineControl:
         """Womit LinuxCNC rechnet."""
         self.tool_file = b""
         self._memory = tempfile.TemporaryDirectory()
+        self.run_copies = RunCopies(CopyFolder(Path(self._memory.name)))
         self.positions: dict[AxisName, float] = {"x": x, "y": 100.0, "z": -50.0}
         self.limits = {
             axis: {"min": False, "max": False, "home": False} for axis in ("x", "y", "z")
@@ -235,10 +236,6 @@ class FakeMachineControl:
 
     def position(self) -> Mapping[AxisName, float]:
         return self.positions
-
-    @property
-    def run_copies(self) -> RunCopies:
-        return RunCopies(lambda: Path(self._memory.name))
 
     @property
     def machine(self) -> Mapping[str, object] | None:

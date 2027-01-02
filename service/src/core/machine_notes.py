@@ -116,6 +116,8 @@ class Notes:
     """Und was sich dabei als falsch herausgestellt hat, je Punkt."""
     is_from_older: bool = False
     """Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gilt, was sie hinterließ."""
+    is_restored: bool = False
+    """Alles hier stammt aus einer Sicherung (:mod:`core.backup`)."""
 
     @property
     def last_tools(self) -> tuple[int, ...]:
@@ -182,6 +184,7 @@ class Notes:
                 for name, correction in document.get("corrections", {}).items()
             },
             document.get("is_from_older") is True,
+            document.get("is_restored") is True,
         )
 
 

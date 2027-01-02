@@ -1545,11 +1545,38 @@ def test_a_line_that_only_looks_like_it_is_passed_on(line: str) -> None:
     assert ("mdi", line) in bench.machine.calls
 
 
+@pytest.mark.parametrize(
+    "path", ["/etc/passwd", "/programs/../etc/passwd", "/programs", "/programs2/x.ngc", "x.ngc"]
+)
+def test_linuxcnc_opens_nothing_but_run_copies(path: str) -> None:
+    """# SAFETY: Den Pfad nennt der Service, und der ist von außen zu erreichen (ADR-0033)."""
+    bench = Bench().ready().homed()
+
+    response = bench.request("program.load", name="x.ngc", path=path)
+
+    assert response["reason"] == "invalid_params"
+    assert not [call for call in bench.machine.calls if call[0] == "program_open"]
+
+
+def test_a_program_with_a_blocked_command_never_starts() -> None:
+    """# SAFETY: Der Startdialog sagt es längst. Das hier gilt für den, der den Service übernommen
+    hat und den Maschinenprozess direkt fragt."""
+    bench = Bench().ready().homed()
+    path = "/programs/blocked/a1/part.ngc"
+    bench.machine.programs[path] = PART
+    assert bench.request("program.load", name="part.ngc", path=path)["status"] == "accepted"
+
+    response = bench.request("program.start")
+
+    assert response["reason"] == "start_blocked"
+    assert bench.activity == "idle"
+
+
 def test_a_value_that_linuxcnc_cannot_take_is_only_a_refusal() -> None:
     """# SAFETY: Ein Python-Fehler im Kommando hat früher die ganze Steuerung beendet."""
     bench = Bench().ready().homed()
 
-    response = bench.request("program.load", name="part.ngc", path="/" + "ü" * 200)
+    response = bench.request("program.load", name="part.ngc", path="/programs/" + "ü" * 200)
 
     assert response["reason"] == "not_executed"
     assert bench.events("control_failed") == []
@@ -2628,8 +2655,8 @@ def test_an_interrupted_run_is_remembered_until_somebody_has_looked(fault: bool)
     bench.run_until("idle")
     assert _was_interrupted(bench) is True
 
-    bench.machine.programs["/next.ngc"] = PART
-    bench.request("program.load", name="next.ngc", path="/next.ngc")
+    bench.machine.programs["/programs/next.ngc"] = PART
+    bench.request("program.load", name="next.ngc", path="/programs/next.ngc")
     assert (bench.program["state"], _was_interrupted(bench)) == ("loaded", True)
 
     for depth, confirmed in ((-20.0, False), (-19.0, False), (-5.0, True)):

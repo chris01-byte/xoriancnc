@@ -14,6 +14,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import PurePath
 from types import ModuleType
 from typing import Protocol
 
@@ -110,6 +111,7 @@ class MachineProcess:
         resting_speed: float,
         probe: ProbeSetup | None = None,
         *,
+        programs: PurePath,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -137,6 +139,7 @@ class MachineProcess:
             probe or ProbeSetup(),
             fastest_mm_s,
             self._outbox.append,
+            programs,
         )
         self._inbox: deque[dict[str, object]] = deque()
         self._stop_requested = False

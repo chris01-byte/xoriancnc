@@ -18,7 +18,6 @@ from typing import cast
 from config.inputs import uses_by_input
 from config.profile import MachineProfile, SwitchHoming
 from core.configuration import (
-    PARAMETER_DIRECTORY,
     PARAMETER_FILE_NAME,
     GeneratedConfiguration,
     default_runtime_directory,
@@ -39,9 +38,13 @@ from core.machine.control import (
     Control,
     ControlFailure,
     ControlUnavailableError,
+    InstalledStarter,
+    OwnStarter,
+    StarterAccess,
 )
 from core.machine.offsets import Offsets
-from core.machine.run_directory import create_run_directory
+from core.machine.order import StartOrder
+from core.machine.run_directory import RUNS_DIRECTORY, create_run_directory
 from core.machine_data import measured_with
 from core.machine_notes import MachineNotes
 from core.modbus import (
@@ -53,7 +56,7 @@ from core.modbus import (
     SpindleTelemetryPoller,
 )
 from core.operation_log import FaultLog, record
-from core.parameter_file import ParameterFile
+from core.parameter_file import ParameterFile, folder_in_memory
 from core.preview.job import StartState, Vector
 from core.program_runner import MachineBasis
 from core.run_copy import RunCopies
@@ -134,9 +137,11 @@ class SimulatorRuntime:
         tool_table_store: ToolTableStore | None = None,
         telemetry_source: ModbusRegisterSource | None = None,
         custom_hal: Sequence[str] = (),
+        starter_socket: Path | None = None,
     ) -> None:
         """``runtime_directory`` ist für die Laufordner, ``data_directory`` für alles, was an der
-        Maschine eingerichtet ist (ADR-0030). Ohne Angabe ist es derselbe."""
+        Maschine eingerichtet ist (ADR-0030). Ohne Angabe ist es derselbe. Mit ``starter_socket``
+        gehört LinuxCNC einem anderen Konto, und die Laufordner liegen dort (ADR-0033)."""
         if startup_timeout_seconds <= 0:
             message = "startup_timeout_seconds must be greater than zero."
             raise ValueError(message)
@@ -147,8 +152,17 @@ class SimulatorRuntime:
             in_force=self._in_force,
             measured_with=measured_with(profile),
         )
-        self._executable = executable
         self._custom_hal = custom_hal
+        self._starter: StarterAccess = (
+            OwnStarter(
+                self._runtime_directory,
+                folder_in_memory(self._runtime_directory / RUNS_DIRECTORY),
+                executable=executable,
+                extra_hal=custom_hal,
+            )
+            if starter_socket is None
+            else InstalledStarter(starter_socket)
+        )
         self._obstacle = profile.obstacle
         self._tool_table_snapshot = ToolTableSnapshot(0, ())
         if tool_table_store is not None:
@@ -159,11 +173,12 @@ class SimulatorRuntime:
                 # an empty table would look as if there had never been a length.
                 self._obstacle = self._obstacle or str(error)
         self._startup_timeout_seconds = startup_timeout_seconds
-        self._generated: GeneratedConfiguration | None = None
         self._control: Control | None = None
         self._start_failure: ControlFailure | None = None
         self._stopped = False
         self._faults = FaultLog(_LOGGER)
+        self.run_copies = RunCopies(_CopyPlace(self))
+        """Legt Laufkopien dort an, wo LinuxCNC sie öffnen darf."""
         modbus_profile = profile.spindle.modbus
         if modbus_profile is None:
             self._telemetry_poller: SpindleTelemetryPoller | None = None
@@ -180,28 +195,39 @@ class SimulatorRuntime:
     # ---- Lebenslauf --------------------------------------------------------------------------
 
     @property
-    def generated_configuration(self) -> GeneratedConfiguration | None:
-        """Gib die zuletzt generierte Konfiguration zurück."""
-        return self._generated
+    def ini(self) -> str | None:
+        """Nenne die INI, mit der LinuxCNC läuft oder zuletzt lief."""
+        return self._control.ini if self._control is not None else None
 
-    def generate(self) -> GeneratedConfiguration:
-        """Lege einen neuen Laufordner an, ohne LinuxCNC zu starten."""
+    def generate(self, directory: Path | None = None) -> GeneratedConfiguration:
+        """Schreibe die Dateien, ohne LinuxCNC zu starten, nach ``directory`` oder in einen eigenen
+        Laufordner.
+
+        Das ist zum Nachsehen und für die Prüfung vor einem Profilwechsel oder Update. Im Betrieb
+        schreibt sie der Starter.
+        """
+        order = self._order()
+        return generate_machine_configuration(
+            self._profile,
+            directory or create_run_directory(self._runtime_directory),
+            order.tool_table,
+            # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
+            [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
+            order.last_tools,
+        )
+
+    def _order(self, parameters: bytes = b"") -> StartOrder:
+        """Fasse zusammen, womit LinuxCNC beginnen soll."""
         if self._obstacle is not None:
             raise SimulatorRuntimeError(self._obstacle)
-        # Die eigenen Zeilen des Rechners nennen Pins der Karte. Im Simulator gibt es sie nicht.
         notes = self._parameters.stored_notes()
-        self._generated = generate_machine_configuration(
-            self._profile,
-            create_run_directory(self._runtime_directory),
-            self._tool_table_snapshot,
-            [*(read_custom_hal() if self._profile.has_card else ()), *self._custom_hal],
-            notes.tool_deviations,
-            notes.maybe_in(
-                None if self._profile.probe is None else self._profile.probe.tool,
-                is_real=self._profile.has_card,
-            ),
+        probe = None if self._profile.probe is None else self._profile.probe.tool
+        return StartOrder(
+            self._profile.document,
+            self._tool_table_snapshot.as_linuxcnc_file(notes.tool_deviations),
+            notes.maybe_in(probe, is_real=self._profile.has_card),
+            parameters.decode("utf-8"),
         )
-        return self._generated
 
     @property
     def control_state(self) -> ControlState:
@@ -223,12 +249,11 @@ class SimulatorRuntime:
             message = "Every runtime starts its control only once."
             raise SimulatorRuntimeError(message)
         try:
-            generated = self._generated or self.generate()
+            self._order()  # Lieber gleich ablehnen, bevor sich etwas ändert.
             _require_linuxcnc_module()
-            self._parameters.open(generated.runtime_directory / PARAMETER_DIRECTORY)
             self._control = Control(
-                generated.ini_path,
-                executable=self._executable,
+                self._order(self._parameters.prepare()),
+                self._starter,
                 startup_timeout_seconds=self._startup_timeout_seconds,
                 silent_after_seconds=release_timing(self._profile).silent_after,
             )
@@ -238,6 +263,7 @@ class SimulatorRuntime:
                 self._control.stop()  # sonst wartete die nächste Zeile auf einen Start ohne Ende
             else:
                 self._control.start()
+            self._parameters.open(self._control.wait_until_launched())
             self._control.wait_until_connected()
             self._parameters.control_is_ready()
         except Exception as error:
@@ -271,15 +297,20 @@ class SimulatorRuntime:
         if self._telemetry_poller is not None:
             self._telemetry_poller.stop()
 
+    @property
+    def running_control(self) -> Control:
+        """Nenne die Steuerung, falls es eine gibt."""
+        if self._control is None:
+            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+        return self._control
+
     # ---- Kommandos ---------------------------------------------------------------------------
 
     def request(
         self, name: str, params: Mapping[str, object], sent_at: float | None = None
     ) -> Future[Answer]:
         """Schicke dem Maschinenprozess ein Kommando, siehe ``Control.request``."""
-        if self._control is None:
-            raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
-        return self._control.request(name, params, sent_at)
+        return self.running_control.request(name, params, sent_at)
 
     @property
     def tools(self) -> ToolsInUse:
@@ -296,16 +327,9 @@ class SimulatorRuntime:
         return self._control.tools if self._control is not None else None
 
     def write_tool_file(self, content: bytes) -> bytes:
-        """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt.
-
-        Laden muss sie danach der Maschinenprozess.
-        """
-        path = (self._generated or self.generate()).tool_table_path
-        previous = path.read_bytes()
-        new = path.with_suffix(".new")
-        new.write_bytes(content)
-        new.replace(path)
-        return previous
+        """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt, siehe
+        ``Control.replace_tool_file``."""
+        return self.running_control.replace_tool_file(content)
 
     def drain_events(self) -> list[dict[str, object]]:
         """Liefere Ausfälle und Meldungen des Maschinenprozesses genau einmal."""
@@ -537,11 +561,6 @@ class SimulatorRuntime:
     # ---- Vorschau und Startprüfung -------------------------------------------------------------
 
     @property
-    def run_copies(self) -> RunCopies:
-        """Der Platz für Laufkopien, im Speicher neben der Parameterdatei."""
-        return RunCopies(lambda: self._parameters.path.parent)
-
-    @property
     def parameters_version(self) -> int:
         """Zähle die Änderungen an Nullpunkten."""
         return self._parameters.version
@@ -615,8 +634,23 @@ class SimulatorRuntime:
             run_interrupted=cast(bool, machine["run_interrupted"]),
             finished_command=machine["finished_command"],
             tool_told=cast(bool, machine["tool_told"]),
-            ini=self._generated.ini_path.read_bytes() if self._generated is not None else b"",
+            ini=b"" if self.ini is None else Path(self.ini).read_bytes(),
         )
+
+
+class _CopyPlace:
+    """Reicht Laufkopien an den Starter weiter."""
+
+    def __init__(self, runtime: SimulatorRuntime) -> None:
+        self._runtime = runtime
+
+    def put(self, name: str, content: bytes) -> Path:
+        """Lass eine anlegen."""
+        return self._runtime.running_control.put_program(name, content)
+
+    def forget(self, path: Path) -> None:
+        """Lass sie entfernen."""
+        self._runtime.running_control.forget_program(path)
 
 
 def _vector(position: object) -> Vector:

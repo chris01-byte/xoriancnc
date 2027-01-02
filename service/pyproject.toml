@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xoriand"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Machine-Service for XorianCNC"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -28,7 +28,8 @@ dev = [
 testpaths = ["tests"]
 # Scheitert ein Test, zeigt er damit auch die Ausgaben von LinuxCNC und dem Maschinenprozess.
 log_level = "INFO"
-pythonpath = ["src"]
+# In ../deploy liegen die Installation und das Fenster am Rechner.
+pythonpath = ["src", "../deploy"]
 markers = [
   "linuxcnc: requires an installed LinuxCNC executable and Python module",
 ]
@@ -42,6 +43,9 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["xoriand"]
+
+[tool.setuptools.dynamic]
+version = { attr = "xoriand.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -7,6 +7,7 @@ Echtzeitteil wirkt, prüft ``test_release_chain.py``.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
+from pathlib import PurePath
 
 from api.schemas import ApiSchemaValidator
 from core.machine.homing_watch import HomingRoom, HomingSample
@@ -27,6 +28,7 @@ HOMING_ROOMS = {
     for axis in AXES
 }
 
+PROGRAMS = PurePath("/programs")
 PROGRAM = "/programs/part.ngc"
 
 
@@ -342,6 +344,7 @@ class Bench:
             Timing(0.3),
             resting_speed,
             probe,
+            programs=PROGRAMS,
             clock=self.clock,
             sleep=self.clock.sleep,
         )

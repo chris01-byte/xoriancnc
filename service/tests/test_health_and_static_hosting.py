@@ -16,7 +16,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.machine.control import ControlFailure
 from tests.fakes import FakeMachineControl, FakeService
-from tests.visitors import ACCESS_KEY, operator, websocket_url
+from tests.visitors import ACCESS_KEY, log_in, operator, websocket_url
 
 
 def test_health_is_ready_only_with_a_running_control() -> None:
@@ -126,6 +126,36 @@ def test_health_counts_the_windows_that_could_stop_the_machine() -> None:
             await server.close()
 
     assert asyncio.run(asyncio.wait_for(scenario(), 10)) == [0, 1]
+
+
+def test_health_knows_the_screen_of_the_machine() -> None:
+    """# SAFETY: Ein Update verließe sich sonst auf irgendein zweites Fenster, und der Bildschirm
+    der Maschine bliebe leer."""
+
+    async def scenario() -> None:
+        server = StatusWebSocketServer(
+            FakeService(), ApiSchemaValidator(), access_key=ACCESS_KEY, port=0
+        )
+        await server.start()
+        address = f"http://127.0.0.1:{server.bound_port}/api/v1/health"
+        try:
+            async with ClientSession() as http:
+
+                async def seen() -> tuple[int, bool]:
+                    health = await (await http.get(address)).json()
+                    return health["operators"], health["has_screen"]
+
+                async with operator(websocket_url(server)):
+                    assert await seen() == (1, False)
+                    agent = "Mozilla/5.0 (X11; Linux x86_64) Chrome/134.0.0.0 XorianScreen"
+                    async with connect(websocket_url(server), user_agent_header=agent) as screen:
+                        assert await seen() == (1, False), "Noch nicht angemeldet."
+                        await log_in(screen)
+                        assert await seen() == (2, True)
+        finally:
+            await server.close()
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 def test_health_does_not_count_a_window_that_hangs(monkeypatch: pytest.MonkeyPatch) -> None:

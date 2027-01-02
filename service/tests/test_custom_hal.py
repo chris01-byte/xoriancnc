@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 
@@ -29,12 +28,9 @@ def file(tmp_path: Path) -> Path:
     return path
 
 
-def test_the_file_of_root_is_taken_as_it_is(file: Path, caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO)
-
+def test_the_file_of_root_is_taken_as_it_is(file: Path) -> None:
     assert Path("/etc/xoriancnc/custom.hal") == CUSTOM_HAL_FILE
     assert read_custom_hal(file, owner=os.getuid()) == _LINES
-    assert "Eigene HAL-Zeilen" in caplog.text
 
 
 def test_without_the_file_there_is_nothing_to_add(tmp_path: Path) -> None:

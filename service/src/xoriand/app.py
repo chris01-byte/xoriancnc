@@ -16,6 +16,7 @@ from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -37,6 +38,7 @@ from config.profile import (
     ProfileValidationError,
     load_profile,
 )
+from core.backup import decide, finish_restore, unpack, write_backup
 from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
 from core.errors import CommandRejectedError, SimulatorRuntimeError, plain_reason
@@ -67,8 +69,11 @@ from core.state_machine import (
     RejectionReason,
     check_restart,
 )
+from core.sticks import Sticks
 from core.tool_table import ToolTableError, ToolTableStore
+from xoriand.backups import ServiceBackups, stored_origin, told
 from xoriand.lifesign import give_lifesigns
+from xoriand.release import RELEASE_FILE, failed_update, release_of
 
 _LOGGER = logging.getLogger("xoriand.supervisor")
 _Result = TypeVar("_Result")
@@ -77,7 +82,9 @@ _Result = TypeVar("_Result")
 _UNKNOWN_PROFILE = "unbekannt"
 _UNKNOWN_MACHINE = MachineIdentity("", is_simulated=False)
 
-# So heißt der eingerichtete Dienst (deploy/systemd), und hier steht, zu welchem dieser Prozess
+_STREAM = Path("-")
+
+# So heißt der eingerichtete Dienst (deploy/system), und hier steht, zu welchem dieser Prozess
 # gehört.
 _OWN_UNIT = "xoriand.service"
 _CONTROL_GROUPS = Path("/proc/self/cgroup")
@@ -104,25 +111,49 @@ async def run_service(
     lan_access_config_path: Path = DEFAULT_CONFIGURATION,
     *,
     is_by_hand: bool = False,
-) -> None:
-    """Starte API und UI, danach im Hintergrund die Steuerung.
+    starter_socket: Path | None = None,
+    screen_group: str | None = None,
+) -> bool:
+    """Starte API und UI, danach im Hintergrund die Steuerung. Melde am Ende, ob der Service gleich
+    noch einmal starten soll.
 
     ``profile_path`` ist die genannte Profildatei. ``is_by_hand`` heißt, dass jemand den Service
-    selbst gestartet hat und nicht als eingerichteten Dienst.
+    selbst gestartet hat und nicht als eingerichteten Dienst. Mit ``starter_socket`` gehört LinuxCNC
+    einem anderen Konto. Die Startseite darf auch ``screen_group`` lesen: Darunter läuft das Fenster
+    am Rechner (ADR-0033).
     """
+    # Zuerst das: Danach ist schon etwas davon geöffnet.
+    restored, problem = _finish_restore(_data_root())
     operation_log = OperationLog(default_log_directory())
     operation_log.start()
     try:
-        await _run_with_log(
+        if problem is not None:
+            record("state", "error", problem)
+        return await _run_with_log(
             operation_log,
             profile_path,
             runtime_directory,
             ui_directory,
             lan_access_config_path,
             is_by_hand,
+            starter_socket,
+            screen_group,
+            restored,
         )
     finally:
         operation_log.close()
+
+
+def _finish_restore(root: Path) -> tuple[Mapping[str, str] | None, str | None]:
+    """Tausche die Daten, falls jemand eine Sicherung zurückspielt. Nenne sie und was schiefging.
+
+    SAFETY: Whatever happens, the service has to start. Without it the machine has no screen that
+    says what is wrong.
+    """
+    try:
+        return finish_restore(root), None
+    except OSError as error:
+        return None, f"Die Sicherung ließ sich nicht zurückspielen. {plain_reason(error)}"
 
 
 async def _run_with_log(
@@ -132,7 +163,10 @@ async def _run_with_log(
     ui_directory: Path | None,
     lan_access_config_path: Path,
     is_by_hand: bool,
-) -> None:
+    starter_socket: Path | None,
+    screen_group: str | None,
+    restored: Mapping[str, str] | None,
+) -> bool:
     profile_store = ProfileStore(program_file=_default_profile_path(), is_by_hand=is_by_hand)
     profile = _active_profile(profile_store, profile_path)
     selected_ui_directory = _resolve_ui_directory(ui_directory)
@@ -148,8 +182,22 @@ async def _run_with_log(
         preview_service=preview_service,
         look_again=partial(_active_profile, profile_store, profile_path),
         is_settled=lambda: not profile_store.what_is_undecided(profile_path),
+        starter_socket=starter_socket,
     )
+    if restored is not None:
+        supervisor.tell_what_is_restored(restored)
+    failed = failed_update(_places(RELEASE_FILE))
+    if failed is not None:
+        supervisor.tell_that_the_update_failed(failed)
     profile_manager = ProfileManager(profile_store, supervisor)
+    release = release_of(_places(RELEASE_FILE))
+    stop_requested, begins_anew = asyncio.Event(), asyncio.Event()
+
+    def start_again() -> None:
+        begins_anew.set()
+        stop_requested.set()
+
+    backups = ServiceBackups(_data_root(), release, supervisor, profile_store, start_again)
     server = StatusWebSocketServer(
         supervisor,
         schema_validator,
@@ -161,16 +209,29 @@ async def _run_with_log(
         profile_manager=profile_manager,
         operation_log=operation_log,
         static_directory=selected_ui_directory,
+        release=release,
+        # Mit einem eigenen Ordner für die Laufdateien lägen die Daten an zwei Orten. Das gibt es
+        # nur beim Entwickeln.
+        backups=backups if runtime_directory is None else None,
+        sticks=Sticks(),
     )
-    stop_requested = asyncio.Event()
-    _install_signal_handlers(asyncio.get_running_loop(), stop_requested)
+
+    def end_if_the_machine_is_off() -> None:
+        if supervisor.may_end_now():
+            stop_requested.set()
+
+    _install_signal_handlers(
+        asyncio.get_running_loop(), stop_requested.set, end_if_the_machine_is_off
+    )
     lifesigns = asyncio.create_task(give_lifesigns())
     try:
         # SAFETY: The port comes first. A second service fails here, before its LinuxCNC start
         # script could terminate the LinuxCNC of the first one.
         await server.start()
         try:
-            start_page = write_start_page(access_directory, server.address, access_key)
+            start_page = write_start_page(
+                access_directory, server.address, access_key, screen_group
+            )
             record("access", "info", f"Startseite für ein Browserfenster am Rechner: {start_page}")
         except AccessKeyError as error:
             # SAFETY: A full disk must not cost the machine its screen.
@@ -190,6 +251,7 @@ async def _run_with_log(
         await server.close()
         await preview_service.close()
         lifesigns.cancel()
+    return begins_anew.is_set()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -227,9 +289,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Lets other devices watch, if it exists (default: %(default)s).",
     )
     parser.add_argument(
+        "--starter-socket",
+        type=Path,
+        help="LinuxCNC belongs to another account, and this socket leads to its starter (default: "
+        "the service starts LinuxCNC itself).",
+    )
+    parser.add_argument(
+        "--screen-group",
+        help="Group that may read the start page as well, for the window on this computer.",
+    )
+    parser.add_argument(
         "--show-link",
         action="store_true",
         help="Print the address that lets a browser on this computer operate the machine.",
+    )
+    parser.add_argument(
+        "--backup",
+        type=Path,
+        metavar="FILE",
+        help="Write everything that has been set up into this file.",
+    )
+    parser.add_argument(
+        "--restore-check",
+        type=Path,
+        metavar="FILE",
+        help="Say what would change if this backup were restored. Changes nothing.",
+    )
+    parser.add_argument(
+        "--restore-now",
+        action="store_true",
+        help="Restore the backup that was checked last. Only while the service does not run.",
     )
     parser.add_argument(
         "--check",
@@ -246,20 +335,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.check:
             _check(arguments.profile)
             return 0
+        if arguments.backup or arguments.restore_check or arguments.restore_now:
+            _handle_backup(arguments.backup, arguments.restore_check)
+            return 0
         if arguments.generate_only:
             profile_path = arguments.profile or _default_profile_path()
             _generate_only(profile_path, arguments.runtime_directory)
             return 0
         _allow_open_files(_OPEN_FILES)
-        asyncio.run(
+        begins_anew = asyncio.run(
             run_service(
                 arguments.profile,
                 arguments.runtime_directory,
                 arguments.ui_directory,
                 arguments.lan_access_config,
                 is_by_hand=_is_by_hand(),
+                starter_socket=arguments.starter_socket,
+                screen_group=arguments.screen_group,
             )
         )
+        if begins_anew:
+            # Derselbe Prozess, also dieselbe Nummer: systemd bemerkt davon nichts.
+            os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
     except (
         ProfileStoreError,
         ProfileValidationError,
@@ -353,6 +450,26 @@ def _tell_whoever_started(*lines: str) -> None:
     """
     if sys.stdout.isatty():
         print("", *lines, "", sep="\n", flush=True)
+
+
+def _handle_backup(target: Path | None, source: Path | None) -> None:
+    """Sichere alles oder spiele etwas zurück, während der Service nicht läuft."""
+    store = ProfileStore(program_file=_default_profile_path())
+    root = _data_root()
+    origin, folder = stored_origin(store, release_of(_places(RELEASE_FILE)))
+    if target is not None:
+        # „-“ ist die Standardausgabe. So schreibt root die Datei, und lesen darf die Daten nur
+        # dieses Konto.
+        with sys.stdout.buffer if target == _STREAM else target.open("wb") as file:
+            write_backup(root, file, origin)
+    elif source is not None:
+        with sys.stdin.buffer if source == _STREAM else source.open("rb") as file:
+            restoration = unpack(file, root, origin.active_profile, folder)
+        print(*told(restoration), sep="\n")
+    else:
+        kept = decide(root, origin)
+        finish_restore(root)
+        print(f"Zurückgespielt. Der Stand davor liegt in {kept}.")
 
 
 def _check(first_profile: Path | None) -> None:
@@ -477,9 +594,12 @@ class RuntimeSupervisor:
         preview_service: PreviewService,
         look_again: Callable[[], MachineProfile] | None = None,
         is_settled: Callable[[], bool] = lambda: True,
+        starter_socket: Path | None = None,
     ) -> None:
         """``look_again`` nennt vor einem Neustart, welches Profil jetzt gilt. Gefragt wird es nur,
-        wenn es bisher keines gab oder ``is_settled`` nicht sagt, dass es noch feststeht."""
+        wenn es bisher keines gab oder ``is_settled`` nicht sagt, dass es noch feststeht.
+        ``starter_socket``: siehe ``SimulatorRuntime``."""
+        self._starter_socket = starter_socket
         self._look_again = look_again or (lambda: profile)
         self._is_settled = is_settled
         self._configured_runtime_directory = runtime_directory
@@ -513,7 +633,8 @@ class RuntimeSupervisor:
             return ProfileActivationResult(name, "rejected", *refusal)
         try:
             candidate = self._new_session(profile)
-            candidate.runtime.generate()
+            with tempfile.TemporaryDirectory() as directory:
+                candidate.runtime.generate(Path(directory))
         except Exception as error:
             _LOGGER.exception("Die Konfiguration für %s ließ sich nicht erzeugen.", name)
             # Was der Service selbst bemängelt, etwa an der Datei von root, kann jemand beheben.
@@ -548,6 +669,30 @@ class RuntimeSupervisor:
         return _activation_blocker(
             {} if is_old else self.snapshot(), in_transition=self._in_transition
         )
+
+    @property
+    def profile(self) -> MachineProfile:
+        """Nenne das Profil, das gerade gilt."""
+        return self._session.profile
+
+    def goes_on(self) -> None:
+        """Nimm wieder Kommandos an: Aus dem Ende, das ``may_end_now`` erlaubt hat, wird nichts."""
+        self._closing = False
+
+    def may_end_now(self) -> bool:
+        """Sage, ob der Service enden darf, weil die Maschine aus ist, und nimm dann nichts mehr an.
+
+        SAFETY: Looking and locking are one step. Whoever asks from outside, like an update, always
+        sees what was true a moment ago, and in that moment somebody may have switched on.
+        """
+        refusal = self.refusal()
+        if refusal is not None:
+            text = f"Der Service sollte enden, läuft aber weiter: {refusal[1]}"
+            record("control", "warning", text)
+            return False
+        self._closing = True
+        record("control", "info", "Der Service endet, weil ihn jemand darum bittet.")
+        return True
 
     @property
     def activating(self) -> str | None:
@@ -719,6 +864,8 @@ class RuntimeSupervisor:
         self, command: Mapping[str, object], client_id: str, arrived_at: float
     ) -> dict[str, object]:
         """Führe ein Kommando aus. ``control.restart`` richtet sich an die Aufsicht selbst."""
+        if self._closing:
+            return rejected_response(str(command.get("id")), "control_failed", _IS_ENDING)
         if command.get("action") == "control.restart":
             return self._restart(str(command.get("id")))
         return await self._session.commands.execute(command, client_id, arrived_at)
@@ -822,6 +969,7 @@ class RuntimeSupervisor:
             runtime_directory=runtime_directory,
             data_directory=data_directory,
             tool_table_store=tool_table_store,
+            starter_socket=self._starter_socket,
         )
         commands = MachineCommandService(
             runtime,
@@ -831,6 +979,22 @@ class RuntimeSupervisor:
             tool_table_store=tool_table_store,
         )
         return _RuntimeSession(profile=profile, runtime=runtime, commands=commands)
+
+    def tell_what_is_restored(self, note: Mapping[str, str]) -> None:
+        """Sage, aus welcher Sicherung jetzt alles stammt, auch dem, der nicht dabei war."""
+        at = datetime.fromisoformat(note["created_at"]).astimezone()
+        told = (
+            f"Profile, Nullpunkte, Werkzeuge und Programme stammen jetzt aus der Sicherung vom "
+            f"{at:%d.%m.%Y, %H:%M} Uhr. Der Startdialog fragt nach jedem Nullpunkt. Auch die "
+            f"Werkzeuglängen sind von damals. Der Stand davor liegt in {note['kept_as']}."
+        )
+        record("state", "warning", told, **note)
+        self._left_over.append(new_event("message", "warning", told))
+
+    def tell_that_the_update_failed(self, told: str) -> None:
+        """Sage, warum hier noch die Version von vorher läuft."""
+        record("state", "warning", told)
+        self._left_over.append(new_event("message", "warning", told))
 
     def _report_taken_over(self, taken: TakenOver, target: Path) -> None:
         """Sage, woher die Nullpunkte und Werkzeuge kommen.
@@ -943,6 +1107,7 @@ _OBSERVED_FIELDS: Mapping[str, tuple[str, Callable[[Any], str]]] = {
 }
 
 
+_IS_ENDING = "Der Service endet gerade."
 _RESTART_REJECTIONS: Mapping[RejectionReason, str] = {
     "busy": "Die Steuerung startet bereits.",
     "wrong_mode": "Die Steuerung läuft. Ein Neustart ist nur nach einem Ausfall möglich.",
@@ -966,10 +1131,9 @@ def _activation_blocker(
 
 def _install_signal_handlers(
     loop: asyncio.AbstractEventLoop,
-    stop_requested: asyncio.Event,
+    end: Callable[[], None],
+    end_if_the_machine_is_off: Callable[[], None],
 ) -> None:
-    for signal_number in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signal_number, stop_requested.set)
-        except NotImplementedError:
-            signal.signal(signal_number, lambda _number, _frame: stop_requested.set())
+    handlers = {signal.SIGINT: end, signal.SIGTERM: end, signal.SIGUSR1: end_if_the_machine_is_off}
+    for number, handler in handlers.items():
+        loop.add_signal_handler(number, handler)

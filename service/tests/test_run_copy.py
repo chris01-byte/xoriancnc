@@ -6,12 +6,21 @@ import hashlib
 import stat
 import threading
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 
 from core.errors import CommandRejectedError
-from core.run_copy import RunCopies, RunCopy, SourceWatch, _in_a_thread, for_linuxcnc
+from core.run_copy import (
+    CopyFolder,
+    RunCopies,
+    RunCopy,
+    SourceWatch,
+    _in_a_thread,
+    for_linuxcnc,
+    may_be_opened,
+    may_be_started,
+)
 
 TEXT = b"G21\nG0 X1\nM2\n"
 
@@ -26,7 +35,7 @@ def source(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def copies(tmp_path: Path) -> RunCopies:
-    return RunCopies(lambda: tmp_path / "memory")
+    return RunCopies(CopyFolder(tmp_path / "memory"))
 
 
 def _watch(copy: RunCopy, now: list[float] | None = None) -> SourceWatch:
@@ -117,6 +126,46 @@ def test_a_refused_copy_goes_alone(copies: RunCopies, source: Path) -> None:
     copies.remove(refused)
 
     assert opened.path.exists() and not refused.path.parent.exists()
+
+
+def test_a_program_with_a_blocked_command_lies_apart(tmp_path: Path) -> None:
+    """# SAFETY: Der Maschinenprozess startet nichts aus diesem Ordner, gleich was der Service sagt.
+    Ansehen lässt es sich trotzdem."""
+    place = CopyFolder(tmp_path)
+
+    usual, blocked = place.put("a.ngc", TEXT), place.put("b.ngc", b"o<$(reboot)> call\nM2\n")
+
+    assert may_be_started(str(usual), place.folder)
+    assert may_be_opened(str(blocked), place.folder)
+    assert not may_be_started(str(blocked), place.folder)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/etc/passwd",
+        "/programs",
+        "/programs/../etc/passwd",
+        "/programs/a1/../../etc/passwd",
+        "/programs-elsewhere/a.ngc",
+        "programs/a.ngc",
+        "",
+    ],
+)
+def test_linuxcnc_opens_nothing_but_copies(path: str) -> None:
+    """# SAFETY: Den Pfad nennt der Service, und der ist von außen zu erreichen."""
+    folder = PurePath("/programs")
+
+    assert not may_be_opened(path, folder)
+    assert not may_be_started(path, folder)
+
+
+@pytest.mark.parametrize("name", ["../a.ngc", "a/b.ngc", "/etc/a.ngc", "", ".."])
+def test_the_name_of_a_program_is_never_a_path(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ValueError, match="Kein Name"):
+        CopyFolder(tmp_path / "memory").put(name, TEXT)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_status_tells_what_became_of_the_source(copies: RunCopies, source: Path) -> None:

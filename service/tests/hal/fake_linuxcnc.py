@@ -131,6 +131,8 @@ def _serve(directory: Path, connection: socket.socket) -> None:
         except TimeoutError:
             _send(connection, **status(activity))
             continue
+        except ConnectionError:
+            data = b""  # So endet die Verbindung, wenn der Service nicht mehr alles gelesen hat.
         if not data:
             _note(directory, "service gone")
             return

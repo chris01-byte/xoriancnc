@@ -9,9 +9,11 @@ import json
 import os
 import re
 import resource
+import signal
 import socket
 import ssl
 import stat
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -20,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from aiohttp import ClientSession
 from websockets.asyncio.client import ClientConnection, connect
 
 from api.access_key import AccessKeyError, load_or_create_key
@@ -39,6 +42,7 @@ from tests.overwriting import replace_profile
 from tests.visitors import load_setup, log_in
 from xoriand import app
 from xoriand.app import RuntimeSupervisor, _allow_open_files, main, run_service
+from xoriand.release import failed_update, release_of
 
 
 @pytest.fixture
@@ -1526,8 +1530,9 @@ def test_the_service_knows_whether_somebody_has_started_it_by_hand(
     der Service hielt sich für den Dienst. Die echte Maschine fuhr, ohne ein Wort (B-278)."""
     started = list[tuple[object, object]]()
 
-    async def start(profile_path: object, *_: object, is_by_hand: bool) -> None:
+    async def start(profile_path: object, *_: object, is_by_hand: bool, **_more: object) -> bool:
         started.append((profile_path, is_by_hand))
+        return False
 
     monkeypatch.setattr(app, "run_service", start)
     monkeypatch.setattr(app, "_allow_open_files", lambda _count: None)
@@ -1683,3 +1688,199 @@ def test_the_check_before_an_update_reads_the_tools_of_the_machine(
     assert main(["--check", "--profile", str(first)]) == 2
     assert str(folder / "xoriancnc.tools.json") in capsys.readouterr().err
     assert [path.name for path in folder.iterdir()] == ["xoriancnc.tools.json"]
+
+
+# ---- Ende auf Bitte, Sicherung und Version (ADR-0033) --------------------------------------------
+
+
+@pytest.mark.parametrize("is_off", [True, False])
+def test_an_update_ends_the_service_only_if_the_machine_is_off(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch, is_off: bool
+) -> None:
+    """# SAFETY: Das Update sieht von außen nach, und im nächsten Augenblick schaltet jemand ein.
+    Deshalb fragt es nicht, sondern bittet, und der Service entscheidet."""
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+    monkeypatch.setattr(RuntimeSupervisor, "may_end_now", lambda _self: is_off)
+
+    async def scenario() -> bool:
+        async with _service(home, monkeypatch, repository_root / "profiles/sim.toml") as (at, _):
+            os.kill(os.getpid(), signal.SIGUSR1)
+            await asyncio.sleep(0.5)
+            with suppress(OSError):
+                async with ClientSession() as http, http.get(f"http://{at}/api/v1/health"):
+                    return False
+            return True
+
+    assert asyncio.run(scenario()) is is_off
+
+
+def _with_data(home: Path, text: str) -> Path:
+    programs = home / ".xoriancnc" / "programs"
+    programs.mkdir(parents=True, exist_ok=True)
+    (programs / "part.ngc").write_text(text, encoding="utf-8")
+    return programs / "part.ngc"
+
+
+def test_a_backup_comes_back_over_the_page(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sichern, ändern, zurückspielen: Der Service startet dazu neu und sagt danach, was gilt."""
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+    monkeypatch.setattr(RuntimeSupervisor, "refusal", lambda _self: None)
+    monkeypatch.setattr(
+        "core.profile_manager.DEFAULT_PROFILE_DIRECTORY", home / ".xoriancnc" / "profiles"
+    )
+    program = _with_data(home, "M2\n")
+    profile = repository_root / "profiles" / "sim.toml"
+
+    async def scenario() -> dict[str, object]:
+        async with _service(home, monkeypatch, profile) as (address, key):
+            async with connect(f"ws://{address}/ws") as websocket:
+                headers = {"X-Xorian-Access": await log_in(websocket, key)}
+                async with ClientSession(f"http://{address}/api/v1/", headers=headers) as http:
+                    async with http.get("backup") as response:
+                        content = await response.read()
+                    program.write_text("M30\n", encoding="utf-8")
+                    async with http.post("restore/check", data=content) as response:
+                        plan = await response.json()
+                    assert [change["area"] for change in plan["changes"]] == ["programs"]
+                    request = {"v": 1, "plan_id": plan["plan_id"]}
+                    async with http.post("restore", json=request) as response:
+                        assert response.status == 202
+                        kept = (await response.json())["kept_as"]
+            await asyncio.sleep(0.5)
+            # Bis hierhin ist nichts getauscht. Das tut erst der nächste Start.
+            assert program.read_text("utf-8") == "M30\n"
+        assert (home / ".xoriancnc" / "backups" / kept).is_file()
+        async with _service(home, monkeypatch, profile) as (address, key):
+            assert program.read_text("utf-8") == "M2\n"
+            async with connect(f"ws://{address}/ws") as websocket, asyncio.timeout(5.0):
+                await log_in(websocket, key)
+                while True:
+                    message = json.loads(await websocket.recv())
+                    if message["type"] == "event" and "Sicherung" in str(message["message"]):
+                        return dict(message)
+
+    told = asyncio.run(scenario())
+    assert told["severity"] == "warning"
+    assert "Der Startdialog fragt nach jedem Nullpunkt" in str(told["message"])
+
+
+def test_a_service_that_begins_anew_keeps_its_arguments(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def start(*_: object, **_more: object) -> bool:
+        return True
+
+    monkeypatch.setattr(app, "run_service", start)
+    monkeypatch.setattr(app, "_allow_open_files", lambda _count: None)
+    monkeypatch.setattr("sys.orig_argv", ["python3", "-m", "xoriand", "--screen-group", "x"])
+    begun: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(os, "execv", lambda path, arguments: begun.append((path, arguments)))
+
+    assert main([]) == 0
+
+    expected = [sys.executable, "-m", "xoriand", "--screen-group", "x"]
+    assert begun == [(sys.executable, expected)]
+
+
+def test_a_restore_that_fails_leaves_the_screen_on(
+    repository_root: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """# SAFETY: Ohne den Service hätte die Maschine keinen Bildschirm, der sagt, was fehlt."""
+
+    def broken(_root: Path) -> None:
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(app, "finish_restore", broken)
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+
+    async def scenario() -> None:
+        async with _service(home, monkeypatch, repository_root / "profiles/sim.toml"):
+            pass
+
+    asyncio.run(scenario())
+    log = "".join(path.read_text("utf-8") for path in (home / ".xoriancnc" / "log").iterdir())
+    assert "ließ sich nicht zurückspielen. Die Festplatte lässt sich nur lesen." in log
+
+
+def test_a_backup_works_without_the_service(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """So sichert und stellt das Werkzeug ``xoriancnc`` her, auch wenn der Service nicht startet."""
+    program, file = _with_data(home, "M2\n"), home / "backup.tar.gz"
+    assert main(["--backup", str(file)]) == 0
+    program.write_text("M30\n", encoding="utf-8")
+
+    assert main(["--restore-check", str(file)]) == 0
+    assert "Programme: anders part.ngc." in capsys.readouterr().out
+    assert program.read_text("utf-8") == "M30\n"
+    assert main(["--restore-now"]) == 0
+
+    assert program.read_text("utf-8") == "M2\n"
+    assert "Der Stand davor liegt in" in capsys.readouterr().out
+    assert main(["--restore-now"]) == 2
+    assert "noch einmal prüfen" in capsys.readouterr().err
+    file.write_bytes(b"nonsense")
+    assert main(["--restore-check", str(file)]) == 2
+
+
+def test_the_version_comes_from_its_folder(tmp_path: Path) -> None:
+    places = [tmp_path / name / "release.json" for name in ("missing", "broken", "good")]
+    for place in places[1:]:
+        place.parent.mkdir()
+    places[1].write_text("{", encoding="utf-8")
+    places[2].write_text('{"name": "0.15.0-a1b2c3d4"}', encoding="utf-8")
+
+    assert release_of(places) == "0.15.0-a1b2c3d4"
+    assert release_of(places[:2]).endswith("-dev")
+
+
+def test_whoever_opens_the_page_learns_that_an_update_failed(
+    repository_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, version = tmp_path / "home", tmp_path / "program" / "0.15.0-a1b2c3d4"
+    for folder in (home, version):
+        folder.mkdir(parents=True)
+    (version / "release.json").write_text('{"name": "0.15.0-a1b2c3d4"}', encoding="utf-8")
+    told = "Der Wechsel zu Version 0.16.0-b ist gescheitert."
+    (tmp_path / "program" / "update-failed.txt").write_text(told, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(version)
+    monkeypatch.setattr(RuntimeSupervisor, "start", lambda _self: None)
+
+    async def watch() -> dict[str, object]:
+        profile = repository_root / "profiles/sim.toml"
+        async with (
+            _service(home, monkeypatch, profile) as (address, key),
+            connect(f"ws://{address}/ws") as websocket,
+            asyncio.timeout(5.0),
+        ):
+            await log_in(websocket, key)
+            while True:
+                message = json.loads(await websocket.recv())
+                if message["type"] == "event":
+                    return dict(message)
+
+    event = asyncio.run(watch())
+
+    assert event["message"] == told
+    assert event["severity"] == "warning"
+
+
+def test_the_reason_for_a_failed_update_is_told_at_the_screen(tmp_path: Path) -> None:
+    """Sonst wüsste es nur, wer beim Update am Textbildschirm saß."""
+    version = tmp_path / "0.15.0-a1b2c3d4"
+    version.mkdir()
+    places = [tmp_path / "fehlt" / "release.json", version / "release.json"]
+    note = tmp_path / "update-failed.txt"
+    note.write_text("Die neue Version antwortet nicht.\n", encoding="utf-8")
+    assert failed_update(places) is None, "Aus diesem Ordner entwickelt jemand nur."
+
+    places[1].write_text('{"name": "0.15.0-a1b2c3d4"}', encoding="utf-8")
+    assert failed_update(places) == "Die neue Version antwortet nicht."
+
+    note.write_bytes(b"\xff\xfe")
+    assert failed_update(places) is None
+    note.unlink()
+    assert failed_update(places) is None

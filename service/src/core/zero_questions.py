@@ -49,6 +49,7 @@ _HAPPENED: Final[Mapping[Doubt, str]] = {
         "Seit dem letzten Mal hat eine ältere Fassung der Steuerung gearbeitet, und es gelten ihre "
         "Nullpunkte."
     ),
+    "restored": "Alle Nullpunkte stammen aus einer Sicherung und sind vielleicht nicht von heute.",
 }
 
 

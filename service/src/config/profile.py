@@ -318,6 +318,8 @@ class MachineProfile:
     """Warum die Steuerung mit diesem Profil nicht startet. Dann stehen hier nur Platzhalter."""
     stands_for: MachineIdentity | None = None
     """Für diese Maschine stehen die Platzhalter, soweit bekannt."""
+    document: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    """Der geprüfte Inhalt, aus dem es entstand, siehe ``checked_profile``."""
 
     @property
     def identity(self) -> MachineIdentity:
@@ -378,7 +380,7 @@ def checked_profile(
     issues, warnings = check_profile(profile)
     if issues:
         raise ProfileValidationError(path, issues)
-    return replace(profile, warnings=tuple(warnings))
+    return replace(profile, warnings=tuple(warnings), document=document)
 
 
 def _read(path: Path) -> dict[str, Any]:

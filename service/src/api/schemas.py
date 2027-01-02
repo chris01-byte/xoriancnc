@@ -90,9 +90,45 @@ class ApiSchemaValidator:
         """Validiere eine Nachricht zwischen Service und Maschinenprozess."""
         self._validate(document, "machine-process.schema.json")
 
+    def validate_machine_start(self, document: object) -> None:
+        """Validiere eine Nachricht zwischen Service und Starter."""
+        self._validate(document, "machine-start.schema.json")
+
+    def validate_start_order(self, document: object) -> None:
+        """Validiere den Auftrag, der an ``start`` hängt."""
+        self._validate_definition(document, "machine-start.schema.json", "order")
+
     def validate_health(self, document: object) -> None:
         """Validiere den kompakten HTTP-Bereitschaftsschnappschuss."""
         self._validate(document, "health.schema.json")
+
+    def validate_storage_error(self, document: object) -> None:
+        """Validiere eine Ablehnung bei Sicherungen und USB-Sticks."""
+        self._validate_definition(document, "backup.schema.json", "error")
+
+    def validate_restore_plan(self, document: object) -> None:
+        """Validiere, was sich beim Zurückspielen ändern würde."""
+        self._validate_definition(document, "backup.schema.json", "restore_plan")
+
+    def validate_restore_request(self, document: object) -> None:
+        """Validiere den Auftrag, eine geprüfte Sicherung zurückzuspielen."""
+        self._validate_definition(document, "backup.schema.json", "restore_request")
+
+    def validate_restore_started(self, document: object) -> None:
+        """Validiere die Antwort darauf."""
+        self._validate_definition(document, "backup.schema.json", "restore_started")
+
+    def validate_backup_manifest(self, document: object) -> None:
+        """Validiere das Verzeichnis am Ende einer Sicherung."""
+        self._validate_definition(document, "backup.schema.json", "manifest")
+
+    def validate_stick_list(self, document: object) -> None:
+        """Validiere die Liste der USB-Sticks."""
+        self._validate_definition(document, "stick.schema.json", "stick_list")
+
+    def validate_stick_written(self, document: object) -> None:
+        """Validiere die Antwort auf eine geschriebene Datei."""
+        self._validate_definition(document, "stick.schema.json", "written")
 
     def validate_log(self, document: object) -> None:
         """Validiere eine Antwort mit Einträgen des Protokolls."""

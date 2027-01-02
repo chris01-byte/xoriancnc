@@ -1,7 +1,8 @@
 """Aufsicht des Service über die Steuerung: starten, beobachten, beenden (ADR-0023).
 
-Ein eigener Thread liest den Maschinenprozess. Der Zustand stimmt deshalb auch dann, wenn der
-übrige Service gerade beschäftigt ist.
+Ein eigener Thread liest den Maschinenprozess und den Starter. Der Zustand stimmt deshalb auch dann,
+wenn der übrige Service gerade beschäftigt ist. LinuxCNC selbst startet und beendet nur der Starter
+(ADR-0033).
 """
 
 from __future__ import annotations
@@ -10,30 +11,26 @@ import errno
 import os
 import re
 import select
-import shlex
-import shutil
-import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO, Literal, cast
+from typing import IO, Literal, Protocol, cast
 
-from core.configuration import MACHINE_PROCESS_LAUNCHER
 from core.errors import SimulatorRuntimeError, SimulatorStartupError, plain_reason
 from core.linuxcnc_messages import says_nothing, why_no_start
-from core.machine.channel import SOCKET_TYPE, MessageChannel
-from core.machine.supervision import hal_is_open, processes_of, running_instances
-from core.operation_log import journal_only, record
+from core.machine.channel import SOCKET_TYPE, FileChannel, MessageChannel, as_file, content_of
+from core.machine.order import StartOrder
+from core.machine.starter import LONGEST_END_SECONDS, PREVIOUS_INSTANCE_SECONDS
+from core.operation_log import Severity, journal_only, record
 from core.state_machine import ControlState, RejectionReason
 from core.tool_data import ToolsInUse
 
@@ -43,29 +40,16 @@ SILENT_AFTER_SECONDS = 0.5
 """Schweigt der Maschinenprozess so lange, ist er ausgefallen. Bei einer schweren Maschine später,
 siehe ``release_chain.Timing``."""
 
-_OUTPUT_FILE = "linuxcnc.log"
 _OUTPUT_LINES = 20
 _START_LINES = 500
 """So viele merkt sich ein Start, um danach zu sagen, woran es lag."""
 _OUTPUT_LINE_LENGTH = 300
 _CONFIGURATION_ERROR = re.compile(r"\.(?:hal|tcl|ini):\d+: ")
 _POLL_SECONDS = 0.05
-_FULL_BELOW_BYTES = 1024 * 1024
-"""Ist weniger Platz frei, gilt die Platte als voll."""
-# SAFETY: The machine process first stops the machine, and nobody may cut that short. A heavy one
-# needs 4 s for braking alone. After that LinuxCNC still tidies up.
-_ORPHANED_END_SECONDS = 11.0
-_ORDERLY_END_SECONDS = 15.0
-_PREVIOUS_INSTANCE_SECONDS = 17.0
-_FROZEN_END_SECONDS = 1.0
-_TIDY_UP_SECONDS = 8.0
-_FORCED_END_SECONDS = 3.0
-# Mit einer dieser Variablen fragt das Startskript in einem Fenster nach, statt aufzuräumen.
-_DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY")
-# Sonst übersetzt LinuxCNC auf einem deutschen Rechner selbst, zum Teil falsch, und nichts erkennt
-# seine Meldungen mehr. LANGUAGE ginge LC_ALL vor.
-_ENGLISH = {"LC_ALL": "C.UTF-8"}
-_LANGUAGE_VARIABLE = "LANGUAGE"
+_STARTER_ANSWERS_WITHIN_SECONDS = 5.0
+_ASKS_AGAIN_AFTER_SECONDS = 0.3
+_STARTER_IS_LATE_SECONDS = 5.0
+"""So viel länger als der Starter selbst wartet die Aufsicht auf sein Ende."""
 
 NO_RELEASE: Mapping[str, object] = {
     "granted": False,
@@ -118,28 +102,100 @@ class _ControlEndedError(Exception):
     """Beendet die Aufsicht. Der Text nennt die Ursache, leer heißt: wie verlangt."""
 
 
+class StarterAccess(Protocol):
+    """Der Weg zu einem Starter."""
+
+    def open(self) -> socket.socket:
+        """Verbinde dich mit einem neuen. Er begleitet genau einen Lauf."""
+
+    def leave(self) -> str | None:
+        """Er ist fertig. Nenne, falls bekannt, woran er gescheitert ist."""
+
+
+class OwnStarter:
+    """Startet den Starter als eigenes Programm, überall dort, wo es nur ein Konto gibt."""
+
+    def __init__(
+        self,
+        runs: Path,
+        memory: Path,
+        *,
+        executable: str = "linuxcnc",
+        extra_hal: Sequence[str] = (),
+    ) -> None:
+        self._arguments = [
+            *("--runs", str(runs)),
+            *("--memory", str(memory)),
+            *("--executable", executable),
+            *(f"--extra-hal={line}" for line in extra_hal),
+        ]
+        self._process: subprocess.Popen[bytes] | None = None
+
+    def open(self) -> socket.socket:
+        """Starte ihn. Seine Standardeingabe ist die Verbindung."""
+        ours, theirs = socket.socketpair(socket.AF_UNIX, SOCKET_TYPE)
+        places = [str(Path(__file__).resolve().parents[2]), os.environ.get("PYTHONPATH", "")]
+        command = [sys.executable, "-P", "-u", "-m", "core.machine.starter", *self._arguments]
+        with theirs:
+            # Eine eigene Sitzung: Strg+C im Terminal gilt dem Service, und der hält zuerst an.
+            self._process = subprocess.Popen(
+                command,
+                stdin=theirs,
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, places))},
+                start_new_session=True,
+            )
+        return ours
+
+    def leave(self) -> str | None:
+        """Hol ihn ab."""
+        process, self._process = self._process, None
+        if process is None:
+            return None
+        try:
+            code = process.wait(_STARTER_IS_LATE_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = process.wait()
+        return f"Exit-Code {code}" if code else None
+
+
+class InstalledStarter:
+    """Der Starter gehört einem anderen Konto. systemd startet ihn, sobald sich der Service mit
+    diesem Socket verbindet."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def open(self) -> socket.socket:
+        """Verbinde dich."""
+        connection = socket.socket(socket.AF_UNIX, SOCKET_TYPE)
+        try:
+            connection.connect(str(self._path))
+        except OSError:
+            connection.close()
+            raise
+        return connection
+
+    def leave(self) -> str | None:
+        """Abholen wird ihn systemd, und woran er scheitert, steht dort im Journal."""
+        return None
+
+
 class Control:
     """Ein Lauf der Steuerung, von ``start`` bis ``stop``. Ein Neustart ist ein neues Objekt."""
 
     def __init__(
         self,
-        ini_path: Path,
+        order: StartOrder,
+        starter: StarterAccess,
         *,
-        executable: str = "linuxcnc",
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
         silent_after_seconds: float = SILENT_AFTER_SECONDS,
     ) -> None:
-        self._ini_path = ini_path
+        self._order = order
+        self._access = starter
         self._silent_after_seconds = max(silent_after_seconds, SILENT_AFTER_SECONDS)
-        self._run_directory = ini_path.parent
-        self._executable = executable
         self._startup_timeout_seconds = startup_timeout_seconds
-        # Ein eigener Ordner statt des Laufordners: Ein Socketpfad darf höchstens 107 Zeichen lang
-        # sein. mkdtemp legt ihn so an, dass nur der Dienstbenutzer hineinsieht.
-        self._socket_directory: Path | None = None
-        self._process: subprocess.Popen[bytes] | None = None
-        self._machine_process: int | None = None
-        """Ein ``pidfd``. Anders als eine Nummer meint es nie einen anderen Prozess."""
         self._channel: MessageChannel | None = None
         self._thread: threading.Thread | None = None
 
@@ -151,13 +207,19 @@ class Control:
         self._stop_requested = False
         self._was_connected = False
         self._silent = False
-        self._orphaned = False
+        self._script_ended = False
+        self._exit_code: int | None = None
+        self._disk_is_full = False
         self._last_message_at = 0.0
         self._status: Mapping[str, object] | None = None
         self._status_at = 0.0
         self._tools: ToolsInUse | None = None
         self._waiting: dict[str, Future[Answer]] = {}
         self._events: list[dict[str, object]] = []
+        self._starter: FileChannel | None = None
+        self._asked: dict[str, Future[Mapping[str, object]]] = {}
+        self._ini: str | None = None
+        self._place: Path | None = None
 
         self._output_file: IO[bytes] | None = None
         self._output_rest = b""
@@ -229,6 +291,52 @@ class Control:
             failure = self._failure or ControlFailure("Der Start wurde abgebrochen.")
         raise SimulatorStartupError("\n".join((failure.cause, *failure.output)))
 
+    def wait_until_launched(self) -> Path:
+        """Warte, bis LinuxCNC startet, und nenne den Ordner mit seinen Nullpunkten."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._place is not None or self._state != "starting")
+            if self._place is not None:
+                return self._place
+        self.wait_until_connected()  # scheitert mit der Ursache
+        raise AssertionError("unreachable")
+
+    @property
+    def ini(self) -> str | None:
+        """Nenne die INI, mit der LinuxCNC läuft."""
+        with self._changed:
+            return self._ini
+
+    def put_program(self, name: str, content: bytes) -> Path:
+        """Lass den Starter eine Laufkopie anlegen und nenne ihren Pfad."""
+        return Path(str(self._ask_starter("program", content, name=name)["path"]))
+
+    def forget_program(self, path: Path) -> None:
+        """Diese Laufkopie braucht niemand mehr."""
+        with self._changed:
+            if self._starter is not None:
+                self._starter.send({"type": "program_forgotten", "path": str(path)})
+
+    def replace_tool_file(self, content: bytes) -> bytes:
+        """Ersetze die Datei, aus der LinuxCNC die Tabelle lädt. Zurück kommt ihr alter Inhalt.
+
+        Laden muss sie danach der Maschinenprozess.
+        """
+        return content_of(self._ask_starter("tool_table", content).get(FileChannel.ATTACHED))
+
+    def _ask_starter(self, kind: str, content: bytes, **fields: object) -> Mapping[str, object]:
+        """Bitte den Starter um etwas und warte auf die Antwort. Nie aus der Ereignisschleife."""
+        identifier = uuid.uuid4().hex
+        answer: Future[Mapping[str, object]] = Future()
+        with self._changed:
+            if self._starter is None or self._state != "connected":
+                raise ControlUnavailableError("Die Steuerung ist nicht bereit.")
+            self._asked[identifier] = answer
+            self._starter.send_with(as_file(content), {"type": kind, "id": identifier, **fields})
+        try:
+            return answer.result(_STARTER_ANSWERS_WITHIN_SECONDS)
+        except TimeoutError as error:
+            raise SimulatorRuntimeError("Der Starter von LinuxCNC antwortet nicht.") from error
+
     def request(
         self, name: str, params: Mapping[str, object], sent_at: float | None = None
     ) -> Future[Answer]:
@@ -290,65 +398,54 @@ class Control:
             self._clean_up()
 
     def _launch(self) -> None:
-        """Starte LinuxCNC und nimm die Verbindung des Maschinenprozesses an."""
-        self._check_stop()
-        executable = shutil.which(self._executable)
-        if executable is None:
-            raise _ControlEndedError("LinuxCNC ist auf diesem Rechner nicht installiert.")
-        self._wait_for_previous_instance()
-        self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))
-        socket_path = self._socket_directory / "machine"
-        self._write_launcher(socket_path)
-        left_out = (*_DESKTOP_VARIABLES, _LANGUAGE_VARIABLE)
-        environment = _ENGLISH | {
-            name: value
-            for name, value in os.environ.items()
-            if name not in left_out and name not in _ENGLISH
-        }
-        deadline = time.monotonic() + self._startup_timeout_seconds
-        with socket.socket(socket.AF_UNIX, SOCKET_TYPE) as listener:
-            listener.bind(str(socket_path))
-            listener.listen(1)
-            listener.settimeout(_POLL_SECONDS)
-            # Eine Datei statt einer Pipe: Stirbt der Service, darf LinuxCNC beim Aufräumen nicht
-            # an einer geschlossenen Ausgabe scheitern.
-            output_path = self._run_directory / _OUTPUT_FILE
-            with output_path.open("wb") as output:
-                # Einmal geöffnet und behalten: Gehen dem Service die Dateinummern aus, darf die
-                # Aufsicht nicht daran scheitern.
-                self._output_file = output_path.open("rb", buffering=0)
-                self._process = subprocess.Popen(
-                    [executable, "-r", str(self._ini_path)],
-                    cwd=self._run_directory,
-                    stdin=subprocess.DEVNULL,
-                    stdout=output,
-                    stderr=output,
-                    env=environment,
-                    start_new_session=True,
-                )
-            record("control", "info", f"LinuxCNC startet mit {self._ini_path}.")
-            while self._channel is None:
-                with suppress(TimeoutError):
-                    connection, _ = listener.accept()
-                    self._channel = MessageChannel(connection)
-                self._check_progress(deadline)
-        # Es gibt nur diese eine Verbindung. So bleibt auch nach kill -9 kein Ordner liegen.
-        self._remove_socket_directory()
-        while self.state == "starting":
+        """Gib einem Starter den Auftrag und warte, bis der Maschinenprozess bereit ist."""
+        deadline = time.monotonic() + self._startup_timeout_seconds + PREVIOUS_INSTANCE_SECONDS
+        starter = self._hand_over_the_order()
+        while self._place is None:
+            self._wait_for_news()
             self._check_progress(deadline)
+            if starter.closed and self._place is None:
+                # Räumt noch einer vom letzten Mal auf, endet die neue Verbindung ohne ein Wort.
+                # Zwei Läufe zugleich gibt es nie.
+                self._check_starter()
+                time.sleep(_ASKS_AGAIN_AFTER_SECONDS)
+                starter = self._hand_over_the_order()
+        # Erst ab hier läuft die Frist für LinuxCNC selbst.
+        deadline = time.monotonic() + self._startup_timeout_seconds
+        while self.state == "starting":
             self._read_messages()
+            self._check_progress(deadline)
+
+    def _hand_over_the_order(self) -> FileChannel:
+        self._check_stop()
+        try:
+            starter = FileChannel(self._access.open())
+        except OSError as error:
+            raise _ControlEndedError(
+                f"Der Starter von LinuxCNC ist nicht zu erreichen. {plain_reason(error)}"
+            ) from error
+        with self._changed:
+            self._starter = starter
+            starter.send_with(as_file(self._order.as_text()), {"type": "start"})
+        return starter
+
+    def _check_starter(self) -> None:
+        """Sage, warum ein Starter endete, der nichts gesagt hat."""
+        reason = self._access.leave()
+        if reason is not None:
+            raise _ControlEndedError(f"Der Starter von LinuxCNC hat sich beendet ({reason}).")
 
     def _check_progress(self, deadline: float) -> None:
         """Prüfe während des Starts, ob das Warten noch Sinn hat."""
         self._check_stop()
         self._read_output()
-        exit_code = self._require_process().poll()
-        if exit_code is not None:
+        self._read_starter()
+        if self._exit_code is not None:
             # Was der Maschinenprozess zuletzt gemeldet hat, sagt mehr als ein Exit-Code.
             for message in self._channel.receive() if self._channel is not None else ():
                 self._handle(message)
-            cause = f"LinuxCNC hat sich beim Start beendet (Exit-Code {exit_code})."
-            if shutil.disk_usage(self._run_directory).free < _FULL_BELOW_BYTES:
+            cause = f"LinuxCNC hat sich beim Start beendet (Exit-Code {self._exit_code})."
+            if self._disk_is_full:
                 # LinuxCNC selbst sagt davon nichts.
                 cause = f"{plain_reason(OSError(errno.ENOSPC, ''))} {cause}"
             raise _ControlEndedError(cause)
@@ -365,11 +462,12 @@ class Control:
             # already waiting and there was no silence. A false alarm would abort a program.
             asked_at = time.monotonic()
             answered = self._read_messages()
-            if self._require_process().poll() is not None:
-                # Lägen Ausfall oder Ende schon im Socket, stünde das jetzt fest. Das Startskript
-                # ist also vor dem Maschinenprozess gestorben, und niemand räumt auf.
-                self._orphaned = True
+            self._read_starter()
+            # Lägen Ausfall oder Ende schon im Socket, stünde das jetzt fest.
+            if self._script_ended:
                 raise _ControlEndedError("Das Startskript von LinuxCNC hat sich beendet.")
+            if self._starter is not None and self._starter.closed:
+                raise _ControlEndedError("Der Starter von LinuxCNC hat sich beendet.")
             if not answered and asked_at - self._last_message_at > self._silent_after_seconds:
                 # Nur ein Maschinenprozess ohne Takt schweigt so lange. Die Freigabekette hat dann
                 # schon ausgelöst. Zurück kommt er nicht: Niemand wüsste, was inzwischen lief.
@@ -382,18 +480,74 @@ class Control:
             if self._stop_requested:
                 raise _ControlEndedError
 
+    def _wait_for_news(self) -> None:
+        """Warte kurz, bis eine der beiden Verbindungen etwas hat."""
+        channels = [self._channel, self._starter]
+        waiting = [channel for channel in channels if channel is not None and not channel.closed]
+        if not waiting:
+            time.sleep(_POLL_SECONDS)
+            return
+        select.select(waiting, [], [], _POLL_SECONDS)
+
     def _read_messages(self) -> bool:
         """Verarbeite, was der Maschinenprozess geschickt hat. Melde, ob es etwas gab."""
+        self._wait_for_news()
         channel = self._channel
         if channel is None:
             return False
-        select.select([channel], [], [], _POLL_SECONDS)
         messages = channel.receive()
         for message in messages:
             self._handle(message)
         if channel.closed:
             raise _ControlEndedError("Der Maschinenprozess hat sich beendet.")
         return bool(messages)
+
+    def _read_starter(self) -> None:
+        """Verarbeite, was der Starter geschickt hat."""
+        starter = self._starter
+        if starter is None or starter.closed:
+            return
+        with self._changed:
+            starter.flush()
+        for message in starter.receive():
+            self._heed(message)
+
+    def _heed(self, message: Mapping[str, object]) -> None:
+        kind, attached = message["type"], message.get(FileChannel.ATTACHED)
+        if "id" in message:
+            self._pass_on(message)
+        elif kind == "launched":
+            # Einmal geöffnet und behalten: Gehen dem Service die Dateinummern aus, darf die
+            # Aufsicht nicht daran scheitern.
+            self._output_file = os.fdopen(cast(int, attached), "rb", buffering=0)
+            record("control", "info", f"LinuxCNC startet mit {message['ini']}.")
+            with self._changed:
+                self._ini, self._place = str(message["ini"]), Path(str(message["parameters"]))
+                self._changed.notify_all()
+        elif kind == "connected":
+            with self._changed:
+                self._channel = MessageChannel(socket.socket(fileno=cast(int, attached)))
+        elif kind == "note":
+            record("control", cast(Severity, message["severity"]), str(message["message"]))
+        elif kind == "script_ended":
+            self._script_ended = True
+        elif kind == "ended":
+            self._disk_is_full = bool(message["disk_is_full"])
+            self._exit_code = cast(int, message["exit_code"])
+        elif kind == "refused":
+            self._output.extend(map(str, cast(list[object], message["details"])))
+            raise _ControlEndedError(str(message["message"]))
+
+    def _pass_on(self, message: Mapping[str, object]) -> None:
+        """Gib eine Antwort des Starters an den weiter, der ihn gebeten hat."""
+        with self._changed:
+            answer = self._asked.pop(str(message["id"]), None)
+        if answer is None or not answer.set_running_or_notify_cancel():
+            return
+        if message["type"] == "refused":
+            answer.set_exception(SimulatorRuntimeError(str(message["message"])))
+        else:
+            answer.set_result(message)
 
     def _handle(self, message: Mapping[str, object]) -> None:
         kind = message["type"]
@@ -407,8 +561,6 @@ class Control:
             self._resolve(message)
             return
         if kind == "ready":
-            with suppress(OSError):
-                self._machine_process = os.pidfd_open(cast(int, message["pid"]))
             record("control", "info", f"Steuerung bereit, LinuxCNC {message['linuxcnc_version']}.")
         with self._changed:
             self._last_message_at = time.monotonic()
@@ -439,8 +591,9 @@ class Control:
         """Lass niemanden auf eine Antwort warten, die nicht mehr kommt. Neue Fragen gibt es dann
         keine mehr."""
         with self._changed:
-            waiting, self._waiting = self._waiting, {}
-        for answer in waiting.values():
+            waiting = [*self._waiting.values(), *self._asked.values()]
+            self._waiting, self._asked = {}, {}
+        for answer in waiting:
             if answer.set_running_or_notify_cancel():
                 answer.set_exception(ControlUnavailableError("Die Steuerung ist ausgefallen."))
 
@@ -468,23 +621,26 @@ class Control:
     # ---- Ende ------------------------------------------------------------------------------------
 
     def _clean_up(self) -> None:
-        """Beende die Verbindung und warte, bis LinuxCNC aufgeräumt hat."""
+        """Beende die Verbindung und warte, bis der Starter aufgeräumt hat."""
         with self._changed:
             channel, self._channel = self._channel, None
             if channel is not None:
                 # SAFETY: The end of the connection makes the machine process stop and switch off.
                 channel.close()
-        process = self._process
-        if process is not None:
-            # Eine Steuerung ohne Antwort nimmt auch das Ende der Verbindung nicht wahr.
-            self._end_process(
-                process, _FROZEN_END_SECONDS if self._silent else _ORDERLY_END_SECONDS
-            )
+            starter = self._starter
+            if starter is not None:
+                # Eine Steuerung ohne Antwort nimmt auch das Ende der Verbindung nicht wahr.
+                starter.send({"type": "end", "is_silent": self._silent})
+        if starter is not None:
+            self._wait_for_the_end(starter)
+            starter.close()
+            self._access.leave()
             self._read_last_output()
+        if self._exit_code is not None:
             record(
                 "control",
                 "info",
-                f"LinuxCNC beendet, Exit-Code {process.returncode}.",
+                f"LinuxCNC beendet, Exit-Code {self._exit_code}.",
                 longest_gap_ms=self._status["longest_gap_ms"] if self._status else 0.0,
             )
         with self._changed:
@@ -492,107 +648,19 @@ class Control:
                 self._failure = replace(self._failure, output=self._told())
         if self._output_file is not None:
             self._output_file.close()
-        if self._machine_process is not None:
-            os.close(self._machine_process)
-        self._remove_socket_directory()
 
-    def _remove_socket_directory(self) -> None:
-        if self._socket_directory is not None:
-            shutil.rmtree(self._socket_directory, ignore_errors=True)
-
-    def _end_process(self, process: subprocess.Popen[bytes], patience_seconds: float) -> None:
-        if self._orphaned:
-            # Der Maschinenprozess hält noch an und schaltet aus. Danach räumt niemand mehr auf.
-            if self._machine_process is not None:
-                select.select([self._machine_process], [], [], _ORPHANED_END_SECONDS)
-            self._end_group(process)
-            return
-        with suppress(subprocess.TimeoutExpired):
-            process.wait(patience_seconds)
-            return
-        record("control", "warning", "LinuxCNC beendet sich nicht von selbst und wird abgebrochen.")
-        if self._machine_process is not None:
-            # Zuerst nur der Maschinenprozess. Ist er weg, räumt LinuxCNC selbst auf, auch den
-            # Echtzeitteil.
-            with suppress(ProcessLookupError):
-                signal.pidfd_send_signal(self._machine_process, signal.SIGKILL)
-            with suppress(subprocess.TimeoutExpired):
-                process.wait(_TIDY_UP_SECONDS)
+    def _wait_for_the_end(self, starter: FileChannel) -> None:
+        """Warte, bis der Starter seine Seite schließt. Dann ist von LinuxCNC nichts mehr übrig."""
+        deadline = time.monotonic() + LONGEST_END_SECONDS + _STARTER_IS_LATE_SECONDS
+        while not starter.closed:
+            if time.monotonic() > deadline:
+                record("control", "warning", "Der Starter von LinuxCNC endet nicht.")
                 return
-        self._end_group(process)
-
-    def _end_group(self, process: subprocess.Popen[bytes]) -> None:
-        """Beende alles, was zu diesem Lauf gehört, und entlade den Echtzeitteil."""
-        for number in (signal.SIGTERM, signal.SIGKILL):
-            for pid in self._remaining(process):
-                with suppress(ProcessLookupError, PermissionError):
-                    os.kill(pid, number)
-            deadline = time.monotonic() + _FORCED_END_SECONDS
-            while self._remaining(process) and time.monotonic() < deadline:
-                time.sleep(_POLL_SECONDS)
-        # Der Echtzeitteil gehört root und nimmt kein Signal an, nur diese Aufforderung.
-        with suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["halrun", "-U"],
-                cwd=self._run_directory,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=_TIDY_UP_SECONDS,
-                check=False,
-            )
-
-    def _remaining(self, process: subprocess.Popen[bytes]) -> list[int]:
-        process.poll()  # holt das Startskript selbst ab
-        return processes_of(str(self._ini_path), process.pid)
+            select.select([starter], [], [], _POLL_SECONDS)
+            with suppress(_ControlEndedError):
+                self._read_starter()
 
     # ---- Handgriffe ------------------------------------------------------------------------------
-
-    def _wait_for_previous_instance(self) -> None:
-        """Beende nie ein fremdes LinuxCNC, und lass ein eigenes erst zu Ende kommen.
-
-        Das Startskript beendet jedes laufende LinuxCNC. Ein fremdes fährt vielleicht gerade.
-        Ein eigenes ohne Service schaltet sich in etwa zwei Sekunden selbst ab.
-        """
-        if hal_is_open():
-            # SAFETY: Both would share the realtime part and the card. And cleaning up after the
-            # start that fails would end the other one, whatever it is moving.
-            raise _ControlEndedError(
-                "In einem Terminal dieses Rechners ist noch „halrun“ offen. Dort „exit“ eingeben, "
-                "dann neu starten."
-            )
-        deadline = time.monotonic() + _PREVIOUS_INSTANCE_SECONDS
-        while instances := running_instances():
-            self._check_stop()
-            for ini in instances.values():
-                if not (Path(ini).parent / MACHINE_PROCESS_LAUNCHER).is_file():
-                    self._output.append(ini)
-                    raise _ControlEndedError("Auf diesem Rechner läuft schon ein anderes LinuxCNC.")
-            if time.monotonic() > deadline:
-                record(
-                    "control", "warning", "Ein früherer Lauf endet nicht. LinuxCNC räumt ihn weg."
-                )
-                return
-            time.sleep(_POLL_SECONDS)
-
-    def _write_launcher(self, socket_path: Path) -> None:
-        """Schreibe das Programm, das LinuxCNC als DISPLAY startet.
-
-        Das Startskript stellt ``-ini`` vor alle Argumente, deshalb genügt kein Eintrag in der INI.
-        """
-        source = Path(__file__).resolve().parents[2]
-        command = shlex.join(
-            [sys.executable, "-P", "-u", "-m", "core.machine", "--socket", str(socket_path)]
-        )
-        launcher = self._run_directory / MACHINE_PROCESS_LAUNCHER
-        launcher.write_text(
-            "#!/bin/sh\n"
-            "# Generated by XorianCNC for this start only (ADR-0023).\n"
-            f"PYTHONPATH={shlex.quote(str(source))}${{PYTHONPATH:+:$PYTHONPATH}}\n"
-            "export PYTHONPATH\n"
-            f'exec {command} "$@"\n',
-            encoding="utf-8",
-        )
-        launcher.chmod(0o700)
 
     def _read_last_output(self) -> None:
         # SAFETY: A failure must become known and everything must be cleaned up, whatever happens
@@ -627,8 +695,3 @@ class Control:
         if failed_at is None or failed_at in lines:
             return lines
         return (failed_at, *lines[-(_OUTPUT_LINES - 1) :])
-
-    def _require_process(self) -> subprocess.Popen[bytes]:
-        if self._process is None:
-            raise SimulatorRuntimeError("LinuxCNC has not been started.")
-        return self._process
