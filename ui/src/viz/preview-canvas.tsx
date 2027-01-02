@@ -47,8 +47,12 @@ export function PreviewCanvas({ preview, pathIndex }: PreviewCanvasProps) {
     };
   }, [preview]);
 
-  useEffect(() => sceneRef.current?.showProgress(pathIndex), [pathIndex, preview]);
-  useEffect(() => sceneRef.current?.recolor(), [preview, theme]);
+  useEffect(() => {
+    sceneRef.current?.showProgress(pathIndex);
+  }, [pathIndex, preview]);
+  useEffect(() => {
+    sceneRef.current?.recolor();
+  }, [preview, theme]);
 
   return <div aria-label={de.execute.previewCanvas} className="preview-canvas" ref={hostRef} />;
 }

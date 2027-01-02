@@ -61,7 +61,8 @@ ip = "10.0.0.5"
     type(editor(), text);
     await check();
     expect(api.save.mock.calls).toEqual([['draft-sim', text]]);
-    expect(api.edit).not.toHaveBeenCalled();
+    // Gelesen hat ihn der Service, geändert nicht.
+    expect(api.edit.mock.calls.flatMap(([, changes]) => changes)).toEqual([]);
     press(texts.expert);
     expect(await screen.findByRole('textbox', { name: texts.expert })).toHaveValue(text);
   });
@@ -186,6 +187,8 @@ ip = "10.0.0.5"
     const api = fakeProfiles([]);
     const { leave, back } = await opened(api, 'list');
     expect(screen.getByText(texts.noProfiles)).toBeInTheDocument();
+    press(texts.newProfile);
+    await waitFor(() => expect(button(texts.expert)).toBeEnabled());
     press(texts.expert);
     await screen.findByRole('textbox', { name: texts.expert });
     type(editor(), 'steps_per_mm = 320');
@@ -263,12 +266,10 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     const answers = answersOnDemand(api);
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await listed('neu');
-    // Bis der erste Text da ist, gibt es nichts zu ändern und nichts zu prüfen.
-    for (const key of [de.profile.title, texts.expert, texts.validate]) {
-      expect(button(key)).toBeDisabled();
-    }
     await answers.give('sim', profileToml);
-    expect(button(texts.expert)).toBeDisabled();
+    // Bis ein Text da ist, gibt es nichts zu ändern und nichts zu prüfen.
+    press(texts.resume, 0);
+    for (const key of needingDraft) expect(starting(key)).toBeDisabled();
 
     press(texts.resume, 1);
     await answers.give('neu', `${profileToml}# neu\n`);
@@ -360,7 +361,7 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     // Datei am Terminal berichtigt, Service neu gestartet: Hier stand noch der alte Text. Prüfen und
     // Aktivieren brachten die falschen Schritte je Millimeter zurück (B-228).
     const api = fakeProfiles([descriptor('fraese')]);
-    await opened(api, 'list');
+    await opened(api, 'form');
     const corrected = `${profileToml}# berichtigt\n`;
     await api.save('fraese', corrected);
     press(texts.validate);
@@ -426,6 +427,8 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     press(texts.resume);
     leave();
     back();
+    await screen.findByRole('button', { name: texts.newDraft });
+    press(texts.newDraft);
     await waitFor(() => expect(button(texts.expert)).toBeEnabled());
     press(texts.expert);
     await screen.findByRole('textbox', { name: texts.expert });
@@ -434,28 +437,26 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     expect(editor()).toHaveValue('# Neu');
   });
 
-  it('SAFETY: legt nach dem Verlassen auch nicht den ersten Entwurf der Liste hinein', async () => {
-    // Er war kurz da, ging und kam wieder. Die erste Liste traf ein, als er schon schrieb.
-    const api = fakeProfiles([descriptor('alt')]);
-    const profiles = await api.list();
-    let list: () => void = () => undefined;
-    api.list.mockImplementationOnce(
-      () => new Promise((resolve) => (list = () => resolve(profiles))),
-    );
-    const view = (isShown: boolean) => (
-      <Page api={api} isShown={isShown} sendCommand={acceptedCommand} status={baseStatus} />
-    );
-    const { rerender } = render(view(true));
-    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
-    rerender(view(false));
-    rerender(view(true));
-    await waitFor(() => expect(button(texts.expert)).toBeEnabled());
-    press(texts.expert);
-    await screen.findByRole('textbox', { name: texts.expert });
-    type(editor(), '# Neu');
-    await act(async () => list());
+  it('SAFETY: öffnet von selbst nichts, weder das geltende Profil noch einen alten Entwurf', async () => {
+    // Frisch installiert standen unter „Angaben“ die Werte des Simulators, alle „vollständig“. Und
+    // wer nur die Parkstelle eintrug, brachte mit einem alten Entwurf 800 statt 640 Schritte zurück
+    // (B-424).
+    const api = fakeProfiles([active(), descriptor('alt')]);
+    const { leave, back } = await opened(api, 'list');
     await settled();
-    expect(editor()).toHaveValue('# Neu');
+    leave();
+    back();
+    await screen.findByText(texts.chooseHint);
+    for (const key of needingDraft) {
+      expect(starting(key)).toBeDisabled();
+      expect(starting(key)).toHaveTextContent(texts.chooseFirst);
+    }
+    expect(api.read.mock.calls.flat()).not.toContain('alt');
+
+    press(texts.newDraft);
+    await waitFor(() => expect(button(texts.expert)).toBeEnabled());
+    await toList();
+    expect(screen.queryByText(texts.chooseHint)).not.toBeInTheDocument();
   });
 
   it('nimmt keine zweite Anfrage an, solange die erste läuft', async () => {
@@ -605,12 +606,12 @@ describe('Die Liste der Profile', () => {
     api.list.mockRejectedValueOnce(new Error('Keine Verbindung.'));
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
-    for (const key of [de.profile.title, texts.expert, texts.validate]) {
-      expect(button(key)).toBeDisabled();
-    }
+    for (const key of needingDraft) expect(starting(key)).toBeDisabled();
     expect(screen.queryByRole('button', { name: texts.newProfile })).not.toBeInTheDocument();
     expect(screen.queryByText(texts.noProfiles)).not.toBeInTheDocument();
     press(texts.reload);
+    await screen.findByRole('button', { name: texts.newDraft });
+    press(texts.newDraft);
     await waitFor(() => expect(button(texts.expert)).toBeEnabled());
     press(texts.expert);
     await waitFor(() => expect(nameField()).toHaveValue('draft-sim'));
@@ -1260,6 +1261,10 @@ describe('SAFETY: sagt neben der Taste, womit die Maschine arbeitet', () => {
   const { inForce, inForceAsHere, inForceButOther, noneInForce, wasInForce } = texts;
   /** Legt das aktive Profil unter seinem eigenen Namen in den Editor und prüft es. */
   const openActive = async (text = profileToml) => {
+    if (screen.queryAllByRole('button', { name: texts.newDraft }).length > 0) {
+      press(texts.newDraft, 0);
+      await waitFor(() => expect(button(texts.expert)).toBeEnabled());
+    }
     press(texts.expert);
     await screen.findByRole('textbox', { name: texts.expert });
     type(nameField(), 'sim');
@@ -1411,13 +1416,14 @@ describe('Inbetriebnahme', () => {
       text: 'X läuft andersherum.',
     },
   ];
+  const spindle = { lowest_rpm: 0, highest_rpm: 24000, is_fixed: false };
   const found: CommandSender = async (action) => ({
     v: 1,
     type: 'command.response',
     id: 'found',
     status: 'accepted',
     ...(action === 'commissioning.get'
-      ? { data: { revision: 0, machine: 'Simulator', proofs: [], corrections } }
+      ? { data: { revision: 0, machine: 'Simulator', proofs: [], corrections, spindle } }
       : {}),
   });
 
@@ -1437,6 +1443,27 @@ describe('Inbetriebnahme', () => {
     expect(text).toContain('reverse = true');
     expect(text).toContain('name = "Simulator"');
     expect(apply()).toBeEnabled();
+  });
+
+  it('fragt, bevor dafür Ungespeichertes verloren geht', async () => {
+    // 412 und 333 waren eingetragen, und danach standen wieder 400 und 300 da (B-426).
+    const api = fakeProfiles();
+    await opened(api, 'expert', { sendCommand: found });
+    type(editor(), '# eine Stunde Arbeit');
+    press(de.commissioning.title);
+    const correct = await screen.findByRole('button', { name: de.commissioning.correct });
+    fireEvent.click(correct);
+    const question = () => within(screen.getByRole('dialog', { name: texts.discardTitle }));
+    fireEvent.click(question().getByRole('button', { name: de.common.cancel }));
+    expect(api.save).not.toHaveBeenCalled();
+    press(texts.expert);
+    await waitFor(() => expect(editor()).toHaveValue('# eine Stunde Arbeit'));
+
+    press(de.commissioning.title);
+    fireEvent.click(await screen.findByRole('button', { name: de.commissioning.correct }));
+    fireEvent.click(question().getByRole('button', { name: texts.discard }));
+    await screen.findByText(texts.valid);
+    expect(api.save.mock.lastCall?.[1]).toContain('reverse = true');
   });
 
   it('SAFETY: verliert die Berichtigung nicht, wenn sie sich nicht speichern ließ', async () => {
@@ -1483,7 +1510,10 @@ const keyOf = {
   commissioning: de.commissioning.title,
 } as const;
 
-/** Öffnet die Ansicht, wartet, bis etwas im Editor steht, und geht auf diese Seite. */
+/**
+ * Öffnet die Ansicht und geht auf diese Seite. Von selbst steht nichts im Editor. Wer dorthin will,
+ * setzt den ersten Entwurf fort oder macht aus dem Profil, das gilt, einen.
+ */
 async function opened(
   api: FakeProfiles,
   page: 'list' | keyof typeof keyOf,
@@ -1500,7 +1530,11 @@ async function opened(
     shown = { ...shown, ...changes };
     rerender(<Page {...shown} />);
   };
-  await waitFor(() => expect(button(texts.expert)).toBeEnabled());
+  await screen.findByRole('button', { name: texts.newProfile });
+  if (page !== 'list' && page !== 'commissioning') {
+    press(screen.queryAllByText(texts.resume).length > 0 ? texts.resume : texts.newDraft, 0);
+    await waitFor(() => expect(button(texts.expert)).toBeEnabled());
+  }
   if (page !== 'list') {
     press(keyOf[page]);
     await waitFor(() => expect(button(keyOf[page])).toHaveAttribute('aria-pressed', 'true'));
@@ -1525,6 +1559,10 @@ async function toList(): Promise<void> {
 }
 
 const button = (label: string) => screen.getByRole('button', { name: label });
+/** Auch mit dem, was klein darunter steht, solange sie nichts tut. */
+const starting = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}`) });
+/** Hier geht es um das Profil im Editor. */
+const needingDraft = [de.profile.title, texts.expert, texts.validate] as const;
 /** `index`, wenn die Taste in der Liste mehrmals vorkommt. */
 const press = (label: string, index?: number) =>
   fireEvent.click(

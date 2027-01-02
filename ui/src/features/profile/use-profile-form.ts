@@ -8,6 +8,7 @@ import type {
   ProfileValues,
 } from '../../api/profile-api';
 import { de, interpolate } from '../../i18n/de';
+import { formatMillimetres } from '../../i18n/format';
 import { labelOf } from './labels';
 
 /** Das Profil im Editor, so wie es die Seiten zum Ausfüllen brauchen. */
@@ -69,7 +70,12 @@ export function useProfileForm({
    * Was vor jeder Änderung dastand. Ein Tippen daneben leert sonst einen ganzen Abschnitt, etwa auf
    * „Simulator“ statt auf „Mesa-Karte“.
    */
-  const [history, setHistory] = useState<readonly string[]>([]);
+  const past = useRef<readonly string[]>([]);
+  const [hasPast, setHasPast] = useState(false);
+  const remember = useCallback((steps: readonly string[]) => {
+    past.current = steps.slice(-mostSteps);
+    setHasPast(past.current.length > 0);
+  }, []);
   const latest = useRef({ text, typed, onProblem, onText });
   useEffect(() => {
     latest.current = { ...latest.current, onProblem, onText };
@@ -90,9 +96,7 @@ export function useProfileForm({
           if (mine !== opened.current) return;
           latest.current.text = edit.content;
           setAnswer(edit);
-          if (changes.length > 0 && edit.content !== from) {
-            setHistory((before) => [...before, from].slice(-mostSteps));
-          }
+          if (changes.length > 0 && edit.content !== from) remember([...past.current, from]);
           const isBlank = from === '' && changes.length === 0;
           if (edit.content !== from) latest.current.onText(edit.content, isBlank);
         } catch (cause) {
@@ -102,7 +106,7 @@ export function useProfileForm({
       });
       return queue.current;
     },
-    [api],
+    [api, remember],
   );
 
   // Ein anderer Text als der letzte aus dem Service: Jemand hat ein Profil geöffnet oder im
@@ -150,18 +154,33 @@ export function useProfileForm({
     return latest.current.text;
   }, []);
 
-  const last = history.at(-1);
+  /**
+   * Nimmt genau eine Änderung zurück. Steht in einem Feld noch etwas, womit niemand etwas anfangen
+   * kann, ist es nur das.
+   *
+   * SAFETY: The finger on the key leaves the field first, and the number in it is still on its way to
+   * the service. Taken back was the change before that one, on a page nobody saw, and then the number
+   * was gone as well (B-425).
+   */
+  const takeBackOne = useCallback(async () => {
+    await queue.current;
+    if (Object.keys(latest.current.typed).length > 0) {
+      latest.current.typed = {};
+      setTyped({});
+      return;
+    }
+    const last = past.current.at(-1);
+    if (last === undefined) return;
+    remember(past.current.slice(0, -1));
+    latest.current.text = last;
+    latest.current.onText(last, false);
+    // Kam die Zahl im selben Augenblick an, hat sich der Text für die Seite gar nicht geändert.
+    await calculate([]);
+  }, [calculate, remember]);
+  const canTakeBack = hasPast || Object.keys(typed).length > 0;
   const takeBack = useMemo(
-    () =>
-      last === undefined
-        ? null
-        : () => {
-            latest.current.typed = {};
-            setTyped({});
-            setHistory((before) => before.slice(0, -1));
-            latest.current.onText(last, false);
-          },
-    [last],
+    () => (canTakeBack ? () => void takeBackOne() : null),
+    [canTakeBack, takeBackOne],
   );
 
   const isRead = answer !== null && answer.content === text;
@@ -200,11 +219,20 @@ export function useProfileForm({
 
 const isBelow = (path: string, section: string) => path.startsWith(`${section}.`);
 
-/** Sagt in einem Satz, was an einer Stelle erwartet wird. */
-export function problemText({ expected, found, message }: ProfileValidationError): string {
-  return found === missing
-    ? de.profile.stillMissing
-    : interpolate(de.profile.wrong, { expected, message });
+/**
+ * Sagt in einem Satz, was an einer Stelle erwartet wird.
+ *
+ * SAFETY: The profile counts pulse times in nanoseconds, the field in microseconds. „2,5 µs sind
+ * 2500“ stood next to a field with 2500 in it, and that was 2.5 ms (B-428).
+ */
+export function problemText({ expected, found, message, path }: ProfileValidationError): string {
+  if (found === missing) return de.profile.stillMissing;
+  if (!path.endsWith('_ns')) return interpolate(de.profile.wrong, { expected, message });
+  const inMicroseconds = expected.replace(
+    /\d+/g,
+    (number) => `${formatMillimetres(Number(number) / 1000)} µs`,
+  );
+  return interpolate(de.profile.wrongTime, { expected: inMicroseconds });
 }
 
 /** So nennt der Service, was er an einer Stelle fand, an der nichts steht. */

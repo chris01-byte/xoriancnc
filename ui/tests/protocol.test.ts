@@ -157,7 +157,7 @@ describe('Vertrag', () => {
       { pages: { ...baseStatus.commissioning.pages, estop: 'fertig' } },
     ],
     ['offen ist, ob etwas davon abhängt', { required: undefined }],
-    ['eine unbekannte Achse', { directions_unproven: ['a'] }],
+    ['eine unbekannte Achse', { unproven_axes: ['a'] }],
     ['unklar ist, wie es weitergeht', { next: 'irgendwo' }],
   ])('SAFETY: hält den Stand der Inbetriebnahme für unlesbar, wenn %s', (_, change) => {
     const commissioning = { ...baseStatus.commissioning, ...change };
@@ -170,8 +170,10 @@ describe('Vertrag', () => {
       id: 'switch.x.min',
       page: 'switches',
       state: 'open',
+      waits: false,
       can_skip: false,
       terminals: [1],
+      side: 'min',
       about: 'Eingang 1, Öffner',
       result: null,
       by: null,
@@ -189,6 +191,7 @@ describe('Vertrag', () => {
       machine: 'Meine Fräse',
       proofs: [{ ...proof, terminals: [1] }],
       corrections: [correction],
+      spindle: { lowest_rpm: 0, highest_rpm: 24000, is_fixed: false },
     };
     expect(isCommissioningDocument(document)).toBe(true);
     const { correction: corrected, proof: wanted } = commissioningSchema.$defs;
@@ -201,8 +204,10 @@ describe('Vertrag', () => {
       ['id', 5],
       ['page', 'irgendwo'],
       ['state', 'fertig'],
+      ['waits', undefined],
       ['can_skip', undefined],
       ['terminals', ['eins']],
+      ['side', 'links'],
       ['result', undefined],
       ['by', undefined],
     ] as const) {
@@ -216,6 +221,10 @@ describe('Vertrag', () => {
     ] as const) {
       const corrections = [{ ...correction, [name]: value }];
       expect(isCommissioningDocument({ ...document, corrections }), name).toBe(false);
+    }
+    for (const name of ['lowest_rpm', 'highest_rpm', 'is_fixed']) {
+      const spindle = { ...document.spindle, [name]: 'ja' };
+      expect(isCommissioningDocument({ ...document, spindle }), name).toBe(false);
     }
   });
 

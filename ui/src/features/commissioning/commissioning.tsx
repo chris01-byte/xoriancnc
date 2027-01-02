@@ -9,19 +9,23 @@ import {
   type CommissioningStatus,
   type StatusData,
 } from '../../api/protocol';
+import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Pane } from '../../components/pane';
 import { Softkey, Softkeys } from '../../components/softkeys';
 import { TouchButton } from '../../components/touch-button';
-import { de, interpolate } from '../../i18n/de';
+import { de, interpolate, rejectionText } from '../../i18n/de';
 import { formatMoment } from '../../i18n/format';
 import { isAllowed, readyStatus } from '../../state/action-availability';
-import { missingBeforePower } from '../../state/commissioning';
+import { isSomebodyInside, missingBeforePower, withoutPower } from '../../state/commissioning';
+import { axesOnLimit } from '../../state/limits';
+import { useSettled } from '../../state/press-guard';
 import { rememberText, rememberedText } from '../../state/remembered';
 import { HomingDialog, type HomingOrder } from '../setup/homing-dialog';
+import { LeaveLimitDialog } from '../setup/leave-limit-dialog';
 import type { CommandSender } from '../setup/use-continuous-jog';
 import { useSetupMode } from '../setup/use-setup-mode';
 import { AxisSteps } from './axis-steps';
-import { axisOf, itemLabel } from './labels';
+import { axisOf, isDriveOntoSwitch, itemLabel } from './labels';
 import { SkipDialog } from './skip-dialog';
 import { Task } from './task';
 
@@ -35,10 +39,8 @@ interface CommissioningProps {
   status: StatusData | null;
 }
 
-/** Auf diesen Seiten fährt jemand im Einrichtbetrieb. */
+/** Auf diesen Seiten fährt jemand nur im Einrichtbetrieb. */
 const withSetupMode: readonly CommissioningPage[] = ['direction', 'scale'];
-/** Hier zieht jemand Drähte ab und betätigt Schalter. */
-const withoutPower: readonly CommissioningPage[] = ['card', 'estop', 'switches', 'probes'];
 const nameKey = 'xorian.commissioning.by';
 
 /** Die Inbetriebnahme: neun Seiten, auf denen sich an der Maschine zeigt, ob das Profil stimmt. */
@@ -71,7 +73,10 @@ function Pages({
   const [chosen, setChosen] = useState<CommissioningPage | null>(null);
   const [by, setBy] = useState(() => rememberedText(nameKey));
   const [skipping, setSkipping] = useState<string | null>(null);
+  const [doubting, setDoubting] = useState<string | null>(null);
   const [homing, setHoming] = useState(false);
+  const [leavingLimit, setLeavingLimit] = useState(false);
+  const { refusal, clear, tell } = useRefusal(sendCommand);
 
   const used = commissioningPages.filter((page) => state.pages[page] !== 'absent');
   const { running } = state;
@@ -79,12 +84,12 @@ function Pages({
   const items = document?.proofs.filter((item) => item.page === page) ?? [];
   const done = items.filter(isDone).length;
   const machine = readyStatus(status);
-  const setupMode = useSetupMode(machine, sendCommand);
+  const setupMode = useSetupMode(machine, tell);
   const isOn = machine?.machine_state === 'on';
 
   const send = useCallback<(...command: Parameters<CommandSender>) => void>(
-    (action, params) => void sendCommand(action, params).catch(() => undefined),
-    [sendCommand],
+    (action, params) => void tell(action, params).catch(() => undefined),
+    [tell],
   );
   const begin = (proof?: string) => {
     // Ist sie fertig, bleibt sie stehen und zeigt, was dabei herauskam.
@@ -96,10 +101,18 @@ function Pages({
     });
   };
   const blocker = machine === null ? texts.notReady : blockerOf(page, state, isOn);
+  const open = items.filter((item) => !isDone(item));
+  const onlyCorrections = open.length > 0 && open.every(({ waits }) => waits);
   const current = items.find((item) => item.id === running?.proof);
   /** Womit es nach „Seite beginnen“ losgeht. Im Einrichtbetrieb fährt vorher nur diese Achse. */
-  const upcoming = current ?? items.find((item) => !isDone(item)) ?? items[0];
+  const upcoming = current ?? open.find(({ waits }) => !waits) ?? items[0];
   const axis = upcoming === undefined ? null : axisOf(upcoming.id);
+  const drives =
+    withSetupMode.includes(page) || (upcoming !== undefined && isDriveOntoSwitch(upcoming.id));
+  // SAFETY: The next page has its key where the one before had „Weiter mit …“. The second press of a
+  // double click began it, and nobody saw what the page says about safety.
+  const isSettled = useSettled(running === null ? page : null);
+  const isInside = isSomebodyInside(machine);
   const home = ({ atMark, onSwitch, target, untouched }: HomingOrder) => {
     setHoming(false);
     send('axis.home', {
@@ -119,14 +132,33 @@ function Pages({
         <Softkey
           disabled={!isAllowed(machine, 'axis.home')}
           onPress={() => setHoming(true)}
-          slot={7}
+          slot={6}
         >
           {de.setup.home}
         </Softkey>
+        {/* Nach jeder Fahrt auf einen Endschalter steht die Achse darauf, und die Maschine ist aus. */}
+        {axesOnLimit(machine?.io).length > 0 ? (
+          <Softkey
+            disabled={!isAllowed(machine, 'axis.leave_limit') || isInside}
+            onPress={() => setLeavingLimit(true)}
+            slot={7}
+          >
+            {de.setup.leaveLimit}
+          </Softkey>
+        ) : null}
         <Softkey
-          detail={missingBeforePower(machine).length === 0 ? undefined : de.setup.needsProofs}
+          detail={
+            isInside
+              ? texts.someoneInside
+              : missingBeforePower(machine).length === 0
+                ? undefined
+                : de.setup.needsProofs
+          }
           disabled={
-            !isAllowed(machine, 'machine.enable') || isOn || missingBeforePower(machine).length > 0
+            !isAllowed(machine, 'machine.enable') ||
+            isOn ||
+            isInside ||
+            missingBeforePower(machine).length > 0
           }
           onPress={() => send('machine.enable', {})}
           shape="play"
@@ -154,7 +186,10 @@ function Pages({
         <Pane
           aside={
             items.length === 0 ? null : (
-              <span>{interpolate(texts.progress, { done, all: items.length })}</span>
+              <span>
+                {running === null ? '' : `${interpolate(texts.runBy, { by: running.by })} · `}
+                {interpolate(texts.progress, { done, all: items.length })}
+              </span>
             )
           }
           className="commissioning__page"
@@ -165,9 +200,13 @@ function Pages({
               <>
                 <p className="commissioning__intro">{texts.intro[page]}</p>
                 {state.next === null ? (
-                  <p className="note" data-tone="running" role="status">
-                    {texts.allDone}
-                  </p>
+                  // SAFETY: Not while a correction waits. „Alles ist nachgewiesen“ stood in green right
+                  // above „Not-Aus: Eingang 16 statt 0“ (B-404).
+                  document === null || document.corrections.length > 0 ? null : (
+                    <p className="note" data-tone="running" role="status">
+                      {texts.allDone}
+                    </p>
+                  )
                 ) : (
                   <p className="hint">
                     {!state.required
@@ -182,13 +221,20 @@ function Pages({
               <Task
                 canRun={isAllowed(machine, 'spindle.try')}
                 item={current}
-                onAnswer={(proof, answer) => send('commissioning.answer', { proof, answer })}
+                onAnswer={(proof, answer, terminal) =>
+                  send('commissioning.answer', {
+                    proof,
+                    answer,
+                    ...(terminal === undefined ? {} : { terminal }),
+                  })
+                }
                 onBeginAgain={begin}
                 onMeasure={(proof, measured_mm) =>
                   send('commissioning.answer', { proof, measured_mm })
                 }
                 onRunSpindle={(direction, rpm) => send('spindle.try', { direction, rpm })}
                 running={running}
+                speeds={document?.spindle ?? null}
                 status={machine}
               />
             )}
@@ -214,8 +260,9 @@ function Pages({
             )}
             <Items
               canRepeat={running === null && blocker === null && by.trim() !== ''}
+              corrected={document?.corrections.map(({ proof }) => proof) ?? []}
               items={items}
-              onRepeat={begin}
+              onRepeat={(item) => (isDone(item) ? setDoubting(item.id) : begin(item.id))}
               onSkip={by.trim() === '' ? undefined : setSkipping}
               running={running?.proof ?? null}
             />
@@ -223,7 +270,13 @@ function Pages({
 
           {/* SAFETY: These keys keep their place, whatever comes and goes above them. */}
           <div className="commissioning__keys">
-            {withSetupMode.includes(page) && axis !== null ? (
+            {refusal === null ? null : (
+              // SAFETY: Over the task and not in between. A key that moves aside gets pressed anyway.
+              <button className="commissioning__refusal" onClick={clear} role="alert" type="button">
+                {refusal}
+              </button>
+            )}
+            {drives && axis !== null ? (
               <AxisSteps
                 axis={axis}
                 canEnter={isAllowed(machine, 'setup.enter')}
@@ -247,13 +300,23 @@ function Pages({
                   </label>
                   {items.length > 0 && done === items.length ? (
                     state.next === null || state.next === page ? null : (
-                      <TouchButton onClick={() => setChosen(state.next)} tone="primary">
+                      <TouchButton
+                        disabled={!isSettled}
+                        onClick={() => setChosen(state.next)}
+                        tone="primary"
+                      >
                         {interpolate(texts.nextPage, { page: texts.pages[state.next] })}
                       </TouchButton>
                     )
                   ) : (
                     <TouchButton
-                      disabled={by.trim() === '' || blocker !== null || items.length === 0}
+                      disabled={
+                        by.trim() === '' ||
+                        blocker !== null ||
+                        onlyCorrections ||
+                        items.length === 0 ||
+                        !isSettled
+                      }
                       onClick={() => begin()}
                       tone="primary"
                     >
@@ -273,7 +336,10 @@ function Pages({
               )}
             </div>
             <p className="hint">
-              {running === null ? (blocker ?? (by.trim() === '' ? texts.whoHint : '')) : ''}
+              {running === null
+                ? (blocker ??
+                  (onlyCorrections ? texts.onlyCorrections : by.trim() === '' ? texts.whoHint : ''))
+                : ''}
             </p>
           </div>
         </Pane>
@@ -290,6 +356,27 @@ function Pages({
           setup={machine?.axes}
         />
       ) : null}
+      {leavingLimit ? (
+        <LeaveLimitDialog
+          canLeave={isAllowed(machine, 'axis.leave_limit')}
+          io={machine?.io}
+          onClose={() => setLeavingLimit(false)}
+          onLeave={(stuck, direction) => send('axis.leave_limit', { axis: stuck, direction })}
+          unproven={state.unproven_axes}
+        />
+      ) : null}
+      {doubting === null ? null : (
+        <ConfirmDialog
+          confirmLabel={texts.againConfirm}
+          onCancel={() => setDoubting(null)}
+          onConfirm={() => {
+            begin(doubting);
+            setDoubting(null);
+          }}
+          text={texts.againText}
+          title={interpolate(texts.againTitle, { item: itemLabel(doubting) })}
+        />
+      )}
       {skipping === null ? null : (
         <SkipDialog
           id={skipping}
@@ -325,18 +412,23 @@ function blockerOf(
 /** Jeder Punkt dieser Seite mit seinem Ergebnis. */
 function Items({
   canRepeat,
+  corrected,
   items,
   onRepeat,
   onSkip,
   running,
 }: {
   canRepeat: boolean;
+  /** Zu diesen steht im Profil etwas Falsches. */
+  corrected: readonly string[];
   items: readonly ProofEntry[];
-  onRepeat: (proof: string) => void;
+  onRepeat: (item: ProofEntry) => void;
   onSkip: ((proof: string) => void) | undefined;
   running: string | null;
 }) {
   const texts = de.commissioning;
+  const stateOf = ({ id, state, waits }: ProofEntry) =>
+    !waits ? state : corrected.includes(id) ? 'corrected' : 'waiting';
   return (
     <table className="proofs">
       <thead>
@@ -358,7 +450,7 @@ function Items({
               {item.about === null ? null : <small>{item.about}</small>}
             </th>
             <td>
-              <strong>{texts.states[item.state]}</strong>
+              <strong>{texts.states[stateOf(item)]}</strong>
               {item.state === 'outdated' ? <small>{texts.outdatedHint}</small> : null}
               {item.state === 'open' || item.result === null ? null : <small>{item.result}</small>}
               {item.by === null || item.at === null ? null : (
@@ -366,11 +458,13 @@ function Items({
               )}
             </td>
             <td>
-              {item.id === 'card' ? null : isDone(item) || item.state === 'outdated' ? (
+              {item.id === 'card' || stateOf(item) === 'waiting' ? null : isDone(item) ||
+                item.state === 'outdated' ||
+                item.waits ? (
                 <TouchButton
                   aria-label={`${texts.again}: ${itemLabel(item.id)}`}
                   disabled={!canRepeat}
-                  onClick={() => onRepeat(item.id)}
+                  onClick={() => onRepeat(item)}
                 >
                   {texts.again}
                 </TouchButton>
@@ -389,6 +483,27 @@ function Items({
       </tbody>
     </table>
   );
+}
+
+/**
+ * Schickt Kommandos und merkt sich, warum der Service zuletzt eines abgelehnt hat.
+ *
+ * SAFETY: The line at the top shows the worst message that nobody has read. From the first page on
+ * that was the cable pulled on purpose, and behind it no refusal was to be seen any more (B-422).
+ */
+function useRefusal(sendCommand: CommandSender) {
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const clear = useCallback(() => setRefusal(null), []);
+  const tell = useCallback<CommandSender>(
+    async (action, params) => {
+      setRefusal(null);
+      const response = await sendCommand(action, params);
+      if (response.status === 'rejected') setRefusal(rejectionText(response));
+      return response;
+    },
+    [sendCommand],
+  );
+  return { refusal, clear, tell };
 }
 
 /** Holt die Nachweise, sobald sich an ihnen etwas ändert. */

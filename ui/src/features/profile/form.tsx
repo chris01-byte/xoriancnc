@@ -4,6 +4,7 @@ import type { Position } from '../../api/protocol';
 import { Pane } from '../../components/pane';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate } from '../../i18n/de';
+import { isAmbiguous } from '../../i18n/format';
 import { FormPageContext, Labelled, type FormPage } from './fields';
 import { formPages, isMissing, pageOf, stateOfPage, type FormPageId } from './form-pages';
 import { labelOf } from './labels';
@@ -19,6 +20,8 @@ interface ProfileFormPaneProps {
   name: string;
   /** Unter diesem Namen liegt es gleich beim Service. */
   storedName: string;
+  /** Ob dort schon dasselbe steht wie hier. */
+  isStored: boolean;
   onDetect: () => void;
   /** Was die Suche nach der Karte ergab. */
   detected: { message: string; fits: boolean | null } | null;
@@ -36,6 +39,7 @@ export function ProfileFormPane({
   form,
   here,
   isBusy,
+  isStored,
   name,
   onCheck,
   onDetect,
@@ -55,10 +59,18 @@ export function ProfileFormPane({
   const wrong = form.problems.filter(
     (problem) => pageOf(problem.path) === page && !isMissing(problem),
   );
+  const unclear = Object.values(form.typed).find(isAmbiguous);
   return (
     <FormPageContext value={context}>
       <Pane
-        aside={<strong className="profile-form__name">{storedName}</strong>}
+        aside={
+          <span className="profile-form__name">
+            <strong>{storedName}</strong>{' '}
+            {isStored && Object.keys(form.typed).length === 0
+              ? de.configuration.stored
+              : de.configuration.notStored}
+          </span>
+        }
         className="profile-form"
         title={`${de.profile.title}: ${de.profile.pages[page]}`}
       >
@@ -127,8 +139,10 @@ export function ProfileFormPane({
           </>
         )}
         {/* SAFETY: Always as high. A line that comes and goes would push the keys below it. */}
-        <p aria-live="polite" className="profile-form__help">
-          {helpFor(explained?.page === page ? explained.path : null)}
+        <p aria-live="polite" className="profile-form__help" data-tone={unclear && 'caution'}>
+          {unclear === undefined
+            ? helpFor(explained?.page === page ? explained.path : null)
+            : interpolate(de.profile.ambiguous, { text: unclear })}
         </p>
         <div className="actions">
           <TouchButton disabled={index === 0} onClick={() => onPage(formPages[index - 1] ?? page)}>

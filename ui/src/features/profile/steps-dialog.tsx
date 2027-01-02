@@ -5,7 +5,7 @@ import { Dialog } from '../../components/dialog';
 import { NumberField } from '../../components/number-field';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate } from '../../i18n/de';
-import { formatMillimetres, parseNumber } from '../../i18n/format';
+import { formatMillimetres, isAmbiguous, parseNumber } from '../../i18n/format';
 
 interface StepsDialogProps {
   axis: Axis;
@@ -21,7 +21,8 @@ export function StepsDialog({ axis, onClose, onTake }: StepsDialogProps) {
   const texts = de.profile.stepsDialog;
   const steps =
     Math.round(((parseNumber(pulses) * parseNumber(ratio)) / parseNumber(pitch)) * 1e6) / 1e6;
-  const isUsable = Number.isFinite(steps) && steps > 0;
+  const unclear = [pulses, ratio, pitch].find(isAmbiguous);
+  const isUsable = unclear === undefined && Number.isFinite(steps) && steps > 0;
   return (
     <Dialog onCancel={onClose} title={interpolate(texts.title, { axis: de.axis[axis] })}>
       <div className="fields">
@@ -33,9 +34,11 @@ export function StepsDialog({ axis, onClose, onTake }: StepsDialogProps) {
         <p className="hint">{texts.pitchHint}</p>
       </div>
       <p className="note" role="status">
-        {isUsable
-          ? interpolate(texts.result, { steps: formatMillimetres(steps) })
-          : de.common.unknown}
+        {unclear !== undefined
+          ? interpolate(de.profile.ambiguous, { text: unclear })
+          : isUsable
+            ? interpolate(texts.result, { steps: formatMillimetres(steps) })
+            : de.common.unknown}
       </p>
       <div className="dialog__actions">
         <TouchButton onClick={onClose}>{de.common.cancel}</TouchButton>

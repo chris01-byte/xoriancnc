@@ -3,6 +3,22 @@ import type { FaultyFile } from '../faults.ts';
 /** Der feste Rahmen und seine Gestaltung. */
 export const frameFaults: readonly FaultyFile[] = [
   {
+    file: 'components/crash-guard.tsx',
+    tests: ['crash-guard'],
+    faults: [
+      [
+        'Zerbricht die Oberfläche, kommt sie nicht von selbst wieder',
+        'this.timer = window.setTimeout(this.reload, reloadsAfterMs);',
+        'this.timer = undefined;',
+      ],
+      [
+        'Zerbricht die Oberfläche, steht nicht da, was die Maschine noch anhält',
+        '        <p>{de.crash.stop}</p>\n',
+        '',
+      ],
+    ],
+  },
+  {
     file: 'app.tsx',
     tests: ['connection', 'messages', 'control-failure', 'frame'],
     faults: [
@@ -160,8 +176,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Der Hinweis zur Steuerung zeigt zu alte Werte',
-        '<ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />',
-        '<ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={state.status} />',
+        '              sendCommand={sendCommand}\n              status={visible}\n            />\n            {isObserver ||',
+        '              sendCommand={sendCommand}\n              status={state.status}\n            />\n            {isObserver ||',
       ],
       [
         'Beobachter bekommen den Werkzeugwechsel zum Bestätigen',
@@ -222,6 +238,17 @@ export const frameFaults: readonly FaultyFile[] = [
         'Niemand hält dem Browser seine Tasten fern',
         "    window.addEventListener('keydown', keepFromBrowser, true);\n",
         '',
+      ],
+      ['Mit F1 bis F6 ist weg, was gerade in einem Feld steht', '      leaveTheField();\n', ''],
+      [
+        'Nach einem Neustart der Steuerung verdeckt ihr Ausfall jede Ablehnung',
+        '              onRestart={readTheFailure}\n',
+        '',
+      ],
+      [
+        'Mit dem Neustart der Steuerung gilt jede Störung als gelesen',
+        'if (newest !== undefined && isOnlyTheFailure(unread)) markRead(newest);',
+        'if (newest !== undefined && unread.length >= 0) markRead(newest);',
       ],
     ],
   },
@@ -994,6 +1021,11 @@ export const frameFaults: readonly FaultyFile[] = [
         'Eine Achse steht bei „-0.000“',
         '(Math.round(value * 1000) / 1000 + 0).toFixed(3)',
         'value.toFixed(3)',
+      ],
+      [
+        '„0.125“ heißt angeblich zweierlei',
+        '/^[-−–]?[1-9]\\d{0,2}\\.\\d{3}$/',
+        '/^[-−–]?\\d{1,3}\\.\\d{3}$/',
       ],
     ],
   },

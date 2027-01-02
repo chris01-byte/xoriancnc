@@ -7,13 +7,20 @@ import { useCover } from '../state/press-guard';
 import { TouchButton } from './touch-button';
 
 interface ControlBannerProps {
+  /** Jemand hat die Ursache gelesen und startet neu. */
+  onRestart?: () => void;
   status: StatusData | null;
   sendCommand: CommandSender;
   readOnly?: boolean;
 }
 
 /** Sagt über jeder Ansicht, dass die Steuerung fehlt, warum, und wie es weitergeht. */
-export function ControlBanner({ status, sendCommand, readOnly = false }: ControlBannerProps) {
+export function ControlBanner({
+  onRestart,
+  status,
+  sendCommand,
+  readOnly = false,
+}: ControlBannerProps) {
   const [requested, setRequested] = useState(false);
 
   const link = status?.link;
@@ -32,6 +39,7 @@ export function ControlBanner({ status, sendCommand, readOnly = false }: Control
   const failure = link.linuxcnc_failure;
   const restart = async () => {
     setRequested(true);
+    onRestart?.();
     try {
       await sendCommand('control.restart', {});
     } catch {

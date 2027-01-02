@@ -1,13 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ApiEvent } from '../src/api/protocol';
+import type { ApiEvent, StatusFields } from '../src/api/protocol';
 import { MessageLine } from '../src/components/message-line';
 import { MessageList } from '../src/components/message-list';
 import { de } from '../src/i18n/de';
 import type { Message, Rejection } from '../src/state/machine-store';
 import { readKey, rejectionsOf } from '../src/state/messages';
-import { apiEvent, message, rejectedResponse, statusDelta } from './fixtures';
+import { apiEvent, baseStatus, message, rejectedResponse, statusDelta } from './fixtures';
 import { ServiceStub } from './service';
 
 afterEach(cleanup);
@@ -272,6 +272,31 @@ describe('Gelesen', () => {
     expect(lineButton()).not.toHaveTextContent('neue');
     service.receive(apiEvent(3));
     expect(lineButton()).toHaveTextContent(de.event.oneUnread);
+  });
+
+  const failed: Partial<StatusFields> = {
+    link: {
+      ...baseStatus.link,
+      linuxcnc: 'failed',
+      linuxcnc_failure: { cause: 'Die Karte antwortet nicht.', during: 'operation', output: [] },
+    },
+  };
+  it.each([
+    ['nur der Ausfall', [], false],
+    ['davor ein Programmende', [apiEvent(1, { name: 'program_ended' })], false],
+    ['davor eine Störung', [apiEvent(1, { severity: 'error', message: 'Antrieb X.' })], true],
+    ['davor eine Warnung', [apiEvent(1, { severity: 'warning', message: 'Nachzügler' })], true],
+  ])('SAFETY: ist der Ausfall, sobald jemand die Steuerung neu startet: %s', (_, before, stays) => {
+    // Auf der ersten Seite der Inbetriebnahme ist er Absicht. Ungelesen verdeckte er danach jede
+    // Ablehnung (B-422). Was sonst noch niemand gelesen hat, bleibt stehen.
+    service.open();
+    for (const event of before) service.receive(event);
+    const cause = { name: 'control_failed', severity: 'error', message: 'Ausgefallen.' } as const;
+    service.receive(apiEvent(2, cause));
+    service.receive(statusDelta(1, failed));
+    expect(lineButton()).toHaveTextContent('neue');
+    fireEvent.click(screen.getByRole('button', { name: de.control.restart }));
+    expect(lineButton().textContent?.includes('neue')).toBe(stays);
   });
 
   it('ist ein abgelehntes Kommando, sobald jemand die Liste schließt', async () => {

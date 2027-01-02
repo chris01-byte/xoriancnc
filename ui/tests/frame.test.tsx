@@ -176,7 +176,10 @@ describe('Zustandsfeld', () => {
     expect(see({ activity: 'homing', spindle: slowing }).detail).toBe(
       'Achsen fahren, Spindel läuft noch aus',
     );
-    expect(see({ activity: 'moving', spindle: on }).detail).toBe('Achsen fahren, Spindel dreht');
+    // Auch die Spindelprobe ist ein Vorgang. Dabei fährt keine Achse.
+    expect(see({ activity: 'moving', spindle: on }).detail).toBe(
+      'Fahrt möglich, Spindel dreht',
+    );
     expect(see({ activity: 'program_paused', spindle: on }).detail).toBe(
       'Achsen stehen, Spindel dreht',
     );
@@ -679,12 +682,23 @@ describe('Tastenreihen', () => {
     await pass(1000);
     fireEvent.click(screen.getByRole('button', { name: de.configuration.accessConfirm }));
     await pass(1000);
+    fireEvent.click(screen.getByRole('button', { name: de.configuration.newDraft }));
+    await pass(1);
     fireEvent.click(screen.getByRole('button', { name: de.configuration.expert }));
     await pass(1);
+    // Ohne neue Werte wäre die Seite jetzt gesperrt, und die Tasten täten nichts.
+    service.receive(statusDelta(1));
     const name = () => screen.getByLabelText(de.configuration.profileName);
     fireEvent.change(name(), { target: { value: 'meine-fraese' } });
 
+    // SAFETY: Mit der Taste verlässt niemand das Feld. Eine fertig getippte Zahl ging so verloren,
+    // und die alte blieb stehen (B-430).
+    const left = vi.fn();
+    name().addEventListener('blur', left);
+    act(() => name().focus());
     fireEvent.keyDown(document.body, { key: 'F1' });
+    expect(left).toHaveBeenCalledOnce();
+    expect(region(names.setup)).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'F6' });
     await pass(1000);
     expect(name()).toHaveValue('meine-fraese');
@@ -796,6 +810,8 @@ describe('Tastenreihen', () => {
       fireEvent.keyDown(document.body, { key: 'F6' });
       await answered();
       press(de.configuration.accessConfirm);
+      await answered();
+      press(de.configuration.newDraft);
       await answered();
       press(de.configuration.expert);
       await answered();

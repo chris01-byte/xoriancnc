@@ -20,6 +20,16 @@ export function parseNumber(text: string): number {
   return number === '' ? Number.NaN : Number(number);
 }
 
+/**
+ * Ob der Punkt darin auch die Tausender trennen kann: „24.000“ U/min ist für die einen 24, für die
+ * anderen 24000.
+ *
+ * SAFETY: It was read as 24 and accepted without a word, and „1.600“ steps became 1.6 (B-427).
+ */
+export function isAmbiguous(text: string): boolean {
+  return /^[-−–]?[1-9]\d{0,2}\.\d{3}$/.test(text.trim());
+}
+
 /** Länge mit immer drei Stellen, so wie sie im Programm steht. Nie „-0.000“. */
 export function formatPosition(value: number): string {
   return (Math.round(value * 1000) / 1000 + 0).toFixed(3);

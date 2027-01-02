@@ -158,7 +158,7 @@ export const baseStatus: StatusFields = {
     next: 'direction',
     running: null,
     required: false,
-    directions_unproven: [],
+    unproven_axes: [],
   },
   access: { role: 'operator', network: { state: 'closed', address: null, cause: null } },
 };

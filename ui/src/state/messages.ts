@@ -16,6 +16,16 @@ export function unreadMessages(
 }
 
 /**
+ * Ob unter den ungelesenen außer dem Ausfall der Steuerung nichts Ernstes ist. Wer sie neu startet,
+ * hat die Ursache gerade gelesen: Sie steht über der Taste.
+ *
+ * SAFETY: Nothing else counts as read with it. A fault of a drive from before stays in sight.
+ */
+export function isOnlyTheFailure(unread: readonly Message[]): boolean {
+  return unread.every(({ event }) => event.severity === 'info' || event.name === 'control_failed');
+}
+
+/**
  * Nenne die Meldung für die Zeile in der Kopfzeile.
  *
  * SAFETY: A warning stays there until somebody has read it. The next harmless message would

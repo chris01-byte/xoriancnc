@@ -6,6 +6,7 @@ import {
   formatMoment,
   formatPosition,
   formatWaiting,
+  isAmbiguous,
   parseNumber,
 } from '../src/i18n/format';
 
@@ -40,6 +41,22 @@ describe('Zahlen und Zeiten', () => {
     [7500, 'etwa 2:05 h'],
   ])('schätzt %d s als „%s“', (seconds, text) => {
     expect(formatDuration(seconds)).toBe(text);
+  });
+
+  it.each([
+    ['24.000', true],
+    ['1.600', true],
+    ['-1.600', true],
+    [' 240.000 ', true],
+    // Davor steht eine Null, oder dahinter stehen nicht genau drei Ziffern.
+    ['0.125', false],
+    ['1.6', false],
+    ['1.6000', false],
+    ['2400.000', false],
+    ['1,600', false],
+    ['24000', false],
+  ])('SAFETY: weiß, dass der Punkt in „%s“ auch die Tausender trennen kann (%s)', (text, is) => {
+    expect(isAmbiguous(text)).toBe(is);
   });
 
   it('nennt das Datum nur, wenn es nicht heute war', () => {

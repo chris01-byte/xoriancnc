@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import type { ProofEntry } from '../../api/commissioning';
+import type { ProofEntry, SpindleSpeeds } from '../../api/commissioning';
 import type { RunningProof, StatusData } from '../../api/protocol';
 import { HoldButton } from '../../components/hold-button';
 import { NumberField } from '../../components/number-field';
 import { TouchButton } from '../../components/touch-button';
 import { de, interpolate } from '../../i18n/de';
-import { formatMillimetres, parseNumber } from '../../i18n/format';
+import { formatMillimetres, formatWhole, parseNumber } from '../../i18n/format';
 import { DirectionSketch } from './direction-sketch';
-import { axisOf, instructionFor, itemLabel } from './labels';
+import { axisOf, instructionFor, isDriveOntoSwitch, itemLabel, switchLabel } from './labels';
 
 /** Was der Bediener zu einem Punkt sagen kann. */
 export type Answer =
@@ -24,7 +24,8 @@ export type Answer =
 
 interface TaskProps {
   item: ProofEntry | undefined;
-  onAnswer: (proof: string, answer: Answer) => void;
+  /** `terminal`: Diese Nummer stand dabei auf der Taste. */
+  onAnswer: (proof: string, answer: Answer, terminal?: number) => void;
   /** Denselben Punkt von vorn. */
   onBeginAgain: (proof: string) => void;
   onMeasure: (proof: string, measuredMm: number) => void;
@@ -32,6 +33,8 @@ interface TaskProps {
   /** Ob die Spindel gerade anlaufen kann. */
   canRun: boolean;
   running: RunningProof;
+  /** Womit sie laufen kann. `null`, solange der Service es noch nicht gesagt hat. */
+  speeds: SpindleSpeeds | null;
   status: StatusData | null;
 }
 
@@ -42,25 +45,44 @@ interface TaskProps {
  * else, and the next task comes by itself (ADR-0042).
  */
 export function Task(props: TaskProps) {
-  const { item, running } = props;
-  const { task, detail } = instructionFor(running, item);
+  const { item, running, status } = props;
+  const axis = running.proof === null ? null : axisOf(running.proof);
+  const byHand = axis !== null && status?.axes?.[axis].homing.method === 'manual';
+  const { task, detail } = instructionFor(running, item, byHand);
   const texts = de.commissioning;
+  // Auf einem schmalen Bildschirm stand er weit über der Taste, die ihn beginnt.
+  const surface = useRef<HTMLElement>(null);
+  useEffect(() => {
+    surface.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
   return (
-    <section aria-label={task} aria-live="polite" className="task" data-step={running.step}>
+    <section
+      aria-label={task}
+      aria-live="polite"
+      className="task"
+      data-step={running.step}
+      ref={surface}
+    >
       <p className="task__order">{task}</p>
       {detail === null ? null : <p className="task__detail">{detail}</p>}
-      <p className="task__signals">
-        {running.tripped === null || running.proof === null ? null : (
-          <span data-state={running.tripped ? 'notable' : 'normal'}>
-            {running.proof === 'estop'
-              ? texts.estopChain[running.tripped ? 'open' : 'closed']
-              : `${itemLabel(running.proof)}: ${texts.signal[running.tripped ? 'tripped' : 'free']}`}
-          </span>
-        )}
-        {running.moved_mm === null ? null : (
-          <span>{interpolate(texts.moved, { distance: formatMillimetres(running.moved_mm) })}</span>
-        )}
-      </p>
+      {/* Nach einer Fahrt auf den Schalter sagt der Hinweis, wer sich gemeldet hat. Mehr daneben schob
+          die Antworten aus dem Bild. */}
+      {running.step === 'answer' && isDriveOntoSwitch(running.proof ?? '') ? null : (
+        <p className="task__signals">
+          {running.tripped === null || running.proof === null ? null : (
+            <span data-state={running.tripped ? 'notable' : 'normal'}>
+              {running.proof === 'estop'
+                ? texts.estopChain[running.tripped ? 'open' : 'closed']
+                : `${switchLabel(running.proof)}: ${texts.signal[running.tripped ? 'tripped' : 'free']}`}
+            </span>
+          )}
+          {running.moved_mm === null ? null : (
+            <span>
+              {interpolate(texts.moved, { distance: formatMillimetres(running.moved_mm) })}
+            </span>
+          )}
+        </p>
+      )}
       {running.hint === null ? null : (
         <p className="note" data-tone="caution">
           {running.hint}
@@ -71,6 +93,9 @@ export function Task(props: TaskProps) {
   );
 }
 
+/** Was sich von vorn beginnen lässt, wenn dabei etwas dazwischenkam. */
+const canBeginAgain = ['estop', 'switch', 'fault', 'scale'];
+
 function Questions({
   canRun,
   onAnswer,
@@ -78,7 +103,7 @@ function Questions({
   onMeasure,
   onRunSpindle,
   running,
-  status,
+  speeds,
 }: TaskProps) {
   const texts = de.commissioning;
   const { moved_mm: moved, other_terminal: other, proof, step } = running;
@@ -88,35 +113,42 @@ function Questions({
       {text}
     </TouchButton>
   );
-  const kind = proof.split('.')[0];
+  const kind = proof.split('.')[0] ?? '';
   const axis = axisOf(proof);
   if (other !== null) {
     // SAFETY: Only he knows whether he pressed the right one. Without the question the wrong input
-    // would go into the profile as soon as somebody leaned on another switch.
+    // would go into the profile as soon as somebody leaned on another switch. The number on the key
+    // goes with the answer: Another terminal may have reported by then (B-411).
+    const label = kind === 'estop' ? texts.isThisWire : texts.isThisSwitch;
     return (
       <div className="note" data-tone="caution">
         <p>{interpolate(texts.otherTerminal, { number: other })}</p>
-        {answer(
-          'this_switch',
-          interpolate(texts.isThisSwitch, { item: itemLabel(proof), number: other }),
-        )}
+        <TouchButton key={other} onClick={() => onAnswer(proof, 'this_switch', other)}>
+          {interpolate(label, { item: itemLabel(proof), number: other })}
+        </TouchButton>
       </div>
     );
   }
   if (step === 'compare') {
     return <div className="task__answers">{answer('compared', texts.compared, 'primary')}</div>;
   }
+  const fromTheStart = (
+    <TouchButton onClick={() => onBeginAgain(proof)} tone="primary">
+      {texts.beginAgain}
+    </TouchButton>
+  );
   if (step === 'answer' && (kind === 'switch' || kind === 'fault')) {
     return (
       <div className="task__answers">
-        <TouchButton onClick={() => onBeginAgain(proof)} tone="primary">
-          {texts.beginAgain}
-        </TouchButton>
+        {fromTheStart}
         {answer('inverted', texts.isInverted)}
       </div>
     );
   }
-  if (step === 'answer' && kind === 'direction' && axis !== null) {
+  if (canBeginAgain.includes(kind) && running.hint !== null) {
+    return <div className="task__answers">{fromTheStart}</div>;
+  }
+  if (step === 'answer' && (kind === 'direction' || kind === 'stop') && axis !== null) {
     const direction = (moved ?? 0) < 0 ? 'minus' : 'plus';
     return (
       <>
@@ -125,9 +157,18 @@ function Questions({
           <p>{texts.wayOf[axis][direction]}</p>
         </div>
         <div className="task__answers">
-          {answer('as_shown', texts.asShown)}
-          {answer('reversed', texts.reversed)}
-          {answer('did_not_move', texts.didNotMove)}
+          {kind === 'stop' ? (
+            <>
+              {answer('as_shown', texts.yesAsShown)}
+              {answer('reversed', texts.noReversed)}
+            </>
+          ) : (
+            <>
+              {answer('as_shown', texts.asShown)}
+              {answer('reversed', texts.reversed)}
+              {answer('did_not_move', texts.didNotMove)}
+            </>
+          )}
         </div>
       </>
     );
@@ -145,11 +186,13 @@ function Questions({
             {answer('did_not_turn', texts.didNotTurn)}
           </div>
         ) : null}
-        <SpindleRun
-          canRun={canRun}
-          onRun={(rpm) => onRunSpindle(proof === 'spindle.ccw' ? 'ccw' : 'cw', rpm)}
-          rpm={status?.spindle?.rpm_set ?? 0}
-        />
+        {speeds === null ? null : (
+          <SpindleRun
+            canRun={canRun}
+            onRun={(rpm) => onRunSpindle(proof === 'spindle.ccw' ? 'ccw' : 'cw', rpm)}
+            speeds={speeds}
+          />
+        )}
       </>
     );
   }
@@ -176,21 +219,41 @@ function Measurement({ onTake }: { onTake: (value: number) => void }) {
   );
 }
 
-/** SAFETY: The spindle starts, and somebody looks at it from close by. So the key has to be held. */
+/**
+ * Die kleinste Drehzahl. Kennt das Profil keine, ein Zehntel der größten.
+ *
+ * SAFETY: Whoever looks at her from close by begins slowly.
+ */
+function slowest({ highest_rpm: highest, lowest_rpm: lowest }: SpindleSpeeds): number {
+  return Math.max(lowest, Math.min(highest, Math.ceil(highest / 1000) * 100));
+}
+
+/**
+ * SAFETY: The spindle starts, and somebody looks at it from close by. So the key has to be held. And
+ * where only a relay switches her, there is no field for a speed: 1000 was typed, and she started
+ * with 24000 (B-413).
+ */
 function SpindleRun({
   canRun,
   onRun,
-  rpm,
+  speeds,
 }: {
   canRun: boolean;
   onRun: (rpm: number) => void;
-  rpm: number;
+  speeds: SpindleSpeeds;
 }) {
-  const [text, setText] = useState(rpm > 0 ? formatMillimetres(rpm) : '');
-  const wanted = parseNumber(text);
+  const { highest_rpm: highest, is_fixed: isFixed } = speeds;
+  const [text, setText] = useState(formatMillimetres(slowest(speeds)));
+  const wanted = isFixed ? highest : parseNumber(text);
   return (
     <div className="task__answers">
-      <NumberField isWhole label={de.commissioning.speed} onChange={setText} value={text} />
+      {isFixed ? (
+        <p>
+          <strong>{interpolate(de.commissioning.fixedSpeed, { rpm: formatWhole(highest) })}</strong>
+        </p>
+      ) : (
+        <NumberField isWhole label={de.commissioning.speed} onChange={setText} value={text} />
+      )}
       <HoldButton disabled={!canRun || !(wanted > 0)} onHeld={() => onRun(wanted)}>
         {de.commissioning.runNow}
       </HoldButton>

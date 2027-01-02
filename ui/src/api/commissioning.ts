@@ -8,9 +8,13 @@ export interface ProofEntry {
   page: CommissioningPage;
   /** `outdated`: Das Profil nennt inzwischen andere Werte. `skipped`: Jemand hat ihn übergangen. */
   state: 'open' | 'proven' | 'outdated' | 'skipped';
+  /** Mit diesem Profil ist er nicht mehr nachzuweisen: Eine Berichtigung wartet. */
+  waits: boolean;
   can_skip: boolean;
   /** Eingänge, um die es geht. */
   terminals: number[];
+  /** An diesem Ende des Wegs sitzt der Schalter laut Profil, `null`, wenn es um keines geht. */
+  side: 'min' | 'max' | null;
   /** Was dazu im Profil steht. */
   about: string | null;
   /** Was gesehen oder gemessen wurde, oder warum jemand ihn übergangen hat. */
@@ -28,12 +32,21 @@ export interface Correction {
   text: string;
 }
 
+/** Womit die Spindel laut Profil laufen kann. */
+export interface SpindleSpeeds {
+  lowest_rpm: number;
+  highest_rpm: number;
+  /** Die Steuerung kann sie nur ein- und ausschalten. */
+  is_fixed: boolean;
+}
+
 /** Antwort auf `commissioning.get`. */
 export interface CommissioningDocument {
   revision: number;
   machine: string;
   proofs: ProofEntry[];
   corrections: Correction[];
+  spindle: SpindleSpeeds;
 }
 
 /** Prüft die Antwort auf `commissioning.get`. */
@@ -45,7 +58,11 @@ export function isCommissioningDocument(value: unknown): value is CommissioningD
     Array.isArray(value.proofs) &&
     value.proofs.every(isProofEntry) &&
     Array.isArray(value.corrections) &&
-    value.corrections.every(isCorrection)
+    value.corrections.every(isCorrection) &&
+    isRecord(value.spindle) &&
+    typeof value.spindle.lowest_rpm === 'number' &&
+    typeof value.spindle.highest_rpm === 'number' &&
+    typeof value.spindle.is_fixed === 'boolean'
   );
 }
 
@@ -55,9 +72,11 @@ function isProofEntry(value: unknown): value is ProofEntry {
     typeof value.id === 'string' &&
     commissioningPages.some((page) => page === value.page) &&
     ['open', 'proven', 'outdated', 'skipped'].includes(String(value.state)) &&
+    typeof value.waits === 'boolean' &&
     typeof value.can_skip === 'boolean' &&
     Array.isArray(value.terminals) &&
     value.terminals.every((terminal) => typeof terminal === 'number') &&
+    (value.side === null || value.side === 'min' || value.side === 'max') &&
     [value.about, value.result, value.by, value.at].every(isTextOrNull)
   );
 }

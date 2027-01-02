@@ -36,7 +36,9 @@ export function AccessDialog({
   const [isPending, setIsPending] = useState(false);
   const now = useClock();
   const surface = useCover<HTMLFormElement>();
-  useEffect(() => surface.current?.focus(), [surface]);
+  useEffect(() => {
+    surface.current?.focus();
+  }, [surface]);
   const texts = de.access[login.method];
   const isPassword = login.method === 'password';
   const lockedSeconds = login.lockedUntil === null ? 0 : (login.lockedUntil - now) / 1000;

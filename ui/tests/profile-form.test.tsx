@@ -241,6 +241,79 @@ describe('Eintragen', () => {
     await waitFor(() => expect(key(de.profile.takeBack)).toBeDisabled());
     expect(key(de.profile.controllers.mesa)).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('SAFETY: nimmt nur zurück, was gerade erst eingetippt ist', async () => {
+    // Der Finger auf der Taste verlässt zuerst das Feld. Zurückgenommen war dann die Änderung davor,
+    // auf einer Seite, die niemand sah, und die Zahl gleich mit (B-425).
+    const { text } = await opened({ page: 'axes', values: cardValues });
+    const speed = 'X, Schnellste Fahrt';
+    enter(input(speed), '3000');
+    await waitFor(() => expect(text()).toContain('3000'));
+    const before = text();
+    const field = input(speed);
+    fireEvent.change(field, { target: { value: '3500' } });
+    fireEvent.blur(field);
+    fireEvent.click(key(de.profile.takeBack));
+    await act(async () => undefined);
+    await waitFor(() => expect(field).toHaveValue('3000'));
+    expect(text()).toBe(before);
+    fireEvent.click(key(de.profile.takeBack));
+    await waitFor(() => expect(text()).not.toContain('3000'));
+  });
+
+  it('SAFETY: nimmt zuerst weg, womit sich nichts anfangen lässt', async () => {
+    const { edits, text } = await opened({ page: 'axes', values: cardValues });
+    const speed = 'X, Schnellste Fahrt';
+    enter(input(speed), '3000');
+    await waitFor(() => expect(edits()).toHaveLength(1));
+    const before = text();
+    enter(input(speed), 'schnell');
+    expect(input(speed)).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.click(key(de.profile.takeBack));
+    await waitFor(() => expect(input(speed)).toHaveValue('3000'));
+    expect(text()).toBe(before);
+  });
+
+  it.each([
+    ['24.000', false],
+    ['1.600', false],
+    ['-1.600', false],
+    ['24000', true],
+    ['1,600', true],
+    ['1.6', true],
+    ['0.125', true],
+  ])('SAFETY: nimmt %s nicht als Zahl, wenn es zweierlei heißen kann', async (typed, isClear) => {
+    // „24.000“ U/min waren danach 24, und die Prüfung fand nichts daran (B-427).
+    const { edits } = await opened({ page: 'axes', values: cardValues });
+    const speed = 'X, Schnellste Fahrt';
+    enter(input(speed), typed);
+    await act(async () => undefined);
+    expect(edits()).toHaveLength(isClear ? 1 : 0);
+    const warning = interpolate(de.profile.ambiguous, { text: typed });
+    expect(screen.queryByText(warning) === null).toBe(isClear);
+  });
+
+  it('SAFETY: nennt die Pulszeiten in der Einheit des Felds', async () => {
+    // Auf 2500 im Feld für µs stand da: „höchstens 160000 … 2,5 µs sind 2500“ (B-428).
+    const at = 'axes.x.drive.pulse_ns';
+    const errors = [
+      { ...problem(at, '2500000', '2,5 µs sind 2500.'), expected: 'höchstens 160000' },
+    ];
+    await opened({ errors, page: 'drives', values: cardValues });
+    const note = screen.getByText(/Stimmt noch nicht/);
+    expect(note).toHaveTextContent('Erwartet: höchstens 160 µs.');
+    expect(note).not.toHaveTextContent('2500');
+  });
+
+  it('sagt, ob alles gespeichert ist', async () => {
+    await opened({ isStored: true, page: 'axes', values: cardValues });
+    expect(screen.getByText('draft-fraese').parentElement).toHaveTextContent(
+      `draft-fraese ${de.configuration.stored}`,
+    );
+    // Was noch im Feld steht, ist es nicht.
+    fireEvent.change(input('X, Schnellste Fahrt'), { target: { value: '12' } });
+    expect(screen.getByText(new RegExp(de.configuration.notStored))).toBeInTheDocument();
+  });
 });
 
 describe('Klemmen', () => {
@@ -574,6 +647,7 @@ interface Opening {
   here?: Position;
   /** So lange kennt der Service den Text noch nicht. */
   isRead?: Promise<void>;
+  isStored?: boolean;
   page?: FormPageId;
   unreadable?: string;
   values?: ProfileValues;
@@ -590,6 +664,7 @@ async function opened({
   errors,
   here,
   isRead,
+  isStored = false,
   page: first = 'machine',
   unreadable,
   values = {},
@@ -627,6 +702,7 @@ async function opened({
         form={form}
         here={here ?? null}
         isBusy={false}
+        isStored={isStored}
         name="draft-fraese"
         onCheck={checks}
         onDetect={() => undefined}

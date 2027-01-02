@@ -48,7 +48,7 @@ export const de = {
     program_paused: { title: 'Pause', detail: 'Weiter mit „Fortsetzen“' },
     program: { title: 'Programm läuft', detail: 'Achsen fahren' },
     dry_run: { title: 'Probelauf', detail: 'X und Y fahren' },
-    moving: { title: 'Vorgang läuft', detail: 'Achsen fahren' },
+    moving: { title: 'Vorgang läuft', detail: 'Achsen können fahren' },
     not_homed: { title: 'Nicht referenziert', detail: 'Referenzfahrt fehlt: {axes}' },
     idle: { title: 'Bereit', detail: 'Achsen stehen' },
   },
@@ -70,7 +70,8 @@ export const de = {
     homing: 'Achsen fahren, {spindle}',
     probing: 'Achsen fahren, {spindle}',
     jogging: 'Achse fährt, {spindle}',
-    moving: 'Achsen fahren, {spindle}',
+    /** Kürzer als oben. Mit „Spindel aus oder im Auslauf“ passt es sonst nicht auf ein kleines Telefon. */
+    moving: 'Fahrt möglich, {spindle}',
   },
   /** Dasselbe, solange Z im Probelauf gesperrt ist, aber gerade kein Programm fährt. */
   axesHeld: {
@@ -182,6 +183,14 @@ export const de = {
     output: 'Letzte Ausgabe von LinuxCNC',
     restart: 'Steuerung neu starten',
   },
+  /** Wenn die Oberfläche selbst zerbricht. Dann gibt es auch keine Taste „Stopp“ mehr. */
+  crash: {
+    title: 'Die Anzeige ist ausgefallen',
+    stop: 'Die Maschine macht weiter, was sie gerade tut, auch ein Programm. Anhalten: Not-Aus an der Maschine drücken.',
+    reloads: 'Die Anzeige kommt in wenigen Sekunden von selbst wieder.',
+    reload: 'Jetzt neu laden',
+    details: 'Für einen Fehlerbericht',
+  },
   navigation: {
     title: 'Ansichten',
     setup: 'Einrichten',
@@ -270,6 +279,8 @@ export const de = {
     homeFirst: 'Erst alle referenzieren',
     leaveLimit: 'Vom Endschalter wegfahren',
     needsProofs: 'Inbetriebnahme fehlt',
+    /** An einem anderen Gerät verlangt der Bildschirm gerade, Schalter und Drähte anzufassen. */
+    someoneInside: 'Gerade wird geprüft',
     setupMode: 'Einrichtbetrieb',
     setupText:
       'Darin fährt eine Achse auch ohne Referenz, je Druck genau einen Schritt und nur langsam. Wo ihr Weg endet, weiß die Steuerung dabei nicht: Anhalten können sie nur die Endschalter, „Stopp“ und Not-Aus. Es darf nichts im Weg sein, auch keine Hand.',
@@ -416,7 +427,7 @@ export const de = {
     free: 'Kein Endschalter ist mehr ausgelöst. Danach ist eine Referenzfahrt nötig.',
     /** SAFETY: Läuft ihr Antrieb verkehrt herum, führt „weg davon“ weiter darauf. */
     unproven:
-      'Ob {axis} in die richtige Richtung fährt, hat noch niemand nachgewiesen. Sie fährt deshalb nur 1 mm. Bitte genau hinsehen: Drückt sie dabei fester auf den Schalter, läuft ihr Antrieb verkehrt herum. Dann seinen Strom abschalten und die Achse von Hand wegdrehen.',
+      'Wohin {axis} fährt und wo ihre Endschalter sitzen, hat noch niemand nachgewiesen. Sie fährt deshalb nur 1 mm. Bitte genau hinsehen: Drückt sie dabei fester auf den Schalter, läuft ihr Antrieb verkehrt herum, oder der Schalter sitzt am anderen Ende. Dann seinen Strom abschalten und die Achse von Hand wegdrehen.',
     unknown: 'Die Endschalter sind gerade nicht zu lesen.',
   },
   probing: {
@@ -660,6 +671,12 @@ export const de = {
     previous: 'Zurück',
     next: 'Weiter',
     saveDraft: 'Entwurf speichern',
+    stored: 'gespeichert',
+    notStored: 'nicht gespeichert',
+    /** Solange nichts geöffnet ist, gibt es auf den Seiten daneben nichts zu sehen. */
+    chooseFirst: 'Zuerst etwas öffnen',
+    chooseHint:
+      'Zuerst wählen: das geltende Profil ändern, einen Entwurf fortsetzen oder neu beginnen.',
     checking: 'Das Profil wird geprüft …',
     notChecked: 'Das Profil hat sich geändert und ist noch nicht geprüft.',
     checkAgain: 'Noch einmal prüfen',
@@ -723,7 +740,10 @@ export const de = {
     perAxis: 'Je Achse',
     stillMissing: 'fehlt',
     wrong: 'Erwartet: {expected}. {message}',
+    wrongTime: 'Erwartet: {expected}. So steht es im Datenblatt des Antriebs.',
     noNumberAt: 'Bitte bei „{label}“ eine Zahl eingeben. Sonst bliebe die alte stehen.',
+    ambiguous:
+      '„{text}“ kann zweierlei heißen. Tausender bitte ohne Punkt schreiben, Nachkommastellen mit einem Komma.',
     reading: 'Die Angaben werden gelesen …',
     unreadable:
       'Die Angaben lassen sich nicht lesen. {reason} Im Expertenmodus stehen sie im Wortlaut.',
@@ -867,9 +887,9 @@ export const de = {
       'axes.*.drive.channel':
         'An diesem Schrittausgang der Karte hängt der Antrieb. Gezählt wird ab 0, STEP0 ist also 0.',
       'axes.*.drive.steps_per_mm':
-        'So viele Schritte braucht der Antrieb für einen Millimeter. „Berechnen“ hilft dabei, und die Inbetriebnahme misst nach.',
+        'So viele Schritte braucht der Antrieb für einen Millimeter. Die Taste „…“ daneben rechnet es aus, und die Inbetriebnahme misst nach.',
       'axes.*.drive.reverse':
-        'Kehrt die Fahrtrichtung um. Ob es nötig ist, zeigt die Inbetriebnahme. Bis dahin „nein“.',
+        'Kehrt die Fahrtrichtung um. Ob es nötig ist, zeigt die Inbetriebnahme. Bis dahin „nein“ wählen.',
       'axes.*.drive.pulse_ns':
         'So lang muss ein Schritt mindestens anliegen. Im Datenblatt des Antriebs oft „pulse width“ oder „high level“. 1 µs sind 1000 ns.',
       'axes.*.drive.pause_ns':
@@ -935,7 +955,7 @@ export const de = {
       'parking.z_mm':
         'So tief fährt Z danach, in Maschinenkoordinaten. 0 ist ganz oben, also steht hier eine negative Zahl. Dort soll sie nichts treffen, wenn sie ohne Strom absinkt.',
       'parking.max_tool_mm':
-        'So lang darf ein Werkzeug dabei sein. 0 heißt: nur mit leerer Spindel. Ein längeres träfe zuerst auf.',
+        'So lang darf ein Werkzeug dabei sein, ab der Nase der Spindel gemessen wie in der Werkzeugtabelle. 0 heißt: nur mit leerer Spindel. Ein längeres träfe zuerst auf.',
     },
     modbusNote:
       'Fragt die Steuerung den Umrichter über RS-485 ab, steht das nur im Expertenmodus, unter [spindle.modbus].',
@@ -967,6 +987,7 @@ export const de = {
     },
     pageState: { open: 'noch offen', done: 'nachgewiesen', absent: 'nicht nötig' },
     progress: '{done} von {all} nachgewiesen',
+    runBy: '{by} prüft gerade',
     allDone: 'Alles ist nachgewiesen.',
     unavailable: 'Der Stand der Inbetriebnahme ist gerade nicht zu lesen.',
     practice:
@@ -981,6 +1002,13 @@ export const de = {
     goOn: 'Weiter prüfen',
     nextPage: 'Weiter mit „{page}“',
     again: 'Noch einmal',
+    againTitle: '{item} noch einmal prüfen',
+    againText:
+      'Das bisherige Ergebnis gilt dann sofort nicht mehr, auch wenn die neue Prüfung abgebrochen wird. Davon hängt ab, ob sich die Maschine einschalten lässt und ob die Achsen eine Referenz bekommen.',
+    againConfirm: 'Noch einmal prüfen',
+    onlyCorrections:
+      'Hier fehlt nur noch, was im Profil zu berichtigen ist. Zuerst einen Entwurf mit diesen Werten aktivieren.',
+    someoneInside: 'Erst „Prüfen beenden“',
     pause: 'Prüfen beenden',
     skip: 'Übergehen …',
     skipTitle: '{item} übergehen',
@@ -1004,8 +1032,12 @@ export const de = {
       proven: 'nachgewiesen',
       outdated: 'neu nötig',
       skipped: 'übergangen',
+      /** Dazu steht ein Wert im Profil, der nicht stimmt. */
+      corrected: 'zu berichtigen',
+      /** Mit dem berichtigten Profil müsste er ohnehin neu erbracht werden. */
+      waiting: 'erst nach der Berichtigung',
     },
-    outdatedHint: 'Im Profil stehen inzwischen andere Werte.',
+    outdatedHint: 'Im Profil stehen andere Werte.',
     byAt: '{by}, {at}',
     corrections: 'Im Profil zu berichtigen',
     correctionsText:
@@ -1014,17 +1046,17 @@ export const de = {
     intro: {
       card: 'Die Steuerung hat die Karte selbst erkannt. Zu prüfen ist noch, was geschieht, wenn ihr Kabel abgeht.',
       estop:
-        'Die Maschine bleibt dabei aus. Der Not-Aus schaltet sie über die Hardware ab. Hier zeigt sich, ob die Steuerung ihn auch sieht und einen abgerissenen Draht bemerkt.',
+        'Die Maschine bleibt dabei aus. Der Not-Aus schaltet sie über die Hardware ab. Hier zeigt sich, ob die Steuerung ihn auch sieht und einen abgerissenen Draht bemerkt. Ob er den Antrieben wirklich den Strom nimmt, zeigt nur ein Messgerät.',
       switches:
-        'Die Maschine bleibt dabei aus. Jeder Schalter ist einmal von Hand zu betätigen, genau der, der verlangt ist. Danach kommen die Drähte.',
+        'Die Maschine bleibt dabei aus. Die Antriebe brauchen aber Strom, sonst melden sie eine Störung. Vorher bei gedrücktem Not-Aus jede Achse von ihren Schaltern wegschieben. Jeder Schalter ist einmal von Hand zu betätigen, genau der, der verlangt ist. Danach kommen die Drähte.',
       drives:
-        'Die Zahlen neben jedem Antrieb hat der Service ausgerechnet. Ob sie zu diesem Antrieb passen, steht nur in seinem Datenblatt.',
+        'Die Zahlen neben jedem Antrieb hat der Service ausgerechnet. Ob sie zu diesem Antrieb passen, steht nur in seinem Datenblatt. Danach fließt zum ersten Mal Strom durch die Motoren: Spätestens jetzt mit einem Messgerät prüfen, dass der Not-Aus ihn den Antrieben nimmt.',
       direction:
         'Jede Achse fährt einen kleinen Schritt. Vorher alle Achsen von Hand etwa in die Mitte stellen, die Spindel leer, der Tisch frei. Eine Hand bleibt am Not-Aus.',
       scale:
-        'Mit einer Messuhr am Tisch. Zuerst zwei Schritte in die Richtung, in der gemessen wird: Dann ist das Spiel heraus. Danach die Uhr auf null stellen und die Seite beginnen.',
+        'Zuerst 1 mm mit dem Lineal ansehen: Fährt die Achse zehnmal so weit, zerdrückt sie sonst die Messuhr. Dann 2 mm in die Richtung, in der gemessen wird, damit das Spiel heraus ist. Danach die Uhr auf null stellen und die Seite beginnen.',
       homing:
-        'Jetzt sucht jede Achse zum ersten Mal ihren Schalter. Zuerst zeigt sich, dass sie an einem Endschalter stehen bleibt. Eine Hand bleibt am Not-Aus.',
+        'Zuerst fährt jede Achse langsam auf ihre Schalter, damit sich zeigt, an welchem Ende jeder sitzt und dass die Maschine dort ausgeht. Danach sucht jede ihre Referenz. Eine Hand bleibt am Not-Aus, und keine ist an der Achse.',
       spindle:
         'Vorher alle Achsen referenzieren und unter „Werkzeuge“ mit „Was steckt?“ sagen, dass die Spindel leer ist. Sie läuft nur wenige Sekunden und geht von selbst wieder aus.',
       probes: 'Die Maschine bleibt dabei aus. Jeder Taster ist einmal anzutippen.',
@@ -1045,7 +1077,9 @@ export const de = {
       'rest.*': 'Z ohne Strom',
       'direction.*': 'Drehrichtung {axis}',
       'scale.*': 'Maßstab {axis}',
-      'stop.*': 'Halt am Endschalter {axis}',
+      'stop.*.min': 'Fahrt auf Endschalter {axis} minus',
+      'stop.*.max': 'Fahrt auf Endschalter {axis} plus',
+      'stop.*.home': 'Fahrt auf Referenzschalter {axis}',
       'reference.*': 'Referenz {axis}',
       'spindle.cw': 'Spindel rechts herum',
       'spindle.ccw': 'Spindel links herum',
@@ -1063,7 +1097,6 @@ export const de = {
         switch_on: 'Maschine einschalten',
         drive: '{axis} einen Schritt fahren',
         home: 'Referenzfahrt von {axis} starten',
-        stop_it: 'Jetzt einen Endschalter von {axis} betätigen und festhalten',
         run: '{item}: kurz laufen lassen',
         answer: '{item}: Was ist zu sehen?',
         measure: '{item}: jetzt ablesen',
@@ -1076,15 +1109,16 @@ export const de = {
         trip: 'Not-Aus drücken',
         clear: 'Not-Aus wieder entriegeln',
         clear_detail: 'Gibt es ein Sicherheitsrelais, danach zurücksetzen.',
-        pull_wire: 'Einen Draht der Not-Aus-Rückmeldung abziehen',
-        pull_wire_detail: 'Er hängt an Eingang {terminal}. Der Not-Aus bleibt dabei entriegelt.',
+        pull_wire: 'Am Not-Aus einen Draht der Rückmeldung abziehen',
+        pull_wire_detail:
+          'Dort, wo er herkommt: am Hilfskontakt des Not-Aus oder am Sicherheitsrelais, nicht an der Karte. Nur so zeigt sich, dass Eingang {terminal} wirklich zu ihm gehört. Der Not-Aus bleibt dabei entriegelt.',
         reconnect: 'Den Draht wieder anklemmen',
       },
       switch: {
         clear_already: '{item} meldet sich schon',
         answer: '{item} ist jetzt frei',
         trip_detail:
-          'Von Hand, an der Maschine. Erwartet wird Eingang {terminal}. Jeder andere Schalter zählt nicht.',
+          'Von Hand, an der Maschine. Erwartet wird Eingang {terminal}, und nur er darf sich melden.',
       },
       fault: {
         trip: '{item}: am Antrieb eine Störung auslösen',
@@ -1107,30 +1141,49 @@ export const de = {
           'Vorher Z von Hand etwa in die Mitte stellen. Darunter darf nichts liegen.',
         trip: 'Not-Aus drücken',
         trip_detail:
-          'Vorher eine Messuhr an Z stellen oder die Höhe anzeichnen. Nur der Not-Aus nimmt jedem Antrieb den Strom.',
+          'Vorher die Höhe von Z anzeichnen. Keine Messuhr darunter stellen: Sinkt Z ganz ab, zerdrückt sie die Uhr. Nur der Not-Aus nimmt jedem Antrieb den Strom.',
         measure: 'Wie weit ist Z gesunken?',
         measure_detail:
-          'Den Not-Aus mindestens zehn Sekunden gedrückt lassen. Ist nichts zu sehen, 0 eintragen. Danach entriegeln.',
+          'Den Not-Aus mindestens 30 Sekunden gedrückt lassen. Alles zählt, was zu sehen ist. Ist nichts zu sehen, 0 eintragen. Danach entriegeln.',
       },
       direction: {
         drive_detail:
-          'Auf eine der beiden Tasten drücken und dabei auf die Achse sehen, nicht hierher.',
-        answer: 'Wohin ist {axis} gefahren?',
+          'Auf eine der beiden Tasten drücken und dabei auf die Achse sehen, nicht hierher. 1 mm ist gut zu sehen.',
+        answer: 'Wohin ist {axis} gerade gefahren?',
+        answer_detail: 'Gemeint ist nur der letzte Schritt.',
       },
       scale: {
         drive: '{axis} mindestens 5 mm in derselben Richtung fahren',
-        drive_detail: 'Immer dieselbe Taste, nie zurück. Genauer wird es mit 10 mm.',
+        drive_detail:
+          'Immer dieselbe Taste, nie zurück, und nach jedem Druck auf die Uhr sehen. Genauer wird es mit 10 mm.',
         measure: 'Was zeigt die Messuhr?',
         measure_detail: 'Ohne Vorzeichen, in Millimetern. Oder einfach weiterfahren.',
       },
       stop: {
-        home_detail:
-          'Während sie sucht, von Hand einen ihrer Endschalter betätigen. Sie muss sofort stehen.',
-        stop_it_detail: 'Festhalten, bis die Maschine aus ist.',
-        switch_on_detail: 'Danach ihren Endschalter betätigen. Die Maschine muss ausgehen.',
+        switch_on: '{axis} kurz vor {switch} stellen und einschalten',
+        switch_on_detail:
+          'Bei gedrücktem Not-Aus von Hand bis etwa 5 mm davor, dann entriegeln und einschalten. Steht sie noch auf einem Endschalter, zuerst „Vom Endschalter wegfahren“. Lässt sie sich nicht bewegen, fährt sie nachher in Schritten hin.',
+        drive: 'Mit {key} in Schritten auf {switch} fahren',
+        drive_detail:
+          'Er muss sich melden, und die Maschine muss von selbst ausgehen. Geschieht das nicht, sofort Not-Aus. Ist sie noch weit weg, bei gedrücktem Not-Aus von Hand näher heran.',
+        answer: 'Ist {axis} gerade so gefahren?',
+      },
+      stopHome: {
+        switch_on: '{axis} kurz vor {switch} stellen und einschalten',
+        switch_on_detail:
+          'Bei gedrücktem Not-Aus von Hand bis etwa 5 mm davor, dann entriegeln und einschalten. Steht sie noch auf einem Endschalter, zuerst „Vom Endschalter wegfahren“. Lässt sie sich nicht bewegen, fährt sie nachher in Schritten hin.',
+        drive: 'Mit {key} in Schritten auf {switch} fahren',
+        drive_detail:
+          'In dieser Richtung sucht ihn die Achse nachher von selbst. Er muss sich melden, bevor sie einen Endschalter oder den Anschlag erreicht. Die Maschine bleibt dabei an.',
+        answer: 'Ist {axis} gerade so gefahren?',
       },
       reference: {
         home_detail: 'Sie sucht ihren Schalter, fährt ein Stück zurück und bleibt stehen.',
+      },
+      /** Diese Achse hat keinen Referenzschalter. */
+      mark: {
+        home: 'Referenz von {axis} setzen',
+        home_detail: 'Sie fährt dabei nicht. Vorher von Hand genau an ihre Marke stellen.',
       },
       spindle: {
         answer: 'Wie herum ist sie gelaufen?',
@@ -1138,12 +1191,34 @@ export const de = {
           'Von oben auf die Spindel gesehen: rechts herum ist im Uhrzeigersinn, so schneidet ein üblicher Fräser.',
       },
     },
+    /**
+     * Welches Ende gemeint ist. Ein fahrender Tisch steht dort, wo das Werkzeug nicht ist.
+     *
+     * SAFETY: Wer hier den falschen betätigt, hat die Endschalter vertauscht.
+     */
+    ends: {
+      x: {
+        min: 'Gemeint ist das Ende, an dem das Werkzeug ganz links über dem Tisch steht. Fährt der Tisch, steht er dann ganz rechts.',
+        max: 'Gemeint ist das Ende, an dem das Werkzeug ganz rechts über dem Tisch steht. Fährt der Tisch, steht er dann ganz links.',
+      },
+      y: {
+        min: 'Gemeint ist das Ende, an dem das Werkzeug ganz vorn über dem Tisch steht. Fährt der Tisch, steht er dann ganz hinten.',
+        max: 'Gemeint ist das Ende, an dem das Werkzeug ganz hinten über dem Tisch steht. Fährt der Tisch, steht er dann ganz vorn.',
+      },
+      z: {
+        min: 'Gemeint ist das Ende, an dem die Spindel ganz unten steht. Fährt der Tisch, steht er dann ganz oben.',
+        max: 'Gemeint ist das Ende, an dem die Spindel ganz oben steht. Fährt der Tisch, steht er dann ganz unten.',
+      },
+    },
     /** Hat sich eine andere Klemme gemeldet als die verlangte. */
     otherTerminal: 'Gemeldet hat sich stattdessen Eingang {number}.',
     isThisSwitch: 'Das war {item}: Eingang {number} ins Profil',
+    isThisWire: 'Das war der Draht am Not-Aus: Eingang {number} ins Profil',
     isInverted: 'Jemand drückt ihn gerade: umgekehrt ins Profil',
     beginAgain: 'Noch einmal beginnen',
     compared: 'Stimmt mit dem Datenblatt überein',
+    yesAsShown: 'Ja, wie der Pfeil',
+    noReversed: 'Nein, andersherum',
     asShown: 'Wie der Pfeil',
     reversed: 'Andersherum',
     didNotMove: 'Gar nicht',
@@ -1173,6 +1248,8 @@ export const de = {
     runNow: 'Laufen lassen',
     cannotRun: 'Geht erst, wenn alle Achsen referenziert sind und die Spindel steht.',
     needsSpeed: 'Zuerst eine Drehzahl eingeben, für den Anfang eine kleine.',
+    fixedSpeed:
+      'Die Steuerung kann sie nur ein- und ausschalten. Sie läuft sofort mit {rpm} U/min. Abstand halten.',
   },
   execute: {
     title: 'Ausführen',

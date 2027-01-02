@@ -8,6 +8,36 @@
   overflow: hidden;
 }
 
+/* Statt allem anderen, wenn die Oberfläche selbst zerbrochen ist. */
+.crash {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 16px;
+  height: 100vh;
+  height: 100dvh;
+  padding: 24px;
+  overflow: auto;
+  border-left: 10px solid var(--color-danger);
+  background: var(--color-danger-soft);
+  color: var(--color-danger-soft-text);
+  font-size: var(--text-key);
+}
+
+.crash h1 {
+  font-size: var(--text-state);
+  font-weight: 700;
+}
+
+.crash details {
+  max-width: 100%;
+  font-size: var(--text-small);
+}
+
+.crash pre {
+  overflow: auto;
+}
+
 .frame__header {
   display: grid;
   grid-template-columns: var(--side-width) minmax(0, 1fr) var(--keys-width);

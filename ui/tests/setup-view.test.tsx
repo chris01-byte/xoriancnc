@@ -865,7 +865,7 @@ describe('Vom Endschalter wegfahren', () => {
     render(
       view(off, {
         ...status,
-        commissioning: { ...cardStatus.commissioning, directions_unproven: ['y', 'z'] },
+        commissioning: { ...cardStatus.commissioning, unproven_axes: ['y', 'z'] },
       }),
     );
     open();
@@ -1078,6 +1078,40 @@ describe('Einrichten', () => {
       expect(key()).toBeEnabled();
       expect(key()).not.toHaveTextContent(de.setup.needsProofs);
     }
+  });
+
+  it('SAFETY: schaltet nicht ein, solange an einem anderen Gerät jemand Drähte abzieht', () => {
+    // Abgelehnt hätte es der Service. Bei dem anderen verschwand früher nur der Auftrag (B-410).
+    const checking = (page: 'switches' | 'homing'): StatusData => ({
+      ...cardStatus,
+      activity: 'off',
+      machine_state: 'off',
+      io: {
+        ...cardStatus.io,
+        limits: { ...cardStatus.io.limits, x: { min: true, max: false, home: false } },
+      },
+      commissioning: {
+        ...cardStatus.commissioning,
+        running: {
+          page,
+          proof: null,
+          by: 'CB',
+          step: 'trip',
+          tripped: null,
+          other_terminal: null,
+          moved_mm: null,
+          hint: null,
+        },
+      },
+    });
+    const off = { ...available, leaveLimit: true };
+    const rendered = render(view(off, checking('switches')));
+    expect(button(new RegExp(`^${de.setup.enable}`))).toBeDisabled();
+    expect(button(new RegExp(`^${de.setup.enable}`))).toHaveTextContent(de.setup.someoneInside);
+    expect(button(de.setup.leaveLimit)).toBeDisabled();
+    rendered.rerender(view(off, checking('homing')));
+    expect(button(new RegExp(`^${de.setup.enable}`))).toBeEnabled();
+    expect(button(de.setup.leaveLimit)).toBeEnabled();
   });
 
   it('SAFETY: jede Taste tut, was darauf steht', () => {

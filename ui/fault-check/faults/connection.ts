@@ -636,11 +636,7 @@ export const connectionFaults: readonly FaultyFile[] = [
         'login.refusal === null ? null : texts.refused',
       ],
       ['Dass der Zugang gesperrt ist, sagt niemand', '[refusedText, lockedText]', '[refusedText]'],
-      [
-        'Anmeldung lässt den Fokus auf der Seite',
-        '  useEffect(() => surface.current?.focus(), [surface]);\n',
-        '',
-      ],
+      ['Anmeldung lässt den Fokus auf der Seite', '    surface.current?.focus();\n', ''],
       [
         'Eingabetaste meldet nicht an',
         '      onSubmit={submit}\n',

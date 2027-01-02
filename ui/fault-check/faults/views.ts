@@ -88,8 +88,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Vom Endschalter weg: die Taste geht auch mitten in einer Fahrt',
-        'disabled={!availability.leaveLimit}',
-        'disabled={false}',
+        'disabled={!availability.leaveLimit || isInside}',
+        'disabled={isInside}',
       ],
       [
         'Niemand sagt, warum ohne Referenz nichts fährt',

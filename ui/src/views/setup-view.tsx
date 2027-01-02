@@ -36,7 +36,7 @@ import { ZeroDialog } from '../features/setup/zero-dialog';
 import { de, interpolate } from '../i18n/de';
 import { formatWhole } from '../i18n/format';
 import type { SetupActionAvailability } from '../state/action-availability';
-import { missingBeforePower } from '../state/commissioning';
+import { isSomebodyInside, missingBeforePower } from '../state/commissioning';
 import { axesOnLimit } from '../state/limits';
 
 interface SetupViewProps {
@@ -117,6 +117,7 @@ export function SetupView({
   const needsHoming = availability.home && !availability.step && status?.homed !== undefined;
   const isHomed = axes.every((axis) => status?.homed?.[axis] === true);
   const missingProofs = missingBeforePower(status);
+  const isInside = isSomebodyInside(status);
   const home = ({ atMark, onSwitch, target, untouched }: HomingOrder) => {
     setHoming(false);
     send('axis.home', {
@@ -229,7 +230,7 @@ export function SetupView({
             weg, dann ohne Referenz der Einrichtbetrieb, mit ihr das Parken. */}
         {axesOnLimit(status?.io).length > 0 && !setupMode.isOn ? (
           <Softkey
-            disabled={!availability.leaveLimit}
+            disabled={!availability.leaveLimit || isInside}
             onPress={() => setLeavingLimit(true)}
             slot={7}
           >
@@ -250,8 +251,14 @@ export function SetupView({
           </Softkey>
         )}
         <Softkey
-          detail={missingProofs.length === 0 ? undefined : de.setup.needsProofs}
-          disabled={!availability.enable || missingProofs.length > 0}
+          detail={
+            isInside
+              ? de.setup.someoneInside
+              : missingProofs.length === 0
+                ? undefined
+                : de.setup.needsProofs
+          }
+          disabled={!availability.enable || missingProofs.length > 0 || isInside}
           onPress={() => send('machine.enable', {})}
           shape="play"
           slot={8}
@@ -276,7 +283,7 @@ export function SetupView({
           io={status?.io}
           onClose={() => setLeavingLimit(false)}
           onLeave={(axis, direction) => send('axis.leave_limit', { axis, direction })}
-          unproven={status?.commissioning?.directions_unproven}
+          unproven={status?.commissioning?.unproven_axes}
         />
       ) : null}
       {asksForSetup ? (

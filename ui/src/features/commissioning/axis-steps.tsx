@@ -21,9 +21,12 @@ const directions: readonly Direction[] = ['minus', 'plus'];
  *
  * SAFETY: They are always here, grey while they do nothing, and never under something that grows.
  * Whoever presses twice must not hit an answer, and not an axis either.
+ *
+ * SAFETY: A tenth of a millimetre is hard to see, and whoever sees nothing presses again and again.
+ * A whole one can be seen, and it is still the smallest harm if she goes the wrong way.
  */
 export function AxisSteps({ axis, canEnter, canStep, mode }: AxisStepsProps) {
-  const [step, setStep] = useState<SetupStep>(0.1);
+  const [step, setStep] = useState<SetupStep>(1);
   return (
     <section aria-label={de.setup.setupMode} className="axis-steps">
       <div>

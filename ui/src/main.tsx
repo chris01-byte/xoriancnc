@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './app';
+import { CrashGuard } from './components/crash-guard';
 import { restoreTheme } from './state/theme';
 import './styles/index.css';
 
@@ -14,6 +15,8 @@ if (rootElement === null) {
 restoreTheme();
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <CrashGuard>
+      <App />
+    </CrashGuard>
   </StrictMode>,
 );

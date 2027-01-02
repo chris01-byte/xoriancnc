@@ -97,7 +97,6 @@ export const commissioningSteps = [
   'switch_on',
   'drive',
   'home',
-  'stop_it',
   'run',
   'answer',
   'measure',
@@ -113,9 +112,12 @@ export interface RunningProof {
   step: CommissioningStep;
   /** Ob sich der verlangte Eingang gerade meldet, `null`, wenn es um keinen geht. */
   tripped: boolean | null;
-  /** Gemeldet hat sich statt des verlangten dieser Eingang. */
+  /** Gemeldet hat sich statt des verlangten genau dieser Eingang. */
   other_terminal: number | null;
-  /** So weit ist die Achse seit dem Beginn gefahren, `null`, wenn es um keine geht. */
+  /**
+   * So weit ist die Achse gefahren, beim Maßstab seit dem Beginn, sonst nur im letzten Schritt.
+   * `null`, wenn es um keine geht.
+   */
   moved_mm: number | null;
   /** Was im Weg steht. */
   hint: string | null;
@@ -132,8 +134,8 @@ export interface CommissioningStatus {
   running: RunningProof | null;
   /** `false` im Simulator: Dort ist es zum Üben, und nichts hängt daran. */
   required: boolean;
-  /** Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. */
-  directions_unproven: Axis[];
+  /** Von diesen Achsen ist nicht nachgewiesen, wohin sie fahren und wo ihre Endschalter sitzen. */
+  unproven_axes: Axis[];
 }
 
 /** Eine Eingangsklemme der Karte. */
@@ -1102,8 +1104,8 @@ function isCommissioning(value: unknown): value is CommissioningStatus {
     (value.next === null || isOneOf(value.next, commissioningPages)) &&
     (value.running === null || isRunningProof(value.running)) &&
     typeof value.required === 'boolean' &&
-    Array.isArray(value.directions_unproven) &&
-    value.directions_unproven.every((axis) => isOneOf(axis, axes))
+    Array.isArray(value.unproven_axes) &&
+    value.unproven_axes.every((axis) => isOneOf(axis, axes))
   );
 }
 

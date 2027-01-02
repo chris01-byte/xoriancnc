@@ -32,6 +32,7 @@ import { useProfileForm } from '../features/profile/use-profile-form';
 import { canActivate, openWarnings } from '../features/profile/warnings';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { leaveTheField } from '../state/leave-field';
 import { activationText, isMadeUpFor, type OpenActivation } from '../state/machine-store';
 
 interface ConfigurationViewProps {
@@ -78,6 +79,9 @@ interface Stored {
   name: string | null;
   text: string;
 }
+
+/** Ob es auf dieser Seite um das Profil im Editor geht. */
+const needsDraft = (page: Page) => page !== 'list' && page !== 'commissioning';
 
 /** So viele Texte merkt sich die Seite. Mehr sind nie zugleich unterwegs. */
 const rememberedTexts = 5;
@@ -187,6 +191,8 @@ export function ConfigurationView({
   const [activatingSince, setActivatingSince] = useState<number | null>(null);
   /** Was geöffnet wird, sobald der Bediener das Geschriebene aufgibt. */
   const [waiting, setWaiting] = useState<Opening | null>(null);
+  /** Berichtigungen, die das ersetzten, was noch niemand gespeichert hat. */
+  const [correcting, setCorrecting] = useState<readonly ProfileChange[] | null>(null);
   /** Der Entwurf, nach dessen Löschen gerade gefragt ist. */
   const [doomed, setDoomed] = useState<string | null>(null);
 
@@ -226,7 +232,11 @@ export function ConfigurationView({
   };
   /** Wartet auf alles, was auf den Seiten noch unterwegs ist. */
   const form = useRef<(() => Promise<string>) | null>(null);
-  const currentText = async () => (form.current === null ? toml : form.current());
+  const currentText = async () => {
+    if (form.current === null) return toml;
+    leaveTheField();
+    return form.current();
+  };
 
   // SAFETY: Whoever has left the view gets nothing into the editor any more. But what they asked for
   // goes on. It was dropped without a word, and the old profile stayed in force (B-246).
@@ -290,13 +300,6 @@ export function ConfigurationView({
     [edit],
   );
 
-  // SAFETY: Whatever stands there already is not replaced without a question, not even by the first
-  // opening of a view: Somebody may have begun without any profile (B-233).
-  const isUntouched = useRef(true);
-  useEffect(() => {
-    isUntouched.current = opened === 0 && toml === '';
-  }, [opened, toml]);
-
   /** Wie oft die Seite schon gefragt hat, welche Profile es gibt. */
   const questions = useRef(0);
   /**
@@ -325,7 +328,7 @@ export function ConfigurationView({
         setInUse({ text: activated });
         setListError(null);
       }
-      return { active, activeText: file ?? activated, descriptors };
+      return { active, descriptors };
     } catch (cause) {
       if (isLatest()) {
         setProfiles(descriptors);
@@ -336,26 +339,14 @@ export function ConfigurationView({
     }
   }, [api]);
 
+  // SAFETY: It opens nothing by itself. On a new installation „Angaben“ showed the values of the
+  // simulator as complete, and later a draft that somebody had left behind months ago. Whoever only
+  // entered the parking place there brought its old numbers back into force (B-424).
   const loadProfiles = useCallback(async () => {
-    const asked = edits.current;
     setIsLoading(true);
-    try {
-      const found = await readList();
-      const first = found?.descriptors.find((profile) => profile.draft) ?? found?.active;
-      if (found !== null && first !== undefined && isUntouched.current) {
-        const text = first.active ? found.activeText : await api.read(first.name);
-        // SAFETY: Somebody may have opened another one meanwhile and checked it already.
-        if (text !== null && edits.current === asked && !hasLeft.current) {
-          const name = first.active ? nextDraftName(first.name, found.descriptors) : first.name;
-          show({ from: first, name, page: 'list' }, text);
-        }
-      }
-    } catch (cause) {
-      setListError(failed(messageFrom(cause)));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [api, readList, show]);
+    await readList();
+    setIsLoading(false);
+  }, [readList]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadProfiles(), 0);
@@ -550,7 +541,7 @@ export function ConfigurationView({
   const shownError =
     blocker ?? (isMadeUpFor(error?.open, activation) ? undefined : error?.message) ?? listError;
   const isBusy = isAsking || activatingSince === seen.changes || activation?.state === 'starting';
-  const hasEditor = !isLoading && profiles !== null;
+  const hasEditor = !isLoading && profiles !== null && opened > 0;
   const isHomed = axes.every((axis) => status?.homed?.[axis] === true);
 
   // Wer die Prüfseite öffnet, will wissen, was die Prüfung sagt. Einmal je Text: Scheitert sie, steht
@@ -581,8 +572,9 @@ export function ConfigurationView({
         {pages.map(([id, label, slot]) => (
           <Softkey
             aria-pressed={page === id}
+            detail={needsDraft(id) && opened === 0 ? de.configuration.chooseFirst : undefined}
             // Ohne Liste weiß niemand, was im Editor stünde.
-            disabled={id !== 'list' && id !== 'commissioning' && !hasEditor}
+            disabled={needsDraft(id) && !hasEditor}
             key={id}
             onPress={() => void goTo({ page: id })}
             slot={slot}
@@ -614,12 +606,18 @@ export function ConfigurationView({
       {page === 'commissioning' ? (
         <Commissioning
           isBusy={isBusy}
-          onCorrect={(changes) => void ask(() => correct(changes))}
+          onCorrect={(changes) =>
+            // SAFETY: What nobody has saved yet does not go without a question, here as anywhere.
+            toml === stored.text ? void ask(() => correct(changes)) : setCorrecting(changes)
+          }
           sendCommand={sendCommand}
           status={service}
         />
       ) : page === 'list' || !hasEditor ? (
         <Pane title={de.configuration.profiles}>
+          {opened > 0 || profiles === null ? null : (
+            <p className="hint">{de.configuration.chooseHint}</p>
+          )}
           {(profiles === null || inUse === null) && !isLoading ? (
             <TouchButton onClick={() => void loadProfiles()}>{de.configuration.reload}</TouchButton>
           ) : null}
@@ -668,6 +666,7 @@ export function ConfigurationView({
           }
           here={isHomed ? (status?.position?.machine ?? null) : null}
           isBusy={isAsking}
+          isStored={stored.name === toProfileName(profileName) && stored.text === toml}
           name={profileName}
           onCheck={() => void goTo({ page: 'check' })}
           onDetect={() => void ask(detect)}
@@ -715,6 +714,18 @@ export function ConfigurationView({
           onConfirm={() => void ask(() => remove(doomed))}
           text={interpolate(de.configuration.deleteText, { name: doomed })}
           title={de.configuration.deleteTitle}
+        />
+      ) : null}
+      {correcting !== null ? (
+        <ConfirmDialog
+          confirmLabel={de.configuration.discard}
+          onCancel={() => setCorrecting(null)}
+          onConfirm={() => {
+            setCorrecting(null);
+            void ask(() => correct(correcting));
+          }}
+          text={interpolate(de.configuration.discardText, { name: toProfileName(profileName) })}
+          title={de.configuration.discardTitle}
         />
       ) : null}
       {waiting !== null ? (

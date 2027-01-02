@@ -20,5 +20,6 @@ beforeEach(() => {
   delete document.body.dataset.guarded;
 });
 
-// jsdom rollt nichts.
-Element.prototype.scrollIntoView = () => undefined;
+// jsdom rollt nichts. Neuere Browser geben hier ein Promise zurück. Aus einem Effekt weitergereicht,
+// hielt es React für dessen Aufräumen, und die ganze Seite war weg (B-433).
+Element.prototype.scrollIntoView = () => Promise.resolve() as unknown as undefined;

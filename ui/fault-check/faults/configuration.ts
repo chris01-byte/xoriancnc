@@ -52,16 +52,6 @@ export const configurationFaults: readonly FaultyFile[] = [
         'isActive && !registered.changed_by_hand;',
       ],
       [
-        'Profil: wer die Ansicht wechselt, verliert alles Geschriebene',
-        "isUntouched.current = opened === 0 && toml === '';",
-        'isUntouched.current = true;',
-      ],
-      [
-        'Profil: was jemand ohne ein einziges Profil anfängt, ist nach einem Wechsel weg',
-        "isUntouched.current = opened === 0 && toml === '';",
-        'isUntouched.current = opened === 0;',
-      ],
-      [
         'Profil: nach dem Verlassen der Ansicht kommt noch ein anderes in den Editor',
         '      hasLeft.current = true;\n',
         '',
@@ -242,16 +232,6 @@ export const configurationFaults: readonly FaultyFile[] = [
         'isAsking || activatingSince === seen.changes;',
       ],
       [
-        'Profil: der erste Text der Liste verdrängt ein schon geprüftes Profil',
-        'if (text !== null && edits.current === asked && !hasLeft.current) {',
-        'if (text !== null && !hasLeft.current) {',
-      ],
-      [
-        'Profil: wer die Ansicht gleich verlässt, bekommt trotzdem ein Profil in den Editor',
-        'if (text !== null && edits.current === asked && !hasLeft.current) {',
-        'if (text !== null && edits.current === asked) {',
-      ],
-      [
         'Profil: geöffnet wird, was zuletzt ankommt',
         'if (edits.current !== asked || hasLeft.current) {',
         'if (hasLeft.current) {',
@@ -343,8 +323,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein Entwurf heißt wie ein anderes Profil',
-        '? nextDraftName(first.name, found.descriptors)',
-        '? `draft-${first.name}`',
+        "const asDraft: Opening = { from, name: nextDraftName(name, profiles), page: 'form' };",
+        "const asDraft: Opening = { from, name: `draft-${name}`, page: 'form' };",
       ],
       [
         'Profil: sagt dem Service nicht, was bestätigt ist',
@@ -377,14 +357,9 @@ export const configurationFaults: readonly FaultyFile[] = [
         "          '',\n          result.warnings.map",
       ],
       [
-        'Profil: ohne Liste lässt sich trotzdem schreiben',
+        'Profil: „Angaben“ geht auf, bevor jemand etwas gewählt hat',
+        'const hasEditor = !isLoading && profiles !== null && opened > 0;',
         'const hasEditor = !isLoading && profiles !== null;',
-        'const hasEditor = !isLoading;',
-      ],
-      [
-        'Profil: lässt sich ausfüllen, bevor es geladen ist',
-        'const hasEditor = !isLoading && profiles !== null;',
-        'const hasEditor = profiles !== null;',
       ],
       [
         'Profil: ein geändertes früheres Profil gilt als unverändert',
@@ -443,8 +418,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: ohne Liste der Profile ist auch sie gesperrt',
-        "id !== 'list' && id !== 'commissioning' && !hasEditor",
-        "id !== 'list' && !hasEditor",
+        "const needsDraft = (page: Page) => page !== 'list' && page !== 'commissioning';",
+        "const needsDraft = (page: Page) => page !== 'list';",
       ],
       [
         'Inbetriebnahme: eine Berichtigung gilt als gespeichert',
@@ -460,6 +435,21 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Inbetriebnahme: fällt die Steuerung aus, ist auch der Auftrag weg',
         '          sendCommand={sendCommand}\n          status={service}',
         '          sendCommand={sendCommand}\n          status={status}',
+      ],
+      [
+        'Profil: was an den gesperrten Tasten fehlt, steht nicht da',
+        'detail={needsDraft(id) && opened === 0 ? de.configuration.chooseFirst : undefined}',
+        'detail={undefined}',
+      ],
+      [
+        'Berichtigungen ersetzen, was noch niemand gespeichert hat, ohne eine Frage',
+        'toml === stored.text ? void ask(() => correct(changes)) : setCorrecting(changes)',
+        'void ask(() => correct(changes))',
+      ],
+      [
+        'Nach „Aufgeben“ kommt trotzdem keine Berichtigung',
+        '            void ask(() => correct(correcting));\n',
+        '',
       ],
     ],
   },
@@ -650,7 +640,7 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Formular: „Zurücknehmen“ gibt es nicht',
-        '            setHistory((before) => [...before, from].slice(-mostSteps));\n',
+        '          if (changes.length > 0 && edit.content !== from) remember([...past.current, from]);\n',
         '',
       ],
       [
@@ -682,6 +672,31 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Formular: das leere Profil gilt schon als geändert',
         "const isBlank = from === '' && changes.length === 0;",
         'const isBlank = false;',
+      ],
+      [
+        'Formular: „Zurücknehmen“ wartet nicht auf die Zahl, die noch unterwegs ist',
+        '  const takeBackOne = useCallback(async () => {\n    await queue.current;\n',
+        '  const takeBackOne = useCallback(async () => {\n',
+      ],
+      [
+        'Formular: „Zurücknehmen“ lässt Unbrauchbares stehen und nimmt die Änderung davor',
+        '    if (Object.keys(latest.current.typed).length > 0) {\n      latest.current.typed = {};\n      setTyped({});\n      return;\n    }\n',
+        '',
+      ],
+      [
+        'Formular: kam die Zahl im selben Augenblick an, steht sie nach dem Zurücknehmen noch da',
+        '    await calculate([]);\n  }, [calculate, remember]);',
+        '  }, [calculate, remember]);',
+      ],
+      [
+        'Formular: Pulszeiten stehen in der Meldung in Nanosekunden',
+        "  if (!path.endsWith('_ns')) return interpolate(de.profile.wrong, { expected, message });\n",
+        "  if (path !== '') return interpolate(de.profile.wrong, { expected, message });\n",
+      ],
+      [
+        'Formular: Pulszeiten sind in der Meldung tausendmal so lang',
+        'formatMillimetres(Number(number) / 1000)',
+        'formatMillimetres(Number(number))',
       ],
     ],
   },
@@ -773,6 +788,11 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Formular: kein Feld erklärt sich',
         'onFocus={() => explain(path)}',
         'onFocus={() => undefined}',
+      ],
+      [
+        'Formular: „24.000“ U/min sind 24',
+        '(isAmbiguous(text) ? Number.NaN : parseNumber(text))',
+        'parseNumber(text)',
       ],
     ],
   },
@@ -872,6 +892,16 @@ export const configurationFaults: readonly FaultyFile[] = [
         'next === undefined ? onCheck() : onPage(next)',
         'onPage(next ?? page)',
       ],
+      [
+        'Formular: „gespeichert“ steht auch neben einer Zahl, die noch im Feld steht',
+        '{isStored && Object.keys(form.typed).length === 0',
+        '{isStored',
+      ],
+      [
+        'Formular: warum „24.000“ nicht zählt, steht nicht da',
+        '  const unclear = Object.values(form.typed).find(isAmbiguous);\n',
+        '  const unclear = [].find(isAmbiguous);\n',
+      ],
     ],
   },
   {
@@ -938,8 +968,8 @@ export const configurationFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Inbetriebnahme: beginnt, ohne dass dasteht, wer prüft',
-        "disabled={by.trim() === '' || blocker !== null || items.length === 0}",
-        'disabled={blocker !== null || items.length === 0}',
+        "                        by.trim() === '' ||\n                        blocker !== null ||\n",
+        '                        blocker !== null ||\n',
       ],
       [
         'Inbetriebnahme: eine fertige Seite verschwindet, bevor jemand das Ergebnis sieht',
@@ -998,8 +1028,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: einschalten geht vor den Nachweisen',
-        ' || missingBeforePower(machine).length > 0\n',
-        '\n',
+        '            isInside ||\n            missingBeforePower(machine).length > 0\n',
+        '            isInside\n',
       ],
       [
         'Inbetriebnahme: die Referenzfahrt schlägt alle Achsen vor',
@@ -1008,7 +1038,7 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: die Tasten gehören immer zur ersten Achse',
-        'const upcoming = current ?? items.find((item) => !isDone(item)) ?? items[0];',
+        'const upcoming = current ?? open.find(({ waits }) => !waits) ?? items[0];',
         'const upcoming = items[0];',
       ],
       [
@@ -1018,7 +1048,7 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: Fahrtasten stehen auch auf der Seite „Antriebe“',
-        '{withSetupMode.includes(page) && axis !== null ? (',
+        '{drives && axis !== null ? (',
         '{axis !== null ? (',
       ],
       [
@@ -1028,8 +1058,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: auch die Karte lässt sich angeblich noch einmal prüfen',
-        "{item.id === 'card' ? null : isDone(item)",
-        '{isDone(item)',
+        "{item.id === 'card' || stateOf(item) === 'waiting' ? null",
+        "{stateOf(item) === 'waiting' ? null",
       ],
       [
         'Inbetriebnahme: ist alles nachgewiesen, sagt es niemand',
@@ -1055,6 +1085,106 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Inbetriebnahme: die Axe heißt beim Übergehen anders',
         "send('commissioning.skip', { proof: skipping, by: by.trim(), reason });",
         "send('commissioning.skip', { proof: 'cable', by: by.trim(), reason });",
+      ],
+      [
+        'Inbetriebnahme: die Tasten gehören einer Achse, zu der schon eine Berichtigung wartet',
+        'open.find(({ waits }) => !waits) ?? items[0];',
+        'open[0] ?? items[0];',
+      ],
+      [
+        'Inbetriebnahme: zur Fahrt auf einen Schalter fehlen die Fahrtasten',
+        '    withSetupMode.includes(page) || (upcoming !== undefined && isDriveOntoSwitch(upcoming.id));',
+        '    withSetupMode.includes(page);',
+      ],
+      [
+        'Inbetriebnahme: warum der Service etwas ablehnt, steht nicht auf der Seite',
+        "      if (response.status === 'rejected') setRefusal(rejectionText(response));\n",
+        '',
+      ],
+      [
+        'Inbetriebnahme: eine alte Ablehnung bleibt neben dem nächsten Auftrag stehen',
+        '    async (action, params) => {\n      setRefusal(null);\n',
+        '    async (action, params) => {\n',
+      ],
+      [
+        'Inbetriebnahme: warum ein Schritt nicht geht, sieht niemand',
+        'const setupMode = useSetupMode(machine, tell);',
+        'const setupMode = useSetupMode(machine, sendCommand);',
+      ],
+      [
+        'Inbetriebnahme: „Alles ist nachgewiesen“ steht neben einer Berichtigung',
+        'document === null || document.corrections.length > 0 ? null : (',
+        'document === null ? null : (',
+      ],
+      [
+        'Inbetriebnahme: „Noch einmal“ nimmt ohne Frage jedes Ergebnis weg',
+        'onRepeat={(item) => (isDone(item) ? setDoubting(item.id) : begin(item.id))}',
+        'onRepeat={(item) => begin(item.id)}',
+      ],
+      [
+        'Inbetriebnahme: auch mit Ja beginnt die neue Prüfung nicht',
+        '            begin(doubting);\n',
+        '',
+      ],
+      [
+        'Inbetriebnahme: wer Drähte abzieht, sieht „Maschine einschalten“',
+        '            isOn ||\n            isInside ||\n',
+        '            isOn ||\n',
+      ],
+      [
+        'Inbetriebnahme: warum sich nicht einschalten lässt, steht nicht da',
+        '            isInside\n              ? texts.someoneInside\n              : ',
+        '            ',
+      ],
+      [
+        'Inbetriebnahme: vom Endschalter kommt hier niemand herunter',
+        '{axesOnLimit(machine?.io).length > 0 ? (',
+        '{false ? (',
+      ],
+      [
+        'Inbetriebnahme: beim Wegfahren steht nicht da, dass die Richtung unbekannt ist',
+        '          unproven={state.unproven_axes}\n',
+        '',
+      ],
+      [
+        'Inbetriebnahme: der zweite Druck eines Doppelklicks beginnt die nächste Seite',
+        '                        items.length === 0 ||\n                        !isSettled\n',
+        '                        items.length === 0\n',
+      ],
+      [
+        'Inbetriebnahme: eine Seite beginnt, auf der nur noch zu berichtigen ist',
+        '                        onlyCorrections ||\n',
+        '',
+      ],
+      [
+        'Inbetriebnahme: warum es nicht weitergeht, steht nicht da',
+        "(onlyCorrections ? texts.onlyCorrections : by.trim() === '' ? texts.whoHint : '')",
+        "(by.trim() === '' ? texts.whoHint : '')",
+      ],
+      [
+        'Inbetriebnahme: was zu berichtigen ist, heißt weiter „offen“',
+        'texts.states[stateOf(item)]',
+        'texts.states[item.state]',
+      ],
+      [
+        'Inbetriebnahme: was nur auf eine Berichtigung wartet, heißt selbst falsch',
+        "!waits ? state : corrected.includes(id) ? 'corrected' : 'waiting';",
+        "!waits ? state : corrected.length > 0 ? 'corrected' : 'waiting';",
+      ],
+      [
+        'Inbetriebnahme: was auf eine Berichtigung wartet, lässt sich trotzdem jetzt schon prüfen',
+        "item.id === 'card' || stateOf(item) === 'waiting' ? null",
+        "item.id === 'card' ? null",
+      ],
+      [
+        'Inbetriebnahme: wer gerade prüft, sieht am zweiten Gerät niemand',
+        "{running === null ? '' : `${interpolate(texts.runBy, { by: running.by })} · `}",
+        "{''}",
+      ],
+      [
+        'Inbetriebnahme: die Nummer auf der Taste geht nicht mit der Antwort mit',
+        '                    ...(terminal === undefined ? {} : { terminal }),\n',
+        '',
       ],
     ],
   },
@@ -1117,6 +1247,51 @@ export const configurationFaults: readonly FaultyFile[] = [
         '{running.moved_mm === null ? null : (',
         '{running.moved_mm !== 0.5 ? null : (',
       ],
+      [
+        'Inbetriebnahme: der Auftrag steht auf dem Telefon weit über der Taste',
+        "    surface.current?.scrollIntoView({ block: 'nearest' });\n",
+        '',
+      ],
+      [
+        'Inbetriebnahme: bei jedem Schritt rollt die Seite unter dem Finger weg',
+        "    surface.current?.scrollIntoView({ block: 'nearest' });\n  }, []);\n",
+        "    surface.current?.scrollIntoView({ block: 'nearest' });\n  }, [running.step]);\n",
+      ],
+      [
+        'Inbetriebnahme: eine Spindel am Relais fragt nach einer Drehzahl',
+        '  const { highest_rpm: highest, is_fixed: isFixed } = speeds;\n',
+        '  const { highest_rpm: highest } = speeds;\n  const isFixed = false as boolean;\n',
+      ],
+      [
+        'Inbetriebnahme: vorgeschlagen ist die größte Drehzahl',
+        'useState(formatMillimetres(slowest(speeds)))',
+        'useState(formatMillimetres(speeds.highest_rpm))',
+      ],
+      [
+        'Inbetriebnahme: unter der kleinsten Drehzahl aus dem Profil ist eine noch kleinere vorgeschlagen',
+        'return Math.max(lowest, Math.min(highest, Math.ceil(highest / 1000) * 100));',
+        'return Math.min(highest, Math.ceil(highest / 1000) * 100);',
+      ],
+      [
+        'Inbetriebnahme: kam etwas dazwischen, lässt es sich nicht neu beginnen',
+        'if (canBeginAgain.includes(kind) && running.hint !== null) {',
+        'if (false as boolean) {',
+      ],
+      [
+        'Inbetriebnahme: meldet sich der Schalter am anderen Ende, fragt niemand',
+        "if (step === 'answer' && (kind === 'direction' || kind === 'stop') && axis !== null) {",
+        "if (step === 'answer' && ['direction'].includes(kind) && axis !== null) {",
+      ],
+      [
+        'Inbetriebnahme: am Not-Aus ist nach einem Schalter gefragt',
+        "const label = kind === 'estop' ? texts.isThisWire : texts.isThisSwitch;",
+        'const label = texts.isThisSwitch;',
+      ],
+      [
+        'Inbetriebnahme: eine Achse ohne Referenzschalter soll ihren Schalter suchen',
+        "const byHand = axis !== null && status?.axes?.[axis].homing.method === 'manual';",
+        'const byHand = false;',
+      ],
     ],
   },
   {
@@ -1142,6 +1317,11 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Inbetriebnahme: der Einrichtbetrieb lässt sich nicht ausschalten',
         'onClick={mode.isOn ? mode.leave : mode.enter}',
         'onClick={mode.enter}',
+      ],
+      [
+        'Inbetriebnahme: vorgewählt ist ein Zehntel, und niemand sieht die Achse fahren',
+        'useState<SetupStep>(1)',
+        'useState<SetupStep>(0.1)',
       ],
     ],
   },
@@ -1172,8 +1352,23 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: welche Achse gemeint ist, steht nicht da',
-        "    axis: axis === null ? '' : de.axis[axis],\n    terminal",
-        "    axis: '',\n    terminal",
+        "  const name = axis === null ? '' : de.axis[axis];\n",
+        "  const name = '';\n",
+      ],
+      [
+        'Inbetriebnahme: welches Ende gemeint ist, steht nicht da',
+        "const names = step === 'trip' || step === 'drive';",
+        'const names = false;',
+      ],
+      [
+        'Inbetriebnahme: das Ende steht verkehrt herum da',
+        "  return side === 'min' ? 'minus' : 'plus';",
+        "  return side === 'min' ? 'plus' : 'minus';",
+      ],
+      [
+        'Inbetriebnahme: am Referenzschalter soll die Maschine ausgehen',
+        "return proof.endsWith('.home') && kind === 'stop' ? texts.stopHome : texts[kind];",
+        'return texts[kind];',
       ],
     ],
   },
@@ -1288,8 +1483,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Einschalten geht vor den Nachweisen',
-        'disabled={!availability.enable || missingProofs.length > 0}',
-        'disabled={!availability.enable}',
+        'disabled={!availability.enable || missingProofs.length > 0 || isInside}',
+        'disabled={!availability.enable || isInside}',
       ],
       [
         'Parken: steht auch ohne Parkstelle da',
@@ -1303,13 +1498,28 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Vom Endschalter weg: der Dialog erfährt nicht, welche Richtung unbekannt ist',
-        '          unproven={status?.commissioning?.directions_unproven}\n',
+        '          unproven={status?.commissioning?.unproven_axes}\n',
         '',
       ],
       [
         'Vom Endschalter weg: die Taste ist immer da',
         '{axesOnLimit(status?.io).length > 0 && !setupMode.isOn ? (',
         '{axesOnLimit(status?.io).length >= 0 && !setupMode.isOn ? (',
+      ],
+      [
+        'Einschalten geht, während an einem anderen Gerät jemand Drähte abzieht',
+        'disabled={!availability.enable || missingProofs.length > 0 || isInside}',
+        'disabled={!availability.enable || missingProofs.length > 0}',
+      ],
+      [
+        'Warum niemand einschalten kann, steht nicht da, solange jemand prüft',
+        '            isInside\n              ? de.setup.someoneInside\n              : ',
+        '            ',
+      ],
+      [
+        'Vom Endschalter weg geht es, während jemand Drähte abzieht',
+        'disabled={!availability.leaveLimit || isInside}',
+        'disabled={!availability.leaveLimit}',
       ],
     ],
   },
@@ -1342,6 +1552,11 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Inbetriebnahme: ein nicht geprüfter Schalter hindert niemanden am Einschalten',
         "['card', 'estop', 'switches']",
         "['card', 'estop']",
+      ],
+      [
+        'Jede laufende Prüfung sperrt das Einschalten',
+        'return running != null && withoutPower.includes(running.page);',
+        'return running != null;',
       ],
     ],
   },
@@ -1395,6 +1610,16 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Nachweise: ob er sich übergehen lässt, ist nicht zu lesen, und es fällt nicht auf',
         "    typeof value.can_skip === 'boolean' &&\n",
         '',
+      ],
+      [
+        'Ein Ende, das es nicht gibt, gilt als eines',
+        "    (value.side === null || value.side === 'min' || value.side === 'max') &&\n",
+        '',
+      ],
+      [
+        'Die Nachweise kommen an, ohne dass jemand die Drehzahlen kennt',
+        "    typeof value.spindle.is_fixed === 'boolean'\n",
+        '    true\n',
       ],
     ],
   },

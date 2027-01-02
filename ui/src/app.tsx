@@ -32,9 +32,10 @@ import {
 } from './state/action-availability';
 import { keepFromBrowser } from './state/browser-keys';
 import { FrameContext, type Frame } from './state/frame';
+import { leaveTheField } from './state/leave-field';
 import { MachineStore } from './state/machine-store';
 import { describeMachine } from './state/machine-view';
-import { rejectionsOf, useReadUntil } from './state/messages';
+import { isOnlyTheFailure, rejectionsOf, unreadMessages, useReadUntil } from './state/messages';
 import { usePositionMode } from './state/use-position-mode';
 import { useMachineStore } from './state/use-machine-store';
 import { useToolTable } from './state/use-tool-table';
@@ -133,6 +134,7 @@ export function App() {
   });
   const changeView = useCallback(
     (view: ViewId) => {
+      leaveTheField();
       if (view === 'configuration' && configuration !== 'open') setConfiguration('asking');
       else setActiveView(view);
     },
@@ -146,6 +148,10 @@ export function App() {
   useEffect(() => {
     if (showsMessages && newest !== undefined) markRead(newest);
   }, [markRead, newest, showsMessages]);
+  const readTheFailure = () => {
+    const unread = unreadMessages(state.messages, readUntil);
+    if (newest !== undefined && isOnlyTheFailure(unread)) markRead(newest);
+  };
   const closeMessages = () => {
     setShowsMessages(false);
     store.clearRejections();
@@ -214,7 +220,12 @@ export function App() {
             <ModesPanel gcodes={machine?.active_gcodes} />
           </aside>
           <div className="frame__main">
-            <ControlBanner readOnly={isObserver} sendCommand={sendCommand} status={visible} />
+            <ControlBanner
+              onRestart={readTheFailure}
+              readOnly={isObserver}
+              sendCommand={sendCommand}
+              status={visible}
+            />
             {isObserver || activeView === 'execute' ? (
               <ExecuteView
                 api={programApi}

@@ -5,7 +5,7 @@ import { axes, type Axis } from '../../api/protocol';
 import { Choice } from '../../components/choice';
 import { TouchButton } from '../../components/touch-button';
 import { de } from '../../i18n/de';
-import { parseNumber } from '../../i18n/format';
+import { isAmbiguous, parseNumber } from '../../i18n/format';
 import type { ProfileForm } from './use-profile-form';
 import { numberText, terminalAt, valueAt } from './values';
 
@@ -61,10 +61,10 @@ export function NumberInput({
   return (
     <TypedInput
       inputMode={isWhole ? 'numeric' : 'decimal'}
-      isUsableText={(text) => isUsable(parseNumber(text), isWhole)}
+      isUsableText={(text) => isUsable(readNumber(text), isWhole)}
       label={label}
       onDone={(text) => {
-        const number = parseNumber(text);
+        const number = readNumber(text);
         if (text.trim() === '') form.apply([{ path, value: null }], [path]);
         else if (isUsable(number, isWhole))
           form.apply(
@@ -97,6 +97,8 @@ export function TextInput({ isOptional = false, label, path }: FieldProps) {
   );
 }
 
+/** Liest eine Zahl. Was zweierlei heißen kann, ist keine. */
+const readNumber = (text: string) => (isAmbiguous(text) ? Number.NaN : parseNumber(text));
 const isUsable = (number: number, isWhole: boolean) =>
   Number.isFinite(number) && (!isWhole || Number.isInteger(number));
 
@@ -205,10 +207,10 @@ export function TerminalInput({
       <TypedInput
         at={at}
         inputMode="numeric"
-        isUsableText={(text) => isUsable(parseNumber(text), true)}
+        isUsableText={(text) => isUsable(readNumber(text), true)}
         label={label}
         onDone={(text) => {
-          const number = parseNumber(text);
+          const number = readNumber(text);
           if (text.trim() === '') form.apply([{ path, value: null }], [at]);
           else if (isUsable(number, true)) write({ number });
         }}

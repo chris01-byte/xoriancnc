@@ -130,16 +130,23 @@
 }
 
 /* SAFETY: Missing and wrong look different. What is missing has never been anything else. */
-.profile-input[data-state='missing'],
-.profile-choice[data-state='missing'] {
+.profile-input[data-state='missing'] {
   outline: 2px solid var(--color-caution);
   outline-offset: -2px;
 }
 
-.profile-input[data-state='wrong'],
-.profile-choice[data-state='wrong'] {
+/* Um die Tasten herum und nicht darunter: Dort lag er, und niemand sah ihn. */
+.profile-choice[data-state='missing'] {
+  outline: 3px solid var(--color-caution);
+}
+
+.profile-input[data-state='wrong'] {
   outline: 3px solid var(--color-danger);
   outline-offset: -3px;
+}
+
+.profile-choice[data-state='wrong'] {
+  outline: 3px solid var(--color-danger);
 }
 
 .profile-input::placeholder {
@@ -374,11 +381,28 @@
 
 /* SAFETY: Always at the bottom and always the same height. The task above may grow as it likes. */
 .commissioning__keys {
+  position: relative;
   display: grid;
   flex: none;
   gap: 8px;
   padding: 8px 12px;
   border-top: 1px solid var(--color-line);
+}
+
+/* Liegt über dem, was darüber steht, und verschiebt nichts. Ein Druck darauf nimmt es weg. */
+.commissioning__refusal {
+  position: absolute;
+  right: 12px;
+  bottom: 100%;
+  left: 12px;
+  padding: 10px 12px;
+  border: 2px solid var(--color-danger);
+  border-bottom-width: 1px;
+  background: var(--color-pane);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-key);
+  text-align: left;
 }
 
 .commissioning__keys > .hint {

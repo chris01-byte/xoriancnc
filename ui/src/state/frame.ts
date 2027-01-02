@@ -26,7 +26,9 @@ export function useDialogPlace(): { isCovered: boolean; layer: HTMLElement | nul
   const id = useId();
   const frame = useContext(FrameContext);
   const open = frame?.open;
-  useLayoutEffect(() => open?.(id), [id, open]);
+  useLayoutEffect(() => {
+    return open?.(id);
+  }, [id, open]);
   const above = frame?.dialogs.at(-1);
   return { isCovered: above !== undefined && above !== id, layer: frame?.layer ?? null };
 }
