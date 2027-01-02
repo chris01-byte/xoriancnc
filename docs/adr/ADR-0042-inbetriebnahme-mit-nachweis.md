@@ -105,6 +105,14 @@ Was noch fehlt, bleibt leer und wird nicht geraten, auch nicht mit einem Beispie
 Fräse gilt: Die Null von Z liegt oben, Z referenziert zuerst und nach oben, und Kontakte sind Öffner, bis jemand etwas
 anderes wählt.
 
+## Womit es geprüft ist
+
+Ein Test im Browser (`ui/browser-tests/card.spec.ts`) spielt jemanden ohne Codekenntnis: Er trägt ein, was in Schaltplan
+und Datenblatt steht, und tut danach nur, was der Bildschirm verlangt. Darunter laufen der echte Service und das echte
+LinuxCNC, nachgebildet sind nur die Karte und die Maschine daran (`service/tests/hal/card_mill.py`). Dort sind zwei Drähte
+vertauscht, eine Achse läuft verkehrt herum, und eine fährt zu weit. Der Test wartet auch: Ohne ein echtes Signal geht es
+nicht weiter.
+
 ## Was die Inbetriebnahme nicht weiß
 
 - **Ob der Draht oder der Schalter es war.** Beides unterbricht denselben Strom. Der Bildschirm sagt, was zu tun ist, und

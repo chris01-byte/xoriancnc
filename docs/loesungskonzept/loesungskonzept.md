@@ -2040,7 +2040,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
-| B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `setup-view.test.tsx` | teilweise (Jog-Geschwindigkeit wählbar, der Rest mit LP-13) |
+| B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `test_setup_mode_live.py`, `card.spec.ts` | behoben (Einrichtbetrieb, jede Prüfung mit Nachweis, Checkliste neu) |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13, `test_mesa_machine.py` | behoben |
 | B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen) | `test_deploy_scripts.py`, Wegwerf-Installation | behoben |
 | B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen) | Wegwerf-Installation | behoben |
@@ -2048,7 +2048,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
 | B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
 | B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | `test_profile.py` | behoben |
-| B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | – | Entwurf |
+| B-53 | S3 | Assistent führt nicht zu einem lauffähigen Mesa-Profil | N | LP-13 | `card.spec.ts` | behoben (vom leeren Profil bis zur nachgewiesenen Maschine) |
 | B-54 | S3 | Kartenerkennung meldet immer „nicht erreichbar“ | K | LP-9 | `test_card_detection.py` | behoben |
 | B-55 | S3 | Aktivierung blockiert lange und meldet Falsches | A | LP-2 | – | behoben |
 | B-56 | S3 | Alte Antastergebnisse bleiben unbegrenzt gültig | I | LP-11 | `test_probe_commands.py` | behoben |

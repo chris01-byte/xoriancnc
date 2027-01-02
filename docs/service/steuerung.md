@@ -368,6 +368,7 @@ nennt er höchstens alle zehn Sekunden, sonst füllte jemand, der rät, das ganz
 | `process.py`, `__main__.py` | Takt, Lebenszeichen und Einstieg des Maschinenprozesses |
 | `operations.py` | Kommandos prüfen, ausführen, verfolgen, Stopp-Leiter, Programmende |
 | `jogs.py`, `tool_change.py` | gehaltene Jogs mit Totmann, Werkzeugbestätigung |
+| `setup_mode.py` | Einrichtbetrieb: wer ihn eingeschaltet hat, wie weit jede Achse darin gefahren ist, wann er endet |
 | `z_lock.py`, `dry_run.py` | Z-Sperre als HAL-Baustein, und der Probelauf, der sie verlangt, beobachtet und wieder löst |
 | `activity.py`, `readings.py` | Zustandsmodell und Übersetzung der Statuswerte von LinuxCNC |
 | `offsets.py` | Abgleich zwischen Status und Interpreter nach jedem Lauf |
@@ -386,6 +387,9 @@ für Service und Maschinenprozess.
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
 | `configuration.py`, `mesa_hal.py`, `mesa_cards.py` | macht aus dem Profil INI und HAL, die HAL für eine Mesa-Karte, wie der Treiber ihre Klemmen nennt |
 | `card_detection.py` | fragt eine Karte nach ihrem Namen |
+| `setup_commands.py` | Einschalten, Einrichtbetrieb, Parken und Probelauf der Spindel, und was davon ohne Nachweis nicht geht |
+| `commissioning/items.py`, `commissioning/watches.py` | was an dieser Maschine nachzuweisen ist, und worauf der Service dabei achtet |
+| `commissioning/record.py`, `commissioning/proof.py` | was nachgewiesen ist, für welche Werte, und was davon abhängt |
 | `custom_hal.py` | eigene HAL-Zeilen, nur wenn root allein sie ändern kann |
 | `program_check.py`, `route.py` | Befunde der Startprüfung, Ort und Restzeit im Lauf |
 | `run_beginning.py` | Wo ein Programm je Laufart beginnt, und ob es von dort dasselbe fräst |
@@ -398,7 +402,8 @@ für Service und Maschinenprozess.
 | `preview/zero_height.py` | Woher die Null in Z kommt: von der Stelle beim Start oder von jemandem davor |
 
 Was ein Profil enthalten darf, steht in `service/src/config/`: `cards.py` (Klemmen je Karte),
-`profile.py` (laden und umsetzen), `profile_check.py` (Fehler und Warnungen).
+`profile.py` (laden und umsetzen), `profile_check.py` (Fehler und Warnungen), `inputs.py` (was an welchem
+Eingang hängt), `profile_text.py` (einzelne Werte im Text ändern, Kommentare bleiben stehen).
 
 | Datei in `service/src/api/` | Aufgabe |
 |---|---|
@@ -427,6 +432,9 @@ Wer am Takt arbeitet, muss diese Eigenheiten von LinuxCNC 2.9.4 kennen:
   Geschwindigkeit der Gelenke belegt die Bewegung.
 - **Die Richtung eines Schritts steckt allein im Vorzeichen der Geschwindigkeit.** Ein
   negativer Weg dazu dreht sie wieder um (B-66).
+- **Im Gelenkbetrieb fährt ein Gelenk auch ohne Referenz,** genau so weit und so schnell wie verlangt. Kein Regler bremst
+  es. Ist es referenziert, lässt LinuxCNC einen Schritt über die Verfahrgrenze hinaus ganz weg und sagt nichts. Der
+  Service prüft ihn deshalb vorher (ADR-0041).
 - **`VOLATILE_HOME` wirkt nur, wenn LinuxCNC selbst ausschaltet.** Schaltet der
   Echtzeitteil ab, bleibt die Referenz stehen. Vor dem Einschalten wird sie deshalb
   ausdrücklich verworfen.

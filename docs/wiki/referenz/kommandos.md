@@ -247,11 +247,11 @@ Angenommen heißt: Er ist aus.
 
 ## `spindle.try`
 
-Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, höchstens 10 s nach dem Hochlauf, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt.
+Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, nach dem Hochlauf noch 5 s, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt.
 
 Angenommen heißt: Sie ist eingeschaltet.
 
-Lässt die Spindel zur Probe laufen, ohne Werkzeug: höchstens 10 s nach dem Hochlauf, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.
+Lässt die Spindel zur Probe laufen, ohne Werkzeug: nach dem Hochlauf noch 5 s, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.
 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|

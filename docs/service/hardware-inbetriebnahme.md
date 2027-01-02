@@ -19,7 +19,9 @@ Jede Seite am Bildschirm hält Datum, Name und Messwert selbst fest. Was hier st
 ## Karte und Verdrahtung, Motoren stromlos (F2)
 
 **Die Leistung aller Motoren und der Spindel ist abgeklemmt,** nicht nur der Not-Aus gedrückt. Karte, Schalter und die
-Steuerspannung der Antriebe haben Strom. Jeder Kartentyp braucht diesen Durchgang einmal für sich.
+Steuerspannung der Antriebe haben Strom. Hat ein Antrieb keine eigene Steuerspannung, stromlos sein Motorkabel abziehen und
+ihn dann einschalten: Sonst meldet er eine Störung, und die Maschine lässt sich nicht einschalten. Jeder Kartentyp braucht
+diesen Durchgang einmal für sich.
 
 1. Das Profil [ausfüllen](../wiki/neue-maschine.md#teil-1-die-angaben) und aktivieren. Pulszeiten und Klemmen gegen
    Datenblatt und Schaltplan prüfen, jede Warnung lesen.

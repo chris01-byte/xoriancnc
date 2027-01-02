@@ -556,7 +556,7 @@ Programmstart fragt die Prüfung mit `commissioning_open`.
 Was sich als falsch herausgestellt hat, steht in `corrections`. Die UI macht daraus mit `POST /profile-edit` und dem Text des
 geltenden Profils einen neuen Entwurf.
 
-`spindle.try` lässt die Spindel zur Probe laufen, höchstens 10 s nach dem Hochlauf und nur ohne Werkzeug.
+`spindle.try` lässt die Spindel zur Probe laufen, nach dem Hochlauf noch 5 s und nur ohne Werkzeug.
 
 ## Antasten und Werkzeuglänge
 

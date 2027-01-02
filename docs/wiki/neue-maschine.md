@@ -28,7 +28,7 @@ XorianCNC noch nie benutzt hat, beginnt im [Simulator](inbetriebnahme.md#teil-1-
 - **Eine Messuhr** mit mindestens 5 mm Weg, besser 10 mm.
 - **Ein Schraubendreher** für die Klemmen: Jeder Draht wird einmal abgezogen.
 
-Einplanen sollte man einen halben Tag. Aufhören geht jederzeit, was nachgewiesen ist, bleibt.
+Alles auf einmal muss man nicht schaffen: Aufhören geht jederzeit, was nachgewiesen ist, bleibt.
 
 ## Teil 1: Die Angaben
 

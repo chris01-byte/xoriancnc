@@ -425,7 +425,7 @@
     },
     "params.spindle.try": {
       "type": "object",
-      "description": "Lässt die Spindel zur Probe laufen, ohne Werkzeug: höchstens 10 s nach dem Hochlauf, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.",
+      "description": "Lässt die Spindel zur Probe laufen, ohne Werkzeug: nach dem Hochlauf noch 5 s, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.",
       "properties": {
         "direction": { "enum": ["cw", "ccw"], "description": "cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4." },
         "rpm": { "type": "number", "exclusiveMinimum": 0, "description": "Drehzahl in U/min, im Bereich aus dem Profil." }
