@@ -39,8 +39,13 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: was nicht ging, kommt nicht in die Meldungszeile',
-        'onFailure={(message) => store.recordFailure(message)}',
-        'onFailure={() => undefined}',
+        'onAttempt={() => store.beginAttempt()}\n                onFailure={(message) => store.recordFailure(message)}',
+        'onAttempt={() => store.beginAttempt()}\n                onFailure={() => undefined}',
+      ],
+      [
+        'Programm: was erst in einer anderen Ansicht abgelehnt wird, kommt nicht in die Meldungszeile',
+        'onDraft={setProgramDraft}\n                onFailure={(message) => store.recordFailure(message)}',
+        'onDraft={setProgramDraft}\n                onFailure={() => undefined}',
       ],
       [
         'Profil: oben bleibt „ist offen“ stehen, auch wenn es längst gilt',

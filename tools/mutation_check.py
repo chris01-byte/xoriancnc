@@ -1445,14 +1445,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Neben dem Loch in einer hohen Platte gilt das Werkzeug als frei",
         WORK_PLACE,
-        "return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM + radius_mm)",
+        "return self.region.wider(radius_mm)",
         "return Area.around_all(self.areas).wider(radius_mm)",
     ),
     Mutation(
         "Ein dicker Fräser gilt als so schmal wie seine Mitte",
         WORK_PLACE,
-        "return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM + radius_mm)",
-        "return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM)",
+        "return self.region.wider(radius_mm)",
+        "return self.region",
     ),
     Mutation(
         "Der Spalt, durch den beide Fräser fahren, gilt als dieselbe Stelle",
@@ -18426,16 +18426,34 @@ FAULTS: tuple[Mutation, ...] = (
         "        for part in reversed(known.known)\n",
     ),
     Mutation(
-        "Jedes Teil steht angeblich an seinem Nullpunkt",
-        WORK_PLACE,
-        "return sorted(middles) or [(self.zero[0], self.zero[1])]",
-        "return [(self.zero[0], self.zero[1])]",
+        "Nachzusehen ist nur am Nullpunkt und nicht, wo gefräst ist",
+        PROGRAM_CHECK,
+        "self._on_the_table(part.place.region)",
+        "self._on_the_table(Area.around(part.place.zero).wider(50.0))",
     ),
     Mutation(
-        "Zwei Teile von einem Nullpunkt aus stehen angeblich in der Mitte zwischen beiden",
+        "Was gleich daneben steht, liegt nicht im Bereich",
         WORK_PLACE,
-        "            for ground in grounds_of(own)\n        ]\n        return sorted(",
-        "            for ground in [Area.around_all(own)]\n        ]\n        return sorted(",
+        "return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM)",
+        "return Area.around_all((*self.areas, *self.corner))",
+    ),
+    Mutation(
+        "Der Bereich reicht nicht bis zum Nullpunkt",
+        WORK_PLACE,
+        "return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM)",
+        "return Area.around_all(self.areas or self.corner).wider(BEYOND_MM)",
+    ),
+    Mutation(
+        "Der Bereich reicht weiter, als eine Achse kommt",
+        PROGRAM_CHECK,
+        "round(min(max(end, travel.travel_min_mm), travel.travel_max_mm), 1)",
+        "round(end, 1)",
+    ),
+    Mutation(
+        "X und Y sind im Bereich vertauscht",
+        PROGRAM_CHECK,
+        '("x", self.axes["x"], region.x),',
+        '("x", self.axes["x"], region.y),',
     ),
     Mutation(
         "Beim zweiten Programm am selben Teil gilt es als ein fremdes",
@@ -18465,8 +18483,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nur was sich überdeckt, gilt als dasselbe Teil",
         WORK_PLACE,
-        "here.apart_from(there) <= BEYOND_MM for here in self.places",
-        "here.apart_from(there) <= 0.0 for here in self.places",
+        "any(self.region.apart_from(there) <= 0.0 for there in own.places)",
+        "any(one.apart_from(two) <= 0.0 for one in self.places for two in own.places)",
     ),
     Mutation(
         "In einem gedrehten System liegt der Nullpunkt nach G52 falsch",
@@ -18504,12 +18522,6 @@ FAULTS: tuple[Mutation, ...] = (
         PROFILE_MANAGER,
         "version = readable_version_at(self._path_for(name))",
         "version = None",
-    ),
-    Mutation(
-        "Ein Teil steht angeblich mitten zwischen dem, was andere Programme gefräst haben",
-        WORK_PLACE,
-        "own = [area for area in self.areas if not area.is_edge] or self.areas",
-        "own = [*self.areas]",
     ),
     Mutation(
         "Die Nummern der Teile sind beim Nennen und beim Vergessen verschieden",

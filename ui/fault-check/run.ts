@@ -97,7 +97,10 @@ async function judge({ tests, ...damage }: Fault): Promise<string | null> {
   if (red === null) return null;
   // Unter Last wird mancher Test auch ohne Grund rot, aber kaum zweimal derselbe.
   const again = await firstRedTest(damage, [red.file]);
-  if (again?.name !== red.name) throw new Error(`„${red.name}“ ist nur manchmal rot`);
+  if (again?.name !== red.name) {
+    const second = again === null ? 'keiner' : `„${again.name}“`;
+    throw new Error(`„${red.name}“ ist nur manchmal rot, beim zweiten Mal war es ${second}`);
+  }
   return red.name;
 }
 

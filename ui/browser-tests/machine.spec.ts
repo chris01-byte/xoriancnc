@@ -220,6 +220,12 @@ async function goToOnPart(page: Page, x: number): Promise<number> {
   return read(page, 'X');
 }
 
+/** Nenne die Länge des Werkzeugs, das steckt. Ein Test davor hat es vielleicht neu vermessen. */
+async function lengthInIt(page: Page): Promise<number> {
+  const told = await page.locator('.technology__tool').textContent();
+  return Number(/Länge ([\d.]+)/.exec(told!)![1]);
+}
+
 /** Nulle hier alle drei Achsen in diesem Nullpunktsystem. */
 async function zeroHere(page: Page, wcs: string): Promise<void> {
   await openView(page, 'Einrichten');
@@ -812,10 +818,11 @@ test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand
   await expect(page.locator('.program-bar')).toContainText('flaches-teil.ngc');
   await openDialog();
   const dialog = page.getByRole('dialog');
-  const parts = dialog.getByRole('group', { name: 'Stehen diese Teile noch auf dem Tisch?' });
-  await expect(parts).toContainText('„hohes-teil.ngc“ in G54 steht noch da');
-  await expect(parts).toContainText('bei Maschine X 110, Y 100');
-  await hold(page, parts.getByRole('button', { name: /^Keines davon ist mehr da/ }), () =>
+  const parts = dialog.getByRole('group', { name: 'Steht hier noch ein früheres Teil?' });
+  // Gefräst hat es dort von X 100 bis 120. Nachzusehen ist 5 cm weiter.
+  await expect(parts).toContainText('Hier steht noch eines: Maschine X 50 bis 170, Y 50 bis 150');
+  await expect(parts).toContainText('zuletzt „hohes-teil.ngc“ in G54');
+  await hold(page, parts.getByRole('button', { name: /^Hier steht keines mehr/ }), () =>
     expect(parts).toHaveCount(0),
   );
   await expectChecked(page);
@@ -829,17 +836,19 @@ test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand
   await finish();
 
   // Ein zweites Programm am selben Teil, mit einem eigenen Nullpunkt 30 mm tiefer. Das Teil steht noch
-  // da und heißt wie das erste Programm. Deshalb ist es schon angekreuzt, und halten lässt sich nichts.
-  await execute(page, 'G10 L2 P3 X300 Y100 Z-110 R0');
+  // da. Deshalb ist es schon angekreuzt, und halten lässt sich nichts.
+  await execute(page, `G10 L2 P3 X300 Y100 Z${-110 - (await lengthInIt(page))} R0`);
   await expect(page.getByLabel('MDI-Zeile')).toHaveValue('');
   await upload(page, 'zweite-seite.ngc', milling('G56').join('\n'));
   await button(page, 'In Maschine laden').click();
   await expect(page.locator('.program-bar')).toContainText('zweite-seite.ngc');
   await openDialog();
-  const own = parts.getByRole('checkbox', { name: /„flaches-teil\.ngc“ in G55 steht noch da/ });
+  const own = parts.getByRole('checkbox', { name: /zuletzt „flaches-teil\.ngc“ in G55/ });
   await expect(own).toBeChecked();
   await expect(parts).toContainText('Dort fräst auch dieses Programm.');
-  await expect(parts.getByRole('button', { name: /^Die anderen sind weg/ })).toBeDisabled();
+  await expect(
+    parts.getByRole('button', { name: /^In den anderen steht keines mehr/ }),
+  ).toBeDisabled();
   await button(page, 'Abbrechen').click();
 });
 

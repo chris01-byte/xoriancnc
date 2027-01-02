@@ -1081,14 +1081,30 @@ export const viewFaults: readonly FaultyFile[] = [
         'if (!isActivation(document)) throw errorFrom(document, response.status);',
         'if (!isActivation(document)) throw invalidResponse(response.status);',
       ],
+    ],
+  },
+  {
+    file: 'api/answered.ts',
+    tests: ['profile-api', 'program-api'],
+    faults: [
       [
-        'Profil: ohne Antwort bleibt jede Taste für immer grau',
-        'Promise.race([ask(patience.signal), tooLate])',
+        'Ohne Antwort bleibt jede Taste für immer grau',
+        'Promise.race([ask(patience.signal), neverCame])',
         'ask(patience.signal)',
       ],
       [
-        'Profil: nach dem Aufgeben belegt die Anfrage weiter eine Leitung',
-        '      patience.abort();\n',
+        'Nach dem Aufgeben belegt die Anfrage weiter eine Leitung',
+        '      stop();\n    }, answersWithinMs);',
+        '    }, answersWithinMs);',
+      ],
+      [
+        'Was längst nicht mehr gewählt ist, wird trotzdem geholt',
+        "  given?.addEventListener('abort', stop);\n",
+        '',
+      ],
+      [
+        'Was schon vorher nicht mehr gewählt ist, wird trotzdem geholt',
+        '  if (given?.aborted === true) stop();\n',
         '',
       ],
     ],
