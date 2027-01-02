@@ -16333,6 +16333,12 @@ FAULTS: tuple[Mutation, ...] = (
         "        return self.is_on\n",
     ),
     Mutation(
+        "Schwingt die Karte nach, sieht es aus, als führe die Achse zurück",
+        SETUP_MODE,
+        "self._driver.stat.joint_position[: len(AXES)]",
+        "self._driver.stat.joint_actual_position[: len(AXES)]",
+    ),
+    Mutation(
         "Wer den Einrichtbetrieb nicht mehr braucht, bekommt ihn nicht aus",
         OPERATIONS,
         '            if self._setup.belongs_to(params.get("owner")):\n',
@@ -16999,6 +17005,37 @@ FAULTS: tuple[Mutation, ...] = (
         PROOF_WATCHES,
         "        if view.has_lost_the_card:\n",
         "        if False:\n",
+    ),
+    Mutation(
+        "Ein zu lang gehaltener Schalter weist gleich den nächsten nach",
+        PROOF_WATCHES,
+        "        self.is_done = self._currents[number] == self._at_rest[number]\n\n    def _other",
+        "        self.is_done = True\n\n    def _other",
+    ),
+    Mutation(
+        "Wer den falschen Schalter loslässt, kommt trotzdem nicht weiter",
+        PROOF_WATCHES,
+        "            self.is_done = self._currents[number] == self._at_rest[number]\n"
+        "        return number",
+        "            self.is_done = False\n        return number",
+    ),
+    Mutation(
+        "Nach dem Halt am Endschalter ist gleich die nächste Referenzfahrt verlangt, ohne Strom",
+        PROOF_WATCHES,
+        '    return "switch_on" if view.is_off else step\n',
+        "    return step\n",
+    ),
+    Mutation(
+        "Eine schnelle Spindel meldet ihre Drehzahl angeblich schon vor dem Lauf",
+        PROOF_WATCHES,
+        "                    if was_reached\n",
+        "                    if self._is_reached\n",
+    ),
+    Mutation(
+        "Ein Umrichter, der immer „Drehzahl erreicht“ meldet, fällt nicht auf",
+        PROOF_WATCHES,
+        "                    if was_reached\n",
+        "                    if False\n",
     ),
     Mutation(
         "Der Not-Aus fehlt in der Inbetriebnahme",

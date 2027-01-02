@@ -333,6 +333,8 @@ class LinuxCncDouble:
         self.probed_position: Sequence[float] = (0.0,) * 9
         self._searching = False
         self._free_for = RELEASED_AFTER_SECONDS
+        self.ripple_mm: Sequence[float] = (0.0,) * 16
+        """So weit liegt die gemessene Lage jedes Gelenks neben der verlangten."""
         self.feed_override_enabled = True
         """Nach ``M50 P0`` wirkt der Regler für den Vorschub nicht."""
         self.lines: list[str] = []
@@ -407,7 +409,13 @@ class LinuxCncDouble:
     def joint_actual_position(self) -> tuple[float, ...]:
         return (*(axis.position for axis in self.axes), *(0.0 for _ in range(13)))
 
-    joint_position = joint_actual_position
+    @property
+    def joint_position(self) -> tuple[float, ...]:
+        """Die verlangte Lage. An einer Karte schwingt die gemessene um sie herum."""
+        return tuple(
+            actual - ripple
+            for actual, ripple in zip(self.joint_actual_position, self.ripple_mm, strict=True)
+        )
 
     @property
     def current_vel(self) -> float:

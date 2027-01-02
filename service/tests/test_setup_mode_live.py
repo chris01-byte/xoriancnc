@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator, Mapping
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -91,11 +92,22 @@ def test_steps_go_exactly_so_far_without_a_reference(mill: Rig, tmp_path: Path) 
     moved = [now - before for now, before in zip(_joints(), began, strict=True)]
     assert moved == pytest.approx([0.9, -0.1, -0.01], abs=1e-6)
     assert _setup(mill)["moved_mm"] == pytest.approx({"x": 0.9, "y": -0.1, "z": -0.01}, abs=0.001)
-    speeds = []
-    for earlier, later in zip(samples, samples[25:], strict=False):
-        ways = later.moved_since(earlier)
-        assert len(ways) <= 1, "Nie fahren zwei Achsen zugleich."
-        speeds += [abs(way) / (later.time - earlier.time) for way in ways.values()]
+    pairs = [
+        (earlier, later)
+        for earlier, later in pairwise(samples)
+        # Zwischen zwei Schritten stehen alle mindestens einen Takt lang. Stockt der Beobachter
+        # länger, sieht er das Ende des einen und den Anfang des nächsten auf einmal.
+        if later.time - earlier.time < 0.01
+    ]
+    assert len(pairs) > len(samples) / 2
+    assert all(len(later.moved_since(earlier)) <= 1 for earlier, later in pairs), (
+        "Nie fahren zwei Achsen zugleich."
+    )
+    speeds = [
+        abs(way) / (later.time - earlier.time)
+        for earlier, later in zip(samples, samples[25:], strict=False)
+        for way in later.moved_since(earlier).values()
+    ]
     assert 1.8 < max(speeds) < 2.1
     assert mill.events() == []
 

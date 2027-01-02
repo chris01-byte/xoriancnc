@@ -14,7 +14,9 @@ import {
   withResult,
 } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
+import { expectNothingSticksOut } from './measure';
 import { button, openView, stopButton, views } from './pages';
+import { openProfile, openTask } from './profiles';
 
 /** Maschine, kleiner und großer Bildschirm, Tablet und Telefon. */
 const screens = {
@@ -255,6 +257,29 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await expect(page.getByText('T1 ist breiter als die Tastfläche.')).toBeVisible();
     await page.getByRole('button', { name: /^außen an den Schneiden/ }).click();
     await expect(page.getByLabel('Eine Schneide zeigt dorthin')).toBeAttached();
+    return service;
+  },
+  'Einrichtbetrieb einschalten': async (page) => {
+    const homed = { x: false, y: false, z: false };
+    const service = await FakeService.open(page, { ...baseStatus, homed });
+    await button(page, 'Einrichtbetrieb').click();
+    return service;
+  },
+  'Parken und ausschalten': async (page) => {
+    const service = await FakeService.open(page);
+    await button(page, 'Parken und ausschalten').click();
+    await expect(page.getByText('Erst dort geht die Maschine aus.')).toBeAttached();
+    return service;
+  },
+  'Nachweis übergehen': async (page) => {
+    const service = await openTask(page, { page: 'switches', proof: 'fault.x' });
+    await button(page, 'Übergehen …').click();
+    return service;
+  },
+  'Schritte je Millimeter': async (page) => {
+    const service = await openProfile(page);
+    await page.getByRole('navigation', { name: 'Angaben' }).getByText('Antriebe').click();
+    await button(page, 'Berechnen, X').click();
     return service;
   },
   'keine Verbindung': async (page) => {
@@ -640,6 +665,7 @@ const titles: Record<Activity, string> = {
   homing: 'Referenzfahrt',
   probing: 'Antasten',
   jogging: 'Joggen',
+  setup: 'Einrichtbetrieb',
   program_paused: 'Pause',
   program: 'Programm läuft',
   moving: 'Vorgang läuft',
@@ -730,37 +756,6 @@ async function expectDialogFits(
     const place = (await key.boundingBox())!;
     expect(place.y + place.height, await key.innerText()).toBeLessThanOrEqual(box.y + box.height);
   }
-}
-
-/** Nichts ist breiter als der Bildschirm, kein Text ist abgeschnitten, und jede Taste trifft ein Finger. */
-async function expectNothingSticksOut(page: Page): Promise<void> {
-  const problems = await page.evaluate(() => {
-    const found: string[] = [];
-    const root = document.scrollingElement!;
-    if (root.scrollWidth > window.innerWidth || root.scrollHeight > window.innerHeight) {
-      found.push(`Die Seite rollt: ${root.scrollWidth} × ${root.scrollHeight}`);
-    }
-    const parts = 'button, .state-field, .pane, .signal dt, .signal dd, .dialog__body';
-    for (const element of document.querySelectorAll<HTMLElement>(parts)) {
-      const { left, right, width } = element.getBoundingClientRect();
-      if (width === 0) continue;
-      const name = `${element.className}: ${element.textContent.slice(0, 40)}`;
-      if (left < 0 || right > window.innerWidth) found.push(`Ragt hinaus: ${name}`);
-      // Lange Namen und Programmzeilen dürfen länger sein als ihr Feld.
-      const isListed = element.matches('.message-line, .files button, .code, .files');
-      if (!isListed && element.scrollWidth > element.clientWidth + 1) {
-        found.push(`Abgeschnitten: ${name}`);
-      }
-    }
-    for (const key of document.querySelectorAll<HTMLElement>('button, summary, label.check')) {
-      const { height, width } = key.getBoundingClientRect();
-      if (width === 0) continue;
-      if (height < 47.5)
-        found.push(`Nur ${height.toFixed(0)} hoch: ${key.textContent.slice(0, 40)}`);
-    }
-    return found;
-  });
-  expect(problems).toEqual([]);
 }
 
 for (const [name, { height, width }] of Object.entries(screens)) {

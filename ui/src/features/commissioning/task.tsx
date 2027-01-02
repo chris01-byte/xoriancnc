@@ -119,17 +119,17 @@ function Questions({
   if (step === 'answer' && kind === 'direction' && axis !== null) {
     const direction = (moved ?? 0) < 0 ? 'minus' : 'plus';
     return (
-      <div className="task__direction">
-        <DirectionSketch axis={axis} direction={direction} />
-        <div>
+      <>
+        <div className="task__direction">
+          <DirectionSketch axis={axis} direction={direction} />
           <p>{texts.wayOf[axis][direction]}</p>
-          <div className="task__answers">
-            {answer('as_shown', texts.asShown)}
-            {answer('reversed', texts.reversed)}
-            {answer('did_not_move', texts.didNotMove)}
-          </div>
         </div>
-      </div>
+        <div className="task__answers">
+          {answer('as_shown', texts.asShown)}
+          {answer('reversed', texts.reversed)}
+          {answer('did_not_move', texts.didNotMove)}
+        </div>
+      </>
     );
   }
   if (step === 'measure') {
@@ -194,6 +194,7 @@ function SpindleRun({
       <HoldButton disabled={!canRun || !(wanted > 0)} onHeld={() => onRun(wanted)}>
         {de.commissioning.runNow}
       </HoldButton>
+      {canRun ? null : <p>{de.commissioning.cannotRun}</p>}
     </div>
   );
 }

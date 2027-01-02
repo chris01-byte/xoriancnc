@@ -8,8 +8,9 @@ const machineLink = process.env.XORIAN_LINK;
 const previewUrl = 'http://127.0.0.1:4173';
 
 /**
- * Zwei Reihen (ADR-0035): `frame` prüft die gebaute Oberfläche mit einem nachgestellten Service,
- * `machine` die wichtigsten Abläufe am echten LinuxCNC.
+ * Drei Reihen (ADR-0035): `frame` prüft die gebaute Oberfläche mit einem nachgestellten Service,
+ * `machine` die wichtigsten Abläufe am echten LinuxCNC und `card` die Inbetriebnahme, dort hängt an
+ * LinuxCNC eine nachgebildete Karte (`service/tests/hal/card_mill.py`).
  */
 export default defineConfig({
   testDir: '.',
@@ -38,6 +39,13 @@ export default defineConfig({
       // Alle bedienen dieselbe Maschine.
       workers: 1,
       use: { baseURL: machineLink },
+    },
+    {
+      name: 'card',
+      testMatch: 'card.spec.ts',
+      workers: 1,
+      // Sonst wartete jemand vor einer Taste, die es nicht mehr gibt, bis zum Ende des Tests.
+      use: { actionTimeout: 10_000, baseURL: machineLink },
     },
   ],
   webServer:

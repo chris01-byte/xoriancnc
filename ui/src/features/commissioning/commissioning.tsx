@@ -86,13 +86,16 @@ function Pages({
     (action, params) => void sendCommand(action, params).catch(() => undefined),
     [sendCommand],
   );
-  const begin = (proof?: string) =>
+  const begin = (proof?: string) => {
+    // Ist sie fertig, bleibt sie stehen und zeigt, was dabei herauskam.
+    setChosen(page);
     send('commissioning.begin', {
       page,
       by: by.trim(),
       ...(proof === undefined ? {} : { proof }),
     });
-  const blocker = blockerOf(page, state, isOn);
+  };
+  const blocker = machine === null ? texts.notReady : blockerOf(page, state, isOn);
   const current = items.find((item) => item.id === running?.proof);
   /** Womit es nach „Seite beginnen“ losgeht. Im Einrichtbetrieb fährt vorher nur diese Achse. */
   const upcoming = current ?? items.find((item) => !isDone(item)) ?? items[0];

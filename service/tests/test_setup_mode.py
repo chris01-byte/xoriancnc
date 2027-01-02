@@ -98,6 +98,20 @@ def test_the_way_counts_from_switching_it_on() -> None:
     assert _moved(bench) == [1.0, 0.0, 0.0]
 
 
+def test_the_ripple_of_the_card_is_no_movement() -> None:
+    """Nach jedem Schritt schwingt die gemessene Lage noch um ein paar Mikrometer. Beim Maßstab sah
+    das aus, als sei die Achse zurückgefahren, und der Nachweis ging nie weiter."""
+    bench = _in_setup()
+    bench.request("setup.step", **STEP)
+    bench.run_for(1.0)
+
+    for ripple in (0.003, -0.003, 0.001):
+        bench.machine.ripple_mm = (ripple,) * 16
+        bench.machine.axes[0].position = 1.0 + ripple
+        bench.run_for(0.1)
+        assert _moved(bench)[0] == 1.0
+
+
 def test_a_press_during_a_step_is_refused_and_not_remembered() -> None:
     """# SAFETY: Sonst führe die Achse noch, wenn der Finger längst weg ist."""
     bench = _in_setup()

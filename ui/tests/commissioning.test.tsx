@@ -96,6 +96,16 @@ describe('Seiten der Inbetriebnahme', () => {
     if (reason !== null) expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
+  it('beginnen nicht, solange die Steuerung noch startet', async () => {
+    // Nach jedem Aktivieren dauert das einige Sekunden. Abgelehnt hätte es der Service ohnehin.
+    proofs = [proof('estop', 'open')];
+    const { change } = await opened({ next: 'estop', pages: { card: 'done' } });
+    expect(beginKey()).toBeEnabled();
+    change({ activity: 'starting', link: { ...cardStatus.link, linuxcnc: 'starting' } });
+    expect(beginKey()).toBeDisabled();
+    expect(screen.getByText(texts.notReady)).toBeInTheDocument();
+  });
+
   it('SAFETY: beginnen erst, wenn dasteht, wer prüft, und merken es sich auf diesem Gerät', async () => {
     localStorage.clear();
     proofs = [proof('estop', 'open')];
@@ -111,12 +121,21 @@ describe('Seiten der Inbetriebnahme', () => {
   });
 
   it('führen weiter, wenn alles darauf nachgewiesen ist, und sagen am Ende, dass nichts fehlt', async () => {
-    proofs = [proof('estop', 'proven'), { ...proof('drive.x', 'open'), page: 'drives' }];
+    const drive = { ...proof('drive.x', 'open'), page: 'drives' as const };
+    proofs = [proof('estop', 'open'), drive];
     const { show } = await opened({ next: 'estop', pages: { card: 'done' } });
-    show({ next: 'drives', pages: { card: 'done', estop: 'done' } });
-    fireEvent.click(pageKey('estop'));
-    expect(screen.queryByRole('button', { name: texts.begin })).not.toBeInTheDocument();
-    fireEvent.click(key('Weiter mit „Antriebe“'));
+    fireEvent.click(beginKey());
+    show({ running: running({ page: 'estop', proof: 'estop', step: 'trip' }) });
+    proofs = [proof('estop', 'proven'), drive];
+    show({
+      next: 'drives',
+      pages: { card: 'done', estop: 'done' },
+      revision: 2,
+      running: null,
+    });
+    // Die fertige Seite bleibt stehen. Sonst sähe niemand, was dabei herauskam.
+    expect(pageKey('estop')).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(await screen.findByRole('button', { name: 'Weiter mit „Antriebe“' }));
     expect(pageKey('drives')).toHaveAttribute('aria-current', 'page');
     expect(beginKey()).toBeInTheDocument();
     show({ next: null });
@@ -168,6 +187,9 @@ describe('SAFETY: Der Auftrag', () => {
         'Von Hand, an der Maschine. Erwartet wird Eingang 7. Jeder andere Schalter zählt nicht.',
     });
     expect(instruction(clear, 'clear').task).toBe('Not-Aus wieder entriegeln');
+    // War er schon vorher ausgelöst, gibt es nichts loszulassen.
+    const already = running({ proof: 'switch.x.min', step: 'clear', hint: 'Steht sie darauf?' });
+    expect(instructionFor(already, undefined).task).toBe('Endschalter X minus meldet sich schon');
     expect(instruction('direction.z', 'answer').task).toBe('Wohin ist Z gefahren?');
     expect(instruction(null, 'pull_wires').task).toContain('jeden Draht');
     const ids = ['cable', 'estop', 'switch.x.home', 'wire.3', 'drive.x', 'rest.z', 'direction.y'];

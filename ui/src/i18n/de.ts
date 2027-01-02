@@ -988,6 +988,7 @@ export const de = {
     skipReason: 'Warum geht es an dieser Maschine nicht?',
     skipConfirm: 'Übergehen',
     firstOther: 'Zuerst kommt die Seite „{page}“.',
+    notReady: 'Die Steuerung ist noch nicht bereit.',
     mustBeOff: 'Dafür muss die Maschine ausgeschaltet sein.',
     mustBeOn: 'Dafür muss die Maschine eingeschaltet sein.',
     terminal: 'Eingang {number}',
@@ -1024,7 +1025,7 @@ export const de = {
       homing:
         'Jetzt sucht jede Achse zum ersten Mal ihren Schalter. Zuerst zeigt sich, dass sie an einem Endschalter stehen bleibt. Eine Hand bleibt am Not-Aus.',
       spindle:
-        'Die Spindel läuft nur wenige Sekunden und geht von selbst wieder aus. Sie muss leer sein, und unter „Werkzeuge“ muss das auch stehen. Alle Achsen sind referenziert.',
+        'Vorher alle Achsen referenzieren und unter „Werkzeuge“ mit „Was steckt?“ sagen, dass die Spindel leer ist. Sie läuft nur wenige Sekunden und geht von selbst wieder aus.',
       probes: 'Die Maschine bleibt dabei aus. Jeder Taster ist einmal anzutippen.',
     },
     items: {
@@ -1080,6 +1081,8 @@ export const de = {
         reconnect: 'Den Draht wieder anklemmen',
       },
       switch: {
+        clear_already: '{item} meldet sich schon',
+        answer: '{item} ist jetzt frei',
         trip_detail:
           'Von Hand, an der Maschine. Erwartet wird Eingang {terminal}. Jeder andere Schalter zählt nicht.',
       },
@@ -1088,6 +1091,8 @@ export const de = {
         trip_detail:
           'Oft genügt es, seinen Strom abzuschalten. Geht es an diesem Antrieb nicht, übergehen. Erwartet wird Eingang {terminal}.',
         clear: '{item}: die Störung wieder beheben',
+        clear_already: '{item} liegt schon an',
+        answer: '{item} ist jetzt weg',
       },
       wires: {
         pull_wires_detail:
@@ -1162,6 +1167,7 @@ export const de = {
     didNotTurn: 'Gar nicht',
     speed: 'Drehzahl (U/min)',
     runNow: 'Laufen lassen',
+    cannotRun: 'Geht erst, wenn alle Achsen referenziert sind und die Spindel steht.',
   },
   execute: {
     title: 'Ausführen',

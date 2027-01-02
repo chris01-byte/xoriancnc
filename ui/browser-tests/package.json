@@ -8,6 +8,7 @@
   "scripts": {
     "test": "playwright test --project=frame",
     "test:machine": "playwright test --project=machine",
+    "test:card": "playwright test --project=card",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

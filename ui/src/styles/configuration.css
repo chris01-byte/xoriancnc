@@ -462,7 +462,7 @@
 }
 
 .task__direction p {
-  margin-bottom: 10px;
+  font-size: var(--text-key);
 }
 
 .direction-sketch {

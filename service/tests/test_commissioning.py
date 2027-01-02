@@ -239,6 +239,10 @@ def test_an_estop_at_another_terminal_is_found(mill: Mill) -> None:
     mill.answer("estop", "this_switch")
     assert mill.fixes == {"safety.estop_feedback.input": 20}
     assert mill.state("estop") == "open"
+    assert (mill.running or {})["step"] == "clear"
+    mill.current[20] = True
+    mill.look()
+    assert mill.running is None
 
 
 # ---- Schalter ------------------------------------------------------------------------------------
@@ -282,6 +286,37 @@ def test_a_signal_has_to_last(mill: Mill) -> None:
 
     assert mill.state("switch.x.min") == "open"
     assert (mill.running or {})["step"] == "trip"
+
+
+def test_a_switch_held_too_long_does_not_count_as_the_next_one(tmp_path: Path) -> None:
+    """# SAFETY: Referenzschalter und Störungsmeldung sind vertauscht. Wer den Schalter noch hielt,
+    während er „Das war er“ drückte, hatte damit schon die Störungsmeldung nachgewiesen."""
+    swapped = {"axes.y.switches.home.input": 8, "axes.y.drive.fault.input": 7}
+    mill = Mill.with_card(tmp_path, **{name.replace(".", "__"): n for name, n in swapped.items()})
+    _at_switches(mill)
+    for name in ("x-min", "x-max", "x-home", "x-fault", "y-min", "y-max"):
+        mill.press(name)
+    assert (mill.running or {})["proof"] == "switch.y.home"
+
+    # An der Maschine hängt er an 7.
+    mill.pressed.add("y-fault")
+    mill.look()
+    assert (mill.running or {})["other_terminal"] == 7
+    mill.answer("switch.y.home", "this_switch")
+
+    assert mill.fixes == {"axes.y.switches.home.input": 7}
+    running = mill.running or {}
+    assert (running["proof"], running["step"], running["tripped"]) == (
+        "switch.y.home",
+        "clear",
+        True,
+    )
+    assert running["other_terminal"] is None
+    mill.pressed.discard("y-fault")
+    mill.look()
+    running = mill.running or {}
+    assert (running["proof"], running["step"]) == ("fault.y", "trip")
+    assert mill.state("fault.y") == "open"
 
 
 def test_another_switch_does_not_count(mill: Mill) -> None:
@@ -628,6 +663,36 @@ def test_the_limit_switch_has_to_stop_her_on_the_way(mill: Mill) -> None:
     assert mill.result("stop.x") == "Ausgelöst. Sie stand nach höchstens 0,4 mm."
 
 
+@pytest.mark.parametrize(
+    ("page", "proof", "step"),
+    [
+        ("homing", "stop.x", "home"),
+        ("homing", "reference.x", "home"),
+        ("direction", "direction.x", "drive"),
+        ("scale", "scale.x", "drive"),
+    ],
+)
+def test_with_the_power_off_switching_on_comes_first(
+    mill: Mill, page: str, proof: str, step: str
+) -> None:
+    """Nach dem Halt am Endschalter ist die Maschine aus. Verlangt war trotzdem gleich die nächste
+    Referenzfahrt, und die Taste dafür war grau."""
+    mill.done_before(page)
+    mill.activity, mill.moved = "setup", {"x": 1.0, "y": 0.0, "z": 0.0}
+    mill.look()
+    mill.moved = {"x": 2.0, "y": 0.0, "z": 0.0}
+    mill.look()
+    mill.begin(page, proof)
+    assert (mill.running or {})["step"] == step
+
+    mill.activity, mill.moved = "off", None
+    mill.look()
+    assert (mill.running or {})["step"] == "switch_on"
+    mill.activity = "idle"
+    mill.look()
+    assert (mill.running or {})["step"] == step
+
+
 def test_homing_to_the_end_is_no_stop(mill: Mill) -> None:
     mill.done_before("homing")
     mill.activity = "idle"
@@ -769,6 +834,24 @@ def test_the_spindle_ran_reached_her_speed_and_somebody_saw_which_way(mill: Mill
     assert mill.result("spindle.cw") == "Richtig herum. Drehzahl erreicht nach 0,5 s."
 
 
+def test_a_fast_drive_reports_her_speed_before_the_next_look(mill: Mill) -> None:
+    """Zwischen zwei Blicken schaltet LinuxCNC die Spindel ein, und der Umrichter meldet sich schon.
+    Das hieß dann, es habe vorher angestanden, und der Nachweis ging nie weiter."""
+    mill.done_before("spindle")
+    mill.activity = "idle"
+    mill.begin("spindle", "spindle.cw")
+    mill.turns = "cw"
+    mill.pressed.add("at-speed")
+    mill.look(3)
+    mill.turns = "stopped"
+    mill.pressed.discard("at-speed")
+    mill.look()
+
+    assert ((mill.running or {})["step"], (mill.running or {})["hint"]) == ("answer", None)
+    mill.answer("spindle.cw", "right_way")
+    assert mill.result("spindle.cw") == "Richtig herum. Drehzahl erreicht nach 0,1 s."
+
+
 @pytest.mark.parametrize("fault", ["never", "before", "stays"])
 def test_a_speed_that_does_not_come_and_go_proves_nothing(mill: Mill, fault: str) -> None:
     """# SAFETY: Der Vorschub wartet auf dieses Signal."""
@@ -777,6 +860,7 @@ def test_a_speed_that_does_not_come_and_go_proves_nothing(mill: Mill, fault: str
     mill.begin("spindle", "spindle.cw")
     if fault != "never":
         mill.pressed.add("at-speed")
+        mill.look()
     if fault == "stays":
         mill.pressed.discard("at-speed")
         mill.turns = "cw"

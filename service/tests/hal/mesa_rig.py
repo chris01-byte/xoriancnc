@@ -29,6 +29,36 @@ ESTOP, AT_SPEED = 0, 13
 """Eingänge der Profile für die großen Karten."""
 
 
+def without_following_error(ini_path: Path) -> None:
+    """Nimm die Schleppfehlergrenze heraus.
+
+    Ohne Echtzeitkern hinkt die Karte auf einem vollen Rechner nach. Eine echte zählt jeden Schritt
+    im selben Takt.
+    """
+    ini = ini_path.read_text(encoding="utf-8")
+    ini, limits = re.subn(r"(?m)^((?:MIN_)?FERROR) = .*$", r"\1 = 1000", ini)
+    assert limits == 6
+    ini_path.write_text(ini, encoding="utf-8")
+
+
+def replace_driver(hal_path: Path, board: str, wiring: Path) -> None:
+    """Setz in der erzeugten HAL-Datei ``card_model`` an die Stelle des Treibers."""
+    card = card_model.CARDS[board]
+    model = f"{sys.executable} {card_model.__file__} {board} {wiring}"
+    replaced = 0
+    lines = []
+    for line in hal_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(("loadrt hostmot2", f"addf {card.component}.")):
+            replaced += 1
+        elif line.startswith("loadrt hm2_eth"):
+            replaced += 1
+            lines.append(f"loadusr -Wn {card.component} {model}")
+        else:
+            lines.append(line)
+    assert replaced == 4
+    hal_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 @dataclass(frozen=True)
 class _Switch:
     """Ein Schalter an der Maschine, oder der Taster: an welchem Eingang, und wo er auslöst."""
@@ -96,16 +126,9 @@ class _CardRig(Rig):
         return found
 
     def generate(self) -> Path:
-        """Erzeuge die Konfiguration, die gleich startet, und liefere ihre HAL-Datei.
-
-        Eine Schleppfehlergrenze gibt es hier nicht: Ohne Echtzeitkern hinkt die Karte auf einem
-        vollen Rechner nach. Eine echte zählt jeden Schritt im selben Takt.
-        """
+        """Erzeuge die Konfiguration, die gleich startet, und liefere ihre HAL-Datei."""
         generated = self.runtime.generate()
-        ini = generated.ini_path.read_text(encoding="utf-8")
-        ini, limits = re.subn(r"(?m)^((?:MIN_)?FERROR) = .*$", r"\1 = 1000", ini)
-        assert limits == 6
-        generated.ini_path.write_text(ini, encoding="utf-8")
+        without_following_error(generated.ini_path)
         return generated.hal_path
 
     def until(self, activity: str, seconds: float = 10.0) -> None:
@@ -164,7 +187,6 @@ class MesaRig(_CardRig):
         return self
 
     def _replace_driver(self) -> None:
-        card = card_model.CARDS[self.board]
         wiring = self.directory / "wiring.json"
         # Teilen sich zwei einen Eingang, zählt im Modell der letzte, also der Referenzschalter.
         switches = {
@@ -179,20 +201,7 @@ class MesaRig(_CardRig):
         wiring.write_text(
             json.dumps({"start_mm": self.start_mm, "switches": switches}), encoding="utf-8"
         )
-        path = self.generate()
-        model = f"{sys.executable} {card_model.__file__} {self.board} {wiring}"
-        replaced = 0
-        lines = []
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.startswith(("loadrt hostmot2", f"addf {card.component}.")):
-                replaced += 1
-            elif line.startswith("loadrt hm2_eth"):
-                replaced += 1
-                lines.append(f"loadusr -Wn {card.component} {model}")
-            else:
-                lines.append(line)
-        assert replaced == 4
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        replace_driver(self.generate(), self.board, wiring)
 
     def current(self, number: int, flows: bool) -> None:
         """Lass an einem Eingang ohne Schalter Strom fließen oder nicht."""

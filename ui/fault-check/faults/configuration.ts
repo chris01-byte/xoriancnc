@@ -942,6 +942,16 @@ export const configurationFaults: readonly FaultyFile[] = [
         'disabled={blocker !== null || items.length === 0}',
       ],
       [
+        'Inbetriebnahme: eine fertige Seite verschwindet, bevor jemand das Ergebnis sieht',
+        '    setChosen(page);\n',
+        '',
+      ],
+      [
+        'Inbetriebnahme: beginnt angeblich, während die Steuerung noch startet',
+        'machine === null ? texts.notReady : blockerOf(page, state, isOn)',
+        'blockerOf(page, state, isOn)',
+      ],
+      [
         'Inbetriebnahme: eine Seite geht auf, bevor die davor fertig ist',
         '  if (missing !== undefined) {\n',
         "  if (missing !== undefined && page === 'card') {\n",

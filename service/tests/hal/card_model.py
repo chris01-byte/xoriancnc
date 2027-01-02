@@ -271,11 +271,31 @@ class SerialLink:
         return self.state == self.RUNNING and not is_cut
 
 
-def read_wiring(path: Path) -> tuple[list[float], dict[int, Switch]]:
-    """Lies Anfangslage der Achsen (``start_mm``) und Schalter (``switches``)."""
-    document = json.loads(path.read_text(encoding="utf-8"))
-    switches = {int(number): Switch(**values) for number, values in document["switches"].items()}
-    return [float(value) for value in document["start_mm"]], switches
+@dataclass(frozen=True)
+class Wiring:
+    """Was an der Karte hängt, gleich was das Profil davon weiß."""
+
+    start_mm: Sequence[float]
+    switches: Mapping[int, Switch]
+    steps_per_mm: Sequence[float] | None = None
+    """So viele Schritte braucht jede Achse wirklich, negativ, wenn ihr Motor andersherum läuft.
+    Ohne Angabe so viele, wie im Profil stehen."""
+
+    @classmethod
+    def read(cls, path: Path) -> Wiring:
+        """Lies die Datei dazu."""
+        document = json.loads(path.read_text(encoding="utf-8"))
+        return cls(
+            start_mm=[float(value) for value in document["start_mm"]],
+            switches={int(n): Switch(**values) for n, values in document["switches"].items()},
+            steps_per_mm=document.get("steps_per_mm"),
+        )
+
+    def really_moved(self, axis: int, moved_mm: float, position_scale: float) -> float:
+        """Nenne den wirklichen Weg zu dem, den die Steuerung gefahren zu sein glaubt."""
+        if self.steps_per_mm is None:
+            return moved_mm
+        return moved_mm * position_scale / self.steps_per_mm[axis]
 
 
 def main() -> None:
@@ -283,7 +303,8 @@ def main() -> None:
     import hal  # gehört zu LinuxCNC, Tabellen und Schalter oben bleiben ohne es prüfbar
 
     card = CARDS[sys.argv[1]]
-    axis_position, switches = read_wiring(Path(sys.argv[2]))
+    wiring = Wiring.read(Path(sys.argv[2]))
+    axis_position = list(wiring.start_mm)
     types = {
         "bit": hal.HAL_BIT,
         "float": hal.HAL_FLOAT,
@@ -333,7 +354,9 @@ def main() -> None:
             board[prefix + "position-fb"] += moved
             board[prefix + "velocity-fb"] = generator.velocity
             if channel < AXES:
-                axis_position[channel] += moved
+                axis_position[channel] += wiring.really_moved(
+                    channel, moved, pins["position-scale"]
+                )
                 world[f"axis-{channel}"] = axis_position[channel]
         if link is not None:
             is_fresh = link.advance(is_cut=world["cut-terminals"])
@@ -342,7 +365,7 @@ def main() -> None:
                 continue
         for number in range(card.inputs):
             level = input_level(
-                switches.get(number),
+                wiring.switches.get(number),
                 axis_position,
                 current=world[f"input-{number:02d}"],
                 broken=world[f"broken-{number:02d}"],

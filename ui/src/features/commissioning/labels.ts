@@ -48,8 +48,14 @@ export function instructionFor(running: RunningProof, item: ProofEntry | undefin
   };
   const fill = (text: string | undefined) =>
     text === undefined ? null : interpolate(text, values);
+  // War etwas schon vorher ausgelöst, gibt es nichts loszulassen. Woran es liegt, sagt der Hinweis.
+  const isAlready = step === 'clear' && running.hint !== null;
   return {
-    task: fill(special?.[step]) ?? fill(texts.any[step]) ?? '',
+    task:
+      (isAlready ? fill(special?.clear_already) : null) ??
+      fill(special?.[step]) ??
+      fill(texts.any[step]) ??
+      '',
     detail: fill(special?.[`${step}_detail`]),
   };
 }

@@ -55,21 +55,48 @@
     padding: 0 8px;
   }
 
-  /* Acht Reiter nebeneinander wären zu schmal für ihre Namen. */
-  .profile-form__pages {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .profile-form__pages .touch-button {
+    padding: 0;
+    font-size: var(--text-small);
   }
 
-  .profile-form__help {
-    min-height: 92px;
+  /* Alle vier in eine Reihe. So bleibt mehr Platz für die Felder. */
+  .profile-form > .actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 6px 8px;
+  }
+
+  .profile-form > .actions .touch-button {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: var(--text-base);
   }
 
   .commissioning {
     grid-template-columns: 150px minmax(0, 1fr);
   }
 
+  /* SAFETY: The question and all its answers are in sight, without rolling. */
+  .task {
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
   .task__direction {
-    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .axis-steps .choice .touch-button {
+    padding: 0;
+    font-size: var(--text-small);
+  }
+
+  .task__answers .touch-button {
+    min-height: var(--touch);
+    padding: 0 8px;
+    font-size: var(--text-base);
   }
 
   .terminals {
@@ -274,6 +301,59 @@
   .dialog-layer {
     padding: 6px;
   }
+
+  /* Hier rollt die ganze Spalte. Kein Teil davon rollt noch einmal für sich. */
+  .configuration-view {
+    overflow: visible;
+  }
+
+  .configuration-view > :is(.profile-form, .commissioning) {
+    flex: none;
+    min-height: 0;
+  }
+
+  .profile-form__fields,
+  .commissioning__body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .commissioning {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-form__pages {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .commissioning__pages {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .commissioning__pages .touch-button {
+    padding: 0 4px 0 6px;
+    font-size: var(--text-base);
+  }
+
+  .commissioning__pages .touch-button > span {
+    display: none;
+  }
+
+  /* SAFETY: The task above grows and shrinks. These keys stay at the lower edge of the screen. */
+  .commissioning__keys {
+    --views: calc(var(--touch) + var(--gap));
+
+    position: sticky;
+    z-index: 1;
+    bottom: var(--views);
+    background: var(--color-pane);
+  }
+
+  /* SAFETY: So high that they lie at the edge whenever the task is in sight. Further up they would
+     move as soon as it grows. */
+  .commissioning__page:has(.axis-steps) .commissioning__body {
+    min-height: 100vh;
+  }
 }
 
 /* Telefon im Hochformat. */
@@ -304,8 +384,6 @@
   .program-view,
   .diagnostics-view__panes,
   .setup-view .jog,
-  .commissioning,
-  .task__direction,
   .profile-field,
   .profile-check__page,
   .fields {
@@ -332,8 +410,35 @@
     border: 0;
   }
 
-  .terminal-input {
+  .terminal-input,
+  .axis-table .profile-choice .choice {
     flex-wrap: wrap;
+  }
+
+  /* Der Punkt steht über seinem Ergebnis. */
+  .proofs thead {
+    display: none;
+  }
+
+  .proofs tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .proofs tbody th {
+    grid-column: 1 / -1;
+  }
+
+  .proofs td {
+    border-top: 0;
+  }
+
+  .proofs td:last-child {
+    width: auto;
+  }
+
+  .axis-table .profile-choice .touch-button {
+    flex: 1 1 auto;
   }
 
   .probing__description {
@@ -353,6 +458,31 @@
 
   .views {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Die Ansichten darunter stehen hier in zwei Reihen, und für mehr als die Fahrtasten ist über
+     ihnen kein Platz. */
+  .commissioning__keys {
+    --views: calc(2 * var(--touch) + 2 * var(--gap));
+
+    display: contents;
+  }
+
+  .axis-steps {
+    position: sticky;
+    z-index: 1;
+    bottom: var(--views);
+    padding: 8px 12px;
+    border-top: 1px solid var(--color-line);
+    background: var(--color-pane);
+  }
+
+  .commissioning__keys > :is(.actions, .hint) {
+    margin: 8px 12px 0;
+  }
+
+  .profile-form > .actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .jog-pad {

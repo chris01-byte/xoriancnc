@@ -37,6 +37,8 @@ SHORTEST_WAY_MM: Final = 5.0
 sind dann 0,2 %."""
 LARGEST_DEVIATION: Final = 0.005
 _SHORTEST_STEP_MM: Final = 0.1
+_LOOKS_EVERY_SECONDS: Final = 0.1
+"""Genauer weiß der Service nicht, wann etwas geschah."""
 _ROUNDING_MM: Final = 0.0015
 """So genau nennt der Status den Weg."""
 _HOLDS_WITHIN_MM: Final = 0.1
@@ -208,10 +210,26 @@ class _InputWatch(Watch):
         self._at_rest: tuple[bool, ...] | None = None
         """So war es an jeder Klemme, bevor jemand etwas betätigt hat."""
         self._others: dict[int, _Steady] = {}
+        self._currents: tuple[bool, ...] = ()
+        """So ist es jetzt."""
+        self._lets_go: int | None = None
+        """Diese Klemme war es. Jetzt soll sie nur noch wieder frei werden."""
 
     @property
     def tripped(self) -> bool | None:
-        return self._signal.value
+        return self._signal.value if self._lets_go is None else True
+
+    def _waits_for_the_other(self, view: View) -> bool:
+        """Sage, ob nur noch zu warten ist, bis jemand den anderen Schalter loslässt.
+
+        SAFETY: The next item may expect just that input. Held a moment too long, the same switch
+        would count as the one that is asked for next.
+        """
+        self._currents = view.currents
+        number = self._lets_go
+        if number is not None and self._at_rest is not None:
+            self.is_done = self._currents[number] == self._at_rest[number]
+        return number is not None
 
     def _look_at_the_others(self, view: View) -> None:
         """Bemerke, wenn sich eine andere Klemme ändert als die verlangte."""
@@ -240,7 +258,8 @@ class _InputWatch(Watch):
         contact = "normally_closed" if self._at_rest[number] else "normally_open"
         if contact != signal.contact:
             self.fixes.append(self._other_contact(contact))
-        self.is_done = True
+        self.step, self.other_terminal, self._lets_go = "clear", None, number
+        self.is_done = self._currents[number] == self._at_rest[number]
 
     def _other_contact(self, contact: str) -> Fix:
         kind = "Öffner" if contact == "normally_closed" else "Schließer"
@@ -263,6 +282,8 @@ class SwitchWatch(_InputWatch):
 
     def see(self, view: View) -> None:
         is_tripped = self._signal.take(view.tripped[self._use.name])
+        if self._waits_for_the_other(view):
+            return
         if self._at_rest is None:
             self._at_rest, self._began_tripped = view.currents, is_tripped
             if is_tripped:
@@ -323,6 +344,8 @@ class EstopWatch(_InputWatch):
 
     def see(self, view: View) -> None:
         is_open = self._signal.take(not view.estop_closed)
+        if self._waits_for_the_other(view):
+            return
         if self._at_rest is None:
             if is_open:
                 self.step = "clear"
@@ -475,7 +498,7 @@ class DirectionWatch(_WayWatch):
     def see(self, view: View) -> None:
         super().see(view)
         has_moved = abs(self._moved_mm) >= _SHORTEST_STEP_MM - _ROUNDING_MM
-        self.step = "answer" if has_moved else "drive"
+        self.step = "answer" if has_moved else _once_switched_on(view, "drive")
 
     def answer(self, answer: str) -> None:
         name = self._axis.upper()
@@ -525,7 +548,7 @@ class ScaleWatch(_WayWatch):
                 "einer Richtung fahren, die Messuhr auf null stellen und neu beginnen."
             )
         is_far_enough = way >= SHORTEST_WAY_MM - _ROUNDING_MM and not self._has_turned_back
-        self.step = "measure" if is_far_enough else "drive"
+        self.step = "measure" if is_far_enough else _once_switched_on(view, "drive")
 
     def measure(self, measured_mm: float) -> None:
         name, moved = self._axis.upper(), abs(round(self._moved_mm, 3))
@@ -585,6 +608,11 @@ def _suspicion(ratio: float) -> str:
     return ""
 
 
+def _once_switched_on(view: View, step: Step) -> Step:
+    """Nenne den nächsten Schritt. Ist die Maschine aus, kommt zuerst das Einschalten."""
+    return "switch_on" if view.is_off else step
+
+
 # ---- Referenzfahrt -------------------------------------------------------------------------------
 
 
@@ -636,8 +664,11 @@ class StopWatch(Watch):
     def _watch_the_homing(self, view: View, *, was_watching: bool) -> None:
         if view.activity == "homing":
             self.step, self.hint = "stop_it", None
-        elif was_watching and not self._is_tripped:
-            self.step = "home"
+            return
+        if was_watching and self._is_tripped:
+            return
+        self.step = _once_switched_on(view, "home")
+        if was_watching:
             self.hint = (
                 "Die Referenzfahrt war zu Ende, ohne dass sich der Endschalter gemeldet hat. Bitte "
                 "noch einmal, und ihn festhalten, bis die Achse steht."
@@ -678,6 +709,7 @@ class ReferenceWatch(Watch):
         self._name = f"{item.axis}-home"
 
     def see(self, view: View) -> None:
+        self.step = _once_switched_on(view, "home")
         if not view.homed[self._axis]:
             # SAFETY: One from before proves nothing about what the switch does now.
             self._had_none, self.hint = True, None
@@ -727,18 +759,19 @@ class SpindleWatch(Watch):
         return self._is_reached if self._reports else None
 
     def see(self, view: View) -> None:
-        self._is_reached = view.tripped.get("at-speed", False)
+        was_reached, self._is_reached = self._is_reached, view.tripped.get("at-speed", False)
         if view.turns == self._wanted:
             if self._began_at is None:
                 self._began_at, self._reached_after = view.now, None
                 self._has_run = True
                 self.hint = (
                     "„Drehzahl erreicht“ stand schon an, bevor die Spindel lief."
-                    if self._is_reached
+                    if was_reached
                     else None
                 )
-            elif self._is_reached and self._reached_after is None and self.hint is None:
-                self._reached_after = view.now - self._began_at
+            if self._is_reached and self._reached_after is None and self.hint is None:
+                # Ein schneller Umrichter meldet es noch vor dem nächsten Blick.
+                self._reached_after = max(view.now - self._began_at, _LOOKS_EVERY_SECONDS)
             self._ended_at = view.now
             return
         self._began_at = None

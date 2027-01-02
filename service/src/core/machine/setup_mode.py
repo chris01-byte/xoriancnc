@@ -96,7 +96,12 @@ class SetupMode:
         return {"moving": self._moving, "moved_mm": dict(zip(AXES, moved, strict=True))}
 
     def _places(self) -> tuple[float, ...]:
-        return tuple(self._driver.stat.joint_actual_position[: len(AXES)])
+        """Nenne die verlangte Lage jeder Achse.
+
+        Die gemessene schwingt an einer Karte noch ein paar Mikrometer nach. Das sähe aus, als führe
+        die Achse wieder zurück. Bleibt sie wirklich hinterher, schaltet LinuxCNC die Maschine ab.
+        """
+        return tuple(self._driver.stat.joint_position[: len(AXES)])
 
 
 def into_joint_mode(driver: Driver) -> Steps:
