@@ -84,10 +84,23 @@ und nennt das Programm, das dort war:
 
 - **Steht das Teil noch da:** [„Sicher anfahren“](programme.md#sicher-anfahren) wählen. Die Maschine fährt dann zuerst ganz
   nach oben und über das Teil, das jetzt dran ist. Kommt der Weg erst mitten im Programm daran vorbei oder von einem
-  festen Platz zum Werkzeugwechsel, hilft das nicht, und es steht dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm oder im CAM eine größere Sicherheitshöhe. Das gilt auch
-  für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz nach oben.
-- **Ist es weg, oder ist dort sicher Platz:** bestätigen. Auf demselben Weg fragt der Dialog danach nicht mehr, bis dort
-  wieder jemand fräst oder nullt.
+  festen Platz zum Werkzeugwechsel, hilft das nicht, und es steht dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm
+  oder im CAM eine größere Sicherheitshöhe. Das gilt auch für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz
+  nach oben.
+- **Ist es weg:** darunter **„Keines davon ist mehr da“** eine Sekunde halten (siehe unten). Dann ist die Frage erledigt.
+- **Steht es noch da, und dort ist sicher Platz:** die Frage bestätigen. Auf demselben Weg fragt der Dialog danach nicht
+  mehr, bis dort wieder jemand fräst oder nullt.
+
+**„Stehen diese Teile noch auf dem Tisch?“** steht unter so einer Frage. Der Service kann nicht nachsehen, und deshalb
+nennt er jedes andere Teil, das er noch dort vermutet, mit Programm und Koordinatensystem:
+
+1. Ankreuzen, was noch dasteht. Meist ist das nichts.
+2. **„Keines davon ist mehr da“** eine Sekunde halten, oder **„Die anderen sind weg“**, wenn etwas angekreuzt ist.
+3. Der Dialog prüft noch einmal, jetzt ohne diese Teile.
+
+> [!CAUTION]
+> **Erst hinsehen, dann halten.** Was die Steuerung so vergessen hat, davor warnt sie nicht mehr, bis dort wieder jemand
+> fräst oder nullt. Das Teil dieses Programms steht nie in der Liste.
 
 **Jedes neue Teil mit den Knöpfen nullen, in X, Y und Z.** Daran erkennt die Steuerung, dass dort ein anderes steht und
 wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt, wird dann fast nie nach dem vorigen
@@ -95,8 +108,8 @@ gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil ne
 erste bleibt bekannt.
 
 **Auf einem großen Tisch, auf dem jedes Stück woanders liegt,** fragt die Steuerung öfter nach einem Teil, das längst weg
-ist. Sie vergisst es erst, wenn dort wieder jemand arbeitet. Am seltensten fragt sie bei Programmen, die mit `G53 G0 Z0`
-beginnen und dann über ihr Teil fahren.
+ist. Von selbst vergisst sie es erst, wenn dort wieder jemand arbeitet, sonst mit **„Keines davon ist mehr da“**. Am
+seltensten fragt sie bei Programmen, die mit `G53 G0 Z0` beginnen und dann über ihr Teil fahren.
 
 **Die Längen der Fräser eintragen.** Ohne Länge in der Werkzeugtabelle merkt die Steuerung nicht, wenn unter derselben
 Nummer ein anderer Fräser steckt. Mit mehreren Teilen auf dem Tisch fragt sie dann nach jedem neuen Nullen in Z, ob auf

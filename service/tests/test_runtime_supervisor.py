@@ -487,7 +487,7 @@ def test_nothing_is_activated_while_a_tool_table_is_being_saved(run) -> None:  #
 def _somebody_reaches_in(plant: Plant) -> Commissioning:
     """Im Simulator gibt es keine Klemmen, also auch keine Seite dafür."""
     proofs = plant.supervisor._session.commands.setup.proofs
-    proofs._run = _Run("switches", "CB", "tablet", None)
+    proofs._run = _Run("switches", "AB", "tablet", None)
     return proofs
 
 
@@ -526,7 +526,7 @@ def test_a_restart_remembers_who_reaches_in(run) -> None:  # type: ignore[no-unt
 
         refused = await plant.command("machine.enable")
         assert refused["reason"] == "busy"
-        assert "Gerade prüft CB die Seite „Schalter“" in str(refused["message"])
+        assert "Gerade prüft AB die Seite „Schalter“" in str(refused["message"])
 
     run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
 

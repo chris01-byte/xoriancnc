@@ -47,8 +47,8 @@ def test_the_commissioning_outlives_a_restart() -> None:
     new = Fix("axes.z.holds_without_power", False, None, "Z sinkt ohne Strom ab.")
     notes = Notes(
         proofs={
-            "estop": Proof(at, "CB", "gesehen", {"input": 0}),
-            "fault.x": Proof(at, "CB", "geht nicht", {}, is_skipped=True),
+            "estop": Proof(at, "AB", "gesehen", {"input": 0}),
+            "fault.x": Proof(at, "AB", "geht nicht", {}, is_skipped=True),
             "card": Proof(at, None, "läuft"),
         },
         corrections={"switch.x.min": Correction((fix,), basis), "rest.z": Correction((new,))},

@@ -144,6 +144,8 @@ weißt.
 | Die Oberfläche kann den Not-Aus auslösen | Sie zeigt ihn nur an |
 | `[custom_hal]` und `[network]` gehören ins Profil | Das erste macht ein Profil ungültig, das zweite hat keine Wirkung mehr (ADR-0028) |
 | Ein geändertes Programm wirkt sofort | Gefahren wird die Laufkopie. Neu laden |
+| `PUT` ersetzt, was unter dem Namen steht | Ohne `If-Match` legt es nur an, sonst kommt `428`. Nach `428` oder `412` lesen, was dort steht, und einen Menschen fragen, statt mit der neuen Fassung zu wiederholen ([Fassung](schnittstelle.md#nichts-ungesehen-überschreiben)) |
+| Fragt die Startprüfung nach einem früheren Teil, räumt `program.forget_parts` die Frage weg | Nur wenn ein Mensch nachgesehen hat, dass es weg ist. Danach warnt der Service nicht mehr davor |
 | Taster und Messtaster sind dasselbe | Der Taster (`probe`) steckt in der Spindel und findet das Teil. Der Messtaster (`toolsetter`) steht auf dem Tisch und misst Werkzeuge |
 | `program.state` ist `finished`, also ist das Teil fertig | Nur wenn `program.mode` nicht `z_locked` ist. Das war ein Probelauf |
 | Nach `program.stop` im Probelauf geht gleich das nächste Kommando | Angenommen heißt: Es steht alles. Bis sich die Sperre löst, ist `activity` noch `moving`, und alles andere heißt `busy` |

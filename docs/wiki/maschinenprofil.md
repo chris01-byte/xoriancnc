@@ -106,8 +106,8 @@ Namen und sagt, ob sie zum Profil passt. Läuft die Steuerung schon mit einer Ka
    es schon gibt. Eines, das gilt oder schon einmal galt, lässt sich selbst nicht ändern.
 3. **„Angaben“** ausfüllen, acht Seiten. Ein Strich über jedem Reiter zeigt, ob sie vollständig ist, und unter den Feldern
    steht, was das angetippte bedeutet. Erraten wird nichts: Was noch niemand eingetragen hat, bleibt leer.
-4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt. Bis dahin steht alles nur auf der Seite: Einen Wechsel
-   der Ansicht übersteht es, ein neues Laden der Seite nicht.
+4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt. Bis dahin steht alles nur in diesem Fenster: Einen Wechsel
+   der Ansicht und ein neues Laden der Seite übersteht es, das Schließen des Fensters nicht.
 5. **„Prüfen und aktivieren“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert, und danach die
    **Warnungen**. Jede lesen und einzeln abhaken. Welche für das geltende Profil schon bestätigt sind, steht zusammengefasst
    darunter.
@@ -116,8 +116,13 @@ Namen und sagt, ob sie zum Profil passt. Läuft die Steuerung schon mit einer Ka
    ob es dieselben Werte hat wie dieses. Ging es nicht, sagt es die Meldungszeile oben.
 
 **Wer lieber Text schreibt,** nimmt den **„Expertenmodus“**. Dort steht dasselbe Profil im Wortlaut, und man kann
-jederzeit hin und her wechseln. Kommentare bleiben stehen. Nur dort geht, was die Seiten nicht kennen, etwa
-`[spindle.modbus]`. Als Anfang dient [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml).
+jederzeit hin und her wechseln. Gespeichert wird jedes Zeichen so, wie es dasteht, auch Kommentare. Die Zeilen haben
+Nummern, und es gibt **„Suchen und ersetzen“**. Findet die Prüfung einen Fehler im Text selbst, etwa ein fehlendes
+Anführungszeichen, führt sie mit einer Taste hierher, und die Zeile ist markiert. Nur hier geht, was die Seiten nicht
+kennen, etwa `[spindle.modbus]`. Als Anfang dient [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml).
+
+**Hat inzwischen jemand anderes denselben Entwurf geändert,** speichert der Service den eigenen nicht darüber. Entweder den
+neuen Stand in der Liste öffnen oder den eigenen unter einem anderen Namen speichern.
 
 **Danach an der Maschine nachweisen, dass es stimmt:** An einer Karte lässt sich die Maschine vorher nicht einschalten.
 Dafür gibt es die Seite **„Inbetriebnahme“**, siehe

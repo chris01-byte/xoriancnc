@@ -66,6 +66,10 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "program.load": {"name": "nut.ngc"},
     "program.set_single_block": {"enabled": True},
     "program.check": {"mode": "normal"},
+    "program.forget_parts": {
+        "check_id": "<aus program.check>",
+        "parts": [{"program": "halter.ngc", "wcs": "g54"}],
+    },
     "program.start": {"check_id": "<aus program.check>", "mode": "normal", "confirmed": []},
     "tool.table.update": {
         "tools": [
@@ -90,9 +94,9 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "probe.calibrate_tip": {"diameter_mm": 30},
     "probe.calibrate_toolsetter": {"tool": 1},
     "probe.apply": {"result_id": "<aus probing.result>", "wcs": "g54", "position_mm": {"x": 0}},
-    "commissioning.begin": {"page": "switches", "by": "CB"},
+    "commissioning.begin": {"page": "switches", "by": "AB"},
     "commissioning.answer": {"proof": "direction.x", "answer": "as_shown"},
-    "commissioning.skip": {"proof": "fault.x", "by": "CB", "reason": "Kein Testknopf am Antrieb"},
+    "commissioning.skip": {"proof": "fault.x", "by": "AB", "reason": "Kein Testknopf am Antrieb"},
     "commissioning.discard": {"proof": "switch.x.min"},
 }
 # Aktionen, deren Antwort in ``data`` etwas mitbringt: Datei und Baustein des Vertrags.

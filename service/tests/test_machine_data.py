@@ -86,7 +86,7 @@ def test_a_machine_keeps_her_data_under_a_new_name(tmp_path: Path) -> None:
     folder = folder_of(old, tmp_path)
     folder.mkdir(parents=True)
     notes = Notes(
-        proofs={"estop": Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen", {"input": 0})}
+        proofs={"estop": Proof("2027-01-01T08:00:00.000Z", "AB", "gesehen", {"input": 0})}
     )
     (folder / NOTES).write_bytes(notes.as_text())
     assert facts_about(new, folder_of(new, tmp_path)).is_new
@@ -108,7 +108,7 @@ def test_a_former_name_is_told(tmp_path: Path) -> None:
     old, new = MachineIdentity("Fräse", False), MachineIdentity("Fräse alt", False)
     folder = folder_of(old, tmp_path)
     folder.mkdir(parents=True)
-    notes = Notes(proofs={"estop": Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen")})
+    notes = Notes(proofs={"estop": Proof("2027-01-01T08:00:00.000Z", "AB", "gesehen")})
     (folder / NOTES).write_bytes(notes.as_text())
     give_another_name(old, new, tmp_path)
     before, now = (facts_about(one, folder_of(one, tmp_path)) for one in (old, new))

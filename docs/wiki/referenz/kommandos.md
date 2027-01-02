@@ -38,6 +38,7 @@ ausprobieren.
 | [`override.set`](#overrideset) | immer, wenn die Maschine eingeschaltet ist | nein | nein | gilt weiter |
 | [`program.load`](#programload) | `estop`, `idle`, `off` | nein | nein | verfällt |
 | [`program.check`](#programcheck) | `idle` | ja | ja | gilt neu |
+| [`program.forget_parts`](#programforget_parts) | `idle` | ja | ja | gilt weiter |
 | [`program.start`](#programstart) | `idle` | ja | ja | verfällt |
 | [`program.pause`](#programpause) | `program` | nein | nein | gilt weiter |
 | [`program.resume`](#programresume) | `program_paused` | nein | nein | gilt weiter |
@@ -418,6 +419,9 @@ Die Antwort trägt in `data`:
 | `findings[].severity` | `"block"`, `"confirm"`, `"note"` | block = der Start ist gesperrt; confirm = er verlangt eine ausdrückliche Bestätigung; note = nur ein Hinweis. |
 | `findings[].message` | Text | Ein deutscher Satz für den Bediener. |
 | `findings[].line` | ganze Zahl ab 1 oder `null` | Zeile, die den Befund auslöst; null, wenn es keine einzelne ist. |
+| `other_parts` | Liste | Was der Service außer dem Teil dieses Programms noch auf dem Tisch vermutet, das Neueste zuerst. Leer, solange kein Befund von einem davon handelt. Was davon nicht mehr dasteht, vergisst er mit program.forget_parts. |
+| `other_parts[].program` | Text oder `null` | Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat. |
+| `other_parts[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | Koordinatensystem für das Werkstück. |
 | `axes` | Abschnitt oder `null` | Bereich je Achse; null, wenn die Vorschau nicht möglich war. |
 | `axes.x, y, z` | Abschnitt | Bereich, den eine Achse vom jetzigen Stand an fährt, in Maschinenkoordinaten der Achse. Anders als in der Vorschau ist die Werkzeuglänge eingerechnet. |
 | `axes.x, y, z.min_mm` | Zahl | Kleinster Wert, den das Programm anfährt. |
@@ -438,6 +442,25 @@ Die Antwort trägt in `data`:
 | `origin.changed_by.detail` | Text oder `null` | Die Zeile in MDI oder der Name des Programms, sonst null. |
 | `tool_changes` | ganze Zahl ab 0 oder `null` | So oft wartet das Programm darauf, dass jemand das Werkzeug wechselt; null ohne Vorschau. Steckt es schon in der Spindel, wartet es nicht. Im Probelauf wechselt niemand, es wartet also nie. |
 | `estimated_seconds` | Zahl ab 0 oder `null` | Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau. |
+
+## `program.forget_parts`
+
+Die genannten Teile aus `other_parts` dieser Prüfung vergessen, keine Bewegung.
+
+Angenommen heißt: Der Service kann nicht nachsehen, ob sie wirklich weg sind. Das Teil dieses Programms bleibt (ADR-0030).
+
+Diese Teile aus other_parts stehen nicht mehr auf dem Tisch. Der Service vergisst sie, und danach fragt die nächste Prüfung nicht mehr nach ihnen (ADR-0030). Was er sonst vom Tisch weiß, bleibt, auch das Teil dieses Programms. Dass irgendwo Luft sei, folgt daraus nie.
+
+| Parameter | Werte | Pflicht | Bedeutung |
+|---|---|---|---|
+| `check_id` | Text bis 64 Zeichen | ja | Kennung der Prüfung, die sie nennt. Ist sie überholt, folgt check_outdated. |
+| `parts` | Liste | ja | Die Teile, die weg sind, so wie other_parts sie nennt. Steht eines dort nicht, folgt invalid_params. |
+| `parts[].program` | Text oder `null` | ja | Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat. |
+| `parts[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | Koordinatensystem für das Werkstück. |
+
+```json
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "program.forget_parts", "params": {"check_id": "<aus program.check>", "parts": [{"program": "halter.ngc", "wcs": "g54"}]}}
+```
 
 ## `program.start`
 
@@ -824,7 +847,7 @@ Die Antwort trägt in `data`:
 ## `commissioning.begin`
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.begin", "params": {"page": "switches", "by": "CB"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.begin", "params": {"page": "switches", "by": "AB"}}
 ```
 
 ## `commissioning.answer`
@@ -836,7 +859,7 @@ Die Antwort trägt in `data`:
 ## `commissioning.skip`
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.skip", "params": {"proof": "fault.x", "by": "CB", "reason": "Kein Testknopf am Antrieb"}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "commissioning.skip", "params": {"proof": "fault.x", "by": "AB", "reason": "Kein Testknopf am Antrieb"}}
 ```
 
 ## `commissioning.discard`

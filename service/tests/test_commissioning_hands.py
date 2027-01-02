@@ -213,7 +213,7 @@ def test_with_the_estop_pressed_no_switch_counts(mill: Mill) -> None:
     hatte etwas betätigt (B-442)."""
     mill.done_before("switches")
     _press_the_estop(mill)
-    mill.commissioning.begin("switches", "CB", "a", None, mill.view)
+    mill.commissioning.begin("switches", "AB", "a", None, mill.view)
     assert mill.step == "release_estop", "Auch in den ersten Zehntelsekunden."
     mill.look()
     running = mill.running or {}

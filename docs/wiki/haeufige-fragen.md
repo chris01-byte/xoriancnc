@@ -116,8 +116,19 @@ das alte. Die Geräte fragen dann von selbst nach dem neuen Kennwort.
 
 ### Mein Programm lässt sich nicht hochladen.
 
-Meist liegt es am Namen (keine Leerzeichen, keine Umlaute) oder an der Größe (höchstens 1 MiB). Die
-[Regeln](programme.md#regeln-für-die-datei) nennen alles.
+Der Bildschirm nennt den Grund. Meist ist es eine gesperrte Zeile, dann steht ihre Nummer dabei, oder die Größe (höchstens
+1 MiB). Geht der Name nicht, schlägt er einen anderen vor. Die [Regeln](programme.md#regeln-für-die-datei) nennen alles.
+
+### Der Startdialog fragt nach einem Teil, das längst weg ist.
+
+Die Steuerung kann nicht nachsehen. Unter der Frage stehen die Teile, die sie noch dort vermutet. Ist keines mehr da,
+**„Keines davon ist mehr da“** eine Sekunde halten, und sie fragt nicht wieder danach
+([mehr dazu](nullpunkte-und-werkzeuge.md#mehrere-teile)).
+
+### Zwei Leute ändern dasselbe Programm. Wer gewinnt?
+
+Wer zuerst speichert. Beim zweiten steht dann da, dass dort inzwischen etwas anderes steht, und er entscheidet: trotzdem
+überschreiben, oder unter einem anderen Namen speichern. Verloren geht nichts, ohne dass es jemand bestätigt.
 
 ### Der Start ist gesperrt, aber das Programm ist richtig.
 

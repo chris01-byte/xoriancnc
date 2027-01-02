@@ -61,7 +61,7 @@ def _at_a_card(
     pages = PAGES[: PAGES.index(before)] if before else PAGES  # type: ignore[arg-type]
     control.notes.change(
         proofs={
-            item.id: Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen", item.basis)
+            item.id: Proof("2027-01-01T08:00:00.000Z", "AB", "gesehen", item.basis)
             for item in items_of(profile)
             if item.page in pages
         }
@@ -211,17 +211,17 @@ def test_nobody_switches_on_while_somebody_reaches_in(
     """# SAFETY: A sollte einen Endschalter betätigen, B schaltete ein und fuhr los. Bei A
     verschwand nur der Auftrag (B-410)."""
     control, service, _ = _at_a_card(tmp_path, before="probes", activity="off", **FEELERS)
-    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="CB")
+    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="AB")
 
     answer = _run(service, action, client, **params)
     assert (answer["reason"], control.names) == ("busy", [])
-    assert "Gerade prüft CB die Seite „Schalter“" in answer["message"]
+    assert "Gerade prüft AB die Seite „Schalter“" in answer["message"]
     assert _commissioning(service)["running"] is not None
 
     _run(service, "commissioning.end")
     # Den angezweifelten Punkt zeigt er neu, und danach geht es wieder.
     assert _run(service, action, client, **params)["reason"] == "not_available"
-    _run(service, "commissioning.begin", page="switches", by="CB")
+    _run(service, "commissioning.begin", page="switches", by="AB")
     for current in (False, True):
         cast(Any, control.terminals)[1]["current"] = current
         _look(service)
@@ -236,9 +236,9 @@ def test_nobody_switches_on_while_somebody_reaches_in(
 def test_a_sleeping_tablet_does_not_unlock_the_machine(tmp_path: Path) -> None:
     """# SAFETY: Danach kann jedes Gerät sagen, dass niemand mehr hineinfasst (B-435)."""
     control, service, _ = _at_a_card(tmp_path, before="probes", activity="off", **FEELERS)
-    _run(service, "commissioning.begin", "tablet", page="switches", proof="switch.x.min", by="CB")
+    _run(service, "commissioning.begin", "tablet", page="switches", proof="switch.x.min", by="AB")
     _run(service, "commissioning.end", "tablet")
-    _run(service, "commissioning.begin", "tablet", page="switches", by="CB")
+    _run(service, "commissioning.begin", "tablet", page="switches", by="AB")
 
     asyncio.run(service.client_disconnected("tablet"))
     _look(service)
@@ -255,7 +255,7 @@ def test_a_sleeping_tablet_does_not_unlock_the_machine(tmp_path: Path) -> None:
 def test_the_next_session_knows_who_reaches_in(tmp_path: Path) -> None:
     """# SAFETY: Jeder Neustart der Steuerung beginnt eine neue (B-435)."""
     control, service, profile = _at_a_card(tmp_path, before="probes", activity="off")
-    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="CB")
+    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="AB")
 
     following = command_service(control, profile, proven=False)
     following.setup.go_on_from(service.setup)
@@ -286,7 +286,7 @@ def test_nobody_reaches_in_while_it_switches_on(tmp_path: Path) -> None:
     """# SAFETY: Das Einschalten dauert ein paar Sekunden, und so lange steht im Status noch
     „aus“."""
     control, service, _ = _at_a_card(tmp_path, before="probes", activity="off")
-    begin = {"page": "switches", "proof": "switch.x.min", "by": "CB"}
+    begin = {"page": "switches", "proof": "switch.x.min", "by": "AB"}
 
     async def scenario() -> tuple[dict[str, Any], dict[str, Any]]:
         control.silent = {"machine.enable"}
@@ -311,11 +311,11 @@ def test_a_page_waits_until_the_last_step_has_ended(tmp_path: Path) -> None:
     nowhere = {"x": 0.0, "y": 0.0, "z": 0.0}
     control.setup = {"moving": "x", "moved_mm": nowhere}
 
-    answer = _run(service, "commissioning.begin", page="direction", by="CB")
+    answer = _run(service, "commissioning.begin", page="direction", by="AB")
 
     assert answer["reason"] == "busy" and _commissioning(service)["running"] is None
     control.setup = {"moving": None, "moved_mm": nowhere}
-    answer = _run(service, "commissioning.begin", page="direction", by="CB")
+    answer = _run(service, "commissioning.begin", page="direction", by="AB")
     assert answer["status"] == "accepted"
 
 
@@ -323,7 +323,7 @@ def test_another_device_neither_answers_nor_ends(tmp_path: Path) -> None:
     """# SAFETY: Seine Antworten zählten als Nachweis unter dem Namen von dem, der begonnen hat
     (B-410)."""
     _, service, _ = _at_a_card(tmp_path, before="switches", activity="off")
-    _run(service, "commissioning.begin", page="switches", by="CB")
+    _run(service, "commissioning.begin", page="switches", by="AB")
     others: tuple[tuple[str, dict[str, object]], ...] = (
         ("commissioning.begin", {"page": "switches", "by": "XY"}),
         ("commissioning.answer", {"proof": "switch.x.min", "answer": "inverted"}),
@@ -334,9 +334,9 @@ def test_another_device_neither_answers_nor_ends(tmp_path: Path) -> None:
 
     for action, params in others:
         answer = _run(service, action, "kiosk", **params)
-        assert answer["reason"] == "busy" and "Gerade prüft CB" in answer["message"]
+        assert answer["reason"] == "busy" and "Gerade prüft AB" in answer["message"]
 
-    assert _commissioning(service)["running"]["by"] == "CB"
+    assert _commissioning(service)["running"]["by"] == "AB"
     assert _commissioning(service)["pages"]["estop"] == "done"
     _run(service, "commissioning.end")
     answer = _run(service, "commissioning.begin", "kiosk", page="switches", by="XY")
@@ -462,7 +462,7 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
     _look(service)
     assert _commissioning(service)["next"] == "estop"
 
-    assert _run(service, "commissioning.begin", page="estop", by="CB")["status"] == "accepted"
+    assert _run(service, "commissioning.begin", page="estop", by="AB")["status"] == "accepted"
     _look(service)
     terminals = control.terminals
     assert terminals is not None
@@ -487,7 +487,7 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
     document = _run(service, "commissioning.get")["data"]
     ApiSchemaValidator().validate_commissioning(document)
     (estop,) = [one for one in document["proofs"] if one["id"] == "estop"]
-    assert (estop["state"], estop["by"]) == ("proven", "CB")
+    assert (estop["state"], estop["by"]) == ("proven", "AB")
     assert control.names == [], "An der Maschine ändert all das nichts."
     # Aufgehoben ist es bei den Daten der Maschine, und die nächste Sitzung kennt es.
     assert "estop" in control.notes.now.proofs
@@ -503,7 +503,7 @@ def test_the_failure_of_the_card_is_a_proof_too(
     und der Takt kam zu spät (B-421)."""
     control, service, _ = _at_a_card(tmp_path, before="card", activity="off")
     _look(service)
-    _run(service, "commissioning.begin", page="card", by="CB")
+    _run(service, "commissioning.begin", page="card", by="AB")
 
     control.fail(cause)
     _look(service)
@@ -516,7 +516,7 @@ def test_a_page_begins_only_with_a_ready_control(tmp_path: Path) -> None:
     control, service, _ = _at_a_card(tmp_path, before="estop", activity="off")
     control.fail()
 
-    answer = _run(service, "commissioning.begin", page="estop", by="CB")
+    answer = _run(service, "commissioning.begin", page="estop", by="AB")
     assert answer["reason"] == "control_failed"
     assert _run(service, "commissioning.get")["status"] == "accepted"
 
@@ -524,7 +524,7 @@ def test_a_page_begins_only_with_a_ready_control(tmp_path: Path) -> None:
 def test_answers_come_back_through_the_contract(tmp_path: Path) -> None:
     control, service, _ = _at_a_card(tmp_path, before="direction", activity="setup")
     control.setup = {"moving": None, "moved_mm": {"x": 0.0, "y": 0.0, "z": 0.0}}
-    _run(service, "commissioning.begin", page="direction", proof="direction.x", by="CB")
+    _run(service, "commissioning.begin", page="direction", proof="direction.x", by="AB")
     early = _run(service, "commissioning.answer", proof="direction.x", answer="reversed")
     assert early["reason"] == "not_available"
 
@@ -548,7 +548,7 @@ def test_answers_come_back_through_the_contract(tmp_path: Path) -> None:
 def test_the_right_terminal_comes_with_its_number(tmp_path: Path) -> None:
     """Der Vertrag verlangt sie, und gespeichert ist die Berichtigung bei der Maschine."""
     control, service, profile = _at_a_card(tmp_path, before="switches", activity="off", **FEELERS)
-    _run(service, "commissioning.begin", page="switches", by="CB")
+    _run(service, "commissioning.begin", page="switches", by="AB")
     for current in (False, True):
         cast(Any, control.terminals)[2]["current"] = current
         _look(service)
@@ -588,15 +588,15 @@ def test_a_terminal_belongs_to_one_answer_only(params: dict[str, object]) -> Non
 def test_skipping_and_repeating(tmp_path: Path) -> None:
     control, service, _ = _at_a_card(tmp_path, before="drives", activity="off")
     reason = "Der Draht ist im Motor vergossen."
-    skipped = _run(service, "commissioning.skip", proof="wire.4", by="CB", reason=reason)
+    skipped = _run(service, "commissioning.skip", proof="wire.4", by="AB", reason=reason)
     assert skipped["status"] == "accepted"
     proof = control.notes.now.proofs["wire.4"]
-    assert (proof.is_skipped, proof.result, proof.by) == (True, reason, "CB")
+    assert (proof.is_skipped, proof.result, proof.by) == (True, reason, "AB")
 
     assert _run(service, "commissioning.discard", proof="switch.x.min")["status"] == "accepted"
     assert _commissioning(service)["pages"]["switches"] == "open"
     assert _run(service, "commissioning.end")["status"] == "accepted"
-    refused = _run(service, "commissioning.skip", proof="estop", by="CB", reason="eilig")
+    refused = _run(service, "commissioning.skip", proof="estop", by="AB", reason="eilig")
     assert refused["reason"] == "not_available"
 
 

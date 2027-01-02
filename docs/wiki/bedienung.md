@@ -193,7 +193,8 @@ An einer Karte geht er erst, wenn Not-Aus, Schalter und Antriebe
 
 ## Ein Programm fahren
 
-1. Ansicht **„Programm“**: **„Programm hochladen“**, das Programm antippen, **„In Maschine laden“**.
+1. Ansicht **„Programm“**: **„Programm hochladen“**, das Programm antippen, **„In Maschine laden“**. Gibt es den Namen
+   schon, [fragt der Bildschirm vorher](programme.md#hochladen-und-bearbeiten).
 2. Ansicht **„Ausführen“**: die Bahn ansehen. Mit einem Finger dreht sie sich, mit zweien wird sie größer.
 3. **„Start“** drücken. XorianCNC prüft das Programm und zeigt das Ergebnis. Nichts bewegt sich dabei.
 4. Fahrbereich, Nullpunkt und Werkzeuge vergleichen. Was die Anzeigen bedeuten, steht unter

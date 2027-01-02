@@ -179,7 +179,7 @@ def test_a_reference_needs_everything_that_makes_an_axis_go(tmp_path: Path, by_h
     for name in needed[:-1] if by_hand else needed:
         assert _refusal(lambda: ask(("x",)))[0] == "not_available"
         item = mill.commissioning._items[name]
-        mill.proofs[name] = Proof("2027-01-01T08:00:00.000Z", "CB", "", item.basis)
+        mill.proofs[name] = Proof("2027-01-01T08:00:00.000Z", "AB", "", item.basis)
     ask(("x",))
     assert _refusal(lambda: ask(("x", "z")))[0] == "not_available"
     assert mill.commissioning.unproven_axes == ("y", "z")
@@ -209,7 +209,7 @@ def test_hands_in_the_machine_need_it_switched_off(mill: Mill) -> None:
     mill.commissioning.require_nobody_inside("Einschalten")
     mill.begin("switches")
     reason, message = _refusal(lambda: mill.commissioning.require_nobody_inside("Einschalten"))
-    assert reason == "busy" and "CB die Seite „Schalter“" in message
+    assert reason == "busy" and "AB die Seite „Schalter“" in message
     mill.activity = "idle"
     mill.look()
     assert mill.running is None, "Trotzdem ist sie an."
@@ -232,7 +232,7 @@ def test_only_the_device_that_began_goes_on(mill: Mill) -> None:
     others: tuple[Callable[[], object], ...] = (
         lambda: mill.begin("switches", client="b"),
         lambda: mill.answer("switch.x.min", "this_switch", client="b"),
-        lambda: commissioning.skip("fault.x", "CB", "eilig", "b", mill.view),
+        lambda: commissioning.skip("fault.x", "AB", "eilig", "b", mill.view),
         lambda: commissioning.discard("switch.x.min", "b"),
         lambda: mill.finish(client="b"),
     )
@@ -303,7 +303,7 @@ def test_the_estop_needs_all_four_changes(mill: Mill) -> None:
 
     assert steps == ["trip", "clear", "pull_wire", "reconnect"]
     assert mill.state("estop") == "proven" and mill.pages["estop"] == "done"
-    assert mill.proofs["estop"].by == "CB"
+    assert mill.proofs["estop"].by == "AB"
 
 
 def test_an_open_chain_has_to_close_first(mill: Mill) -> None:
@@ -934,7 +934,7 @@ def test_the_log_says_who_showed_what_and_with_which_values(
     (entry,) = [one for one in caplog.records if "Endschalter X minus" in one.getMessage()]
     assert "nachgewiesen" in entry.getMessage()
     data = vars(entry)["data"]
-    assert (data["proof"], data["by"]) == ("switch.x.min", "CB")
+    assert (data["proof"], data["by"]) == ("switch.x.min", "AB")
     assert data["basis"] == {"board": "7i76e", "input": 1, "contact": "normally_closed"}
 
 

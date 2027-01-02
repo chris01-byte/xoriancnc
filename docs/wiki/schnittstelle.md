@@ -12,6 +12,7 @@ Alles, was die Oberfläche kann, kann auch ein eigenes Programm. Beide benutzen 
 - [Den Status lesen](#den-status-lesen)
 - [Kommandos schicken](#kommandos-schicken)
 - [Ein Programm hochladen, prüfen und starten](#ein-programm-hochladen-prüfen-und-starten)
+  - [Nichts ungesehen überschreiben](#nichts-ungesehen-überschreiben)
 - [Ein ganzer Ablauf](#ein-ganzer-ablauf)
 - [HTTP](#http)
 - [Regeln, die man kennen muss](#regeln-die-man-kennen-muss)
@@ -105,16 +106,35 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
 ## Ein Programm hochladen, prüfen und starten
 
 1. `PUT /api/v1/programs/teil.ngc` mit dem Text als Body und der Kopfzeile `Content-Type: text/plain`. `422`
-   heißt: gesperrter Befehl, mit Zeile.
+   heißt: gesperrter Befehl, mit Zeile. Ersetzen lässt sich nur, [was man vorher gelesen hat](#nichts-ungesehen-überschreiben).
 2. `program.load` mit dem Namen.
 3. `program.check` mit der Laufart `mode`: `normal`, `z_locked` ([Probelauf](programme.md#probelauf)) oder `safe_approach`
    ([„Sicher anfahren“](programme.md#sicher-anfahren)). Die Antwort kann 25 s dauern und trägt in `data` die `check_id` und
    die Befunde. In `first_cut` steht, wohin `safe_approach` führt.
 4. Befunde mit `severity: "block"` sperren den Start. Solche mit `"confirm"` muss **ein Mensch** beurteilen.
+   In `other_parts` stehen dazu die Teile, die der Service noch auf dem Tisch vermutet. Sind welche davon weg, und das weiß
+   auch nur ein Mensch, nimmt `program.forget_parts` mit derselben `check_id` sie aus seinem Gedächtnis. Danach neu prüfen.
 5. `program.start` mit `check_id`, derselben `mode` und den bestätigten Befunden in `confirmed`.
 
 Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu
-speichern.
+speichern. Auch dort steht `first_cut`, mit Zeile und im Nullpunktsystem des Programms. Mit `?paths=false` fehlt die Bahn
+selbst, die sehr groß sein kann.
+
+### Nichts ungesehen überschreiben
+
+Jeder gespeicherte Text hat eine **Fassung**. `GET` und `PUT` nennen sie in der Kopfzeile `ETag`. Wer ein Programm ersetzen
+oder löschen will, schickt sie als `If-Match` mit:
+
+```text
+GET /api/v1/programs/teil.ngc       → 200, ETag: "3f7a…"
+PUT /api/v1/programs/teil.ngc       If-Match: "3f7a…"  → 201, ETag: "c0de…"
+PUT /api/v1/programs/teil.ngc       If-Match: "3f7a…"  → 412, text_outdated: Inzwischen steht dort etwas anderes
+PUT /api/v1/programs/teil.ngc       ohne If-Match      → 428, text_outdated: Dort steht schon etwas
+```
+
+Ohne `If-Match` legt `PUT` nur an. Steht dort schon genau dieser Text, gelingt es trotzdem. Nach `412` oder `428` **nicht
+einfach mit der neuen Fassung wiederholen**, sondern lesen, was dort steht, und einen Menschen fragen. Dasselbe gilt für
+Entwürfe von Maschinenprofilen.
 
 ## Ein ganzer Ablauf
 
@@ -144,7 +164,7 @@ und antwortet mit 201.
 → {"v": 1, "type": "command", "id": "e613", "action": "program.load", "params": {"name": "nut.ngc"}, "seen_at": 7345945}
 ← {"v": 1, "type": "command.response", "id": "e613", "status": "accepted"}
 → {"v": 1, "type": "command", "id": "91c4", "action": "program.check", "params": {"mode": "normal"}, "seen_at": 7346058}
-← {"v": 1, "type": "command.response", "id": "91c4", "status": "accepted", "data": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "program": "nut.ngc", "mode": "normal", "first_cut": {"x_mm": 20.0, "y_mm": 20.0}, "findings": [], "axes": {"x": {"min_mm": 10.0, "max_mm": 120.0, "travel_min_mm": 0.0, "travel_max_mm": 400.0}, "y": {"min_mm": 20.0, "max_mm": 90.0, "travel_min_mm": 0.0, "travel_max_mm": 300.0}, "z": {"min_mm": -12.0, "max_mm": 0.0, "travel_min_mm": -120.0, "travel_max_mm": 0.0}}, "tools": [], "origin": {"wcs": "g54", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation_deg": 0.0, "changed_at": null, "changed_by": null}, "tool_changes": 0, "estimated_seconds": 39.2}}
+← {"v": 1, "type": "command.response", "id": "91c4", "status": "accepted", "data": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "program": "nut.ngc", "mode": "normal", "first_cut": {"x_mm": 20.0, "y_mm": 20.0}, "findings": [], "axes": {"x": {"min_mm": 10.0, "max_mm": 120.0, "travel_min_mm": 0.0, "travel_max_mm": 400.0}, "y": {"min_mm": 20.0, "max_mm": 90.0, "travel_min_mm": 0.0, "travel_max_mm": 300.0}, "z": {"min_mm": -12.0, "max_mm": 0.0, "travel_min_mm": -120.0, "travel_max_mm": 0.0}}, "tools": [], "origin": {"wcs": "g54", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation_deg": 0.0, "changed_at": null, "changed_by": null}, "tool_changes": 0, "estimated_seconds": 39.2, "other_parts": []}}
 → {"v": 1, "type": "command", "id": "05ba", "action": "program.start", "params": {"check_id": "2c682e0216664b29bdb82dc3f272f651", "mode": "normal", "confirmed": []}, "seen_at": 7346138}
 ← {"v": 1, "type": "command.response", "id": "05ba", "status": "accepted"}
 ← {"v": 1, "type": "status", "seq": 63, "full": false, "sent_at": 7346224, "data": {"activity": "program"}}
@@ -176,7 +196,7 @@ Die häufigsten Wege, alle unter `http://127.0.0.1:8400/api/v1`:
 | Weg | Zweck |
 |---|---|
 | `GET /health` | ist der Service bereit? Ohne Anmeldung |
-| `GET /programs`, `PUT /programs/{name}`, `DELETE /programs/{name}` | Programme |
+| `GET /programs`, `GET`, `PUT` und `DELETE /programs/{name}` | Programme, [mit ihrer Fassung](#nichts-ungesehen-überschreiben) |
 | `GET /loaded-program`, `GET /loaded-program/preview` | das geladene Programm und seine Bahn |
 | `GET /profiles` | Maschinenprofile |
 | `GET /log` | Protokoll |

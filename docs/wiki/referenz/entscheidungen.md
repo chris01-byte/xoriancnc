@@ -48,3 +48,4 @@ Jede Entscheidung steht mit Grund und verworfenen Wegen in einer eigenen Datei (
 | 0041 | [Einrichtbetrieb für die erste Bewegung](../../adr/ADR-0041-einrichtbetrieb.md) | 2027-01-01 | angenommen |
 | 0042 | [Inbetriebnahme mit Nachweis statt Häkchen](../../adr/ADR-0042-inbetriebnahme-mit-nachweis.md) | 2027-01-01 | angenommen |
 | 0043 | [„Parken und ausschalten“ als Einstellung im Profil](../../adr/ADR-0043-parken-und-ausschalten.md) | 2027-01-01 | angenommen |
+| 0044 | [Niemand überschreibt, was er nicht gesehen hat](../../adr/ADR-0044-niemand-ueberschreibt-ungesehen.md) | 2027-01-02 | angenommen |

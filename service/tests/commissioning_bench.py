@@ -114,7 +114,7 @@ class Mill:
     # ---- Was jemand tut ----------------------------------------------------------------------
 
     def begin(self, page: str, proof: str | None = None, *, client: str = ME) -> None:
-        self.commissioning.begin(page, "CB", client, proof, self.view)  # type: ignore[arg-type]
+        self.commissioning.begin(page, "AB", client, proof, self.view)  # type: ignore[arg-type]
         self.look()
 
     def answer(
@@ -131,7 +131,7 @@ class Mill:
         self.look()
 
     def skip(self, proof: str, reason: str = "Geht hier nicht.") -> None:
-        self.commissioning.skip(proof, "CB", reason, ME, self.view)
+        self.commissioning.skip(proof, "AB", reason, ME, self.view)
 
     def finish(self, *, client: str = ME) -> None:
         """Drücke „Prüfen beenden“."""
@@ -232,5 +232,5 @@ class Mill:
         """Alles vor dieser Seite ist schon nachgewiesen."""
         for item in self.commissioning._items.values():
             if PAGES.index(item.page) < PAGES.index(page):  # type: ignore[arg-type]
-                self.proofs[item.id] = Proof("2027-01-01T08:00:00.000Z", "CB", "", item.basis)
+                self.proofs[item.id] = Proof("2027-01-01T08:00:00.000Z", "AB", "", item.basis)
         return self

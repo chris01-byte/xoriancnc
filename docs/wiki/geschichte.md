@@ -48,7 +48,7 @@ war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test 
 | LP-11 | Antasten und Werkzeuglänge | fertig |
 | LP-12 | Probelauf und „Sicher anfahren“ | fertig |
 | LP-13 | Einrichtbetrieb, Inbetriebnahme mit Nachweis, Parken | fertig |
-| LP-14 | Editor und Expertenmodus | offen |
+| LP-14 | Editor und Expertenmodus | fertig |
 | LP-15 | Installation, Kiosk, Update | offen |
 | LP-16 | KI-Agenten bereiten Aufträge vor | geplant |
 | LP-17 | Zwei Motoren an einer Achse (Portalfräsen) | geplant |

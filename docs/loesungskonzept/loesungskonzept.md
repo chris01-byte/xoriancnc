@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
-| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-13 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-14 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
 | Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
 | Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
 | Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
@@ -770,7 +770,7 @@ ausgeschalteter Steuerung, damit er den Treiber nicht stört. Nicht erprobt.
 ### L. Bedienoberfläche
 
 **Behebt** B-17, B-39, B-40, B-43, B-44, B-51, B-65 · **Pakete** LP-7, LP-14 ·
-**Nachweis** umgesetzt bis auf B-39 und B-40, `ui/browser-tests/`
+**Nachweis** umgesetzt, `ui/browser-tests/`, `service/tests/test_unseen_text.py`
 
 ![Entwurf: Zustandsfeld, Stopp, Meldungen und Navigation bleiben immer sichtbar](bilder/bildschirm-entwurf.jpg)
 
@@ -799,7 +799,7 @@ ist.
 | Jog-Geschwindigkeit (B-45) | Einstellbar in 10, 50 und 100 % der Grenze aus dem Profil, nach dem Einschalten steht sie auf 10 % |
 | Diagnose (B-51) | „ausgelöst“ und „frei“ statt „aktiv“. Farbe nur für das Auffällige |
 | Große Programme (B-44) | Gezeichnet werden nur die sichtbaren Zeilen |
-| Editor (B-40) | „Prüfen“ speichert nicht mehr. Vor jedem Überschreiben kommt eine Rückfrage. Ungespeicherter Text übersteht einen Ansichtswechsel |
+| Editor (B-40) | „Prüfen“ speichert nicht mehr und zeigt, wo es zum ersten Mal schneidet. Vor jedem Überschreiben kommt eine Rückfrage, auch beim Hochladen, und der Service nimmt nur an, was den Stand nennt, den es ersetzt ([ADR-0044](../adr/ADR-0044-niemand-ueberschreibt-ungesehen.md)). Ungespeicherter Text übersteht den Ansichtswechsel und das Neuladen der Seite |
 | Expertenmodus (B-39) | Der Text wird Zeichen für Zeichen gespeichert. Der Assistent liest seine Felder aus dem Text, nicht umgekehrt |
 | Texte (B-65) | Für jeden Ablehnungsgrund und jede Meldung gibt es einen deutschen Text, ein Test prüft das. Häufige LinuxCNC-Meldungen werden übersetzt, das Original steht darunter |
 | Kürzel (B-65) | ADR-0004 wird geändert: Kürzel gibt es für Navigation und Stopp, nicht für Bewegungen und Quittungen |
@@ -1040,6 +1040,10 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate_length`, `probe.calibrate_tip`, `probe.calibrate_toolsetter`, `probe.apply` | neu geschnitten | LP-11 |
 | `setup.enter`, `setup.step`, `setup.leave` | neu | LP-13 |
 | `commissioning.get`, `commissioning.begin`, `commissioning.answer`, `commissioning.skip`, `commissioning.discard`, `commissioning.end`, `spindle.try` | neu, die Inbetriebnahme | LP-13 |
+| `program.forget_parts` | neu, der Service vergisst frühere Teile, die nicht mehr auf dem Tisch stehen | LP-14 |
+
+**HTTP:** Programme und Entwürfe von Profilen haben eine Fassung (`ETag`). `PUT` ersetzt nur die, die der Absender nennt
+(`If-Match`), sonst kommt `text_outdated` (LP-14).
 
 **Ablehnungsgründe** sind eine geschlossene Liste im Vertrag. Neu: `not_available`,
 `control_failed`, `stale_check`, `out_of_travel`, `wrong_tool`, `rotated_wcs`.
@@ -1156,6 +1160,7 @@ schaltet aus und beendet LinuxCNC.
 | 0041 | Einrichtbetrieb für die erste Bewegung | ergänzt 0025 und 0035 | LP-13 |
 | 0042 | Inbetriebnahme mit Nachweis statt Häkchen | ersetzt die Schrittfolge aus 0007 | LP-13 |
 | 0043 | „Parken und ausschalten“ als Einstellung im Profil | ergänzt 0025 und 0029 | LP-13 |
+| 0044 | Niemand überschreibt, was er nicht gesehen hat | ergänzt 0018 und 0026 | LP-14 |
 
 **Neue Begriffe fürs Glossar:** Freigabekette (`release`), Lebenszeichen
 (`heartbeat`), Tätigkeit (`activity`), Laufkopie (`run_copy`), Startprüfung
@@ -1208,7 +1213,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-11 Antasten und Werkzeuglänge | mittel | B-01 (Abheben), B-02, B-04, B-05, B-06, B-32, B-56, B-359 bis B-380 |
 | LP-12 Probelauf mit Z-Sperre, „Sicher anfahren“ | mittel | B-01, B-18, B-22, baut die in LP-3 entfernte Funktion neu, B-381 bis B-402 |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53, B-403 bis B-450 |
-| LP-14 Editor und Expertenmodus | klein | B-39, B-40 |
+| LP-14 Editor und Expertenmodus | klein | B-39, B-40, B-451 bis B-456 |
 | LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
 | LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
 | LP-17 Zwei Motoren an einer Achse | mittel | Wunsch vom 30.12.2026 |
@@ -1382,7 +1387,7 @@ Hinweise aus LP-4 für die nächsten Pakete:
   Bestätigung, eigene Antastabläufe brauchen sie nicht.
 - LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
   Änderung kommt eine Rückfrage. Es fehlt die Rückfrage beim Hochladen. Den Wechsel der Ansicht
-  übersteht ein Entwurf seit LP-7.
+  übersteht ein Entwurf seit LP-7. *Erledigt.*
 - LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
 
 Hinweise aus LP-5 für die nächsten Pakete:
@@ -1538,9 +1543,9 @@ Hinweise aus LP-8 für die nächsten Pakete:
   genau dann ist sie nötig ([ADR-0030](../adr/ADR-0030-daten-gehoeren-zur-maschine.md), Verworfen).*
 - LP-14: Zwei Fenster mit demselben Entwurf eines Profils: Seit LP-9 liest die Seite ihn vor dem Speichern und lehnt ab,
   wenn er inzwischen anders lautet (B-228). Zwischen Lesen und Speichern bleiben einige Millisekunden. Ganz dicht ist es
-  erst, wenn der Service vergleicht: `GET` nennt eine Kennung des Textes, und `PUT` schickt sie mit.
+  erst, wenn der Service vergleicht: `GET` nennt eine Kennung des Textes, und `PUT` schickt sie mit. *Erledigt (ADR-0044).*
 - LP-14: Ein Kommentar mit `<`, etwa `(Vorschub so < 500)`, gilt beim Speichern manchmal als gesperrter Befehl. Der
-  Editor soll die Stelle zeigen und sagen, was hilft.
+  Editor soll die Stelle zeigen und sagen, was hilft. *Erledigt. Die Sperre selbst ist unverändert.*
 - LP-15: Stürzt die Seite im Kiosk ab oder bleibt sie auf einer Fehlerseite stehen, fehlt „Stopp". `kiosk-session.sh`
   merkt das an `operators` in der Health-Antwort und öffnet das Fenster nach 20 bis 40 s neu. Das neue Kioskfenster muss
   das auch tun, und schneller. Solange ein zweites Fenster am selben Rechner offen ist, bemerkt es niemand. Die Blase für
@@ -1605,7 +1610,8 @@ Hinweise aus LP-10 für die nächsten Pakete:
   Ein Auftrag soll es nennen, statt immer G54 zu nehmen.
 - LP-14: Der Startdialog fragt nach einem höheren Teil auch dann noch einmal, wenn es längst abgespannt ist.
   Ein Knopf „Tisch ist leer“ nähme ihm diese Fragen auf einmal ab. Er darf nur das Gedächtnis der Teile leeren und nie
-  behaupten, dort sei Luft.
+  behaupten, dort sei Luft. *Erledigt. Er heißt „Keines davon ist mehr da“ und nennt die Teile vorher beim Namen
+  ([ADR-0030](../adr/ADR-0030-daten-gehoeren-zur-maschine.md)).*
 - LP-17: Ein zweiter Motor an einer Achse gehört zu dem, wovon Maschinenkoordinaten abhängen
   (`measured_with` in `core/machine_data.py`).
 
@@ -1626,7 +1632,7 @@ Hinweise aus LP-12 für die nächsten Pakete:
   ([Abschnitt „Probelauf und ‚Sicher anfahren‘“](../service/hardware-inbetriebnahme.md#probelauf-und-sicher-anfahren)). Eine
   Seite der Inbetriebnahme könnte denselben Versuch führen. Das ist erst sinnvoll, wenn er an einer echten Maschine einmal
   von Hand gelungen ist.
-- LP-14: Wo ein Programm zum ersten Mal schneidet, kennt die Vorschau jetzt (`first_cut`). Der Editor könnte die Stelle zeigen.
+- LP-14 (erledigt): Wo ein Programm zum ersten Mal schneidet, kennt die Vorschau jetzt (`first_cut`). Der Editor könnte die Stelle zeigen.
 - LP-16: Ein Auftrag soll die Laufart vorschlagen, aber nie wählen. „Sicher anfahren“ ist der richtige Vorschlag, sobald
   mehrere Teile aufgespannt sind.
 - LP-17: Der Baustein `z_lock.py` hält genau ein Gelenk fest. Hat Z zwei Motoren, braucht jedes seine Sperre, und beide müssen
@@ -1649,7 +1655,7 @@ Hinweise aus LP-13 für die nächsten Pakete:
   Ungeschicklichkeiten, und am Ende muss jedes Profil zur Maschine passen.
 - **Eine Nachbildung darf nichts melden, was das Echte nicht meldet.** Eine Sperre war im Test grün und an der Maschine
   wirkungslos, weil nur die Nachbildung das Feld füllte (B-446).
-- LP-14: Den Text eines Profils ändert seit LP-13 der Service, und Kommentare bleiben stehen (`config/profile_text.py`).
+- LP-14 (erledigt): Den Text eines Profils ändert seit LP-13 der Service, und Kommentare bleiben stehen (`config/profile_text.py`).
   Der Expertenmodus speichert ihn schon unverändert. Es fehlt, dass zwei Fenster mit demselben Entwurf sich nicht
   überschreiben.
 - LP-15: Nachweise liegen mit den übrigen Notizen unter `machines/`. Wer das sichert, sichert sie mit.
@@ -1866,7 +1872,8 @@ eine Seite ohne echtes Signal nicht weitergeht. **Danach F3 bewerten.**
 2. Expertenmodus speichert den Text unverändert.
 
 *Dateien:* `ui/src/views/program-view.tsx`, `ui/src/views/configuration-view.tsx`.
-*Fertig, wenn* `browser/fallen.js b` keine Datei mehr verändert.
+*Fertig, wenn* `browser/fallen.js b` keine Datei mehr verändert. *Umgesetzt, der Nachweis heißt jetzt
+`machine.spec.ts`, „Fallen aus dem Prüfbericht“.*
 
 **LP-15 Installation, Kiosk, Update, Sicherung**
 
@@ -2044,8 +2051,8 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
 | B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_deploy_scripts.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
-| B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-9, LP-14 | `configuration-view.test.tsx` | teilweise (der Text bleibt jetzt Zeichen für Zeichen stehen, B-194, der Editor selbst mit LP-14) |
-| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-14 | `program-view.test.tsx` | teilweise (Hochladen fehlt) |
+| B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-9, LP-14 | `configuration-view.test.tsx`, `machine.spec.ts` | behoben (Zeichen für Zeichen seit LP-9, B-194, der Editor mit Zeilennummern und Suche mit LP-14) |
+| B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-7, LP-14 | `test_unseen_text.py`, `program-view.test.tsx`, `machine.spec.ts` | behoben (auch beim Hochladen, und der Service lehnt es selbst ab) |
 | B-41 | S2 | Werkzeuglänge kann als 0 übernommen werden | H | LP-10 | `test_tool_table.py`, `test_tools_live.py` | behoben (die Länge rechnet der Service gegen eine Bezugshöhe) |
 | B-42 | S2 | Werkzeugwechsel-Dialog verschwindet nach fünf Meldungen | F | LP-5 | – | behoben |
 | B-43 | S2 | Tastatur und Referenzfahrt ohne Rückfrage lösen Bewegung aus | L | LP-5, LP-7 | `setup-view.test.tsx`, `frame-behaviour.spec.ts` | behoben |
@@ -2456,15 +2463,21 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-448 | S2 | Mehrere Berichtigungen zusammen ergaben ein ungültiges Profil, und weiter kam niemand | N | LP-13 | `test_commissioning_corrections.py` | behoben (was im Weg ist, weicht vorläufig aus) |
 | B-449 | S2 | Ohne Referenzschalter kam Z zuletzt an ihre Enden. X und Y fuhren, während das Werkzeug noch unten hing | N | LP-13 | `test_commissioning_axes.py` | behoben |
 | B-450 | S3 | Kleinigkeiten: das Ende stand beim Hinstellen nicht in Worten da, ein Hinweis blieb stehen, eine falsche Berichtigung ließ sich nicht verwerfen, und mit gültiger Referenz endete die Fahrt auf den Schalter an der Softwaregrenze | N | LP-13 | `commissioning.test.tsx`, `test_commissioning_axes.py` | behoben |
+| B-451 | S2 | Seit sich die Seite nach einem Fehler von selbst neu lädt (LP-13), war ein ungespeicherter Entwurf danach weg, und niemand hatte gefragt | L | LP-14 | `tab-draft.test.tsx`, `frame-behaviour.spec.ts` | behoben |
+| B-452 | S2 | „Löschen“ nahm auch, was inzwischen ein anderer unter dem Namen gespeichert hatte, und ging schon, bevor zu sehen war, was dort steht | L | LP-14 | `program-view.test.tsx`, `test_unseen_text.py` | behoben |
+| B-453 | S2 | Zwischen dem Lesen und dem Speichern lag ein Augenblick, in dem ein zweites Gerät speichern konnte. Dessen Stand war dann ohne Frage weg | L | LP-14 | `test_unseen_text.py` | behoben (der Service vergleicht und speichert in einem Schritt) |
+| B-454 | S2 | Kam die Antwort auf „Löschen“ erst nach einer Weile, sprang die Auswahl zurück auf das geladene Programm, obwohl längst ein anderes gewählt war | L | LP-14 | `program-view.test.tsx` | behoben |
+| B-455 | S3 | Eine Datei mit Leerzeichen oder Umlauten im Namen, so wie sie aus dem CAM kommt, lehnte der Service ab, und niemand half weiter | L | LP-14 | `program-name.test.ts`, `program-view.test.tsx` | behoben (die Seite schlägt einen Namen vor) |
+| B-456 | S3 | Ein Fehler im Text eines Profils nannte seine Zeile nur auf Englisch, und die Taste daneben führte in ein Formular, in dem er nicht steht | L | LP-14 | `configuration-view.test.tsx`, `test_profile.py` | behoben |
 
-B-66 bis B-450 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-13 auf, B-67 bis
+B-66 bis B-456 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-14 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185, B-190 bis B-290, B-296 bis B-358 und B-360 bis B-450 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners, B-433 durch den Testdurchgang an der nachgebildeten Karte. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154, B-157 bis B-185, B-241 bis B-243, B-247 bis B-249, B-260, B-262, B-269, B-271, B-284 und B-287 bis B-290 sind Lücken in
 Rückfragen, die es auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
-auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-381 bis B-402 mit LP-12, B-403 bis B-450 mit LP-13, B-198
+auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-381 bis B-402 mit LP-12, B-403 bis B-451 mit LP-13, B-198
 steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-222 und B-230 seit LP-8 in der Profilablage. Auf
 `main` lief gar keine Karte (B-26).
 

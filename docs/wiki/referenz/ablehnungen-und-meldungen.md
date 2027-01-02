@@ -29,6 +29,7 @@ sagt es genauer, oft mit der Meldung von LinuxCNC.
 | `not_found` | Das Kommando ist nicht verfügbar. | das Kommando, das Programm, das Profil oder diese Anforderung gibt es nicht |
 | `wrong_tool` | LinuxCNC wartet auf ein anderes Werkzeug. | LinuxCNC wartet auf ein anderes Werkzeug, für die Bezugshöhe steckt ein anderes als genannt, oder mit dem in der Spindel geht es nicht, message nennt es |
 | `table_outdated` | Die Werkzeugtabelle hat sich inzwischen geändert. Bitte noch einmal ansehen und dann ändern. | die Werkzeugtabelle hat sich geändert, seit der Bediener sie vor sich hatte, neu laden und noch einmal ändern |
+| `text_outdated` | Dort steht inzwischen ein anderer Text. Bitte ansehen und dann entscheiden. | unter diesem Namen steht ein anderer Text als der, den die Anfrage ersetzen oder löschen will (ADR-0044), ansehen und dann entscheiden |
 | `not_available` | Diese Funktion ist in dieser Version gesperrt. | die Funktion ist gesperrt, das Profil sieht sie nicht vor, in der Inbetriebnahme fehlt davor noch ein Nachweis, der Taster berührt gerade etwas, oder in MDI könnte sie niemand vorher prüfen, message nennt den Grund |
 | `control_starting` | Die Steuerung startet noch. | die Steuerung startet noch |
 | `control_failed` | Die Steuerung ist ausgefallen, das Kommando hat die Maschine nicht erreicht. Bewegt sich noch etwas, Not-Aus drücken. | die Steuerung ist ausgefallen, link.linuxcnc_failure nennt die Ursache |

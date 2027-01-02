@@ -78,7 +78,7 @@ In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit U
 | Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten, Einrichtbetrieb, Parken |
 | Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Probelauf, Pause, Fortsetzen, Einzelsatz |
 | Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Werkzeug messen |
-| Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
+| Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen mit der Stelle des ersten Schnitts, Laden, MDI-Eingabe |
 | Diagnose | F5 | Schalter, jede Eingangsklemme der Karte, Freigabekette, Verbindungen, Umrichter, Protokoll |
 | Konfiguration | F6 | Maschinenprofile, hinter einer Rückfrage: Liste, Angaben Seite für Seite, Expertenmodus, Prüfen und aktivieren, Inbetriebnahme |
 
@@ -101,7 +101,7 @@ Start.
 - **Angaben:** Von selbst geht kein Profil auf. Erst wählt jemand eines in der Liste oder legt ein neues an, vorher sind
   Angaben, Expertenmodus und Prüfung gesperrt. Dann acht Seiten mit Feldern, je Achse nebeneinander. Was das angetippte Feld bedeutet, steht fest darunter und
   schiebt nichts. Ein fehlender Wert ist gelb umrandet und heißt „fehlt“, er wird nie geraten. Jede Änderung rechnet der
-  Service in den Text ein, und der Expertenmodus zeigt denselben Text.
+  Service in den Text ein, und der Expertenmodus zeigt denselben Text, im selben Editor wie ein Programm.
 - **Inbetriebnahme** (ADR-0042): links die Seiten in fester Reihenfolge, in der Mitte groß der Auftrag, lesbar aus zwei
   Schritten Abstand, darunter die Liste der Punkte mit Ergebnis. Die Fahrtasten liegen fest am unteren Rand: Erscheint nach
   einem Schritt die Frage, bleibt jede an ihrem Platz. Lehnt der Service etwas ab, steht der Grund fest über diesen Tasten.
@@ -119,9 +119,14 @@ Start.
   Maschinenkoordinaten. Welches Koordinatensystem und welche Längenkorrektur gerade gelten, spielt keine Rolle.
 - **Was steckt?** nennt LinuxCNC das Werkzeug in der Spindel samt Länge. Weicht die Tabelle von dem ab, womit LinuxCNC
   rechnet, steht es über ihr.
-- **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf und die MDI-Zeile samt
-  ihrem Verlauf überstehen den Wechsel der Ansicht, aber nicht das Neuladen der Seite. Über 20 000 Zeilen oder 1 MiB lässt sich ein Programm nur
-  ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".
+- **Frühere Teile** (ADR-0030): Fragt der Startdialog nach einem anderen Teil, steht darunter jedes, das der Service noch
+  auf dem Tisch vermutet, mit Programm und Nullpunktsystem. Vorgewählt ist nichts. Was noch dasteht, kreuzt man an, den
+  Rest vergisst er, wenn jemand die Taste eine Sekunde hält. Danach prüft er noch einmal.
+- **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf übersteht den Wechsel der Ansicht
+  und das Neuladen der Seite (ADR-0044), die MDI-Zeile samt ihrem Verlauf nur den Wechsel. Über 20 000 Zeilen oder 1 MiB
+  lässt sich ein Programm nur ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".
+- **Überschreiben und Löschen** nennen dem Service die Fassung, die auf dem Bildschirm stand. Steht dort inzwischen etwas
+  anderes, lehnt er ab, und die Oberfläche fragt mit Namen und Folge. Das gilt auch beim Hochladen.
 
 ## Bildschirmgrößen
 
