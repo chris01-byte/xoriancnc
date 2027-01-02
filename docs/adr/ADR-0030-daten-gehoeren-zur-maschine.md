@@ -294,13 +294,14 @@ Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Von selbst ver
 arbeitet.
 
 **„Keines davon ist mehr da“** (LP-14, 02.01.2027). Der Startdialog nennt dann alle Teile, die der Service außer dem
-eigenen noch auf dem Tisch vermutet, mit Programm und Nullpunktsystem. Ein Knopf, den man eine Sekunde hält, nimmt ihm die
-Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das behält er. Vorgemerkt war der Knopf als
-„Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue Teil. Und wer ein Teil mit zwei
-Programmen von zwei Nullpunkten aus fräst, hätte damit guten Gewissens die Frage nach genau diesem Teil weggewischt. In der
-Liste liest er den Namen des ersten Programms. Was der Knopf nie tut: Er behauptet nicht, dass irgendwo Luft ist, er
-vergisst das Teil dieses Programms nicht, und weiß der Service nach einem Update nicht, was sonst noch dasteht, fragt er
-danach weiter.
+eigenen noch auf dem Tisch vermutet, mit Programm, Nullpunktsystem und Platz auf dem Tisch. Ein Knopf, den man eine Sekunde
+hält, nimmt ihm die Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das behält er. Vorgemerkt
+war der Knopf als „Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue Teil. Und wer ein
+Teil mit zwei Programmen von zwei Nullpunkten aus fräst, hätte damit guten Gewissens die Frage nach genau diesem Teil
+weggewischt. In der Liste liest er den Namen des ersten Programms. Der Platz gehört dazu, weil mancher jedes Teil `1001.nc`
+nennt und immer G54 nimmt: In der ersten Fassung stand hinter einer Zeile dann mehr als ein Teil. Was der Knopf nie tut: Er
+behauptet nicht, dass irgendwo Luft ist, er vergisst das Teil dieses Programms nicht, und weiß der Service nach einem
+Update nicht, was sonst noch dasteht, fragt er danach weiter.
 
 **Wie gut die Regel ist,** sagen drei nachgebildete Werkstätten, in denen allein Klötze entscheiden, ob etwas getroffen
 wird:

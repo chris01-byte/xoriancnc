@@ -92,7 +92,9 @@ und nennt das Programm, das dort war:
   mehr, bis dort wieder jemand fräst oder nullt.
 
 **„Stehen diese Teile noch auf dem Tisch?“** steht unter so einer Frage. Der Service kann nicht nachsehen, und deshalb
-nennt er jedes andere Teil, das er noch dort vermutet, mit Programm und Koordinatensystem:
+nennt er jedes andere Teil, das er noch dort vermutet: das Programm, das Koordinatensystem und wo auf dem Tisch es steht,
+etwa „vorn links“. Die Zahlen dahinter sind seine Mitte in Maschinenkoordinaten. So findet man das richtige auch, wenn
+jedes Programm `1001.nc` heißt.
 
 1. Ankreuzen, was noch dasteht. Meist ist das nichts.
 2. **„Keines davon ist mehr da“** eine Sekunde halten, oder **„Die anderen sind weg“**, wenn etwas angekreuzt ist.

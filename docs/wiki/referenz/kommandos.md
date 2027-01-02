@@ -420,8 +420,11 @@ Die Antwort trägt in `data`:
 | `findings[].message` | Text | Ein deutscher Satz für den Bediener. |
 | `findings[].line` | ganze Zahl ab 1 oder `null` | Zeile, die den Befund auslöst; null, wenn es keine einzelne ist. |
 | `other_parts` | Liste | Was der Service außer dem Teil dieses Programms noch auf dem Tisch vermutet, das Neueste zuerst. Leer, solange kein Befund von einem davon handelt. Was davon nicht mehr dasteht, vergisst er mit program.forget_parts. |
+| `other_parts[].number` | ganze Zahl ab 1 | So nennt es program.forget_parts. Gilt nur zusammen mit dieser check_id. |
 | `other_parts[].program` | Text oder `null` | Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat. |
 | `other_parts[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | Koordinatensystem für das Werkstück. |
+| `other_parts[].x_mm` | Zahl | Seine Mitte in X, in Maschinenkoordinaten, soweit der Service sie kennt: die Mitte dessen, was dort gefräst oder beim Nullen berührt ist. |
+| `other_parts[].y_mm` | Zahl | Und seine Mitte in Y. |
 | `axes` | Abschnitt oder `null` | Bereich je Achse; null, wenn die Vorschau nicht möglich war. |
 | `axes.x, y, z` | Abschnitt | Bereich, den eine Achse vom jetzigen Stand an fährt, in Maschinenkoordinaten der Achse. Anders als in der Vorschau ist die Werkzeuglänge eingerechnet. |
 | `axes.x, y, z.min_mm` | Zahl | Kleinster Wert, den das Programm anfährt. |
@@ -454,12 +457,10 @@ Diese Teile aus other_parts stehen nicht mehr auf dem Tisch. Der Service vergiss
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `check_id` | Text bis 64 Zeichen | ja | Kennung der Prüfung, die sie nennt. Ist sie überholt, folgt check_outdated. |
-| `parts` | Liste | ja | Die Teile, die weg sind, so wie other_parts sie nennt. Steht eines dort nicht, folgt invalid_params. |
-| `parts[].program` | Text oder `null` | ja | Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat. |
-| `parts[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | ja | Koordinatensystem für das Werkstück. |
+| `parts` | Liste aus: ganze Zahl ab 1 | ja | Die Nummern der Teile, die weg sind, aus other_parts. Steht eine dort nicht, folgt invalid_params. |
 
 ```json
-{"v": 1, "type": "command", "id": "<zufällig>", "action": "program.forget_parts", "params": {"check_id": "<aus program.check>", "parts": [{"program": "halter.ngc", "wcs": "g54"}]}}
+{"v": 1, "type": "command", "id": "<zufällig>", "action": "program.forget_parts", "params": {"check_id": "<aus program.check>", "parts": [1]}}
 ```
 
 ## `program.start`

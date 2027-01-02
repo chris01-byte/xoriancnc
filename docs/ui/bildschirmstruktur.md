@@ -120,8 +120,8 @@ Start.
 - **Was steckt?** nennt LinuxCNC das Werkzeug in der Spindel samt Länge. Weicht die Tabelle von dem ab, womit LinuxCNC
   rechnet, steht es über ihr.
 - **Frühere Teile** (ADR-0030): Fragt der Startdialog nach einem anderen Teil, steht darunter jedes, das der Service noch
-  auf dem Tisch vermutet, mit Programm und Nullpunktsystem. Vorgewählt ist nichts. Was noch dasteht, kreuzt man an, den
-  Rest vergisst er, wenn jemand die Taste eine Sekunde hält. Danach prüft er noch einmal.
+  auf dem Tisch vermutet, mit Programm, Nullpunktsystem und Platz auf dem Tisch. Vorgewählt ist nichts. Was noch dasteht,
+  kreuzt man an, den Rest vergisst er, wenn jemand die Taste eine Sekunde hält. Danach prüft er noch einmal.
 - **Bearbeiten** ändert immer das Original, geladen bleibt die Laufkopie. Ein Entwurf übersteht den Wechsel der Ansicht
   und das Neuladen der Seite (ADR-0044), die MDI-Zeile samt ihrem Verlauf nur den Wechsel. Über 20 000 Zeilen oder 1 MiB
   lässt sich ein Programm nur ansehen und laden: Jede Taste hielte den Browser zu lange an, und mit ihm „Stopp".

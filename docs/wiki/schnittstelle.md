@@ -112,8 +112,9 @@ Für einzelne Kommandos von der Kommandozeile gibt es ein fertiges Werkzeug:
    ([„Sicher anfahren“](programme.md#sicher-anfahren)). Die Antwort kann 25 s dauern und trägt in `data` die `check_id` und
    die Befunde. In `first_cut` steht, wohin `safe_approach` führt.
 4. Befunde mit `severity: "block"` sperren den Start. Solche mit `"confirm"` muss **ein Mensch** beurteilen.
-   In `other_parts` stehen dazu die Teile, die der Service noch auf dem Tisch vermutet. Sind welche davon weg, und das weiß
-   auch nur ein Mensch, nimmt `program.forget_parts` mit derselben `check_id` sie aus seinem Gedächtnis. Danach neu prüfen.
+   In `other_parts` stehen dazu die Teile, die der Service noch auf dem Tisch vermutet, jedes mit einer Nummer und seinem
+   Platz. Sind welche davon weg, und das weiß auch nur ein Mensch, nimmt `program.forget_parts` mit diesen Nummern und
+   derselben `check_id` sie aus seinem Gedächtnis. Danach neu prüfen.
 5. `program.start` mit `check_id`, derselben `mode` und den bestätigten Befunden in `confirmed`.
 
 Ob ein Entwurf überhaupt lesbar ist, sagt vorher `POST /api/v1/programs/teil.ngc/preview`, ohne etwas zu
