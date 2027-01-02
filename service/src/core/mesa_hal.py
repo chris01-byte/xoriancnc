@@ -89,6 +89,8 @@ class MesaHal:
         """Diese Eingänge zeigt der Maschinenprozess an: ihr Name und ihr Signal."""
         self.conditions: dict[str, str] = {"card": "xorian-card-ok"}
         """Ohne eine davon gibt die Freigabekette nicht frei: ihr Name und ihr Signal."""
+        self.silent: Final = "xorian-card-packets"
+        """Dieses Signal ist wahr, sobald die Karte nicht mehr antwortet."""
 
     def lines(
         self, tool_loads: Sequence[str], tool_gates: Mapping[str, int], tool_wires: Sequence[str]

@@ -15,6 +15,7 @@ import pytest
 
 from core.machine.offsets import Offsets, modes_of
 from core.machine.process import EXIT_CONTROL_FAILED, EXIT_NOT_READY, TICK_SECONDS
+from core.machine.release_chain import CARD_FAILED, CARD_SILENT
 from core.machine.release_proof import ReleaseProof, UnprovenChainError
 from core.state_machine import PROGRAM_START_CODES
 from core.tool_data import ToolData, ToolsInUse, tool_documents
@@ -194,23 +195,26 @@ def test_a_chain_that_ignores_a_fault_keeps_the_control_from_starting() -> None:
 
 
 @pytest.mark.parametrize("estop_chain_closed", [True, False])
-def test_a_card_that_gave_up_is_a_failure_of_the_control(estop_chain_closed: bool) -> None:
+@pytest.mark.parametrize("is_silent", [True, False])
+def test_a_card_that_gave_up_is_a_failure_of_the_control(
+    estop_chain_closed: bool, is_silent: bool
+) -> None:
     """# SAFETY: Ihre Pins bleiben stehen, wie sie waren. Da stand „Not-Aus-Kette: geschlossen“ und
-    „Antriebe: in Ordnung“, obwohl beides längst nicht mehr stimmte."""
+    „Antriebe: in Ordnung“, obwohl beides längst nicht mehr stimmte. Warum sie ausfiel, steht dabei:
+    Ein verspäteter Takt galt sonst als abgezogenes Kabel (B-421)."""
     bench = Bench()
     bench.chain.conditions = {"card": True, "drives": True}
     bench.ready().homed()
     bench.chain.conditions["card"] = False
+    bench.chain.card_is_silent = is_silent
     bench.chain.estop_chain_closed = estop_chain_closed
     shown = len(bench.sent("status"))
     beats = bench.chain.beats
 
     assert bench.run_until_exit() == EXIT_CONTROL_FAILED
 
-    assert bench.failure() == (
-        "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den "
-        "Klemmen und das Netzwerkkabel prüfen."
-    )
+    assert bench.failure() == (CARD_SILENT if is_silent else CARD_FAILED)
+    assert ("Netzwerkkabel" in CARD_SILENT, "Netzwerkkabel" in CARD_FAILED) == (True, False)
     assert (len(bench.sent("status")), bench.chain.beats) == (shown, beats)
 
 
@@ -230,7 +234,7 @@ def test_without_an_answer_of_the_card_the_control_never_becomes_ready() -> None
     bench.chain.conditions = {"card": False, "drives": True}
 
     assert bench.process.run(1) == EXIT_NOT_READY
-    assert "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht." in bench.failure()
+    assert CARD_FAILED in str(bench.failure())
 
 
 def test_switching_on_twice_touches_nothing_not_even_a_running_program() -> None:

@@ -10,8 +10,8 @@
     },
     "proof_id": {
       "type": "string",
-      "pattern": "^(card|cable|estop|switch\\.([xyz]\\.(min|max|home)|probe|toolsetter)|fault\\.([xyz]|spindle)|wire\\.[0-9]{1,2}|drive\\.[xyz]|rest\\.z|direction\\.[xyz]|scale\\.[xyz]|stop\\.[xyz]|reference\\.[xyz]|spindle\\.(cw|ccw))$",
-      "description": "Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum."
+      "pattern": "^(card|cable|estop|switch\\.([xyz]\\.(min|max|home)|probe|toolsetter)|fault\\.([xyz]|spindle)|wire\\.[0-9]{1,2}|drive\\.[xyz]|rest\\.z|direction\\.[xyz]|scale\\.[xyz]|stop\\.[xyz]\\.(min|max|home)|reference\\.[xyz]|spindle\\.(cw|ccw))$",
+      "description": "Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = mit der Achse langsam auf diesen Endschalter oder Referenzschalter gefahren; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum."
     },
     "person": {
       "type": "string",
@@ -22,11 +22,11 @@
     },
     "answer": {
       "enum": ["this_switch", "inverted", "compared", "as_shown", "reversed", "did_not_move", "right_way", "wrong_way", "did_not_turn"],
-      "description": "Was nur ein Mensch sieht. Bei switch.* und fault.*: this_switch = es war der verlangte, obwohl sich ein anderer Eingang gemeldet hat; inverted = er meldet sich, solange ihn niemand betätigt. Bei drive.*: compared = mit dem Datenblatt verglichen. Bei direction.*: as_shown = in Richtung des Pfeils; reversed = andersherum; did_not_move = gar nicht. Bei spindle.*: right_way = richtig herum; wrong_way = falsch herum; did_not_turn = gar nicht."
+      "description": "Was nur ein Mensch sieht. Bei switch.* und fault.*: this_switch = es war der verlangte, obwohl sich ein anderer Eingang gemeldet hat; inverted = er meldet sich, solange ihn niemand betätigt. Bei drive.*: compared = mit dem Datenblatt verglichen. Bei direction.*: as_shown = in Richtung des Pfeils; reversed = andersherum; did_not_move = gar nicht. Bei stop.*, wenn sich der Schalter des anderen Endes gemeldet hat: as_shown = die Achse fuhr wirklich in Richtung des Pfeils, also sitzt der Schalter am anderen Ende; reversed = sie fuhr andersherum, also stimmt ihre Drehrichtung doch nicht. Bei spindle.*: right_way = richtig herum; wrong_way = falsch herum; did_not_turn = gar nicht."
     },
     "step": {
-      "enum": ["unplug", "trip", "clear", "pull_wire", "reconnect", "pull_wires", "compare", "switch_on", "drive", "home", "stop_it", "run", "answer", "measure"],
-      "description": "Was jetzt zu tun ist. unplug = Netzwerkkabel der Karte abziehen; trip = auslösen, beim Not-Aus und bei Z ohne Strom den Not-Aus drücken; clear = loslassen, beim Not-Aus entriegeln; pull_wire = den Draht abziehen; reconnect = ihn wieder anklemmen; pull_wires = jeden Draht, der noch offen ist, einmal abziehen, in beliebiger Reihenfolge; compare = mit dem Datenblatt vergleichen; switch_on = Maschine einschalten; drive = Schritte im Einrichtbetrieb fahren; home = Referenzfahrt dieser Achse beginnen; stop_it = jetzt, während sie fährt, ihren Endschalter auslösen; run = die Spindel laufen lassen; answer = sagen, was zu sehen war; measure = den Messwert eingeben."
+      "enum": ["unplug", "trip", "clear", "pull_wire", "reconnect", "pull_wires", "compare", "switch_on", "drive", "home", "run", "answer", "measure"],
+      "description": "Was jetzt zu tun ist. unplug = Netzwerkkabel der Karte abziehen; trip = auslösen, beim Not-Aus und bei Z ohne Strom den Not-Aus drücken; clear = loslassen, beim Not-Aus entriegeln; pull_wire = den Draht abziehen, beim Not-Aus an dessen Hilfskontakt und nicht an der Karte; reconnect = ihn wieder anklemmen; pull_wires = jeden Draht, der noch offen ist, einmal abziehen, in beliebiger Reihenfolge; compare = mit dem Datenblatt vergleichen; switch_on = Maschine einschalten; drive = Schritte im Einrichtbetrieb fahren, bei stop.* so lange, bis sich der Schalter meldet; home = Referenzfahrt dieser Achse beginnen; run = die Spindel laufen lassen; answer = sagen, was zu sehen war; measure = den Messwert eingeben."
     },
     "running": {
       "type": "object",
@@ -40,8 +40,8 @@
         "by": { "$ref": "#/$defs/person" },
         "step": { "$ref": "#/$defs/step" },
         "tripped": { "type": ["boolean", "null"], "description": "Meldet sich der verlangte Eingang gerade? null, wenn es hier um keinen geht." },
-        "other_terminal": { "type": ["integer", "null"], "minimum": 0, "maximum": 31, "description": "Stattdessen hat sich dieser Eingang gemeldet. Mit commissioning.answer sagt der Bediener, ob es trotzdem der verlangte Schalter war." },
-        "moved_mm": { "type": ["number", "null"], "description": "So weit ist die Achse seit dem Beginn gefahren, mit Vorzeichen. null, wenn es hier um keine Fahrt geht." },
+        "other_terminal": { "type": ["integer", "null"], "minimum": 0, "maximum": 31, "description": "Stattdessen hat sich dieser Eingang gemeldet, und nur er. Mit commissioning.answer sagt der Bediener, ob es trotzdem der verlangte Schalter war. Melden sich mehrere, steht hier null und im Hinweis, welche." },
+        "moved_mm": { "type": ["number", "null"], "description": "So weit ist die Achse gefahren, mit Vorzeichen: bei direction.* und stop.* nur im letzten Schritt, denn nur den hat gerade jemand gesehen; bei scale.* seit dem Beginn. null, wenn es hier um keine Fahrt geht." },
         "hint": { "type": ["string", "null"], "description": "Was dabei aufgefallen ist, auf Deutsch." }
       },
       "required": ["page", "proof", "by", "step", "tripped", "other_terminal", "moved_mm", "hint"],
@@ -78,14 +78,14 @@
           "anyOf": [{ "$ref": "#/$defs/running" }, { "type": "null" }]
         },
         "required": { "type": "boolean", "description": "true an einer Karte: Ohne die Nachweise lässt sich die Maschine nicht einschalten. Im Simulator false." },
-        "directions_unproven": {
+        "unproven_axes": {
           "type": "array",
           "items": { "$ref": "common.schema.json#/$defs/axis" },
           "uniqueItems": true,
-          "description": "Von diesen Achsen weiß noch niemand, ob sie in die richtige Richtung fahren. axis.leave_limit fährt sie nur 1 mm. Im Simulator leer."
+          "description": "Bei diesen Achsen ist noch nicht nachgewiesen, wohin sie fahren und an welchem Ende jeder ihrer Endschalter sitzt. axis.leave_limit fährt sie nur 1 mm. Im Simulator leer."
         }
       },
-      "required": ["revision", "pages", "next", "running", "required", "directions_unproven"],
+      "required": ["revision", "pages", "next", "running", "required", "unproven_axes"],
       "additionalProperties": false
     },
     "page_state": { "enum": ["done", "open", "absent"] },
@@ -98,14 +98,16 @@
           "enum": ["open", "proven", "outdated", "skipped"],
           "description": "open = fehlt noch; proven = nachgewiesen; outdated = nachgewiesen, aber das Profil nennt inzwischen andere Werte; skipped = übergangen."
         },
+        "waits": { "type": "boolean", "description": "true: Mit diesem Profil ist er nicht mehr nachzuweisen. Eine Berichtigung wartet, und mit ihr hängt er von anderen Werten ab, etwa der Draht an einer Klemme, die danach eine andere Aufgabe hat. Auch eine Referenz wartet, wenn ihrer Achse so lange etwas fehlt. commissioning.begin ohne proof übergeht ihn." },
         "can_skip": { "type": "boolean", "description": "Lässt sich mit commissioning.skip übergehen." },
         "terminals": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 31 }, "description": "Eingänge, um die es geht." },
+        "side": { "enum": ["min", "max", null], "description": "An diesem Ende des Wegs sitzt der Schalter laut Profil: min = dorthin fährt die Achse nach minus, max = nach plus. null, wenn es um kein Ende geht." },
         "about": { "type": ["string", "null"], "description": "Was dazu im Profil steht oder sich daraus ergibt, auf Deutsch, etwa die Rechnung zu einem Antrieb." },
         "result": { "type": ["string", "null"], "description": "Was gesehen oder gemessen wurde, auf Deutsch, oder der Grund, aus dem jemand es übergangen hat." },
         "by": { "anyOf": [{ "$ref": "#/$defs/person" }, { "type": "null" }], "description": "null, wenn die Steuerung es selbst festgestellt hat oder es noch fehlt." },
         "at": { "type": ["string", "null"], "format": "date-time", "description": "ISO 8601, UTC." }
       },
-      "required": ["id", "page", "state", "can_skip", "terminals", "about", "result", "by", "at"],
+      "required": ["id", "page", "state", "waits", "can_skip", "terminals", "side", "about", "result", "by", "at"],
       "additionalProperties": false
     },
     "correction": {
@@ -128,17 +130,29 @@
         "revision": { "type": "integer", "minimum": 0 },
         "machine": { "type": "string", "minLength": 1, "description": "machine.name aus dem Profil. Zu ihr gehören die Nachweise." },
         "proofs": { "type": "array", "items": { "$ref": "#/$defs/proof" }, "description": "Alle Punkte dieser Maschine in der Reihenfolge, in der sie an der Reihe sind." },
-        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" }, "description": "Was sich bisher als falsch herausgestellt hat. Leer nach jedem Start der Steuerung." }
+        "corrections": { "type": "array", "items": { "$ref": "#/$defs/correction" }, "description": "Was sich bisher als falsch herausgestellt hat. Bleibt auch nach einem Neustart, bis im Profil andere Werte stehen oder jemand den Punkt neu beginnt." },
+        "spindle": { "$ref": "#/$defs/spindle_speeds" }
       },
-      "required": ["revision", "machine", "proofs", "corrections"],
+      "required": ["revision", "machine", "proofs", "corrections", "spindle"],
+      "additionalProperties": false
+    },
+    "spindle_speeds": {
+      "type": "object",
+      "description": "Womit die Spindel laut Profil laufen kann.",
+      "properties": {
+        "lowest_rpm": { "type": "number", "minimum": 0 },
+        "highest_rpm": { "type": "number", "exclusiveMinimum": 0 },
+        "is_fixed": { "type": "boolean", "description": "true: Die Steuerung kann sie nur ein- und ausschalten. Sie läuft sofort mit highest_rpm." }
+      },
+      "required": ["lowest_rpm", "highest_rpm", "is_fixed"],
       "additionalProperties": false
     },
     "params.begin": {
       "type": "object",
-      "description": "Ab jetzt achtet der Service auf die Signale dieser Seite. Bei switches und probes geht es danach von selbst zum nächsten offenen Punkt. Was vorher lief, endet ohne Ergebnis. Auf Nachweise achtet er nur für die Verbindung, von der das Kommando kam.",
+      "description": "Ab jetzt achtet der Service auf die Signale dieser Seite. Bei switches und probes geht es danach von selbst zum nächsten offenen Punkt. Was vorher lief, endet ohne Ergebnis. Solange etwas läuft, nimmt der Service begin, answer, skip, discard und end nur von der Verbindung an, die es begonnen hat, und mit ihr endet es. Auf den Seiten card, estop, switches und probes lehnt er so lange auch machine.enable und axis.leave_limit ab: Dort hat jemand die Hände in der Maschine.",
       "properties": {
         "page": { "$ref": "#/$defs/page" },
-        "proof": { "$ref": "#/$defs/proof_id", "description": "Damit beginnen. Ohne Angabe mit dem ersten, der noch fehlt. Ein schon nachgewiesener gilt weiter, bis er neu nachgewiesen ist. Bei scale.* heißt das Kommando: Die Messuhr steht jetzt auf null." },
+        "proof": { "$ref": "#/$defs/proof_id", "description": "Damit beginnen, und zwar von vorn: Was dazu bisher nachgewiesen, übergangen oder zu berichtigen war, gilt ab sofort nicht mehr. Ohne Angabe mit dem ersten, der noch fehlt und nicht auf eine Berichtigung wartet (waits). Bei scale.* heißt das Kommando: Die Messuhr steht jetzt auf null." },
         "by": { "$ref": "#/$defs/person" }
       },
       "required": ["page", "by"],
@@ -150,11 +164,15 @@
       "properties": {
         "proof": { "$ref": "#/$defs/proof_id" },
         "answer": { "$ref": "#/$defs/answer" },
+        "terminal": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Nur bei this_switch und dort Pflicht: other_terminal, so wie es dem Bediener angezeigt wurde. Hat sich inzwischen etwas anderes gemeldet, wird die Antwort abgelehnt." },
         "measured_mm": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Bei scale.* die Messuhr, ohne Vorzeichen; bei rest.z, wie weit Z gesunken ist." }
       },
       "required": ["proof"],
       "additionalProperties": false,
-      "oneOf": [{ "required": ["answer"] }, { "required": ["measured_mm"] }]
+      "oneOf": [{ "required": ["answer"] }, { "required": ["measured_mm"] }],
+      "if": { "properties": { "answer": { "const": "this_switch" } }, "required": ["answer"] },
+      "then": { "required": ["terminal"] },
+      "else": { "properties": { "terminal": false } }
     },
     "params.skip": {
       "type": "object",

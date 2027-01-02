@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.commissioning.proof import Correction, Fix, Proof
 from core.machine_notes import MachineNotes, Notes
 
 
@@ -37,6 +38,23 @@ def test_the_probe_may_still_be_in_as_long_as_nobody_knows_better(
     """# SAFETY: T99 steckt, und im neuen Profil ist T98 der Taster. Das erste „M3“ risse ihn ab
     (B-379)."""
     assert notes.maybe_in(probe, is_real=is_real) == expected
+
+
+def test_the_commissioning_outlives_a_restart() -> None:
+    """Ein Neustart warf jede Berichtigung weg, und niemand erfuhr davon (B-417)."""
+    at, basis = "2027-01-01T08:00:00.000Z", {"board": "7i76e", "switch": [1, "normally_closed"]}
+    fix = Fix("axes.x.switches.min.input", 2, 1, "Endschalter X minus: Eingang 2 statt 1.")
+    new = Fix("axes.z.holds_without_power", False, None, "Z sinkt ohne Strom ab.")
+    notes = Notes(
+        proofs={
+            "estop": Proof(at, "CB", "gesehen", {"input": 0}),
+            "fault.x": Proof(at, "CB", "geht nicht", {}, is_skipped=True),
+            "card": Proof(at, None, "läuft"),
+        },
+        corrections={"switch.x.min": Correction((fix,), basis), "rest.z": Correction((new,))},
+    )
+
+    assert Notes.from_text(notes.as_text()) == notes
 
 
 @pytest.mark.parametrize("damaged", [b"", b"{", b"[]", b'{"last_programs": 5}', b"\xff"])

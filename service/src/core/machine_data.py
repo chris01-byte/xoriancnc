@@ -14,7 +14,7 @@ import shutil
 import unicodedata
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Final
 
@@ -123,6 +123,8 @@ class MachineFacts:
     """Mit diesen Achswerten, ``None``, wenn das niemand festgehalten hat."""
     proofs: int = 0
     """So viele Nachweise der Inbetriebnahme gibt es (ADR-0042)."""
+    folder: Path | None = field(default=None, compare=False)
+    """Hier liegt das alles. Zwei Namen für einen Ordner sind dieselbe Maschine."""
 
     @property
     def is_new(self) -> bool:
@@ -154,7 +156,9 @@ def facts_about(machine: MachineIdentity, folder: Path) -> MachineFacts:
     with suppress(OSError):
         notes = Notes.from_text((folder / NOTES_FILE_NAME).read_bytes())
     measured, proofs = (None, 0) if notes is None else (notes.measured_with, len(notes.proofs))
-    return MachineFacts(machine.name, machine.is_simulated, tools, systems, measured, proofs)
+    return MachineFacts(
+        machine.name, machine.is_simulated, tools, systems, measured, proofs, folder
+    )
 
 
 def will_measure_otherwise(profile: MachineProfile, facts: MachineFacts) -> ProfileWarning | None:
@@ -177,12 +181,25 @@ def will_measure_otherwise(profile: MachineProfile, facts: MachineFacts) -> Prof
 
 
 def is_another_machine(new: MachineFacts, in_force: MachineFacts) -> ProfileWarning | None:
-    """Warne, wenn ein Profil bei null beginnt, obwohl an der bisherigen etwas eingerichtet ist.
+    """Warne, wenn ein Profil bei null beginnt, obwohl an der bisherigen etwas eingerichtet ist,
+    oder wenn es einen früheren Namen von ihr nennt.
 
     SAFETY: Whoever has only corrected its name would start from zero points at 0 and without a tool
-    (B-30). Only a human knows whether it is the same machine (``give_another_name``).
+    (B-30). Only a human knows whether it is the same machine (``give_another_name``). And whoever
+    gives its former name to a new one would find every switch of it proven already (B-432).
     """
-    if not new.is_new or in_force.is_new or new.is_simulated != in_force.is_simulated:
+    if new.is_simulated != in_force.is_simulated or in_force.is_new:
+        return None
+    if new.folder is not None and new.folder == in_force.folder and new.name != in_force.name:
+        return ProfileWarning(
+            "former_name",
+            "machine.name",
+            f"„{new.name}“ ist ein früherer Name der Maschine „{in_force.name}“. Es gelten "
+            "dieselben Nullpunkte, Werkzeuge und Nachweise. Ist es eine andere Maschine, braucht "
+            "sie einen eigenen Namen.",
+            in_force.name,
+        )
+    if not new.is_new:
         return None
     return ProfileWarning(
         "new_machine",

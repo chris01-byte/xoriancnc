@@ -217,6 +217,55 @@ def test_only_the_device_that_switched_it_on_moves_in_it() -> None:
     assert bench.x == 0.0
 
 
+def test_only_that_device_sends_her_on_a_long_way() -> None:
+    """# SAFETY: Ein zweites Gerät schickte alle Achsen auf die Referenzfahrt, während vor der
+    Maschine jemand einzelne Schritte fuhr (B-410)."""
+    bench = _in_setup()
+
+    answer = bench.request("axis.home", axis="all", owner="b")
+
+    assert (answer["status"], answer["reason"]) == ("rejected", "busy")
+    assert answer["message"] == "Ein anderes Gerät ist gerade im Einrichtbetrieb."
+    assert bench.activity == "setup" and "home" not in {call[0] for call in bench.machine.calls}
+    assert bench.request("axis.home", axis="all", owner=OWNER)["status"] == "accepted"
+
+
+def test_without_the_setup_mode_any_device_may_home() -> None:
+    bench = Bench().ready().enabled()
+
+    assert bench.request("axis.home", axis="all", owner="b")["status"] == "accepted"
+
+
+@pytest.mark.parametrize("is_gone", [True, False])
+def test_a_device_that_is_gone_before_it_is_on_leaves_it_off(is_gone: bool) -> None:
+    """# SAFETY: Die Verbindung riss, während LinuxCNC noch den Betrieb wechselte. Er blieb an, und
+    niemand stand mehr davor (B-432)."""
+    bench = Bench().ready().homed()
+    machine, at_once = bench.machine, bench.clock.on_sleep
+
+    def not_yet(_now: float) -> None:
+        machine.motion_mode = machine.TRAJ_MODE_TELEOP
+
+    bench.clock.on_sleep = not_yet
+    command = bench.send("setup.enter", owner=OWNER)
+    bench.run_for(0.2)
+    assert bench.activity != "setup"
+
+    assert bench.request("setup.leave", owner="b")["status"] == "accepted"
+    if is_gone:
+        bench.request("setup.leave", owner=OWNER)
+    bench.clock.on_sleep = at_once
+    machine.motion_mode = machine.TRAJ_MODE_FREE
+    bench.run_for(3.0)
+
+    if not is_gone:
+        assert bench.answer(command)["status"] == "accepted" and bench.activity == "setup"
+        return
+    assert bench.answer(command)["status"] == "rejected"
+    assert bench.activity == "idle" and _setup(bench) is None
+    assert bench.machine.motion_mode == bench.machine.TRAJ_MODE_TELEOP
+
+
 def test_a_lost_connection_ends_only_its_own() -> None:
     """# SAFETY: Sonst wartete er fünf Minuten auf den nächsten Druck, von wem auch immer."""
     bench = _in_setup()

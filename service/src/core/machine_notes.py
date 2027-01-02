@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, astuple, dataclass, field, replace
 from typing import Any, Final
 
-from core.commissioning.proof import Proof
+from core.commissioning.proof import Correction, Proof
 from core.texts import decimal_text
 from core.tool_data import ToolData
 from core.work_place import WorkPlaces
@@ -112,6 +112,8 @@ class Notes:
     """Womit Z genullt ist, das Neueste vorn."""
     proofs: Mapping[str, Proof] = field(default_factory=dict)
     """Was bei der Inbetriebnahme nachgewiesen ist (ADR-0042)."""
+    corrections: Mapping[str, Correction] = field(default_factory=dict)
+    """Und was sich dabei als falsch herausgestellt hat, je Punkt."""
     is_from_older: bool = False
     """Seit dem letzten Mal hat eine ältere Fassung gearbeitet, und es gilt, was sie hinterließ."""
 
@@ -174,6 +176,10 @@ class Notes:
             {
                 str(name): Proof.from_document(proof)
                 for name, proof in document.get("proofs", {}).items()
+            },
+            {
+                str(name): Correction.from_document(correction)
+                for name, correction in document.get("corrections", {}).items()
             },
             document.get("is_from_older") is True,
         )

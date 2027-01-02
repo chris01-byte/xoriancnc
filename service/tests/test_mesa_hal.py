@@ -232,6 +232,8 @@ def test_without_any_fault_input_the_chain_does_not_wait_for_one(tmp_path: Path)
     assert not any("drives" in line for line in wiring.lines if not line.startswith("#"))
     ini = wiring.generated.ini_path.read_text(encoding="utf-8")
     assert "CONDITION = card xorian-card-ok" in ini
+    # Nur das heißt „sie antwortet nicht mehr“. Watchdog und fehlende 24 V sind etwas anderes.
+    assert "CARD_SILENT = xorian-card-packets" in ini
     assert "CONDITION = drives" not in ini
 
 

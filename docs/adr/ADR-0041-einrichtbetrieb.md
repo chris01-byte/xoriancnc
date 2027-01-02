@@ -35,7 +35,11 @@ nächsten ab und merkt ihn sich nicht.
 
 - nach fünf Minuten ohne Schritt,
 - mit jeder Referenzfahrt, mit „Stopp“ und mit dem Ausschalten,
-- wenn die Verbindung abreißt, von der er kam. Nur sie kann darin fahren.
+- wenn die Verbindung abreißt, von der er kam. Auch dann, wenn sie schon weg ist, bevor er angeht.
+
+**Er gehört dem Gerät, das ihn eingeschaltet hat.** SAFETY: Nur von dort fahren Schritte, und auch eine Referenzfahrt
+beginnt nur dort. Jemand an einem zweiten Bildschirm sieht nicht, dass gerade eine Hand an der Maschine ist. Stopp und
+Ausschalten gehen von überall.
 
 **Alles andere wirkt wie immer:** Endschalter, Not-Aus, Freigabekette und der Taster, der gegen etwas drückt. Waren die
 Achsen vorher referenziert, bleiben sie es, denn LinuxCNC zählt weiter mit.

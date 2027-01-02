@@ -11,14 +11,14 @@ from typing import Any, cast
 
 import pytest
 
-from api.schemas import ApiSchemaValidator
+from api.schemas import ApiSchemaValidator, SchemaValidationError
 from config.inputs import uses_by_input
 from config.profile import MachineProfile
 from core.commands import MachineCommandService
 from core.commissioning.items import PAGES, items_of
 from core.commissioning.proof import Proof
 from core.machine.control import Answer
-from core.machine.release_chain import CARD_FAILED
+from core.machine.release_chain import CARD_FAILED, CARD_SILENT
 from core.state_machine import Activity
 from core.tool_data import AbortedChange
 from tests.fakes import (
@@ -32,6 +32,22 @@ from tests.fakes import (
 from tests.mesa_profiles import closed, load, probe, toolsetter
 
 PARKING = {"x_mm": 380, "y_mm": 20, "z_mm": -95, "max_tool_mm": 30}
+
+
+class _Ticks:
+    """Eine Uhr, die mit jedem Blick des Service um 0,1 s weitergeht."""
+
+    def __init__(self) -> None:
+        self._now = 1000.0
+
+    def monotonic(self) -> float:
+        self._now += 0.1
+        return self._now
+
+
+@pytest.fixture(autouse=True)
+def _ticks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("core.setup_commands.time", _Ticks())
 
 
 def _at_a_card(
@@ -133,7 +149,8 @@ def test_a_referenced_axis_knows_her_end_also_there(x: float, homed: bool, goes:
         ("machine.enable", {}, "off", "drives"),
         ("axis.leave_limit", {"axis": "x", "direction": "plus"}, "off", "drives"),
         ("setup.enter", {}, "idle", "direction"),
-        ("axis.home", {"axis": "all"}, "idle", "scale"),
+        # Mit einer Referenz fährt sie weit und schnell, also erst nach Seite 7.
+        ("axis.home", {"axis": "all"}, "idle", "spindle"),
     ],
 )
 def test_what_moves_a_mill_needs_its_proofs(
@@ -160,11 +177,14 @@ def test_switching_off_never_asks_for_a_proof(tmp_path: Path) -> None:
     assert control.names == ["machine.disable", "program.stop"]
 
 
-@pytest.mark.parametrize(("before", "is_proven"), [("direction", False), ("scale", True)])
+@pytest.mark.parametrize(
+    ("before", "is_proven"), [("direction", False), ("homing", False), ("spindle", True)]
+)
 def test_an_axis_of_unknown_direction_feels_her_way(
     tmp_path: Path, before: str, is_proven: bool
 ) -> None:
-    """# SAFETY: „Weg vom Schalter“ kann dann auch weiter darauf heißen."""
+    """# SAFETY: „Weg vom Schalter“ kann dann auch weiter darauf heißen, auch wenn nur die beiden
+    Endschalter verwechselt sind (B-405)."""
     control, service, _ = _at_a_card(tmp_path, before=before, activity="off")
 
     _run(service, "axis.leave_limit", axis="x", direction="plus")
@@ -174,8 +194,93 @@ def test_an_axis_of_unknown_direction_feels_her_way(
         "axis.leave_limit",
         {"axis": "x", "direction": "plus", "is_proven": is_proven},
     )
-    unproven = _commissioning(service)["directions_unproven"]
+    unproven = _commissioning(service)["unproven_axes"]
     assert unproven == ([] if is_proven else ["x", "y", "z"])
+
+
+@pytest.mark.parametrize("client", ["ui", "kiosk"])
+@pytest.mark.parametrize(
+    ("action", "params"),
+    [("machine.enable", {}), ("axis.leave_limit", {"axis": "x", "direction": "plus"})],
+)
+def test_nobody_switches_on_while_somebody_reaches_in(
+    tmp_path: Path, action: str, params: dict[str, object], client: str
+) -> None:
+    """# SAFETY: A sollte einen Endschalter betätigen, B schaltete ein und fuhr los. Bei A
+    verschwand nur der Auftrag (B-410)."""
+    control, service, _ = _at_a_card(tmp_path, before="probes", activity="off")
+    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="CB")
+
+    answer = _run(service, action, client, **params)
+    assert (answer["reason"], control.names) == ("busy", [])
+    assert "Gerade prüft CB die Seite „Schalter“" in answer["message"]
+    assert _commissioning(service)["running"] is not None
+
+    _run(service, "commissioning.end")
+    # Den angezweifelten Punkt zeigt er neu, und danach geht es wieder.
+    assert _run(service, action, client, **params)["reason"] == "not_available"
+    _run(service, "commissioning.begin", page="switches", by="CB")
+    for current in (False, True):
+        cast(Any, control.terminals)[1]["current"] = current
+        _look(service)
+    assert _commissioning(service)["running"] is None
+    assert _run(service, action, client, **params)["status"] == "accepted"
+
+
+def test_nobody_reaches_in_while_it_switches_on(tmp_path: Path) -> None:
+    """# SAFETY: Das Einschalten dauert ein paar Sekunden, und so lange steht im Status noch
+    „aus“."""
+    control, service, _ = _at_a_card(tmp_path, before="probes", activity="off")
+    begin = {"page": "switches", "proof": "switch.x.min", "by": "CB"}
+
+    async def scenario() -> tuple[dict[str, Any], dict[str, Any]]:
+        control.silent = {"machine.enable"}
+        enabling = asyncio.ensure_future(execute(service, "machine.enable"))
+        await asyncio.sleep(0)
+        meanwhile = await execute(service, "commissioning.begin", begin, "kiosk")
+        control.open[0].set_result(Answer())
+        await enabling
+        return meanwhile, await execute(service, "commissioning.begin", begin, "kiosk")
+
+    meanwhile, later = asyncio.run(scenario())
+
+    assert meanwhile["reason"] == "busy" and "führt gerade noch etwas aus" in meanwhile["message"]
+    assert later["status"] == "accepted"
+
+
+def test_a_page_waits_until_the_last_step_has_ended(tmp_path: Path) -> None:
+    """# SAFETY: Die Messuhr stünde nicht still, während sie jemand auf null stellt."""
+    control, service, _ = _at_a_card(tmp_path, before="direction", activity="setup")
+    control.occupied = True
+
+    answer = _run(service, "commissioning.begin", page="direction", by="CB")
+
+    assert answer["reason"] == "busy" and _commissioning(service)["running"] is None
+
+
+def test_another_device_neither_answers_nor_ends(tmp_path: Path) -> None:
+    """# SAFETY: Seine Antworten zählten als Nachweis unter dem Namen von dem, der begonnen hat
+    (B-410)."""
+    _, service, _ = _at_a_card(tmp_path, before="switches", activity="off")
+    _run(service, "commissioning.begin", page="switches", by="CB")
+    others: tuple[tuple[str, dict[str, object]], ...] = (
+        ("commissioning.begin", {"page": "switches", "by": "XY"}),
+        ("commissioning.answer", {"proof": "switch.x.min", "answer": "inverted"}),
+        ("commissioning.skip", {"proof": "fault.x", "by": "XY", "reason": "eilig"}),
+        ("commissioning.discard", {"proof": "estop"}),
+        ("commissioning.end", {}),
+    )
+
+    for action, params in others:
+        answer = _run(service, action, "kiosk", **params)
+        assert answer["reason"] == "busy" and "Gerade prüft CB" in answer["message"]
+
+    assert _commissioning(service)["running"]["by"] == "CB"
+    assert _commissioning(service)["pages"]["estop"] == "done"
+    # Geht seine Verbindung verloren, ist die Seite wieder frei.
+    asyncio.run(service.client_disconnected("ui"))
+    answer = _run(service, "commissioning.begin", "kiosk", page="switches", by="XY")
+    assert answer["status"] == "accepted", answer
 
 
 @pytest.mark.parametrize(
@@ -270,8 +375,15 @@ def test_the_spindle_is_tried_within_her_limits(tmp_path: Path) -> None:
 
 
 def test_a_spindle_behind_a_relay_has_one_speed(tmp_path: Path) -> None:
+    """# SAFETY: 1000 verlangt, und sie lief mit 24000 los (B-413)."""
     control, service, _ = _at_a_card(tmp_path, spindle__output="on_off", spindle__rpm_max=18000)
-    _run(service, "spindle.try", direction="cw", rpm=1)
+    speeds = {"lowest_rpm": 0.0, "highest_rpm": 18000.0, "is_fixed": True}
+    assert _run(service, "commissioning.get")["data"]["spindle"] == speeds
+
+    answer = _run(service, "spindle.try", direction="cw", rpm=1000)
+    assert (answer["reason"], control.names) == ("limit_violation", [])
+    assert "Sie läuft immer mit 18000 U/min." in answer["message"]
+    _run(service, "spindle.try", direction="cw", rpm=speeds["highest_rpm"])
 
     assert control.requests[0][1]["rpm"] == 18000.0
 
@@ -302,7 +414,7 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
         validate_snapshot(service.snapshot())
         terminals[0]["current"] = not terminals[0]["current"]
         control.estop_closed = bool(terminals[0]["current"])
-        _look(service)
+        _look(service, 7)
 
     assert steps == ["trip", "clear", "pull_wire", "reconnect"]
     summary = _commissioning(service)
@@ -322,16 +434,21 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
     assert _commissioning(again)["pages"]["estop"] == "done"
 
 
-def test_the_failure_of_the_card_is_a_proof_too(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("cause", "is_proven"), [(CARD_SILENT, True), (CARD_FAILED, False)])
+def test_the_failure_of_the_card_is_a_proof_too(
+    tmp_path: Path, cause: str, is_proven: bool
+) -> None:
+    """# SAFETY: Aber nur, wenn sie nicht mehr antwortet. Löst ihr Watchdog aus, steckt das Kabel,
+    und der Takt kam zu spät (B-421)."""
     control, service, _ = _at_a_card(tmp_path, before="card", activity="off")
     _look(service)
     _run(service, "commissioning.begin", page="card", by="CB")
 
-    control.fail(CARD_FAILED)
+    control.fail(cause)
     _look(service)
 
-    assert control.notes.now.proofs["cable"].by == "CB"
-    assert _commissioning(service)["pages"]["card"] == "done"
+    assert ("cable" in control.notes.now.proofs) is is_proven
+    assert _commissioning(service)["pages"]["card"] == ("done" if is_proven else "open")
 
 
 def test_a_page_begins_only_with_a_ready_control(tmp_path: Path) -> None:
@@ -365,6 +482,47 @@ def test_answers_come_back_through_the_contract(tmp_path: Path) -> None:
             "text": "Achse X fährt künftig andersherum.",
         }
     ]
+
+
+def test_the_right_terminal_comes_with_its_number(tmp_path: Path) -> None:
+    """Der Vertrag verlangt sie, und gespeichert ist die Berichtigung bei der Maschine."""
+    feelers = {"probe": probe(closed(15)), "toolsetter": toolsetter(closed(16))}
+    control, service, profile = _at_a_card(tmp_path, before="switches", activity="off", **feelers)
+    _run(service, "commissioning.begin", page="switches", by="CB")
+    for current in (False, True):
+        cast(Any, control.terminals)[2]["current"] = current
+        _look(service)
+    validate_snapshot(service.snapshot())
+    assert _commissioning(service)["running"]["other_terminal"] == 2
+    answer = {"proof": "switch.x.min", "answer": "this_switch"}
+
+    assert _run(service, "commissioning.answer", **answer, terminal=3)["reason"] == "not_available"
+    assert _run(service, "commissioning.answer", **answer, terminal=2)["status"] == "accepted"
+
+    again = command_service(control, profile, proven=False)
+    document = _run(again, "commissioning.get")["data"]
+    ApiSchemaValidator().validate_commissioning(document)
+    assert [fix["value"] for fix in document["corrections"]] == [2]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"answer": "this_switch"},
+        {"answer": "inverted", "terminal": 2},
+        {"measured_mm": 1, "terminal": 2},
+    ],
+)
+def test_a_terminal_belongs_to_one_answer_only(params: dict[str, object]) -> None:
+    command = {
+        "v": 1,
+        "type": "command",
+        "id": "1",
+        "action": "commissioning.answer",
+        "params": {"proof": "switch.x.min", **params},
+    }
+    with pytest.raises(SchemaValidationError):
+        ApiSchemaValidator().validate_command_request(command)
 
 
 def test_skipping_and_repeating(tmp_path: Path) -> None:

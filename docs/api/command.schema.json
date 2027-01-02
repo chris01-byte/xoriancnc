@@ -371,7 +371,7 @@
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
         "direction": {
           "enum": ["plus", "minus"],
-          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder hat noch niemand nachgewiesen, dass sie in die richtige Richtung fährt (commissioning.directions_unproven), weiß nur der Bediener die Richtung, und sie fährt 1 mm."
+          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder ist noch nicht nachgewiesen, wohin die Achse fährt und wo ihre Endschalter sitzen (commissioning.unproven_axes), weiß nur der Bediener die Richtung, und sie fährt 1 mm."
         }
       },
       "required": ["axis", "direction"],
@@ -428,7 +428,7 @@
       "description": "Lässt die Spindel zur Probe laufen, ohne Werkzeug: nach dem Hochlauf noch 5 s, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.",
       "properties": {
         "direction": { "enum": ["cw", "ccw"], "description": "cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4." },
-        "rpm": { "type": "number", "exclusiveMinimum": 0, "description": "Drehzahl in U/min, im Bereich aus dem Profil." }
+        "rpm": { "type": "number", "exclusiveMinimum": 0, "description": "Drehzahl in U/min, im Bereich aus dem Profil. Kann die Steuerung die Spindel nur ein- und ausschalten, genau deren Drehzahl (commissioning.get, spindle.highest_rpm)." }
       },
       "required": ["direction", "rpm"],
       "additionalProperties": false

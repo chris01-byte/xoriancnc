@@ -510,6 +510,7 @@ def _card_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
                 "anderen Achsen fahren weiter. Das verdirbt das Teil oder bricht das Werkzeug.",
             )
     yield from _sinking_warnings(profile)
+    yield from _parking_warnings(profile)
     yield from _spindle_warnings(profile)
     yield from _contact_warnings(profile)
 
@@ -542,6 +543,24 @@ def _sinking_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
             "Motor sie fest, solange der Antrieb Strom hat. Ob sie absinkt, misst die "
             "Inbetriebnahme.",
             str(z.drive.enable.output),
+        )
+
+
+def _parking_warnings(profile: MachineProfile) -> Iterator[ProfileWarning]:
+    """Sage, worauf es ankommt, wenn beim Parken ein Werkzeug stecken darf.
+
+    SAFETY: The height of the place is that of the empty spindle. A tool table measured against
+    something else, such as the first tool, calls a long tool short (B-406).
+    """
+    parking = profile.parking
+    if parking is not None and parking.max_tool_mm > 0.0:
+        yield ProfileWarning(
+            "parking_with_tool",
+            "parking.max_tool_mm",
+            "Beim Parken darf ein Werkzeug stecken. Das geht nur gut, wenn jede Länge in der "
+            "Werkzeugtabelle ab der Nase der leeren Spindel gemessen ist. Sonst hält die Steuerung "
+            "ein langes für kurz und fährt es auf den Tisch.",
+            f"{parking.max_tool_mm:g}",
         )
 
 

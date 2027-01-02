@@ -29,16 +29,17 @@ Der Service sieht zu. Fertig ist ein Punkt erst, wenn er das Signal wirklich ges
 | Seite | Punkt | Nachweis |
 |---|---|---|
 | 1 Karte | Karte | Die Steuerung läuft mit ihr. Ihr Treiber findet nur die Klemmen der Karte aus dem Profil |
-| | Netzwerkkabel | Es wird abgezogen, und die Steuerung fällt mit dieser Ursache aus |
-| 2 Not-Aus | Not-Aus | Gedrückt, entriegelt, Draht abgezogen, angeklemmt: alle vier Wechsel gesehen |
-| 3 Schalter | jeder End- und Referenzschalter | Verlangt ist genau dieser, und genau sein Eingang meldet sich und wird wieder frei |
+| | Netzwerkkabel | Es wird abgezogen, und die Steuerung fällt aus, weil die Karte nicht mehr antwortet. Ein Takt, der zu spät kam, oder fehlender Strom an den Klemmen zählt nicht |
+| 2 Not-Aus | Not-Aus | Gedrückt, entriegelt, Draht an seinem Hilfskontakt abgezogen, angeklemmt: alle vier Wechsel gesehen. Beim Abziehen meldet sich nur sein Eingang, sonst könnte es auch ein Antrieb sein, dem er den Strom nimmt |
+| 3 Schalter | jeder End- und Referenzschalter | Verlangt ist genau dieser, und nur sein Eingang meldet sich und wird wieder frei. Melden sich zwei zugleich, zählt keiner |
 | | jede Störungsmeldung | ebenso |
 | | jeder Draht an einem Öffner | Abgezogen meldet sich der Eingang, angeklemmt ist er wieder frei |
 | 4 Antriebe | jeder Antrieb | Die Rechnung geht auf, und jemand hat die Zeiten mit dem Datenblatt verglichen |
-| | Z ohne Strom | Eingeschaltet, den Not-Aus zehn Sekunden lang gedrückt, und jemand nennt, wie weit Z gesunken ist. Nur auszuschalten bewiese nichts: Ohne Ausgang für die Freigabe hat der Motor dann weiter Strom |
-| 5 Drehrichtung | jede Achse | Ein Schritt im Einrichtbetrieb ist gefahren, und jemand sagt, wohin |
-| 6 Maßstab | jede Achse | Mindestens 5 mm gefahren, und die Messuhr weicht um weniger als 0,5 % ab |
-| 7 Referenzfahrt | Halt am Endschalter | Während die Achse ihre Referenz sucht, löst jemand ihn aus, und sie steht |
+| | Z ohne Strom | Eingeschaltet, den Not-Aus 30 Sekunden lang gedrückt, und jemand nennt, wie weit Z gesunken ist. Alles, was zu sehen ist, zählt. Nur auszuschalten bewiese nichts: Ohne Ausgang für die Freigabe hat der Motor dann weiter Strom. Steht im Profil das Gegenteil, gilt der Nachweis erst mit dem berichtigten |
+| 5 Drehrichtung | jede Achse | Ein Schritt im Einrichtbetrieb ist gefahren, und jemand sagt, wohin. Gefragt ist immer nur nach dem letzten, denn nur den hat gerade jemand gesehen |
+| 6 Maßstab | jede Achse | Nach 2 mm Vorlauf mindestens 5 mm in derselben Richtung gefahren, und die Messuhr weicht um weniger als 0,5 % ab |
+| 7 Referenzfahrt | jeder Endschalter | Die Achse fährt im Einrichtbetrieb Schritt für Schritt auf ihn. Er meldet sich, während sie in seine Richtung fährt, und die Maschine geht aus |
+| | jeder Referenzschalter, der nicht zugleich Endschalter ist | ebenso, in der Richtung, in der die Achse ihn sucht. Die Maschine bleibt dabei an |
 | | Referenz | Die Achse hat ihren Schalter gefunden, und er ist danach wieder frei |
 | 8 Spindel | jede Drehrichtung | Sie lief, „Drehzahl erreicht“ kam und ging, und jemand sagt, wie herum |
 | 9 Taster | Taster, Messtaster | wie ein Schalter |
@@ -50,6 +51,16 @@ Seine Antwort zählt aber nur, wenn vorher wirklich etwas gefahren ist.
 
 **Jeder Nachweis hält Datum, Name und Messwert fest.** Sie liegen bei den Daten der Maschine und stehen im Protokoll.
 
+**An welchem Ende ein Schalter sitzt, zeigt erst die Achse.** SAFETY: Wer „Endschalter X minus“ liest und den falschen
+drückt, bekommt auf Seite 3 trotzdem ein grünes Ergebnis. Vom Endschalter weg führe die Achse danach tiefer hinein. Darum
+nennt der Bildschirm das Ende in Worten, und auf Seite 7 fährt jede Achse selbst darauf. Meldet sich dabei der Schalter
+des anderen Endes, widersprechen sich zwei Antworten: wohin sie fährt und wo der Schalter sitzt. Dann fragt der Service
+noch einmal nach der Fahrt, und erst daraus folgt, was zu berichtigen ist. Eine Hand am Schalter, während die Achse
+sucht, verlangt er nirgends.
+
+**Wer einen Punkt noch einmal prüft, hat ihn angezweifelt.** SAFETY: Mit „Noch einmal“ gilt das bisherige Ergebnis sofort
+nicht mehr, auch wenn die neue Prüfung abgebrochen wird. Sonst bliebe nach dem Umklemmen alles grün und freigegeben.
+
 ### Die Reihenfolge ist verbindlich
 
 Eine Seite geht erst auf, wenn alle davor fertig sind. SAFETY: Das prüft der Service und nicht der Bildschirm. An einer
@@ -59,22 +70,32 @@ Karte hängt daran auch, was sonst geht:
 |---|---|
 | Maschine einschalten | Seite 1 bis 3: Karte, Not-Aus und jeder Schalter |
 | Einrichtbetrieb | dazu Seite 4 |
-| Referenzfahrt einer Achse, die ihren Schalter sucht | ihre Drehrichtung |
+| Referenz einer Achse, auch von Hand | dazu von dieser Achse: Drehrichtung, Maßstab und alle ihre Schalter angefahren. Erst mit der Referenz fährt sie weit und schnell |
 | Programm starten | fehlt auf Seite 1 bis 8 noch etwas, fragt der Startdialog jedes Mal |
 
-Vom Endschalter wegfahren geht auch vorher, sobald sich die Maschine einschalten lässt, ohne nachgewiesene Drehrichtung
-aber nur 1 mm. Läuft ein Antrieb verkehrt herum, führt diese Richtung weiter auf den Schalter, und die andere lässt
-LinuxCNC dort nicht zu. Dann hilft nur, die Achse stromlos von Hand wegzudrehen. Deshalb beginnt die Seite
-„Drehrichtung“ mit der Achse in der Mitte ihres Wegs.
+Vom Endschalter wegfahren geht auch vorher, sobald sich die Maschine einschalten lässt. Solange Drehrichtung und Enden
+einer Achse nicht nachgewiesen sind, fährt sie dabei aber nur 1 mm. Läuft ein Antrieb verkehrt herum oder sitzt der
+Schalter am anderen Ende, führt diese Richtung weiter auf den Schalter, und die andere lässt LinuxCNC dort nicht zu. Dann
+hilft nur, die Achse stromlos von Hand wegzudrehen. Deshalb beginnt die Seite „Drehrichtung“ mit der Achse in der Mitte
+ihres Wegs.
 
-**Übergehen** lässt sich, was an mancher Maschine nicht geht, etwa eine Störungsmeldung, die sich nicht auslösen lässt,
-oder ein gelöteter Draht. Name und Grund stehen danach im Protokoll. Nicht übergehen lassen sich Not-Aus, Schalter,
-Antriebe, Drehrichtung, Maßstab und Referenz.
+**Übergehen** lässt sich, was an mancher Maschine nicht geht, etwa eine Störungsmeldung, die sich nicht auslösen lässt, ein
+gelöteter Draht oder der untere Endschalter einer Z-Achse mit Bremse, die niemand von Hand bewegen kann. Name und Grund
+stehen danach im Protokoll. Nicht übergehen lassen sich Not-Aus, Schalter, Antriebe, Drehrichtung, Maßstab und Referenz.
+
+### Solange jemand prüft, gehört die Prüfung seinem Gerät
+
+SAFETY: Auf den Seiten 1 bis 3 und 9 hat jemand die Hände in der Maschine, weil der Bildschirm es verlangt. So lange
+schaltet niemand ein, auch er selbst nicht, bevor er „Prüfen beenden“ gedrückt hat. Antworten, übergehen und beenden darf
+nur das Gerät, das begonnen hat. Geht seine Verbindung verloren, endet die Prüfung. Im Einrichtbetrieb fährt auch eine
+Referenzfahrt nur, wer ihn eingeschaltet hat.
 
 ### Ein Nachweis gilt für die Werte, mit denen er entstand
 
 Zu jedem ist festgehalten, wovon er abhängt, beim Schalter etwa Karte, Eingang und Kontakt. Nennt das Profil etwas anderes,
 ist er veraltet und muss neu erbracht werden. Ein anderer Vorschub ändert daran nichts.
+
+Z ohne Strom hält auch fest, was herauskam. Solange das Profil das Gegenteil behauptet, warnt niemand vor dem Absinken.
 
 Zugeordnet sind Nachweise der Maschine, also ihrem Namen, und nicht dem Profil. Wer im Profil nur eine Geschwindigkeit
 ändert, beginnt nicht von vorn.
@@ -82,11 +103,17 @@ Zugeordnet sind Nachweise der Maschine, also ihrem Namen, und nicht dem Profil. 
 ### Stimmt etwas nicht, berichtigt es ein neues Profil
 
 Meldet sich ein anderer Eingang, fährt die Achse andersherum oder stimmt der Maßstab nicht, kennt der Service den richtigen
-Wert. Er sammelt diese Berichtigungen, und auf einen Druck entsteht daraus ein neuer Entwurf, der denselben Weg geht wie
-jeder andere: prüfen, Warnungen bestätigen, aktivieren. Das bisherige Profil bleibt, wie es ist. Warnungen, die für das
+Wert. Er sammelt diese Berichtigungen bei den Daten der Maschine, und die Prüfung geht mit dem nächsten Punkt weiter. Was
+ohne sie nicht mehr gelingt, wartet so lange und wird nicht verlangt: der Draht an einer Klemme, die gleich eine andere
+Aufgabe bekommt, oder die Referenz einer Achse, deren Enden vertauscht sind. Auf einen Druck entsteht daraus ein neuer
+Entwurf, der denselben Weg geht wie jeder andere: prüfen, Warnungen bestätigen, aktivieren. Das bisherige Profil bleibt, wie es ist. Warnungen, die für das
 geltende Profil schon bestätigt sind, kreuzt der Bildschirm nicht noch einmal einzeln an, er zählt sie auf.
 
 Dafür liest der Maschinenprozess **jede** Eingangsklemme der Karte, auch die unbenutzten. Die Diagnose zeigt sie.
+
+Einen Eingang schlägt der Service nur vor, wenn sich genau einer gemeldet hat. SAFETY: Ein Not-Aus nimmt den Antrieben den
+Strom, und dann fallen auch ihre Störungsmeldungen ab. Welcher Eingang der des Not-Aus ist, zeigt nur sein Draht. Mit der
+Antwort nennt der Bildschirm die Nummer, die er gezeigt hat. Gilt sie nicht mehr, lehnt der Service ab.
 
 ### Das Profil ändert der Service
 
@@ -109,9 +136,11 @@ anderes wählt.
 
 Ein Test im Browser (`ui/browser-tests/card.spec.ts`) spielt jemanden ohne Codekenntnis: Er trägt ein, was in Schaltplan
 und Datenblatt steht, und tut danach nur, was der Bildschirm verlangt. Darunter laufen der echte Service und das echte
-LinuxCNC, nachgebildet sind nur die Karte und die Maschine daran (`service/tests/hal/card_mill.py`). Dort sind zwei Drähte
-vertauscht, eine Achse läuft verkehrt herum, und eine fährt zu weit. Der Test wartet auch: Ohne ein echtes Signal geht es
-nicht weiter.
+LinuxCNC, nachgebildet sind nur die Karte und die Maschine daran (`service/tests/hal/card_mill.py`). Dort hängt der
+Not-Aus an einer anderen Klemme als im Plan und nimmt auch den Antrieben den Strom, zwei Drähte sind vertauscht, eine Achse
+läuft verkehrt herum, und eine fährt zu weit. Am Anfang steht dieser Jemand hinter der Maschine und verwechselt die beiden
+Enden von X, bis die Achse selbst auf ihren Schalter fährt. Am Ende steht alles davon richtig im Profil und sonst nichts
+anders. Der Test wartet auch: Ohne ein echtes Signal geht es nicht weiter.
 
 ## Was die Inbetriebnahme nicht weiß
 

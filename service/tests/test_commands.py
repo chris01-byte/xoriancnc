@@ -73,7 +73,7 @@ def test_an_axis_leaves_a_tripped_home_switch_only_when_confirmed(
     if refused_for is None:
         assert response["status"] == "accepted"
         # Der Maschinenprozess hält jede andere Achse an, deren Schalter erst später auslöst.
-        assert control.requests == [("axis.home", params)]
+        assert control.requests == [("axis.home", {**params, "owner": "ui"})]
     else:
         assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
         assert f"Achse {refused_for} ist schon ausgelöst" in str(response["message"])
@@ -121,7 +121,7 @@ def test_an_axis_without_a_home_switch_counts_only_where_somebody_put_her(
     if accepted:
         assert response["status"] == "accepted"
         # Der Maschinenprozess kennt keine Marke. Er setzt sie sofort.
-        assert control.requests == [("axis.home", {"axis": params["axis"]})]
+        assert control.requests == [("axis.home", {"axis": params["axis"], "owner": "ui"})]
     else:
         assert (response["status"], response["reason"]) == ("rejected", "confirmation_required")
         assert "Achse Y referenziert von Hand. Steht sie an ihrer Marke?" in str(
@@ -185,7 +185,7 @@ def test_no_axis_homes_into_what_presses_already(
     response = asyncio.run(execute(command_service(control, profile), "axis.home", seen))
     assert response["status"] == "accepted"
     # Der Maschinenprozess weiß davon nichts. Er fährt einfach.
-    assert control.requests == [("axis.home", {"axis": params["axis"]})]
+    assert control.requests == [("axis.home", {"axis": params["axis"], "owner": "ui"})]
 
 
 def test_a_probe_in_the_cupboard_stops_no_homing(profile: MachineProfile) -> None:
@@ -252,7 +252,7 @@ def test_nothing_homes_while_the_switches_cannot_be_read(profile: MachineProfile
     [
         ("estop", "machine.enable", {}, "machine.enable", {}),
         ("idle", "machine.disable", {}, "machine.disable", {}),
-        ("idle", "axis.home", {"axis": "all"}, "axis.home", {"axis": "all"}),
+        ("idle", "axis.home", {"axis": "all"}, "axis.home", {"axis": "all", "owner": "ui"}),
         ("idle", "jog.start", JOG, "jog.start", {**JOG, "owner": "ui"}),
         ("jogging", "jog.renew", {"axis": "x"}, "jog.renew", {"axis": "x", "owner": "ui"}),
         ("jogging", "jog.stop", {"axis": "x"}, "jog.stop", {"axis": "x"}),

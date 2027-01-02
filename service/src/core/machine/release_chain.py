@@ -12,11 +12,16 @@ from typing import Final
 BRAKE_AFTER_SECONDS: Final = 0.15
 _SHORTEST_BRAKING_SECONDS: Final = 0.15
 
-CARD_FAILED: Final = (
-    "Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. Ihren Strom, den an den Klemmen "
-    "und das Netzwerkkabel prüfen."
+CARD_SILENT: Final = (
+    "Die Mesa-Karte antwortet nicht mehr. Das Netzwerkkabel und ihren Strom prüfen."
 )
-"""Damit endet die Steuerung, sobald die Karte ausfällt. Die Inbetriebnahme erkennt es daran."""
+"""Damit endet die Steuerung, sobald keine Antwort mehr kommt. Die Inbetriebnahme erkennt daran,
+dass jemand das Kabel abgezogen hat."""
+CARD_FAILED: Final = (
+    "Die Mesa-Karte hat sich abgeschaltet, oder ihren Klemmen fehlt der Strom. Bei der 7i76E die "
+    "24 V an den Klemmen prüfen. Haben sie Strom, kam der Rechner mit dem Takt nicht nach."
+)
+"""Und damit, solange sie noch antwortet."""
 
 # Diese HAL-Pins prüft der Selbsttest bei jedem Start auf ihre wirkliche Wirkung.
 # ``feed-inhibit`` und ``feed-hold`` halten nur Programme an, Jogs hält ``jog-stop`` an. Die

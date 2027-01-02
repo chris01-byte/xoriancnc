@@ -103,6 +103,7 @@ def generate_machine_configuration(
         lock = card.lock
         notes += [f"CONDITION = {name} {signal}" for name, signal in card.conditions.items()]
         notes += [f"INPUT = {name} {signal}" for name, signal in card.watched.items()]
+        notes.append(f"CARD_SILENT = {card.silent}")
     else:
         part, lock = SimulatedPart(profile), _simulator_lock(profile)
         hal = _simulator_hal(profile, timing, part, lock)

@@ -82,6 +82,7 @@ class Chain:
         self.heartbeat_echo = False
         self.conditions: dict[str, bool] = {}
         """Was Karte und Antriebe melden, im Simulator nichts."""
+        self.card_is_silent = False
         self.inputs: dict[str, bool] = {}
         self.probe_is_in = self.probe_may_be_in = False
         """Was der Maschinenprozess dem Echtzeitteil über den Taster sagt."""
@@ -427,6 +428,8 @@ class Bench:
             params.setdefault("begin_at", None)
         if name == "axis.leave_limit":
             params.setdefault("is_proven", True)
+        if name == "axis.home":
+            params.setdefault("owner", "a")
         self._commands += 1
         command = {
             "v": 1,

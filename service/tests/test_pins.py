@@ -82,9 +82,21 @@ def test_reads_card_and_drives_from_pins_of_its_own(hal: HalDouble) -> None:
     assert hal.read_by_name == []
 
 
+def test_it_knows_whether_the_card_still_answers(hal: HalDouble) -> None:
+    """Nur daran ist ein abgezogenes Kabel zu erkennen (B-421)."""
+    pins = Pins(hal, {"card": "ok"}, z_place="z", card_silent="xorian-card-packets")  # type: ignore[arg-type]
+    assert hal.wires["card-silent"] == "xorian-card-packets"
+    assert hal.directions["card-silent"] == hal.HAL_IN
+
+    assert pins.card_is_silent is False
+    hal.own["card-silent"] = True
+    assert pins.card_is_silent is True
+
+
 def test_a_simulator_has_neither_card_nor_drives(hal: HalDouble) -> None:
     pins = _pins(hal)
     assert (pins.condition("card"), pins.condition("drives"), pins.inputs) == (None, None, {})
+    assert pins.card_is_silent is False and "card-silent" not in hal.own
     wires = {name: f"xorian-{name}" for name in hal.own}
     assert hal.wires == wires | {"z-place": "z-feedback"}
 

@@ -23,6 +23,8 @@ class SetupMode:
         self._driver = driver
         self._fastest_mm_s = tuple(fastest_mm_s)
         self._owner: str | None = None
+        self._enters: str | None = None
+        """Für dieses Gerät geht er gerade an."""
         self._used_at = 0.0
         self._moving: AxisName | None = None
         self._began_at: tuple[float, ...] = ()
@@ -47,25 +49,31 @@ class SetupMode:
 
     def begin(self, owner: str) -> Steps:
         """Wechsle in den Gelenkbetrieb. Erst dann fährt eine Achse auch ohne Referenz."""
+        self._enters = owner
         yield from into_joint_mode(self._driver)
-        self._owner, self._moving = owner, None
+        if self._enters is None:
+            # SAFETY: The device is gone already. He would be on with nobody in front of it.
+            raise OperationError("Der Einrichtbetrieb wurde beendet, bevor er an war.")
+        self._owner, self._enters, self._moving = owner, None, None
         self._used_at = self._driver.clock()
         self._began_at = self._places()
 
     def end(self) -> None:
         """Ab jetzt fährt niemand mehr darin. Zurück in den Achsbetrieb geht es von selbst."""
-        self._owner = self._moving = None
+        self._owner = self._enters = self._moving = None
 
-    def obstacle_to(self, owner: str) -> tuple[RejectionReason, str] | None:
-        """Nenne, warum dieser Absender jetzt keinen Schritt fahren darf."""
-        if owner == self._owner:
+    def obstacle_to(self, owner: str | None) -> tuple[RejectionReason, str] | None:
+        """Nenne, warum dieser Absender jetzt keine Achse fahren darf."""
+        if not self.is_on or owner == self._owner:
             return None
         # SAFETY: Only whoever has it in front of him sees what the axis does.
         return "busy", "Ein anderes Gerät ist gerade im Einrichtbetrieb."
 
-    def belongs_to(self, owner: str | None) -> bool:
-        """Melde, ob er von dort kam. Ohne Angabe ist jeder gemeint."""
-        return self.is_on and owner in (None, self._owner)
+    def leaves(self, owner: str | None) -> bool:
+        """Melde, ob ihn dieser Absender beendet, auch wenn er noch gar nicht an ist. Ohne Angabe
+        ist jeder gemeint."""
+        mine = self._owner or self._enters
+        return mine is not None and owner in (None, mine)
 
     def step(
         self, axis: AxisName, direction: str, distance_mm: float, begun: Callable[[], None]

@@ -118,6 +118,8 @@ _SETS_THE_ZERO_POINT = frozenset(
 )
 _JOGS = frozenset({"jog.start", "jog.increment", "setup.step"})
 _NEEDS_A_RESTING_SPINDLE = frozenset({"setup.enter", "spindle.try"})
+# SAFETY: Whoever sets up stands at the machine. Nobody else may send an axis on a long way then.
+_BELONGS_TO_THE_SETUP_MODE = frozenset({"setup.step", "axis.home"})
 # Auf dem Weg zum Anfang eines Programms halten sie die Fahrt dorthin an, nicht das Programm.
 _PAUSES = frozenset({"program.pause", "program.resume"})
 # Danach läuft ein Programm weiter, oder der Einrichtbetrieb. Alle anderen Vorgänge enden mit einer
@@ -150,6 +152,9 @@ class ReleaseChain(Protocol):
     def estop_chain_closed(self) -> bool: ...
 
     def condition(self, name: str) -> bool | None: ...
+
+    @property
+    def card_is_silent(self) -> bool: ...
 
     @property
     def inputs(self) -> Mapping[str, bool]: ...
@@ -530,8 +535,8 @@ class Operations:
         elif name == "spindle.try" and not self._spindle_has_come_to_rest(params["coasts_s"]):
             # SAFETY: Refused and not put off. Else she would begin to turn when nobody expects it.
             against = "busy", "Die Spindel läuft noch aus. Bitte gleich noch einmal drücken."
-        elif name == "setup.step":
-            against = self._setup.obstacle_to(params["owner"])
+        elif name in _BELONGS_TO_THE_SETUP_MODE:
+            against = self._setup.obstacle_to(params.get("owner"))
         if against is None and name in _JOGS:
             sign = int(_signed(params["direction"], 1))
             against = _not_available(self._probing.obstacle_to_jogging(params["axis"], sign))
@@ -680,7 +685,7 @@ class Operations:
         elif name in _PAUSES and running is not None:
             self._hold_the_way(running, name == "program.pause")
         elif name == "setup.leave":
-            if self._setup.belongs_to(params.get("owner")):
+            if self._setup.leaves(params.get("owner")):
                 self._leave_setup()
         else:
             if name == "program.start":
@@ -1053,8 +1058,9 @@ class Operations:
                 f"In dieser Richtung führe Achse {name} weiter auf ihren Endschalter."
                 if is_proven
                 else f"In dieser Richtung fährt LinuxCNC Achse {name} auf diesem Endschalter "
-                "nicht. Führt nur sie weg, läuft der Antrieb verkehrt herum. Dann seinen Strom "
-                "abschalten, die Achse von Hand wegdrehen und im Profil die Drehrichtung umkehren."
+                "nicht. Führt nur sie weg, läuft der Antrieb verkehrt herum, oder der Endschalter "
+                "sitzt am anderen Ende. Dann seinen Strom abschalten und die Achse von Hand "
+                "wegdrehen. Was es ist, zeigt die Inbetriebnahme."
             )
             raise OperationError(text, "limit_violation")
         goes_all_the_way = is_proven and readings.tripped_limits(driver.stat) == 1
@@ -1102,20 +1108,35 @@ class Operations:
         """Nenne, warum die Maschine jetzt nicht parken darf. Dann fährt auch nichts los.
 
         SAFETY: The height of the place is meant for the empty spindle. A longer tool would touch
-        down first, and LinuxCNC knows nothing of it unless somebody has said what is in.
+        down first, and LinuxCNC knows nothing of it unless somebody has said what is in. A length
+        of zero means that nobody has measured it, not that the tool is short (B-406).
         """
         if not self._tool_change.is_told or self._tool_change.aborted is not None:
             text = f"Es steht nicht fest, was in der Spindel steckt. Bitte {SAY_WHAT_IS_IN_IT}."
             return "wrong_tool", text
-        tool = readings.tools_in_use(self._driver.stat).spindle
-        if tool is not None and tool.length_mm > max_tool_mm + _TOLERANCE_MM:
-            allowed = (
-                f"höchstens {_exact(max_tool_mm)} mm sein" if max_tool_mm else "keines stecken"
+        stat = self._driver.stat
+        number, tool = self._tool_in_spindle, readings.tools_in_use(stat).spindle
+        length_mm = 0.0 if tool is None else tool.length_mm
+        against = None
+        if number and max_tool_mm <= 0.0:
+            against = f"In der Spindel steckt T{number}. Zum Parken darf dort keines stecken."
+        elif number and length_mm <= 0.0:
+            against = (
+                f"Wie lang T{number} ist, weiß niemand: In der Werkzeugtabelle steht "
+                f"{_exact(length_mm)} mm."
             )
-            return "wrong_tool", (
-                f"T{tool.number} ist {_exact(tool.length_mm)} mm lang. Zum Parken darf es "
-                f"{allowed}. Bitte zuerst herausnehmen und {SAY_WHAT_IS_IN_IT}."
+        elif number and length_mm > max_tool_mm + _TOLERANCE_MM:
+            against = (
+                f"T{number} ist {_exact(length_mm)} mm lang. Zum Parken dürfen es höchstens "
+                f"{_exact(max_tool_mm)} mm sein."
             )
+        if against is not None:
+            return "wrong_tool", f"{against} Bitte zuerst herausnehmen und {SAY_WHAT_IS_IN_IT}."
+        for what, factor in (("Eilgang", stat.rapidrate), ("Vorschub", stat.feedrate)):
+            if factor <= 0.0:
+                # SAFETY: Z would stand still and go down as soon as somebody turns it up.
+                text = f"Der Regler für den {what} steht auf 0 %. Bitte zuerst aufdrehen."
+                return "not_available", text
         return _not_available(self._probing.obstacle_to_moving())
 
     def _park(self, params: Mapping[str, Any]) -> Steps:

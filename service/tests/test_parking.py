@@ -105,6 +105,16 @@ def test_it_goes_down_slowly() -> None:
     assert "M9" in lines[: lines.index("G53 G1 Z-95 F600")], "Auch die Kühlung ist dann aus."
 
 
+def test_zero_is_a_place_like_any_other() -> None:
+    """# SAFETY: Sonst führe Z dort hinab, wo sie gerade steht, und nicht über der Stütze."""
+    bench = _ready_to_park()
+
+    _park(bench, x_mm=0.0, y_mm=0.0)
+    _follow(bench)
+
+    assert _places(bench) == (0.0, 0.0, -95.0)
+
+
 def test_without_a_place_x_and_y_stay() -> None:
     bench = _ready_to_park()
 
@@ -127,6 +137,48 @@ def test_a_long_tool_would_touch_down_first(length_mm: float, parks: bool) -> No
     assert (answer["status"], answer["reason"]) == ("rejected", "wrong_tool")
     assert "T3" in str(answer["message"]) and "30 mm" in str(answer["message"])
     bench.run_for(1.0)
+    assert (_places(bench), bench.activity) == ((100.0, 150.0, -40.0), "idle")
+
+
+@pytest.mark.parametrize(
+    ("length_mm", "max_tool_mm", "says"),
+    [
+        (80.0, 0.0, "keines stecken"),
+        (0.0, 0.0, "keines stecken"),
+        (0.0, 30.0, "weiß niemand"),
+        (-12.0, 30.0, "weiß niemand"),
+    ],
+)
+def test_a_tool_that_nobody_measured_is_not_short(
+    length_mm: float, max_tool_mm: float, says: str
+) -> None:
+    """# SAFETY: 0 in der Werkzeugtabelle heißt „nicht gemessen“. Mit „nur ohne Werkzeug“ im Profil
+    fuhr Z mit T3 und dieser Länge bis auf die Stütze hinab (B-406)."""
+    bench = _ready_to_park(tool=3, length_mm=length_mm)
+
+    answer = _park(bench, max_tool_mm=max_tool_mm)
+
+    assert (answer["status"], answer["reason"]) == ("rejected", "wrong_tool")
+    assert "T3" in str(answer["message"]) and says in str(answer["message"])
+    bench.run_for(1.0)
+    assert (_places(bench), bench.activity) == ((100.0, 150.0, -40.0), "idle")
+
+
+@pytest.mark.parametrize(
+    ("target", "named"), [("rapid", "Regler für den Eilgang"), ("feed", "Regler für den Vorschub")]
+)
+def test_with_an_override_at_zero_it_does_not_begin(target: str, named: str) -> None:
+    """# SAFETY: 25 s lang geschah nichts. Dreht später jemand auf, fährt Z hinab (B-432)."""
+    bench = _ready_to_park()
+    bench.request("override.set", target=target, value=0)
+    bench.run_for(0.1)
+
+    answer = _park(bench)
+
+    assert (answer["status"], answer["reason"]) == ("rejected", "not_available")
+    assert named in str(answer["message"])
+    bench.request("override.set", target=target, value=100)
+    bench.run_for(2.0)
     assert (_places(bench), bench.activity) == ((100.0, 150.0, -40.0), "idle")
 
 
@@ -208,9 +260,27 @@ def test_an_estop_on_the_way_is_told_as_such() -> None:
     assert bench.events("parked") == []
 
 
-@pytest.mark.parametrize("stuck", [2, 0])
+def test_z_short_of_the_bottom_leaves_it_switched_on() -> None:
+    """# SAFETY: Ohne Strom sänke sie von dort aus weiter, auf was auch immer."""
+    bench = _ready_to_park()
+    machine = bench.machine
+    _park(bench)
+    bench.wait(lambda: machine.axes[2].position < -10.0 and bench.x == 380.0)
+    travel = machine.axes[2].travel
+    assert travel is not None and travel.target == -95.0
+    machine.axes[2].travel = Travel(travel.target + 5.0, travel.speed)
+    bench.run_until("idle")
+    bench.run_for(1.0)
+
+    assert _places(bench)[2] == -90.0 and OFF not in machine.calls
+    (why,) = bench.events("sequence_failed")
+    assert str(why).startswith("Z ist nicht angekommen.")
+
+
+@pytest.mark.parametrize("stuck", [2, 0, 1])
 def test_an_axis_that_does_not_arrive_leaves_it_switched_on(stuck: int) -> None:
-    """# SAFETY: Steht Z nicht oben, fährt nichts zur Seite. Steht X falsch, geht Z nicht hinab."""
+    """# SAFETY: Steht Z nicht oben, fährt nichts zur Seite. Steht X oder Y falsch, geht Z nicht
+    hinab."""
     bench = _ready_to_park()
     machine = bench.machine
     machine.limits[stuck] = (-500.0, 500.0)
@@ -265,6 +335,7 @@ def test_it_needs_a_reference() -> None:
 def test_a_probe_that_touches_something_stays_where_it_is() -> None:
     """# SAFETY: Solange hält keine Berührung eine Fahrt an (B-376)."""
     bench = ProbeBench()
+    bench.machine.tool_table = (bench.machine.tool_file[1], *bench.machine.tool_file)
     bench.fingers = {"probe"}
     bench.run_for(0.1)
 

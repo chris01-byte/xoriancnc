@@ -753,6 +753,12 @@ def test_only_drives_may_share_an_output(tmp_path: Path) -> None:
             "wenn jemand diese Taste drückt",
         ),
         (
+            {"parking": {"z_mm": -50, "max_tool_mm": 30}},
+            "parking_with_tool",
+            "parking.max_tool_mm",
+            "ab der Nase der leeren Spindel",
+        ),
+        (
             {"spindle.at_speed": None, "spindle.fault": None},
             "spindle_unwatched",
             "spindle.at_speed",

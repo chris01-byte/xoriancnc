@@ -787,7 +787,8 @@ class RuntimeSupervisor:
     def _facts_about(self, profile: MachineProfile) -> MachineFacts:
         folder = self._data_directory_for(profile)
         old = self._runtime_directory_for(profile), self._configured_runtime_directory
-        return facts_about(profile.identity, older_data_for(folder, *old) or folder)
+        facts = facts_about(profile.identity, older_data_for(folder, *old) or folder)
+        return replace(facts, folder=folder)
 
     def _new_session(self, profile: MachineProfile) -> _RuntimeSession:
         runtime_directory = self._runtime_directory_for(profile)

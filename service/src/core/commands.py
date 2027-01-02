@@ -292,7 +292,7 @@ class MachineCommandService:
         if action in SETUP_ACTIONS:
             await self.setup.execute(action, params, client_id, arrived_at)
         elif action == "axis.home":
-            await self._home(params, arrived_at)
+            await self._home(params, client_id, arrived_at)
         elif action == "jog.start":
             axis, direction, velocity = _jog_start_parameters(params)
             _raise_if(self._limit_reason(axis, direction, velocity))
@@ -450,10 +450,12 @@ class MachineCommandService:
             raise CommandRejectedError(result.reason, result.message, begun=result.begun)
         return result
 
-    async def _home(self, params: Mapping[str, object], sent_at: float | None) -> None:
+    async def _home(
+        self, params: Mapping[str, object], client_id: str, sent_at: float | None
+    ) -> None:
         """Beginne eine Referenzfahrt, sofern jede Achse dorthin fährt, wo sie jemand erwartet."""
         moving = _home_target(params)
-        self.setup.proofs.require_directions(moving)
+        self.setup.proofs.require_for_homing(moving)
         confirmed = cast(Sequence[str], params.get("on_switch", ()))
         at_mark = cast(Sequence[str], params.get("at_mark", ()))
         io = cast(Mapping[str, object] | None, self._control.snapshot().get("io"))
@@ -493,7 +495,7 @@ class MachineCommandService:
         self._refuse_to_push(moving, cast(Sequence[str], params.get("untouched", ())))
         confirmed_here = {"at_mark", "untouched"}
         wanted = {name: value for name, value in params.items() if name not in confirmed_here}
-        await self._send("axis.home", wanted, sent_at)
+        await self._send("axis.home", {**wanted, "owner": client_id}, sent_at)
         if "z" in moving and self._homes_z_by_hand:
             # SAFETY: Nobody stops twice at exactly the same mark. Half a millimetre beside it would
             # be in every length measured from now on.

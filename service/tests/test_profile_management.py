@@ -7,6 +7,7 @@ import json
 import os
 import threading
 from collections.abc import Callable, Collection
+from dataclasses import replace
 from pathlib import Path
 from typing import get_args
 
@@ -197,6 +198,21 @@ def test_another_machine_begins_from_zero_only_after_a_confirmation(
     assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
     assert warning.message in str(answer.message)
     assert manager.activate("neu", text, [warning.id]).status == "accepted"
+    assert activator.renamed == []
+
+
+def test_a_former_name_needs_a_confirmation(repository_root: Path, tmp_path: Path) -> None:
+    """# SAFETY: Die neue Fräse hieß wie einmal die alte und begann mit deren Nachweisen (B-432)."""
+    activator = _Activator()
+    manager = _manager(repository_root, tmp_path, activator)
+    activator.in_force = MachineFacts("Fräse alt", is_simulated=True, proofs=47, folder=tmp_path)
+    activator.already_there["Simulator"] = replace(activator.in_force, name="Simulator")
+
+    (warning,) = manager.validate("sim").warnings
+    assert (warning.code, warning.asks_for_identity) == ("former_name", False)
+    text = manager.read("sim")
+    assert manager.activate("sim", text).reason == "confirmation_required"
+    assert manager.activate("sim", text, [warning.id]).status == "accepted"
     assert activator.renamed == []
 
 

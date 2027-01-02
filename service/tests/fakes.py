@@ -174,6 +174,8 @@ class FakeMachineControl:
         """Womit er ein Kommando beantwortet, statt es auszuführen."""
         self.silent: set[str] = set()
         """Kommandos, auf die noch keine Antwort kommt."""
+        self.occupied = False
+        """Der Maschinenprozess führt gerade noch etwas aus."""
         self.open: list[Future[Answer]] = []
         self.sent_at: list[float | None] = []
         """Je Kommando die Zeit, ab der es zählt."""
@@ -229,7 +231,8 @@ class FakeMachineControl:
             raise RuntimeError("Der Status ist nicht lesbar.")
         if self.control_state != "connected":
             return MachineState(self._activity_without_control(), {})
-        return MachineState(self.activity, self.homed, self.program["state"])  # type: ignore[arg-type]
+        program_state = cast(ProgramState, self.program["state"])
+        return MachineState(self.activity, self.homed, program_state, occupied=self.occupied)
 
     def position(self) -> Mapping[AxisName, float]:
         return self.positions
@@ -485,7 +488,8 @@ class FakeMachineControl:
         elif name == "jog.start":
             self.activity = "jogging"
         elif name == "jog.stop":
-            self.activity = "idle"
+            if self.activity == "jogging":  # Ausgeschaltet bleibt sie aus.
+                self.activity = "idle"
         elif name == "override.set":
             self.overrides[str(params["target"])] = float(str(params["value"]))
         elif name == "tool.table.update":

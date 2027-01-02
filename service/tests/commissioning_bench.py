@@ -9,9 +9,9 @@ from typing import Any
 from config.inputs import input_uses, uses_by_input
 from config.profile import MachineProfile
 from core.commissioning.items import PAGES
-from core.commissioning.proof import Proof
+from core.commissioning.proof import Correction, Proof
 from core.commissioning.record import Commissioning
-from core.commissioning.watches import View
+from core.commissioning.watch import View
 from tests import mesa_profiles
 
 LOOKS_EVERY_SECONDS = 0.1
@@ -25,15 +25,18 @@ class Mill:
         self,
         profile: MachineProfile,
         proofs: Mapping[str, Proof] | None = None,
+        corrections: Mapping[str, Correction] | None = None,
     ) -> None:
         self.profile = profile
         self.proofs: dict[str, Proof] = dict(proofs or {})
-        self.commissioning = Commissioning(profile, lambda: self.proofs, self._keep)
+        self.corrections: dict[str, Correction] = dict(corrections or {})
+        self.commissioning = Commissioning(profile, lambda: self, self._keep)
         self.now = 1000.0
         self.activity = "off"
         self.link = "connected"
         self.lost_card = False
         self.moved: dict[str, float] | None = None
+        self.moving: str | None = None
         self.place = {"x": 0.0, "y": 0.0, "z": 0.0}
         self.homed = {"x": False, "y": False, "z": False}
         self.turns = "stopped"
@@ -42,7 +45,8 @@ class Mill:
         self.broken: set[int] = set()
         """An diesen Klemmen ist der Draht ab."""
         self.current: dict[int, bool] = {}
-        """An diesen Klemmen fließt Strom, gleich was das Profil sagt."""
+        """An diesen Klemmen fließt Strom oder keiner, gleich was das Profil sagt. An einer freien
+        fließt sonst nie welcher."""
         self.look()
 
     @classmethod
@@ -50,8 +54,8 @@ class Mill:
         """Eine Fräse mit allem, was diese Karte überwachen kann."""
         return cls(mesa_profiles.load(directory, board, **changes))
 
-    def _keep(self, proofs: Mapping[str, Proof]) -> None:
-        self.proofs = dict(proofs)
+    def _keep(self, *, proofs: Mapping[str, Proof], corrections: Mapping[str, Correction]) -> None:
+        self.proofs, self.corrections = dict(proofs), dict(corrections)
 
     # ---- Was der Service sieht ---------------------------------------------------------------
 
@@ -86,7 +90,9 @@ class Mill:
                 "terminals": terminals,
                 "estop_feedback": estop is None or self.flows(estop.signal.input),
             },
-            "setup": None if self.moved is None else {"moving": None, "moved_mm": self.moved},
+            "setup": None
+            if self.moved is None
+            else {"moving": self.moving, "moved_mm": self.moved},
             "position": {"machine": dict(self.place)},
             "homed": dict(self.homed),
             "spindle": {"direction": self.turns},
@@ -107,23 +113,31 @@ class Mill:
 
     # ---- Was jemand tut ----------------------------------------------------------------------
 
-    def begin(self, page: str, proof: str | None = None) -> None:
-        self.commissioning.begin(page, "CB", ME, proof, self.view)  # type: ignore[arg-type]
+    def begin(self, page: str, proof: str | None = None, *, client: str = ME) -> None:
+        self.commissioning.begin(page, "CB", client, proof, self.view)  # type: ignore[arg-type]
         self.look()
 
-    def answer(self, proof: str, answer: str) -> None:
-        self.commissioning.answer(proof, answer, None, self.view)
+    def answer(
+        self, proof: str, answer: str, *, terminal: int | None = None, client: str = ME
+    ) -> None:
+        """Antworte, bei einer anderen Klemme mit der Nummer, die auf dem Bildschirm steht."""
+        if answer == "this_switch" and terminal is None:
+            terminal = (self.running or {})["other_terminal"]
+        self.commissioning.answer(proof, answer, None, client, self.view, terminal=terminal)
         self.look()
 
     def measure(self, proof: str, measured_mm: float) -> None:
-        self.commissioning.answer(proof, None, measured_mm, self.view)
+        self.commissioning.answer(proof, None, measured_mm, ME, self.view)
         self.look()
 
-    def press(self, name: str, times: int = 2) -> None:
-        """Löse einen Schalter aus und lass ihn wieder los."""
-        self.pressed.add(name)
+    def skip(self, proof: str, reason: str = "Geht hier nicht.") -> None:
+        self.commissioning.skip(proof, "CB", reason, ME, self.view)
+
+    def press(self, *names: str, times: int = 2) -> None:
+        """Löse diese Schalter zusammen aus und lass sie wieder los."""
+        self.pressed |= set(names)
         self.look(times)
-        self.pressed.discard(name)
+        self.pressed -= set(names)
         self.look()
 
     def pull(self, number: int) -> None:
@@ -134,14 +148,40 @@ class Mill:
         self.look()
 
     def drive(self, axis: str, *steps_mm: float) -> None:
-        """Fahre Schritte im Einrichtbetrieb."""
+        """Fahre Schritte im Einrichtbetrieb. Jeder ist zweimal unterwegs zu sehen, und dann steht
+        die Achse."""
         if self.moved is None:
-            self.moved = {"x": 0.0, "y": 0.0, "z": 0.0}
+            self.activity, self.moved = "setup", {"x": 0.0, "y": 0.0, "z": 0.0}
             self.look(1)
         for step in steps_mm:
-            self.moved = {**self.moved, axis: round(self.moved[axis] + step, 3)}
-            self.place[axis] += step
+            self.moving = axis
+            for _ in range(2):
+                self._go(axis, step / 2.0)
+                self.look(1)
+            self.moving = None
             self.look(1)
+
+    def drive_onto(self, axis: str, step_mm: float, *names: str, goes_off: bool = True) -> None:
+        """Fahre einen Schritt, in dem sich diese Schalter melden. An einem Endschalter geht die
+        Maschine aus, und der Einrichtbetrieb ist zu Ende."""
+        self.drive(axis)
+        self.moving = axis
+        self._go(axis, step_mm / 2.0)
+        self.look(1)
+        self.pressed |= set(names)
+        self._go(axis, step_mm / 10.0)
+        if goes_off:
+            self.switch_off()
+        self.look(3)
+        self.moving = None
+
+    def _go(self, axis: str, way_mm: float) -> None:
+        assert self.moved is not None
+        self.moved = {**self.moved, axis: round(self.moved[axis] + way_mm, 4)}
+        self.place[axis] += way_mm
+
+    def switch_off(self) -> None:
+        self.activity, self.moved, self.moving = "off", None, None
 
     # ---- Stand -------------------------------------------------------------------------------
 
@@ -163,6 +203,15 @@ class Mill:
         found: Any = self.commissioning.document()["proofs"]
         (entry,) = [one for one in found if one["id"] == proof]
         return entry  # type: ignore[no-any-return]
+
+    def hint(self) -> str:
+        return str((self.running or {})["hint"])
+
+    @property
+    def waits(self) -> set[str]:
+        """Was sich mit den gefundenen Berichtigungen noch ändert."""
+        found: Any = self.commissioning.document()["proofs"]
+        return {one["id"] for one in found if one["waits"]}
 
     @property
     def fixes(self) -> dict[str, object]:

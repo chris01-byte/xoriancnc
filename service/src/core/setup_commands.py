@@ -12,10 +12,10 @@ from typing import Any, Final, Protocol, cast
 
 from config.profile import MachineProfile
 from core.commissioning.record import BEFORE_POWER, BEFORE_SETUP, Commissioning
-from core.commissioning.watches import View
+from core.commissioning.watch import View
 from core.errors import CommandRejectedError
 from core.machine.control import ControlFailure
-from core.machine.release_chain import CARD_FAILED
+from core.machine.release_chain import CARD_SILENT
 from core.machine_notes import MachineNotes
 from core.program_runner import MachineBasis
 from core.state_machine import AxisName, ControlState, MachineState, RejectionReason, check_control
@@ -74,11 +74,9 @@ class SetupCommands:
         self._limit_reason = limit_reason
         self._in_setup: set[str] = set()
         """Wer den Einrichtbetrieb eingeschaltet hat oder gerade einschaltet."""
-        self.proofs = Commissioning(
-            profile,
-            lambda: control.notes.now.proofs,
-            lambda proofs: control.notes.change(proofs=proofs),
-        )
+        self._switching_on = 0
+        """So viele Kommandos zum Einschalten sind gerade unterwegs."""
+        self.proofs = Commissioning(profile, lambda: control.notes.now, control.notes.change)
 
     async def execute(
         self, action: str, params: Mapping[str, object], client_id: str, sent_at: float | None
@@ -87,12 +85,15 @@ class SetupCommands:
         order: Mapping[str, object] = params
         match action:
             case "machine.enable":
-                self.proofs.require(BEFORE_POWER, "Einschalten")
+                await self._switch_on(action, params, sent_at, "Einschalten")
+                return
             case "axis.leave_limit":
-                self.proofs.require(BEFORE_POWER, "Vom Endschalter wegfahren")
-                # SAFETY: Nobody knows yet which way she really goes. Then it is 1 mm at a time.
-                is_proven = params["axis"] not in self.proofs.directions_unproven
+                # SAFETY: Nobody knows yet which way she really goes, or at which end the switch is.
+                # Then it is 1 mm at a time.
+                is_proven = params["axis"] not in self.proofs.unproven_axes
                 order = {**params, "is_proven": is_proven}
+                await self._switch_on(action, order, sent_at, "Vom Endschalter wegfahren")
+                return
             case "setup.enter":
                 self.proofs.require(BEFORE_SETUP, "Der Einrichtbetrieb")
                 order = {"owner": client_id}
@@ -105,6 +106,18 @@ class SetupCommands:
             case _:
                 order = self._run_of_the_spindle(params)
         await self._send(action, order, sent_at)
+
+    async def _switch_on(
+        self, action: str, order: Mapping[str, object], sent_at: float | None, what: str
+    ) -> None:
+        """Schalte ein, wenn die Schalter nachgewiesen sind und niemand in der Maschine steht."""
+        self.proofs.require_nobody_inside(what)
+        self.proofs.require(BEFORE_POWER, what)
+        self._switching_on += 1
+        try:
+            await self._send(action, order, sent_at)
+        finally:
+            self._switching_on -= 1
 
     def forget(self, client_id: str) -> bool:
         """Dieses Gerät ist weg. Melde, ob es den Einrichtbetrieb eingeschaltet haben kann."""
@@ -148,9 +161,14 @@ class SetupCommands:
         if params["direction"] == "ccw" and not spindle.can_reverse:
             text = "Laut Profil kann die Spindel nicht links herum laufen."
             raise CommandRejectedError("not_available", text)
-        if not spindle.has_speeds:
-            rpm = spindle.rpm_max
-        elif not spindle.rpm_min <= rpm <= spindle.rpm_max:
+        if not spindle.has_speeds and rpm != spindle.rpm_max:
+            # SAFETY: Whoever asks for 1000 must not get 24000 (B-413).
+            text = (
+                "Die Steuerung kann diese Spindel nur ein- und ausschalten. Sie läuft immer mit "
+                f"{decimal_text(spindle.rpm_max)} U/min."
+            )
+            raise CommandRejectedError("limit_violation", text)
+        if not spindle.rpm_min <= rpm <= spindle.rpm_max:
             text = (
                 f"Die Spindel läuft laut Profil mit {decimal_text(spindle.rpm_min)} bis "
                 f"{decimal_text(spindle.rpm_max)} U/min."
@@ -184,18 +202,31 @@ class SetupCommands:
                 reason = check_control(self._control.control_state)
                 if reason is not None:
                     raise CommandRejectedError(reason)
+                if self._switching_on or self._control.read_state().occupied:
+                    # SAFETY: The machine goes on in a moment, or an axis still moves. Nobody may be
+                    # told to reach into her now.
+                    text = "Die Maschine führt gerade noch etwas aus. Bitte gleich noch einmal."
+                    raise CommandRejectedError("busy", text)
                 self.proofs.begin(
                     params["page"], params["by"], client_id, params.get("proof"), self._view()
                 )
             case "answer":
                 self.proofs.answer(
-                    params["proof"], params.get("answer"), params.get("measured_mm"), self._view()
+                    params["proof"],
+                    params.get("answer"),
+                    params.get("measured_mm"),
+                    client_id,
+                    self._view(),
+                    terminal=params.get("terminal"),
                 )
             case "skip":
-                self.proofs.skip(params["proof"], params["by"], params["reason"])
+                self.proofs.skip(
+                    params["proof"], params["by"], params["reason"], client_id, self._view()
+                )
             case "discard":
-                self.proofs.discard(params["proof"])
+                self.proofs.discard(params["proof"], client_id)
             case _:
+                self.proofs.require_same_device(client_id)
                 self.proofs.end()
         return None
 
@@ -218,6 +249,10 @@ class SetupCommands:
 
     @property
     def _has_lost_the_card(self) -> bool:
-        """Melde, ob die Steuerung ausgefallen ist, weil ihre Karte nicht mehr antwortet."""
+        """Melde, ob die Steuerung ausgefallen ist, weil ihre Karte nicht mehr antwortet.
+
+        SAFETY: Not whenever she failed. A cycle that came too late would pass for a cable that
+        somebody pulled, and nobody would look for what is really wrong (B-421).
+        """
         failure = self._control.control_failure
-        return failure is not None and failure.cause == CARD_FAILED
+        return failure is not None and failure.cause == CARD_SILENT

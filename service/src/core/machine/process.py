@@ -22,7 +22,7 @@ from core.machine.dry_run import ZHolder
 from core.machine.homing_watch import HomingRoom
 from core.machine.operations import HomeSwitches, Operations, ReleaseChain
 from core.machine.probing import ProbeSetup
-from core.machine.release_chain import BRAKE_AFTER_SECONDS, CARD_FAILED, Timing
+from core.machine.release_chain import BRAKE_AFTER_SECONDS, CARD_FAILED, CARD_SILENT, Timing
 from core.machine.release_proof import UnprovenChainError
 from core.machine.tool_change import ToolChanger
 from core.state_machine import STOPPING_ACTIONS, AxisName
@@ -278,7 +278,7 @@ class MachineProcess:
         if self._stat.ini_filename != self._ini:
             return "Der Status gehört nicht zu dieser INI."
         if self._chain.condition("card") is False:
-            return CARD_FAILED
+            return self._why_the_card_is_lost
         # Vor dem ersten Durchlauf des Interpreters steht hier 0 (B-23).
         if self._stat.g5x_index < 1:
             return "Der Interpreter ist nicht initialisiert."
@@ -351,7 +351,11 @@ class MachineProcess:
         released E-stop, free limit switches, drives in order. Nobody may see that or rely on it.
         """
         if self._chain.condition("card") is False:
-            raise ControlFailedError(CARD_FAILED)
+            raise ControlFailedError(self._why_the_card_is_lost)
+
+    @property
+    def _why_the_card_is_lost(self) -> str:
+        return CARD_SILENT if self._chain.card_is_silent else CARD_FAILED
 
     def _check_estop(self) -> None:
         """Verlange, dass LinuxCNC eine offene Not-Aus-Kette bemerkt."""

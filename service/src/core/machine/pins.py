@@ -27,8 +27,10 @@ class Pins:
         *,
         z_place: str,
         has_probe: bool = False,
+        card_silent: str | None = None,
     ) -> None:
-        """``z_place`` ist das Signal, an dem der Antrieb meldet, wo Z steht."""
+        """``z_place`` ist das Signal, an dem der Antrieb meldet, wo Z steht, ``card_silent`` das,
+        an dem ihr Treiber meldet, dass die Karte nicht mehr antwortet."""
         self._hal = hal
         self._conditions = dict(conditions or {})
         self._inputs = dict(inputs or {})
@@ -38,7 +40,9 @@ class Pins:
         watched = {
             **{f"{name}-ok": signal for name, signal in self._conditions.items()},
             **{f"in-{name}": signal for name, signal in self._inputs.items()},
+            **({} if card_silent is None else {"card-silent": card_silent}),
         }
+        self._notices_silence = card_silent is not None
         signals = {**watched, "z-place": z_place}
         self._has_probe = has_probe
         about_the_probe = ("probe-is-in", "probe-may-be-in") if has_probe else ()
@@ -86,6 +90,11 @@ class Pins:
     def condition(self, name: str) -> bool | None:
         """Melde, ob ``card`` oder ``drives`` die Freigabe zulässt. ``None``: Niemand prüft es."""
         return bool(self._component[f"{name}-ok"]) if name in self._conditions else None
+
+    @property
+    def card_is_silent(self) -> bool:
+        """Melde, ob die Karte nicht mehr antwortet. Sonst hat sie selbst etwas abgeschaltet."""
+        return self._notices_silence and bool(self._component["card-silent"])
 
     @property
     def inputs(self) -> dict[str, bool]:

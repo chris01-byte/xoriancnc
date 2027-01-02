@@ -55,6 +55,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         noted("INPUT"),
         z_place=configuration.find("XORIAN", "Z_PLACE"),
         has_probe=probe_tool is not None,
+        card_silent=configuration.find("XORIAN", "CARD_SILENT"),
     )
     setup = ProbeSetup(
         int(probe_tool) if probe_tool is not None else None,

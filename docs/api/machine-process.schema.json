@@ -110,7 +110,7 @@
         },
         {
           "if": { "properties": { "name": { "const": "axis.home" } } },
-          "then": { "properties": { "params": { "$ref": "command.schema.json#/$defs/params.axis.home" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.home" } } }
         },
         {
           "if": { "properties": { "name": { "const": "axis.leave_limit" } } },
@@ -226,12 +226,22 @@
         }
       ]
     },
+    "params.axis.home": {
+      "type": "object",
+      "properties": {
+        "owner": { "$ref": "#/$defs/owner", "description": "Von dort kam das Kommando. Im Einrichtbetrieb darf nur referenzieren, wer ihn eingeschaltet hat." },
+        "axis": { "$ref": "common.schema.json#/$defs/home_target" },
+        "on_switch": { "$ref": "command.schema.json#/$defs/params.axis.home/properties/on_switch" }
+      },
+      "required": ["owner", "axis"],
+      "additionalProperties": false
+    },
     "params.axis.leave_limit": {
       "type": "object",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
         "direction": { "enum": ["plus", "minus"] },
-        "is_proven": { "type": "boolean", "description": "false: Niemand hat bisher nachgewiesen, dass die Achse in die richtige Richtung fährt. Dann fährt sie nur 1 mm." }
+        "is_proven": { "type": "boolean", "description": "false: Es ist nicht nachgewiesen, wohin die Achse fährt und an welchem Ende ihre Endschalter sitzen. Dann fährt sie nur 1 mm." }
       },
       "required": ["axis", "direction", "is_proven"],
       "additionalProperties": false
@@ -244,7 +254,7 @@
     },
     "params.setup.leave": {
       "type": "object",
-      "description": "Mit owner nur, wenn er von dort kam: Dessen Verbindung ist weg.",
+      "description": "Mit owner nur, wenn er von dort kam: Dessen Verbindung ist weg. Auch einer, der gerade erst angeht, geht dann nicht mehr an.",
       "properties": { "owner": { "$ref": "#/$defs/owner" } },
       "additionalProperties": false
     },

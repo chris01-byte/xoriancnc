@@ -31,11 +31,22 @@ max_tool_mm = 0.0  # So lang darf ein Werkzeug dabei höchstens sein
 **`machine.park_and_disable`** fährt Z ganz nach oben, dann X und Y zur Stelle, dann Z langsam hinunter, und schaltet erst
 aus, wenn alles steht. Ohne den Abschnitt `parking` gibt es das Kommando nicht.
 
-**Das Werkzeug zählt mit.** SAFETY: Die Höhe gilt für die leere Spindel, und ein langes Werkzeug träfe zuerst auf. Ist es
-länger als `max_tool_mm` oder weiß niemand, was steckt, lehnt die Steuerung ab, bevor sie losfährt.
+**Das Werkzeug zählt mit.** SAFETY: Die Höhe gilt für die leere Spindel, und ein langes Werkzeug träfe zuerst auf. Die
+Steuerung lehnt ab, bevor sie losfährt,
 
-**Die Spindel steht, bevor Z hinabfährt.** Die Steuerung schaltet sie zuerst aus und wartet vor dem letzten Stück so
-lange, wie sie laut Profil zum Auslaufen braucht.
+- wenn es länger ist als `max_tool_mm`, und bei 0 jedes,
+- wenn in der Werkzeugtabelle keine Länge steht. 0 mm heißt: Niemand hat es gemessen, und nicht, dass es kurz ist,
+- wenn niemand gesagt hat, was steckt.
+
+Verglichen wird mit der Länge aus der Werkzeugtabelle. Das stimmt nur, wenn sie ab der Nase der leeren Spindel gemessen
+ist. Woran jemand misst, weiß die Steuerung nicht. Deshalb ist `max_tool_mm` über 0 an einer Karte zu bestätigen.
+
+**Ein Regler auf 0 % hält es auf, bevor es beginnt.** SAFETY: Sonst stünde Z irgendwo auf halbem Weg und führe hinab,
+sobald jemand den Regler wieder aufdreht.
+
+**Die Spindel steht, bevor Z hinabfährt.** Die Steuerung schaltet sie zuerst aus und wartet vor dem letzten Stück die
+Hochlaufzeit aus dem Profil ab (`spindle.spinup_s`). Eine eigene Zeit zum Auslaufen kennt es nicht. Braucht sie dafür
+länger, gehört die längere der beiden Zeiten ins Profil.
 
 **Gelingt es nicht ganz, bleibt die Maschine an,** und eine Meldung sagt, warum. Auch „Stopp“ hält nur an. Auf halbem Weg
 auszuschalten wäre genau das, was das Parken verhindern soll.
