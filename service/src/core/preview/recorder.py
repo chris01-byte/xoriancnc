@@ -1109,8 +1109,7 @@ class Recorder:
     @property
     def _zero_in_force(self) -> Zero:
         if self._zero is None:
-            x, y, z = (one + other for one, other in zip(self._wcs, self._g92, strict=True))
-            self._zero = (x, y, z, self._rotation_deg)
+            self._zero = (*self._machine_position((0.0, 0.0, 0.0)), self._rotation_deg)
         return self._zero
 
     def _names_here(self) -> tuple[bool, bool] | None:

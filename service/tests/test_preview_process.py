@@ -197,6 +197,8 @@ def test_a_preview_never_writes_the_zero_points(workplace: Workplace) -> None:
             "g55",
             (10, 0),
         ),
+        # Im gedrehten System verschiebt `G52` seinen Nullpunkt mit gedreht.
+        ("G55\nG52 X20 Y5\nG0 X10 Y3 Z5\nG1 Z-2 F600\nG52 X0 Y0", 4, "g55", (10, 3)),
         # In Zoll geschrieben, in Millimetern genannt.
         ("G20\nG0 X1 Y2 Z1\nG1 Z-0.1 F20", 3, "g54", (25.4, 50.8)),
         # Mit Werkzeug und Länge, und der Satz davor ist eine Zeile mit mehreren Befehlen.

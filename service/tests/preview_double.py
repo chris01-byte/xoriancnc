@@ -89,6 +89,8 @@ class FakeGcode:
         self._shift = self._suspended = dict.fromkeys("XYZ", 0.0)
         self._origin = dict.fromkeys("XYZ", 0.0)
         """Der Nullpunkt vom Start. Ein Programm kann ihn hier nicht ändern."""
+        self._turned_by = 0.0
+        """Und so weit ist er gedreht, im Bogenmaß."""
         self._selected = 0
         canon.next_line(_state(0, _NO_STATE))
         canon.set_g5x_offset(1, *(0.0,) * 9)
@@ -100,6 +102,9 @@ class FakeGcode:
                 self._origin = {axis: float(words[axis]) for axis in "XYZ"}
                 system = int(words["P"])
                 canon.set_g5x_offset(system, *self._in_inches(self._origin), *(0.0,) * 6)
+                degrees = float(words.get("R", 0.0))
+                self._turned_by = math.radians(degrees)
+                canon.set_xy_rotation(degrees)
             if code.startswith("G43.1"):
                 self._compensate(canon, {axis: float(words[axis]) for axis in "XYZ"})
             if code.startswith("G52"):
@@ -285,11 +290,28 @@ class FakeGcode:
 
     def _from_machine(self, words: dict[str, str]) -> dict[str, float]:
         """G53 meint die Achse. Weitergegeben wird, wo dann die Spitze ist."""
+        if self._turned_by:
+            return self._from_turned_machine(words)
         return {
             axis: float(place) - self._offset[axis] - self._origin[axis] - self._shift[axis]
             for axis, place in words.items()
             if axis in "XYZ"
         }
+
+    def _from_turned_machine(self, words: dict[str, str]) -> dict[str, float]:
+        """Gedreht hängt jede Stelle in X auch an Y. Deshalb zählen immer beide Achsen."""
+        sine, cosine = math.sin(self._turned_by), math.cos(self._turned_by)
+        x, y, z = (self._place[axis] + self._shift[axis] for axis in "XYZ")
+        here = {"X": x * cosine - y * sine, "Y": x * sine + y * cosine, "Z": z}
+        there = {
+            axis: float(words[axis]) - self._offset[axis] - self._origin[axis]
+            if axis in words
+            else here[axis]
+            for axis in "XYZ"
+        }
+        x, y = there["X"], there["Y"]
+        there |= {"X": x * cosine + y * sine, "Y": y * cosine - x * sine}
+        return {axis: there[axis] - self._shift[axis] for axis in "XYZ"}
 
     @staticmethod
     def _in_inches(places: dict[str, float]) -> tuple[float, ...]:
