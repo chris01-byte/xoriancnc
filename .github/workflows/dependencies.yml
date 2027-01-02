@@ -35,7 +35,7 @@ jobs:
       - name: Browsertests
         if: ${{ !cancelled() }}
         run: npm --prefix ui/browser-tests audit --package-lock-only --audit-level=high
-      # Genau diese Fassungen baut deploy/build.sh ein.
+      # Genau diese Fassungen baut die Installation ein (deploy/installer).
       - name: Service auf der Maschine
         if: ${{ !cancelled() }}
         run: |

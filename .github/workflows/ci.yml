@@ -18,8 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Auf einem Rechner dauern diese Tests zusammen über eine Viertelstunde, die Hälfte davon die der
-  # Installation.
+  # Auf einem Rechner dauern diese Tests zusammen über eine Viertelstunde.
   service:
     name: Service ohne LinuxCNC, Teil ${{ matrix.part }}
     strategy:
@@ -41,8 +40,8 @@ jobs:
         run: |
           contracts="$(python -c 'import api; print(api.__path__[0])')/contracts"
           diff --recursive --exclude=README.md --exclude=examples ../docs/api "$contracts"
-      - run: python -m ruff check . ../tools
-      - run: python -m ruff format --check . ../tools
+      - run: python -m ruff check . ../tools ../deploy
+      - run: python -m ruff format --check . ../tools ../deploy
       - name: Jede dritte Testdatei
         run: >-
           python -m pytest -m "not linuxcnc"
@@ -51,8 +50,8 @@ jobs:
       - name: Der Service weiß, wann er der eingerichtete Dienst ist
         run: ../tools/check_service_unit.sh "$(command -v python)"
 
-  # Jeder eingebaute Fehler kostet einen eigenen Testlauf, einer in den Skripten bis zu 5 Minuten.
-  # Auf einem Rechner dauern alle zusammen über eine Stunde.
+  # Jeder eingebaute Fehler kostet einen eigenen Testlauf. Auf einem Rechner dauern alle zusammen
+  # mehrere Stunden.
   faults:
     name: Eingebaute Fehler, Teil ${{ matrix.part }}
     strategy:
@@ -60,8 +59,7 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ubuntu-latest
-    # Ein einziger Fehler in einem Shell-Skript braucht bis zu zehn Minuten. Meist dauert ein Teil
-    # 20 bis 35 Minuten, auf einem langsamen Rechner waren es schon mehr als 40.
+    # Meist dauert ein Teil 20 bis 35 Minuten, auf einem langsamen Rechner waren es schon mehr als 40.
     timeout-minutes: 60
     defaults:
       run:
@@ -95,7 +93,7 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
-      - run: shellcheck ../deploy/*.sh ../service/tests/hal/*.sh ../tools/*.sh
+      - run: shellcheck ../deploy/*.sh ../deploy/system/*.sh ../service/tests/hal/*.sh ../tools/*.sh
 
   ui-faults:
     name: Oberfläche, eingebaute Fehler, Teil ${{ matrix.part }}
@@ -343,3 +341,36 @@ jobs:
       - name: Ausgabe des Service
         if: ${{ failure() }}
         run: docker logs --tail 200 machine
+
+  # Alles, was ein Betreiber mit dem Rechner seiner Maschine tut, und was dabei schiefgehen kann. Der
+  # Rechner ist eine virtuelle Maschine, sonst ist nichts nachgebildet.
+  installation:
+    name: Installation in einer virtuellen Maschine
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+      - name: Virtuelle Maschinen erlauben
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            dosfstools genisoimage qemu-system-x86 qemu-utils
+      - name: Ubuntu Server 26.04 holen
+        run: >-
+          curl --fail --location --retry 3 --silent --show-error --output ubuntu.img
+          https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img
+      - name: Installieren, aktualisieren, Stecker ziehen, zurückgehen, sichern
+        run: python3 tools/installation_check.py ubuntu.img rechner
+      # Auch nach einem Erfolg: So sieht der Bildschirm der Maschine wirklich aus.
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: bildschirm
+          path: |
+            rechner/*.ppm
+            rechner/seriell.txt

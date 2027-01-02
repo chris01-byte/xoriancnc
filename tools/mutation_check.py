@@ -35,19 +35,21 @@ import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 COPIED = ("service", "docs/api", "docs/service", "profiles", "deploy")
-# Prüfen nur Werkzeuge und Skripte, nicht den Service, und kosten je Durchlauf mehrere Sekunden.
+# Prüfen nur Werkzeuge und die Installation, nicht den Service, und kosten je Durchlauf mehrere
+# Sekunden.
 UNRELATED = (
     "test_console_tools.py",
-    "test_deploy_scripts.py",
-    "test_installation.py",
+    "test_installer.py",
+    "test_installer_parts.py",
     "test_integration_guard.py",
     "test_mutation_check.py",
+    "test_screen.py",
+    "test_system_units.py",
     "test_wiki.py",
 )
 # Starten Prozesse und warten auf sie. Sie laufen zuletzt, meist ist der Fehler dann schon bemerkt.
 WAITING = ("test_control.py", "test_runtime_supervisor.py", "test_preview_service.py")
-# Nur ein Netz. Der Service braucht in der CI etwa 80 s, die Installation bis zu zehn Minuten, wenn
-# vier Durchläufe sich einen Rechner teilen.
+# Nur ein Netz. In der CI braucht der Service etwa 80 s, allein auf einem Rechner.
 TEST_TIMEOUT_SECONDS = 900
 
 COMMANDS = "core/commands.py"
@@ -111,6 +113,14 @@ DRY_RUN = "core/machine/dry_run.py"
 Z_LOCK = "core/machine/z_lock.py"
 RELEASE_CHAIN = "core/machine/release_chain.py"
 CONTROL = "core/machine/control.py"
+STARTER = "core/machine/starter.py"
+ORDER = "core/machine/order.py"
+CHANNEL = "core/machine/channel.py"
+BACKUP = "core/backup.py"
+STICKS = "core/sticks.py"
+STORAGE = "api/storage_http.py"
+SERVICE_BACKUPS = "xoriand/backups.py"
+RELEASE = "xoriand/release.py"
 SUPERVISION = "core/machine/supervision.py"
 APP = "xoriand/app.py"
 PROFILE_MANAGER = "core/profile_manager.py"
@@ -118,15 +128,24 @@ OPERATION_LOG = "core/operation_log.py"
 LOOP_LAG = "api/loop_lag.py"
 LIFESIGN = "xoriand/lifesign.py"
 ERRORS = "core/errors.py"
-BUILD_SCRIPT = "deploy/build.sh"
-INSTALL_SCRIPT = "deploy/install.sh"
-UPDATE_SCRIPT = "deploy/update.sh"
-REST_SCRIPT = "deploy/require-rest.sh"
-KIOSK_SCRIPT = "deploy/kiosk-session.sh"
-SERVICE_UNIT = "deploy/systemd/xoriand.service"
-KIOSK_UNIT = "deploy/systemd/xorian-kiosk.service"
-LOGIN_RULES = "deploy/logind/xoriancnc.conf"
 LAN_SETUP = "deploy/configure-lan-access.py"
+UPDATES = "deploy/installer/updates.py"
+RELEASES = "deploy/installer/releases.py"
+HOST = "deploy/installer/host.py"
+BUILDER = "deploy/installer/builder.py"
+SOURCE = "deploy/installer/source.py"
+COMPUTER = "deploy/installer/computer.py"
+CARD_PORT = "deploy/installer/card_port.py"
+CLI = "deploy/installer/cli.py"
+SCREEN_RULES = "deploy/screen/rules.py"
+SERVICE_UNIT = "deploy/system/xoriand.service"
+MACHINE_UNIT = "deploy/system/xorian-machine@.service"
+MACHINE_SOCKET = "deploy/system/xorian-machine.socket"
+SCREEN_UNIT = "deploy/system/xorian-screen.service"
+WAY_BACK_UNIT = "deploy/system/xorian-way-back.service"
+STICK_SCRIPT = "deploy/system/usb-stick.sh"
+APT_RULES = "deploy/system/xoriancnc.apt"
+RESTART_RULES = "deploy/system/xoriancnc.needrestart"
 PARAMETERS = "core/parameter_file.py"
 ZERO_POINTS = "core/zero_points.py"
 TYPED_LINE = "core/typed_line.py"
@@ -203,6 +222,15 @@ FIRST_TESTS = {
     NETWORK_ACCESS: ("test_network_access.py", "test_status_stream.py"),
     CUSTOM_HAL: ("test_custom_hal.py",),
     SUPERVISION: ("test_control.py", "test_machine_channel.py"),
+    STARTER: ("test_starter.py", "test_control.py"),
+    ORDER: ("test_starter.py",),
+    CHANNEL: ("test_machine_channel.py", "test_starter.py"),
+    BACKUP: ("test_backup.py",),
+    STICKS: ("test_sticks.py",),
+    STORAGE: ("test_storage_http.py",),
+    SERVICE_BACKUPS: ("test_service_backups.py", "test_app.py"),
+    RUN_COPY: ("test_run_copy.py", "test_operations.py"),
+    RELEASE: ("test_app.py",),
     PROGRAM_STORE: ("test_program_store.py", "test_unseen_text.py"),
     STORED_TEXT: ("test_unseen_text.py",),
     APP: ("test_app.py", "test_runtime_supervisor.py"),
@@ -321,13 +349,14 @@ FIRST_TESTS = {
     INPUTS: ("test_profile.py", "test_commissioning.py"),
     PROFILE_TEXT: ("test_profile_text.py", "test_profile_edit.py"),
 }
-# Skripte und Units prüfen nur diese Tests. Die übrigen kämen auch mit dem ärgsten Fehler darin aus.
-SCRIPT_TESTS = {
-    KIOSK_SCRIPT: ("test_deploy_scripts.py",),
+# Installation und Bildschirm prüfen nur diese Tests. Die übrigen kämen auch mit dem ärgsten Fehler
+# darin aus.
+DEPLOY_TESTS = {
     LAN_SETUP: ("test_network_access.py",),
+    "deploy/installer/": ("test_installer.py", "test_installer_parts.py"),
+    "deploy/screen/": ("test_screen.py",),
+    "deploy/system/": ("test_system_units.py", "test_installer.py"),
 }
-# Die einen dauern Sekunden, die anderen Minuten.
-ANY_SCRIPT_TESTS = ("test_deploy_scripts.py", "test_installation.py")
 
 
 @dataclass(frozen=True)
@@ -1385,8 +1414,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "LinuxCNC startet mit den Längen aus der Tabelle statt mit den zuletzt gültigen",
         SIMULATOR,
-        "            notes.tool_deviations,\n",
-        "            (),\n",
+        "as_linuxcnc_file(notes.tool_deviations)",
+        "as_linuxcnc_file(())",
     ),
     Mutation(
         "Nach einem Neustart nennt der Startdialog nicht, was zuletzt steckte",
@@ -3514,8 +3543,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach dem Weg zurück fragt der Dialog bei jedem Einschalten wieder",
         PARAMETERS,
-        "self.notes.change(measured_with=self._measured_with, is_from_older=False)",
-        "self.notes.change(measured_with=self._measured_with)",
+        "is_from_older=False, is_restored=False)",
+        "is_restored=False)",
     ),
     Mutation(
         "Dass eine ältere Fassung gearbeitet hat, erfährt der nächste Start nicht",
@@ -3746,74 +3775,6 @@ FAULTS: tuple[Mutation, ...] = (
         READINGS,
         '"shifted": any(offsets.g92),',
         '"shifted": False,',
-    ),
-    Mutation(
-        "Neue Dateien, die leer ankamen, gelten als vollständig",
-        UPDATE_SCRIPT,
-        'with_pulled_files ADMT diff --quiet "$target"',
-        'with_pulled_files a diff --quiet "$target"',
-    ),
-    Mutation(
-        "Wo vorher ein Ordner war, liegt die neue Datei beim Aufräumen im Weg",
-        UPDATE_SCRIPT,
-        "    with_pulled_files A rm || return 1\n"
-        '    with_pulled_files a restore --source="$before" || return 1\n',
-        '    with_pulled_files a restore --source="$before" || return 1\n'
-        "    with_pulled_files A rm || return 1\n",
-    ),
-    Mutation(
-        "Lehnt update.sh ab, bleiben angehaltene Dienste stehen",
-        UPDATE_SCRIPT,
-        "trap start_both EXIT\n",
-        "",
-    ),
-    Mutation(
-        "Mit einem halb angekommenen Stand lässt sich installieren",
-        INSTALL_SCRIPT,
-        '  [[ ! -s "$repository_root/.half-pulled" ]] \\\n',
-        "  true \\\n",
-    ),
-    Mutation(
-        "Dürfen alle Dateien ausgeführt werden, gelten sie als geändert",
-        INSTALL_SCRIPT,
-        " -c core.fileMode=false",
-        "",
-    ),
-    Mutation(
-        "Fehlt den Skripten das Recht dazu, startet der Kiosk nach dem Einrichten nie",
-        INSTALL_SCRIPT,
-        '  chmod a+x "$script_directory"/*.sh\n',
-        "",
-    ),
-    Mutation(
-        "Mit anderen Rechten kopiert, scheitert jedes Update an „lokalen Änderungen“",
-        UPDATE_SCRIPT,
-        "-c core.fsync=all -c core.fileMode=false",
-        "-c core.fsync=all",
-    ),
-    Mutation(
-        "Mit anderen Rechten kopiert, gilt ein ganzer Stand als halber",
-        UPDATE_SCRIPT,
-        "git -c core.fileMode=false --literal-pathspecs",
-        "git --literal-pathspecs",
-    ),
-    Mutation(
-        "Ein unlesbarer Vermerk bleibt liegen, und install.sh verlangt jedes Mal update.sh",
-        UPDATE_SCRIPT,
-        '    rm -f "$half_pulled"\n    return 0\n',
-        "    return 0\n",
-    ),
-    Mutation(
-        "Gehört der Ordner jemand anderem, lässt er sich nicht einrichten",
-        INSTALL_SCRIPT,
-        "git -c safe.directory='*' -c core.fileMode=false",
-        "git -c core.fileMode=false",
-    ),
-    Mutation(
-        "Der Weg aus einem halben Stand scheitert an der Sperre von git",
-        INSTALL_SCRIPT,
-        "archive HEAD deploy | sudo tar -x -C '$repository_root' && sync",
-        "restore -- deploy && sync",
     ),
     Mutation(
         "G28 fällt der Vorschau nicht auf",
@@ -4087,466 +4048,6 @@ FAULTS: tuple[Mutation, ...] = (
         "    if False:\n        return  # Welche",
     ),
     Mutation(
-        "Der Tausch der Fassungen vergisst die Oberfläche",
-        BUILD_SCRIPT,
-        'for place in "$repository_root/.venv" "$repository_root/ui/dist"; do',
-        'for place in "$repository_root/.venv"; do',
-    ),
-    Mutation(
-        "Nach dem Tausch steht in den Startzeilen noch der Ordner vom Bauen",
-        BUILD_SCRIPT,
-        "xargs -r sed -i",
-        "xargs -r true",
-    ),
-    Mutation(
-        "Fällt beim Tausch der Strom aus, weiß danach niemand mehr davon",
-        BUILD_SCRIPT,
-        '  [[ -e "$committed" ]] || return 0\n',
-        '  [[ -e "$committed" ]] || return 0\n  rm -f "$committed"\n',
-    ),
-    Mutation(
-        "Ein angefangener Tausch lässt sich nicht vollenden",
-        BUILD_SCRIPT,
-        '    [[ -e "$place.new" ]] || continue  # Dann ist sie schon an ihrem Platz.\n',
-        "",
-    ),
-    Mutation(
-        "Mit strenger umask geklont, darf der Dienst nichts lesen",
-        BUILD_SCRIPT,
-        "! -type l -exec chmod go+rX {} +",
-        "! -type l -exec true {} +",
-    ),
-    Mutation(
-        "Auch das Zugangswort in .git kann danach jeder lesen",
-        BUILD_SCRIPT,
-        'find "$repository_root" -path "$repository_root/.git" -prune -o ! -type l',
-        'find "$repository_root" ! -type l',
-    ),
-    Mutation(
-        "Das Update hört nicht auf die Antwort der zweiten Frage",
-        UPDATE_SCRIPT,
-        "|| die 'Update abgebrochen, es bleibt bei der alten Fassung.'",
-        "|| true",
-    ),
-    Mutation(
-        "Das Update tauscht auch, was mit dem Profil nicht startet",
-        UPDATE_SCRIPT,
-        "|| die 'Die neue Fassung kann mit diesem Profil nicht starten. Es bleibt bei der alten.'",
-        "|| true",
-    ),
-    Mutation(
-        "Nach einem gescheiterten Update hat die Maschine keinen Dienst",
-        UPDATE_SCRIPT,
-        "trap bring_back EXIT\n",
-        "",
-    ),
-    Mutation(
-        "Ein zweites Strg+C bricht im Update auch den Start des Dienstes ab",
-        UPDATE_SCRIPT,
-        "  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.\n",
-        "",
-    ),
-    Mutation(
-        "Strg+C im falschen Augenblick beendet das Update ohne den Dienst",
-        UPDATE_SCRIPT,
-        "trap 'bring_back; exit 130' HUP INT TERM\n",
-        "",
-    ),
-    Mutation(
-        "Fällt nach git pull der Strom aus, sind die Skripte des Bildschirms leer",
-        UPDATE_SCRIPT,
-        "sync  # Sonst sind nach einem Stromausfall auch die Skripte leer",
-        ":  # Sonst sind nach einem Stromausfall auch die Skripte leer",
-    ),
-    Mutation(
-        "Nach einem gescheiterten git pull bleibt ein halber Stand liegen",
-        UPDATE_SCRIPT,
-        "  undo_half_a_pull || true\n",
-        "",
-    ),
-    Mutation(
-        "Das Update löscht eine eigene Datei, die der neuen Fassung im Weg ist",
-        UPDATE_SCRIPT,
-        'read-tree --dry-run -m -u "$before" "$target"; then',
-        'cat-file -e "$target"; then',
-    ),
-    Mutation(
-        "Nach einem Stromausfall bleibt git an seiner eigenen Sperre hängen",
-        UPDATE_SCRIPT,
-        "\\( -name '*.lock' -o -empty \\)",
-        "-empty",
-    ),
-    Mutation(
-        "Nach „git pull“ von Hand und einem Stromausfall scheitert jedes Update an git",
-        UPDATE_SCRIPT,
-        "\\( -name '*.lock' -o -empty \\)",
-        "-name '*.lock'",
-    ),
-    Mutation(
-        "Klagt git über den Ordner, nennt das Update keinen Ausweg",
-        UPDATE_SCRIPT,
-        'Fehlt das Netz?\n$broken"',
-        'Fehlt das Netz?"',
-    ),
-    Mutation(
-        "Das Update nimmt einem laufenden git die Sperre weg",
-        UPDATE_SCRIPT,
-        "pgrep -x git >/dev/null \\\n  || find",
-        "find",
-    ),
-    Mutation(
-        "Ein Vermerk, der nicht mehr auf die Platte kam, hält jedes Update auf",
-        UPDATE_SCRIPT,
-        'if [[ ! "$before $target" =~ ^[0-9a-f]{40,}\\ [0-9a-f]{40,}$ ]]; then',
-        "if false; then",
-    ),
-    Mutation(
-        "Nach einem Stromausfall ist auch der Bestand von git leer",
-        UPDATE_SCRIPT,
-        '"$repository_root" -c core.fsync=all',
-        '"$repository_root"',
-    ),
-    Mutation(
-        "Auch wenn alles angekommen ist, gilt der Vermerk über das Holen weiter",
-        UPDATE_SCRIPT,
-        'rm -f "$half_pulled"\nif [[ "$goes_over_to_main" == true ]]; then\n',
-        'if [[ "$goes_over_to_main" == true ]]; then\n',
-    ),
-    Mutation(
-        "Nach einem halben git pull scheitert jedes weitere Update",
-        UPDATE_SCRIPT,
-        "  local before='' target='' head\n",
-        "  return 0\n",
-    ),
-    Mutation(
-        "Das Zurücknehmen verwirft, was jemand im Repository geändert hat",
-        UPDATE_SCRIPT,
-        'reset --quiet "$before"',
-        'reset --quiet --hard "$before"',
-    ),
-    Mutation(
-        "Mit einer eigenen Änderung merkt das Update sich nicht, was es holt",
-        UPDATE_SCRIPT,
-        "if in_repository read-tree --dry-run",
-        'if [[ -z "$(in_repository diff --name-only)" ]] && in_repository read-tree --dry-run',
-    ),
-    Mutation(
-        "Eine nur berührte Datei gilt als geändert, und das Update merkt sich nichts",
-        UPDATE_SCRIPT,
-        "in_repository update-index -q --refresh || true",
-        ":",
-    ),
-    Mutation(
-        "Neue Dateien eines halben git pull bleiben liegen, und git stolpert darüber",
-        UPDATE_SCRIPT,
-        "    with_pulled_files A rm || return 1\n",
-        "",
-    ),
-    Mutation(
-        "Fällt nach dem Zurücknehmen der Strom aus, sind die Skripte leer",
-        UPDATE_SCRIPT,
-        "  sync  # Erst muss alles auf der Platte stehen, dann darf der Vermerk weg.\n",
-        "",
-    ),
-    Mutation(
-        "Ein übrig gebliebener Vermerk stellt die alte Fassung wieder her",
-        UPDATE_SCRIPT,
-        '    || { [[ "$head" == "$target" ]] '
-        '&& ! with_pulled_files ADMT diff --quiet "$target"; }; then\n',
-        '    || [[ "$head" == "$target" ]]; then\n',
-    ),
-    Mutation(
-        "Hat git seinen Zeiger schon umgestellt, bleiben leere Dateien liegen",
-        UPDATE_SCRIPT,
-        '    || { [[ "$head" == "$target" ]] '
-        '&& ! with_pulled_files ADMT diff --quiet "$target"; }; then\n',
-        "    || false; then\n",
-    ),
-    Mutation(
-        "Ein Vermerk über einen anderen Stand hält jedes Update auf",
-        UPDATE_SCRIPT,
-        '  if [[ "$head" == "$before" ]] \\\n',
-        "  if true \\\n",
-    ),
-    Mutation(
-        "Das Update nimmt auch eine Einrichtung von vor LP-8",
-        UPDATE_SCRIPT,
-        " || ! grep -qs -- 'build.sh --finish' /etc/systemd/system/xoriand.service; then",
-        "; then",
-    ),
-    Mutation(
-        "Ein zweiter Versuch tauscht das Programm unter dem alten Dienst",
-        BUILD_SCRIPT,
-        '      rm -f "$committed"\n    else\n',
-        "      finish\n    else\n",
-    ),
-    Mutation(
-        "Ein halber Tausch bleibt liegen, während die nächste Fassung entsteht",
-        BUILD_SCRIPT,
-        "    else\n      finish\n    fi\n",
-        '    else\n      rm -f "$committed"\n    fi\n',
-    ),
-    Mutation(
-        "Ein Abbruch zwischen zwei Umbenennungen kostet die Maschine ihr Programm",
-        BUILD_SCRIPT,
-        ' \\\n      && [[ -e "$repository_root/.venv" && -e "$repository_root/ui/dist" ]]; then\n',
-        "; then\n",
-    ),
-    Mutation(
-        "Nach einem Stromausfall beim Holen richtet install.sh leere Units ein",
-        INSTALL_SCRIPT,
-        '  [[ -z "$incomplete" ]] \\\n',
-        "  true \\\n",
-    ),
-    Mutation(
-        "Ist der Bestand von git beschädigt, installiert install.sh trotzdem",
-        INSTALL_SCRIPT,
-        '    || die "Git kann $repository_root nicht lesen.',
-        '    || : "Git kann $repository_root nicht lesen.',
-    ),
-    Mutation(
-        "Gebaut wird, bis die Platte voll ist",
-        BUILD_SCRIPT,
-        "((free >= needed_mb))",
-        "((free >= 0))",
-    ),
-    Mutation(
-        "Die Übernahme der Daten beginnt auch ohne Platz",
-        INSTALL_SCRIPT,
-        "((free >= needed))",
-        "((free >= 0))",
-    ),
-    Mutation(
-        "Eine halbe Kopie der Daten bleibt auf der vollen Platte liegen",
-        INSTALL_SCRIPT,
-        '  rm -rf "$data_directory/.xoriancnc.new" || true\n',
-        "",
-    ),
-    Mutation(
-        "Ein zweites Strg+C bricht in der Installation auch den Start des Dienstes ab",
-        INSTALL_SCRIPT,
-        "  trap '' HUP INT TERM  # Sonst bricht ein zweites Strg+C auch das hier ab.\n",
-        "",
-    ),
-    Mutation(
-        "Strg+C im falschen Augenblick beendet die Installation ohne den Dienst",
-        INSTALL_SCRIPT,
-        "  trap 'bring_back; exit 130' HUP INT TERM\n",
-        "",
-    ),
-    Mutation(
-        "Die neue Regel für logind gilt erst nach dem nächsten Einschalten",
-        INSTALL_SCRIPT,
-        "run systemctl reload systemd-logind.service \\\n",
-        "true \\\n",
-    ),
-    Mutation(
-        "Ändert sich die Regel für logind, sagt das Update nicht, dass install.sh fehlt",
-        UPDATE_SCRIPT,
-        "deploy/journald deploy/logind deploy/chromium",
-        "deploy/journald deploy/chromium",
-    ),
-    Mutation(
-        "Meldet sich der Kiosk ab, verliert LinuxCNC seinen Speicher",
-        LOGIN_RULES,
-        "RemoveIPC=no\n",
-        "",
-    ),
-    Mutation(
-        "Heißt der Rechner anders, bleibt der Bildschirm leer",
-        KIOSK_SCRIPT,
-        'rm -f "$profile"/Singleton*\n',
-        "",
-    ),
-    Mutation(
-        "Ist ein Programm zu groß für den Speicher, endet mit der Vorschau der ganze Dienst",
-        SERVICE_UNIT,
-        "OOMPolicy=continue\n",
-        "",
-    ),
-    Mutation(
-        "Zwei Updates zugleich bauen in denselben Ordner",
-        UPDATE_SCRIPT,
-        "flock --nonblock 9 || die 'Es läuft schon ein Update oder eine Installation.'",
-        "true",
-    ),
-    Mutation(
-        "Die Installation hört nicht auf die Antwort der zweiten Frage",
-        INSTALL_SCRIPT,
-        "|| die 'Abgebrochen, es bleibt bei der alten Fassung.'",
-        "|| true",
-    ),
-    Mutation(
-        "Nach einer gescheiterten Installation hat die Maschine keinen Dienst",
-        INSTALL_SCRIPT,
-        "  trap bring_back EXIT\n",
-        "",
-    ),
-    Mutation(
-        "Der Probelauf bekommt den leeren neuen Ordner statt der alten Daten",
-        INSTALL_SCRIPT,
-        '--check "$service_user" "$stored_in"',
-        '--check "$service_user" "$data_directory"',
-    ),
-    Mutation(
-        "Die Nullpunkte springen auf eine Kopie von einem früheren Versuch zurück",
-        INSTALL_SCRIPT,
-        '  stored_in="$(named_by',
-        '  [[ -e "$data_directory/.xoriancnc" ]] || stored_in="$(named_by',
-    ),
-    Mutation(
-        "Noch einmal installiert, nennt der Dienst wieder den Simulator",
-        INSTALL_SCRIPT,
-        "  profile_path=\"$(named_by_the_service 'ExecStart=.* --profile ')\"\n",
-        '  profile_path=""\n',
-    ),
-    Mutation(
-        "Noch einmal installiert, läuft der Dienst unter einem fremden Konto",
-        INSTALL_SCRIPT,
-        "${XORIAN_USER:-$(named_by_the_service User=)}",
-        "${XORIAN_USER:-}",
-    ),
-    Mutation(
-        "Welche Profildatei jemand beim Installieren nennt, zählt nicht",
-        INSTALL_SCRIPT,
-        'profile_path="${XORIAN_PROFILE:-}"',
-        'profile_path=""',
-    ),
-    Mutation(
-        "Hinter der Profildatei übernimmt der Installer, was sonst noch dastand",
-        INSTALL_SCRIPT,
-        "\\([^ ]*\\).*|",
-        "\\(.*\\)|",
-    ),
-    Mutation(
-        "Zieht das Programm um, nennt der Dienst noch den alten Ordner",
-        INSTALL_SCRIPT,
-        '  [[ ! -f "$moved_to" ]] || profile_path="$moved_to"\n',
-        "",
-    ),
-    Mutation(
-        "Zieht das Programm ohne die eigene Datei um, sagt es niemand",
-        INSTALL_SCRIPT,
-        '[[ ! -f "$moved_to" ]] || profile_path="$moved_to"',
-        'profile_path="$moved_to"',
-    ),
-    Mutation(
-        "Liegt die Profildatei bei einem Benutzer, merkt es der Installer nicht",
-        INSTALL_SCRIPT,
-        '  ! belongs_to_somebody "$profile_file" \\\n',
-        "  true \\\n",
-    ),
-    Mutation(
-        "Ist die Profildatei nur ein Verweis zu einem Benutzer, merkt es der Installer nicht",
-        INSTALL_SCRIPT,
-        'profile_file="$(realpath -m "$profile_path")"',
-        'profile_file="$profile_path"',
-    ),
-    Mutation(
-        "Liegt der Ordner der Profildatei gerade nicht da, bricht der Installer wortlos ab",
-        INSTALL_SCRIPT,
-        'realpath -m "$profile_path"',
-        'realpath "$profile_path"',
-    ),
-    Mutation(
-        "Wohin mit der Profildatei eines Benutzers, steht da, aber nicht, wie es weitergeht",
-        INSTALL_SCRIPT,
-        "sudo env XORIAN_PROFILE=$repository_root/profiles/",
-        "sudo env XORIAN_PROFILE=/profiles/",
-    ),
-    Mutation(
-        "Der Installer verschweigt, welche Profildatei er nimmt",
-        INSTALL_SCRIPT,
-        "printf 'Profildatei: %s\\n' \"$profile_path\"\n",
-        "",
-    ),
-    Mutation(
-        "Die Daten ziehen um, bevor der alte Dienst steht",
-        INSTALL_SCRIPT,
-        "  run systemctl stop xoriand.service\n",
-        '  run cp -a "$stored_in/.xoriancnc" "$data_directory/.xoriancnc"\n'
-        '  stored_in="$data_directory"\n'
-        "  run systemctl stop xoriand.service\n",
-    ),
-    Mutation(
-        "Eine laufende Spindel gilt beim Update als Ruhe",
-        REST_SCRIPT,
-        'if rests and health["spindle_turns"] else',
-        "if False else",
-    ),
-    Mutation(
-        "Antwortet der Service nicht, gilt das als Ruhe",
-        REST_SCRIPT,
-        "    inactive|failed) exit 0 ;;",
-        "    *) exit 0 ;;",
-    ),
-    Mutation(
-        "Das Update wartet für immer auf einen Service, der hängt",
-        REST_SCRIPT,
-        "--max-time 3 ",
-        "",
-    ),
-    Mutation(
-        "Der Kiosk wartet nicht auf die Startseite",
-        KIOSK_SCRIPT,
-        '  [[ -r "$start_page" ]] && break\n',
-        "  break\n",
-    ),
-    Mutation(
-        "Nach git pull zeigt eine ältere Installation nichts mehr",
-        KIOSK_SCRIPT,
-        '[[ -r "$start_page" ]] || address="$service/"\n',
-        '[[ -r "$start_page" ]] || exit 1\n',
-    ),
-    Mutation(
-        "Ein abgestürztes Fenster bleibt für immer schwarz",
-        KIOSK_SCRIPT,
-        "missing=$((missing + 1))",
-        "missing=0",
-    ),
-    Mutation(
-        "Ohne Service geht das Fenster immer wieder zu",
-        KIOSK_SCRIPT,
-        "missing=0  # Ohne Service",
-        "missing=$((missing + 1))  # Ohne Service",
-    ),
-    Mutation(
-        "Ein langsamer Rechner bekommt nie ein Fenster",
-        KIOSK_SCRIPT,
-        "missing=0 patience=12",
-        "missing=0 patience=3",
-    ),
-    Mutation(
-        "Chromium überlebt seine Sitzung, und das nächste startet nicht",
-        KIOSK_SCRIPT,
-        "trap 'kill $(jobs -p) 2>/dev/null || true' EXIT\n",
-        "",
-    ),
-    Mutation(
-        "Der Kiosk startet einen angehaltenen Dienst wieder",
-        KIOSK_UNIT,
-        "After=xoriand.service ",
-        "Wants=xoriand.service\nAfter=xoriand.service ",
-    ),
-    Mutation(
-        "Nach einem Stromausfall holt niemand den Rest des Tauschs nach",
-        SERVICE_UNIT,
-        "ExecStartPre=-+@XORIAN_ROOT@/deploy/build.sh --finish\n",
-        "",
-    ),
-    Mutation(
-        "Einen Service, der hängt, beendet niemand",
-        SERVICE_UNIT,
-        "WatchdogSec=60\n",
-        "",
-    ),
-    Mutation(
-        "Jeder Neustart des Service wirft den Schlüssel weg",
-        SERVICE_UNIT,
-        "RuntimeDirectoryPreserve=yes\n",
-        "",
-    ),
-    Mutation(
         "Jedes neue Kennwort bringt ein neues Zertifikat mit",
         LAN_SETUP,
         "is_new = not _still_fits(certificate, names)",
@@ -4615,14 +4116,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Auch ein Fenster ohne Anmeldung gilt als Bildschirm mit „Stopp“",
         STATUS_STREAM,
-        'session.role == "operator" and session.heard_at > silent for',
-        "session.heard_at > silent for",
+        'if session.role == "operator" and session.heard_at > silent\n',
+        "if session.heard_at > silent\n",
     ),
     Mutation(
         "Ein eingefrorenes Fenster gilt als Bildschirm mit „Stopp“",
         STATUS_STREAM,
-        'session.role == "operator" and session.heard_at > silent for',
-        'session.role == "operator" for',
+        'if session.role == "operator" and session.heard_at > silent\n',
+        'if session.role == "operator"\n',
     ),
     Mutation(
         "Nach zehn Sekunden gilt jedes Fenster als eingefroren",
@@ -4884,8 +4385,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Volle Platte nach einem Absturz: Die richtige Startseite gilt nicht",
         ACCESS_KEY,
-        '        if page.read_text(encoding="utf-8") == text:\n',
-        "        if False:\n",
+        "        if not is_there:\n            _write(page, text)\n",
+        "        _write(page, text)\n",
     ),
     Mutation(
         "Volle Platte: Die Maschine verliert ihren Bildschirm",
@@ -5695,7 +5196,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Unvollständige Nullpunkte gelten, und was fehlt, steht auf 0",
         PARAMETERS,
-        "        if source.exists() and not _is_usable(source):\n",
+        "        if not _is_usable(self._stored):\n",
         "        if False:\n",
     ),
     Mutation(
@@ -6514,13 +6015,13 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Auf einem deutschen Rechner spricht LinuxCNC Deutsch",
-        CONTROL,
-        '_ENGLISH = {"LC_ALL": "C.UTF-8"}',
-        "_ENGLISH: dict[str, str] = {}",
+        STARTER,
+        '_ENGLISH: Final = {"LC_ALL": "C.UTF-8"}',
+        "_ENGLISH: Final[dict[str, str]] = {}",
     ),
     Mutation(
         "LANGUAGE lässt LinuxCNC trotzdem Deutsch sprechen",
-        CONTROL,
+        STARTER,
         "left_out = (*_DESKTOP_VARIABLES, _LANGUAGE_VARIABLE)",
         "left_out = _DESKTOP_VARIABLES",
     ),
@@ -7132,9 +6633,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Totes Startskript bleibt unbemerkt",
-        CONTROL,
-        "            if self._require_process().poll() is not None:\n",
-        "            if False:\n",
+        STARTER,
+        "            if script.poll() is not None:\n                return\n            watched",
+        "            watched",
     ),
     Mutation(
         "Ausschalten hängt davon ab, dass der Status lesbar ist",
@@ -7311,7 +6812,7 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Eingefrorene Steuerung hinterlässt den Echtzeitteil",
-        CONTROL,
+        STARTER,
         "        if self._machine_process is not None:\n            # Zuerst nur",
         "        if False:\n            # Zuerst nur",
     ),
@@ -7323,18 +6824,16 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Fremdes LinuxCNC wird beim Start beendet",
-        CONTROL,
+        STARTER,
         "                if not (Path(ini).parent / MACHINE_PROCESS_LAUNCHER).is_file():\n",
         "                if False:\n",
     ),
     Mutation(
         "Socket ist für andere Benutzer erreichbar",
-        CONTROL,
+        STARTER,
         'self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))\n',
-        (
-            'self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))\n'
-            "        self._socket_directory.chmod(0o755)\n"
-        ),
+        'self._socket_directory = Path(tempfile.mkdtemp(prefix="xorian-"))\n'
+        "        self._socket_directory.chmod(0o755)\n",
     ),
     Mutation(
         "Neustart unterbricht eine laufende Steuerung",
@@ -7580,21 +7079,21 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Das Ende des Service räumt LinuxCNC mitten im Bremsen weg",
-        CONTROL,
-        "_ORDERLY_END_SECONDS = 15.0\n",
-        "_ORDERLY_END_SECONDS = 3.0\n",
+        STARTER,
+        "\nORDERLY_END_SECONDS = 15.0\n",
+        "\nORDERLY_END_SECONDS = 3.0\n",
     ),
     Mutation(
         "Ein neuer Service räumt den alten Lauf mitten im Bremsen weg",
-        CONTROL,
-        "_PREVIOUS_INSTANCE_SECONDS = 17.0\n",
-        "_PREVIOUS_INSTANCE_SECONDS = 2.0\n",
+        STARTER,
+        "PREVIOUS_INSTANCE_SECONDS = 17.0\n",
+        "PREVIOUS_INSTANCE_SECONDS = 2.0\n",
     ),
     Mutation(
         "Ohne Startskript wird mitten im Bremsen aufgeräumt",
-        CONTROL,
-        "_ORPHANED_END_SECONDS = 11.0\n",
-        "_ORPHANED_END_SECONDS = 1.0\n",
+        STARTER,
+        "ORPHANED_END_SECONDS = 11.0\n",
+        "ORPHANED_END_SECONDS = 1.0\n",
     ),
     Mutation(
         "Ein langer Stopp gilt als nicht beantwortet",
@@ -8139,27 +7638,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine alte Kopie im Speicher gilt nach dem übernächsten Start wieder",
         PARAMETERS,
-        "                source.unlink()\n                source = self._stored\n",
-        "",
+        "                _write(self._stored, content)\n                self._valid.unlink()\n",
+        "                _write(self._stored, content)\n",
     ),
     Mutation(
         "Ist im Speicher kein Platz mehr, geht verloren, was nur dort stand",
         PARAMETERS,
-        "                _write(self._stored, source.read_bytes())\n",
-        "",
-    ),
-    Mutation(
-        "Nach einem Absturz im Lauf gilt ein nie erreichter Nullpunkt",
-        PARAMETERS,
-        "            source = self._valid\n",
-        "            source = next("
-        'self._directory.glob(f"run-*/{self.path.name}"), self._stored)\n',
+        "                _write(self._stored, content)\n                self._valid.unlink()\n",
+        "                self._valid.unlink()\n",
     ),
     Mutation(
         "Was das alte LinuxCNC beim Ende schreibt, gilt für den neuen Service",
-        PARAMETERS,
-        'Path(tempfile.mkdtemp(prefix="run-", dir=self._directory))',
-        "self._directory",
+        STARTER,
+        'place = self._memory / f"run-{os.urandom(6).hex()}"',
+        'place = self._memory / "run-1"',
     ),
     Mutation(
         "Eine hängende Platte hält auch die gültige Kopie im Speicher auf",
@@ -8176,8 +7668,12 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein nie erreichtes G92 kommt auf die Platte",
         PARAMETERS,
-        "            content = _corrected(self.path.read_bytes(), offsets)\n",
-        "            content = self.path.read_bytes()\n",
+        "            content = _corrected(path.read_bytes(), offsets)\n"
+        "            self._notice(content, finished)\n"
+        "            if content",
+        "            content = path.read_bytes()\n"
+        "            self._notice(content, finished)\n"
+        "            if content",
     ),
     Mutation(
         "Die Startprüfung rechnet mit einem nie erreichten Nullpunkt",
@@ -8661,8 +8157,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein abgelehntes Laden löscht auch die geöffnete Laufkopie",
         RUN_COPY,
-        "        shutil.rmtree(copy.path.parent, ignore_errors=True)\n",
-        "        shutil.rmtree(self._folder, ignore_errors=True)\n",
+        "        self._place.forget(copy.path)\n        self._paths.discard(copy.path)\n",
+        "        for path in self._paths:\n            self._place.forget(path)\n",
     ),
     Mutation(
         "Ein zweites Gerät behält beim Start eine alte Vorschau",
@@ -9574,8 +9070,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Leerzeilen vor dem % verschieben die laufende Zeile",
         RUN_COPY,
-        "copy.path.write_bytes(for_linuxcnc(content))",
-        "copy.path.write_bytes(content)",
+        "path.write_bytes(for_linuxcnc(content))",
+        "path.write_bytes(content)",
     ),
     Mutation(
         "Ein Programm mit M99 läuft endlos",
@@ -9852,18 +9348,6 @@ FAULTS: tuple[Mutation, ...] = (
         "    if doing.line is None:\n",
     ),
     Mutation(
-        "Einen Zweig, den es auf GitHub nicht mehr gibt, hält das Update für unverändert",
-        UPDATE_SCRIPT,
-        "fetch --quiet --prune",
-        "fetch --quiet",
-    ),
-    Mutation(
-        "Dass es den Zweig nicht mehr gibt, sagt das Update nicht",
-        UPDATE_SCRIPT,
-        'if [[ -z "$target" ]]; then\n',
-        'if [[ -z "$target" ]]; then\n  die "$not_fetched"\n',
-    ),
-    Mutation(
         "Dass die letzte MDI-Zeile zu Ende kam, erfährt die Notiz auf der Platte nicht",
         PARAMETERS,
         "self.zero_points.follow(now, finished)",
@@ -9876,133 +9360,10 @@ FAULTS: tuple[Mutation, ...] = (
         "basis.wrong_axes)",
     ),
     Mutation(
-        "Dass der Zweig der Installation übernommen ist, bemerkt das Update nie",
-        UPDATE_SCRIPT,
-        'if [[ -n "$branch" && "$followed" != origin/main ]] && main_is_new_enough',
-        "if false && main_is_new_enough",
-    ),
-    Mutation(
-        "Heißen die Commits in main anders, erkennt das Update das Übernehmen nicht",
-        UPDATE_SCRIPT,
-        '  contents="$(in_repository log --format=%T "$@" --)"\n',
-        '  in_repository merge-base --is-ancestor "${@: -1}" origin/main; return\n',
-    ),
-    Mutation(
-        "Geht es auf dem übernommenen Zweig weiter, holt das Update das Unfertige",
-        UPDATE_SCRIPT,
-        '  main_had "" -1 "$before" && return 0\n',
-        "",
-    ),
-    Mutation(
-        "Ist eine ältere Fassung des Zweigs eingerichtet, übersieht das Update das Übernehmen",
-        UPDATE_SCRIPT,
-        '  [[ -n "$target" ]] || return 1\n',
-        "  return 1\n",
-    ),
-    Mutation(
-        "Das Update führt auf eine Fassung ohne Zugang und ohne „Stopp“",
-        UPDATE_SCRIPT,
-        "  in_repository cat-file -e origin/main:deploy/build.sh 2>/dev/null\n",
-        "  true\n",
-    ),
-    Mutation(
-        "Nach dem Wechsel zu main folgt die Installation weiter dem alten Zweig",
-        UPDATE_SCRIPT,
-        "  in_repository branch --quiet --set-upstream-to=origin/main || true\n",
-        "",
-    ),
-    Mutation(
-        "Fällt beim Wechsel zu main der Strom aus, geht kein Update mehr",
-        UPDATE_SCRIPT,
-        "sync  # Sonst sind nach",
-        '[[ "${move[0]}" == merge ]] '
-        "|| in_repository branch --quiet --set-upstream-to=origin/main\n"
-        "sync  # Sonst sind nach",
-    ),
-    Mutation(
-        "Ein leeres require-rest.sh hält beim Update jede Maschine für ruhend",
-        UPDATE_SCRIPT,
-        '  [[ -s "$script" ]] \\\n',
-        "  true \\\n",
-    ),
-    Mutation(
-        "Dass die Installation einem anderen Zweig folgt, sagt das Update nicht",
-        UPDATE_SCRIPT,
-        '[[ "$followed" == origin/main ]] \\\n  || printf \'Diese',
-        "true \\\n  || printf 'Diese",
-    ),
-    Mutation(
-        "Der genannte Befehl scheitert an eigenen Änderungen",
-        UPDATE_SCRIPT,
-        "switch -f -C main origin/main",
-        "switch -C main origin/main",
-    ),
-    Mutation(
         "Drei Achsen zählt der Dialog mit „und“ und „und“ auf",
         ZERO_QUESTIONS,
         "f\"{', '.join(some)} und {last}\" if some else last",
         '" und ".join((*some, last))',
-    ),
-    Mutation(
-        "Ist ein Stand dazwischen übernommen, übersieht das Update das Übernehmen",
-        UPDATE_SCRIPT,
-        ' || main_had "$before" "$before..$target" ^origin/main\n',
-        "\n",
-    ),
-    Mutation(
-        "Holt der Zweig etwas aus main, gilt er als übernommen, und die Fassung wird älter",
-        UPDATE_SCRIPT,
-        '"$before..$target" ^origin/main\n',
-        '"$before..$target"\n',
-    ),
-    Mutation(
-        "Nimmt der Zweig zurück, was er getan hat, gilt er als übernommen",
-        UPDATE_SCRIPT,
-        ' ${since:+"^$since"} -- |',
-        " -- |",
-    ),
-    Mutation(
-        "Hat jemand etwas festgehalten, sieht das Update den übernommenen Zweig nicht",
-        UPDATE_SCRIPT,
-        '  in_repository merge-base --is-ancestor "$target" origin/main \\\n    || main_had',
-        "  main_had",
-    ),
-    Mutation(
-        "Wer nur einen Zweig geklont hat, bekommt kein Update mehr",
-        UPDATE_SCRIPT,
-        '  in_repository config --add remote.origin.fetch "$all_branches" || true\n',
-        "",
-    ),
-    Mutation(
-        "Fehlt main, endet das Update mit einer Meldung von git statt mit einem Ausweg",
-        UPDATE_SCRIPT,
-        " \\\n  || ! in_repository rev-parse --verify --quiet origin/main >/dev/null; then\n",
-        "; then\n",
-    ),
-    Mutation(
-        "Wer nur einen Zweig geklont hat, dem fügt jedes Update dieselbe Zeile noch einmal an",
-        UPDATE_SCRIPT,
-        'grep -xF -- "$all_branches" >/dev/null; then',
-        "grep -xF -- nothing >/dev/null; then",
-    ),
-    Mutation(
-        "Beim Wechsel zu main geht verloren, was jemand hier festgehalten hat",
-        UPDATE_SCRIPT,
-        '  own="$(in_repository log -n 5 --format=\'  %h %s\' "$before" ^"$target" '
-        '^origin/main --)"\n',
-        "  true\n",
-    ),
-    Mutation(
-        "Hat jemand etwas festgehalten, geht auch ohne etwas Neues kein Update mehr",
-        UPDATE_SCRIPT,
-        '  own=""  # Es gibt nichts Neues, und dann bleibt alles, wie es ist.\n',
-        "  true\n",
-    ),
-    Mutation(
-        "Beginnt der Zweig neu, geht kein Update mehr, obwohl main alles hat",
-        UPDATE_SCRIPT,
-        'if [[ -n "$target" ]] && ! main_had "" -1 "$before"; then',
-        'if [[ -n "$target" ]]; then',
     ),
     Mutation(
         "Nach einem Neustart ist vergessen, was der Bediener kennt",
@@ -13966,7 +13327,7 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Neben einem offenen halrun startet die Steuerung trotzdem",
-        CONTROL,
+        STARTER,
         "        if hal_is_open():\n",
         "        if False:\n",
     ),
@@ -14129,10 +13490,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Der Service sagt dem Generator nicht, was vor dem Neustart steckte",
         SIMULATOR,
-        "            notes.maybe_in(\n"
-        "                None if self._profile.probe is None else self._profile.probe.tool,\n"
-        "                is_real=self._profile.has_card,\n"
-        "            ),\n",
+        "            notes.maybe_in(probe, is_real=self._profile.has_card),\n",
         "            (),\n",
     ),
     Mutation(
@@ -18615,6 +17973,884 @@ FAULTS: tuple[Mutation, ...] = (
         '                    "line": issue.line,\n',
         '                    "line": None,\n',
     ),
+    Mutation(
+        "Der Starter prüft das Profil nicht noch einmal",
+        ORDER,
+        '        return checked_profile(dict(self.profile), Path("profile.toml"))',
+        "        from config.profile import parse_profile\n"
+        "\n"
+        '        return parse_profile(dict(self.profile), Path("profile.toml"))',
+    ),
+    Mutation(
+        "In der Werkzeugdatei des Auftrags darf alles stehen",
+        ORDER,
+        "        if not _TOOL_LINE.fullmatch(line):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "In den Nullpunkten des Auftrags darf alles stehen",
+        ORDER,
+        "            if line and not _PARAMETER_LINE.fullmatch(line):\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine Werkzeugdatei im Lauf prüft der Starter nicht",
+        STARTER,
+        '                check_tool_table(content.decode("utf-8"))\n',
+        "",
+    ),
+    Mutation(
+        "Der Starter nimmt auch ohne Auftrag etwas an",
+        STARTER,
+        '                if message["type"] != "start":\n'
+        '                    raise _RefusedError("Der Starter erwartet zuerst einen '
+        'Auftrag.")\n',
+        "",
+    ),
+    Mutation(
+        "Der Starter behält die Verbindung des Maschinenprozesses",
+        STARTER,
+        'self._service.send_with(connection.detach(), {"type": "connected"})',
+        "self._kept = connection.dup()\n"
+        '        self._service.send_with(connection.detach(), {"type": "connected"})',
+    ),
+    Mutation(
+        "Nach dem Lauf bleibt das Programm im Speicher liegen",
+        STARTER,
+        "        self._copies.forget_all()\n",
+        "",
+    ),
+    Mutation(
+        "Eine Ablehnung nennt nicht, woran der Start gescheitert ist",
+        STARTER,
+        "details = list(error.details) if isinstance(error, _RefusedError) else []",
+        "details: list[str] = []",
+    ),
+    Mutation(
+        "In einem fremden Ordner im Speicher liegen die Nullpunkte",
+        STARTER,
+        "            if found.st_uid != os.geteuid():\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Kommt systemd dazwischen, weiß der Maschinenprozess nichts davon",
+        STARTER,
+        "                signal.pidfd_send_signal(self._machine_process, signal.SIGTERM)\n"
+        "        with suppress(subprocess.TimeoutExpired):\n"
+        "            script.wait(FROZEN",
+        "                pass\n"
+        "        with suppress(subprocess.TimeoutExpired):\n"
+        "            script.wait(FROZEN",
+    ),
+    Mutation(
+        "Nach dem Einschalten wartet niemand auf die Karte",
+        STARTER,
+        "_JUST_SWITCHED_ON_SECONDS: Final = 120.0",
+        "_JUST_SWITCHED_ON_SECONDS: Final = 0.0",
+    ),
+    Mutation(
+        "Ein gesperrtes Programm darf der Maschinenprozess starten",
+        RUN_COPY,
+        "        folder = self.folder / _BLOCKED if is_blocked else self.folder\n",
+        "        folder = self.folder\n",
+    ),
+    Mutation(
+        "Der Maschinenprozess startet auch aus dem Ordner der gesperrten",
+        RUN_COPY,
+        "    return may_be_opened(path, folder) and not "
+        "PurePath(path).is_relative_to(folder / _BLOCKED)\n",
+        "    return may_be_opened(path, folder)\n",
+    ),
+    Mutation(
+        "LinuxCNC öffnet jede Datei, die der Service nennt",
+        RUN_COPY,
+        '    return wanted.is_relative_to(folder) and wanted != folder and ".." not '
+        "in wanted.parts\n",
+        "    return True\n",
+    ),
+    Mutation(
+        "Mit .. im Pfad öffnet LinuxCNC auch etwas anderes",
+        RUN_COPY,
+        ' and ".." not in wanted.parts',
+        "",
+    ),
+    Mutation(
+        "Der Name eines Programms bestimmt den Ordner",
+        RUN_COPY,
+        '        if PurePath(name).name != name or name in {"", ".."}:\n',
+        '        if name in {"", ".."}:\n',
+    ),
+    Mutation(
+        "Eine Sicherung ohne Verzeichnis gilt",
+        BACKUP,
+        "    if manifest is None:\n        raise BackupError(\n",
+        "    if manifest is None:\n"
+        '        manifest = {"files": digests, "created_at": '
+        '"2027-01-01T00:00:00+00:00", "release": "", "machine": "", '
+        '"active_profile": None}\n'
+        "    if False:\n"
+        "        raise BackupError(\n",
+    ),
+    Mutation(
+        "Eine beschädigte Sicherung gilt",
+        BACKUP,
+        '    if digests != manifest["files"]:\n',
+        '    if digests.keys() != manifest["files"].keys():\n',
+    ),
+    Mutation(
+        "In einer Sicherung steht eine Datei, die ihr Verzeichnis nicht nennt",
+        BACKUP,
+        '    if digests != manifest["files"]:\n',
+        '    if not manifest["files"].items() <= digests.items():\n',
+    ),
+    Mutation(
+        "Hinter dem Verzeichnis darf noch etwas stehen",
+        BACKUP,
+        "            if manifest is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine Sicherung aus einer neueren Version gilt",
+        BACKUP,
+        '    if document["data_format"] > DATA_FORMAT:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Aus einer Sicherung kommen auch andere Ordner",
+        BACKUP,
+        "    if not is_known and entry.name != _CUSTOM_HAL:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Eine Sicherung schreibt mit .. an jeden Ort",
+        BACKUP,
+        '    if ".." in name.parts or name.is_absolute() or str(name) != entry.name:\n',
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein Verweis in einer Sicherung darf überallhin zeigen",
+        BACKUP,
+        '        if len(name.parts) != 2 or name.parts[0] != "machines" or len(link.parts) != 1:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Verweis in einer Sicherung darf den Ordner darüber meinen",
+        BACKUP,
+        '        if link.name in {"", "..", "."}:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Eintrag zweimal: Es gilt der zweite",
+        BACKUP,
+        "            if entry.name in digests:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Eine Sicherung darf die Platte füllen",
+        BACKUP,
+        "            if count > _MOST_ENTRIES or size > _LARGEST_UNPACKED_BYTES:\n",
+        "            if count > _MOST_ENTRIES:\n",
+    ),
+    Mutation(
+        "Eine Sicherung darf beliebig viele Dateien haben",
+        BACKUP,
+        "            if count > _MOST_ENTRIES or size > _LARGEST_UNPACKED_BYTES:\n",
+        "            if size > _LARGEST_UNPACKED_BYTES:\n",
+    ),
+    Mutation(
+        "Die Nachweise der Inbetriebnahme kommen aus der Sicherung statt von heute",
+        BACKUP,
+        "            notes = replace(notes, proofs=today.proofs, corrections=today.corrections)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Eine andere Maschine bekommt Nachweise aus einer Datei",
+        BACKUP,
+        '            notes, result = replace(notes, proofs={}, corrections={}), "missing"\n',
+        '            result = "missing"\n',
+    ),
+    Mutation(
+        "Nach dem Zurückspielen fragt der Startdialog nicht nach den Nullpunkten",
+        BACKUP,
+        "write_bytes(replace(notes, is_restored=True).as_text())",
+        "write_bytes(notes.as_text())",
+    ),
+    Mutation(
+        "Nach dem Zurückspielen gilt die Kopie der Nullpunkte aus dem Speicher",
+        BACKUP,
+        "    for folder in _machines_in(root):\n        shutil.rmtree(folder_in_memory",
+        "    for folder in []:\n        shutil.rmtree(folder_in_memory",
+    ),
+    Mutation(
+        "Nach einem Stromausfall beim Tauschen beginnt es von vorn",
+        BACKUP,
+        "        if not new.exists():\n            continue  # Schon getauscht.\n",
+        "",
+    ),
+    Mutation(
+        "Getauscht wird, was nur geprüft und nie beschlossen wurde",
+        BACKUP,
+        "    except (OSError, ValueError):\n        # Nur geprüft und nie beschlossen.\n",
+        "    except ValueError:\n        # Nur geprüft und nie beschlossen.\n",
+    ),
+    Mutation(
+        "Hat sich seit der Prüfung etwas geändert, geht es verloren",
+        BACKUP,
+        ' or fingerprint(root) != plan["basis"]',
+        "",
+    ),
+    Mutation(
+        "Zurückgespielt wird auch ein anderer Plan als der gezeigte",
+        BACKUP,
+        ' or plan_id not in (None, plan["plan_id"])',
+        "",
+    ),
+    Mutation(
+        "Der Stand vor dem Zurückspielen ist nicht gesichert",
+        BACKUP,
+        "        kept = keep_backup(root, origin)\n",
+        '        kept = root / _BACKUPS / "davor"\n',
+    ),
+    Mutation(
+        "Es bleiben alle Sicherungen von vor dem Zurückspielen", BACKUP, "[:-_KEEPS]:", "[:0]:"
+    ),
+    Mutation(
+        "Halb Geschriebenes kommt mit in die Sicherung",
+        BACKUP,
+        " and not _PASSING.fullmatch(path.name):\n                yield path",
+        ":\n                yield path",
+    ),
+    Mutation(
+        "Eine umbenannte Maschine verliert mit der Sicherung ihre Daten",
+        BACKUP,
+        "        entry.type, entry.linkname = tarfile.SYMTYPE, os.readlink(path)\n",
+        "        entry.type, entry.linkname = tarfile.REGTYPE, os.readlink(path)\n",
+    ),
+    Mutation(
+        "Das Protokoll von heute verschwindet beim Zurückspielen",
+        BACKUP,
+        "        if not (log / month.name).exists():\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Der Vergleich nennt geänderte Dateien nicht",
+        BACKUP,
+        "tuple(name for name in then if name in now and now[name] != then[name]),",
+        "(),",
+    ),
+    Mutation(
+        "Der Vergleich nennt nicht, was verschwindet",
+        BACKUP,
+        "tuple(name for name in now if name not in then),",
+        "(),",
+    ),
+    Mutation(
+        "Nullpunkte vergleicht niemand",
+        BACKUP,
+        'for kind, look in (("zero_points", _zero_points_in), ("tools", _tools_in)):',
+        'for kind, look in (("tools", _tools_in),):',
+    ),
+    Mutation(
+        "Ein Verweis auf dem Stick führt irgendwohin auf dem Rechner",
+        STICKS,
+        "        if file.resolve() != file or not file.is_file():\n",
+        "        if not file.is_file():\n",
+    ),
+    Mutation(
+        "Von einem Stick lässt sich jede Datei lesen",
+        STICKS,
+        " or not _is_wanted(wanted.name):\n",
+        ":\n",
+    ),
+    Mutation(
+        "Eine andere Datei auf dem Stick wird überschrieben",
+        STICKS,
+        "            if target.exists() and _digest_of(target) != digest.hexdigest():\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Was auf dem Stick ankam, prüft niemand",
+        STICKS,
+        "            if _digest_of(half) != digest.hexdigest():\n",
+        "            if False:\n",
+    ),
+    Mutation("Ein Ordner ohne Stick gilt als Stick", STICKS, " and self._is_mounted(place)", ""),
+    Mutation(
+        "Nach einem Fehler liegt auf dem Stick eine halbe Datei",
+        STICKS,
+        "                half.unlink(missing_ok=True)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Auf den Stick kommt jeder Name",
+        STICKS,
+        "        if not _NAME.fullmatch(name):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Ein Stick ohne Ende hält die Liste auf",
+        STICKS,
+        "        if count >= _MOST_ENTRIES or len(found) >= _MOST_FILES:\n",
+        "        if len(found) >= _MOST_FILES:\n",
+    ),
+    Mutation(
+        "Wer nur zusieht, spielt eine Sicherung zurück",
+        STORAGE,
+        '            if self._role_of(request) != "operator":\n',
+        "            if self._role_of(request) is None:\n",
+    ),
+    Mutation(
+        "Eine zu große Datei füllt die Platte",
+        STORAGE,
+        "        if size > LARGEST_BYTES:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Zurückgespielt wird auch bei eingeschalteter Maschine",
+        SERVICE_BACKUPS,
+        "        if refusal is not None:\n"
+        "            raise BackupError(refusal[1], refusal[0])\n"
+        "        if not self._supervisor.may_end_now():\n"
+        '            raise BackupError("Die Maschine ist nicht mehr ausgeschaltet.", '
+        '"wrong_mode")\n',
+        "",
+    ),
+    Mutation(
+        "Nach einem gescheiterten Zurückspielen nimmt die Maschine nichts mehr an",
+        SERVICE_BACKUPS,
+        "            self._supervisor.goes_on()\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Warum ein Update nicht blieb, erfährt am Bildschirm niemand",
+        APP,
+        "    if failed is not None:\n        supervisor.tell_that_the_update_failed(failed)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Update beginnt, während die Maschine fräst",
+        UPDATES,
+        '        if health is not None and (health["activity"] or '
+        'health["linuxcnc"]) not in _RESTS:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Eine angehaltene Bearbeitung gilt als ausgeschaltet",
+        UPDATES,
+        '_RESTS: Final = frozenset({"off", "estop", "failed"})',
+        '_RESTS: Final = frozenset({"off", "estop", "failed", "program_paused"})',
+    ),
+    Mutation(
+        "Der Service endet auch, wenn jemand die Maschine gerade eingeschaltet hat",
+        UPDATES,
+        "                if waited > _REFUSES_WITHIN_SECONDS and computer.health() "
+        "is not None:\n"
+        "                    raise Failure(_NOT_OFF)\n",
+        "                if waited > _REFUSES_WITHIN_SECONDS and computer.health() "
+        "is not None:\n"
+        "                    break\n",
+    ),
+    Mutation(
+        "Eine neue Version gilt ohne Probezeit",
+        UPDATES,
+        "            if problem is not None:\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "In der Probezeit genügt, dass der Service antwortet",
+        UPDATES,
+        '        if health is None:\n            return "Die neue Version antwortet nicht."\n',
+        "        if health is None:\n"
+        '            return "Die neue Version antwortet nicht."\n'
+        "        return None\n",
+    ),
+    Mutation(
+        "Ein leerer Bildschirm zählt in der Probezeit nicht",
+        UPDATES,
+        '        if before.get("has_screen") and not health["has_screen"]:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Mit einer Karte ohne Strom bleibt jedes Update aus",
+        UPDATES,
+        '        if before.get("linuxcnc") == "connected" and health["linuxcnc"] != "connected":\n',
+        '        if health["linuxcnc"] != "connected":\n',
+    ),
+    Mutation(
+        "Eine Steuerung, die nur noch startet, gilt als fertig",
+        UPDATES,
+        '        if health["linuxcnc"] == "starting":\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "In der Probezeit antwortet noch die alte Version, und niemand merkt es",
+        UPDATES,
+        '        if health.get("release", new.name) != new.name:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Probezeit nimmt jemandem die eingeschaltete Maschine weg",
+        UPDATES,
+        '        if health["activity"] not in _RESTS | {"starting"}:\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Nach einem Stromausfall in der Probezeit gilt die neue Version",
+        UPDATES,
+        "                    self.releases.begin_trial(Trial(old.name, new.name, backup))\n",
+        "                    pass\n",
+    ),
+    Mutation(
+        "Der Weg zurück entsteht erst nach dem Umschalten",
+        RELEASES,
+        "        self._computer.link(WAY_BACK, trial.old)\n",
+        "",
+    ),
+    Mutation(
+        "Auf dem Rückweg verschwindet der Weg zurück zu früh",
+        UPDATES,
+        "        self.releases.choose(old)\n        self.host.link_up()\n",
+        "        self.releases.end_trial()\n"
+        "        self.releases.choose(old)\n"
+        "        self.host.link_up()\n",
+    ),
+    Mutation(
+        "Auf dem Rückweg gelten die Daten der neuen Version",
+        UPDATES,
+        "            self._restore(old, trial.backup)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Auf dem Rückweg gelten immer die Daten von davor",
+        UPDATES,
+        " and tried.data_format != old.data_format:\n",
+        ":\n",
+    ),
+    Mutation(
+        "Vor einem Update sichert niemand die Daten",
+        UPDATES,
+        '                backup = self._save_data(old or new, f"vor-{new.name}")\n',
+        "                backup = None\n",
+    ),
+    Mutation(
+        "Zurück auf andere Daten geht es ohne Frage",
+        UPDATES,
+        "            if not agrees(question):\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Zurück geht es mit Daten, die die alte Version nicht versteht",
+        UPDATES,
+        "                if data is not None:\n                    self._restore(new, data)\n",
+        "",
+    ),
+    Mutation(
+        "Zurückgehen führt zu einer Version, die nie lief",
+        RELEASES,
+        "        return self._behind(PREVIOUS)\n",
+        "        return next((r for r in self.all() if r != self.current()), None)\n",
+    ),
+    Mutation(
+        "Nach einem Update ist die Version davor weg",
+        RELEASES,
+        "for release in (self.current(), self.previous(), self.way_back())",
+        "for release in (self.current(), self.way_back())",
+    ),
+    Mutation(
+        "Alte Versionen füllen die Platte",
+        RELEASES,
+        "            if name not in needed:\n                self.remove(name)\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Nach einem Stromausfall gilt eine halb gelöschte Version als fertig",
+        RELEASES,
+        '        self._computer.remove(f"{PROGRAM}/{name}/{NOTE}")\n',
+        "",
+    ),
+    Mutation(
+        "Eine halb gebaute Version gilt als fertig",
+        BUILDER,
+        "        computer.sync()  # Erst muss alles auf der Platte stehen, dann gilt "
+        "sie als fertig.\n"
+        '        computer.write(f"{folder}/{NOTE}", release.as_text())\n',
+        "        computer.sync()\n",
+    ),
+    Mutation(
+        "Die neue Version prüft vorher niemand mit den gespeicherten Daten",
+        UPDATES,
+        '            self._ask_the_service(release, "--check")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Nach einem gescheiterten Update sagt niemand, warum",
+        UPDATES,
+        "        computer.write(\n            _FAILED_UPDATE,\n",
+        "        computer.say(\n",
+    ),
+    Mutation(
+        "Die Nachricht vom gescheiterten Update bleibt für immer",
+        UPDATES,
+        "            computer.remove(_FAILED_UPDATE)\n",
+        "",
+    ),
+    Mutation(
+        "Ein Desktop und das Fenster streiten um den Bildschirm",
+        UPDATES,
+        "        if self.host.has_desktop:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Installation beginnt auf jedem Ubuntu",
+        HOST,
+        '        if system != ("ubuntu", "26.04"):\n',
+        '        if system[0] != "ubuntu":\n',
+    ),
+    Mutation(
+        "Beim Holen der Pakete startet Ubuntu Dienste neu",
+        HOST,
+        '_QUIETLY: Final = {"DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_SUSPEND": "1"}',
+        '_QUIETLY: Final = {"DEBIAN_FRONTEND": "noninteractive"}',
+    ),
+    Mutation(
+        "Die Regeln für apt kommen erst nach den Paketen",
+        HOST,
+        "            if self._computer.target_of(place) is None:\n                text",
+        "            if False:\n                text",
+    ),
+    Mutation(
+        "Der Weg zurück stammt aus der Version auf Probe",
+        HOST,
+        "        text = "
+        'self._computer.read(f"{release.folder}/deploy/system/{_WAY_BACK_UNIT}")\n'
+        '        place = f"{UNITS}/{_WAY_BACK_UNIT}"\n'
+        "        if text is not None and self._computer.read(place) != text:\n"
+        "            self._computer.write(place, text)\n",
+        '        place = f"{UNITS}/{_WAY_BACK_UNIT}"\n'
+        '        self._point(place, f"{CURRENT}/deploy/system/{_WAY_BACK_UNIT}")\n',
+    ),
+    Mutation(
+        "Nach dem Ausschalten startet der Service nicht von selbst",
+        HOST,
+        '    f"{UNITS}/multi-user.target.wants/{SERVICE}": SERVICE,\n',
+        "",
+    ),
+    Mutation(
+        "Eine alte Installation verliert, was jemand dort geschrieben hat",
+        HOST,
+        "            computer.move(PROGRAM, _PROGRAM_BEFORE)\n",
+        "            computer.remove(PROGRAM)\n",
+    ),
+    Mutation(
+        "Eine Maschine, die nicht antwortet, gilt als ausgeschaltet",
+        UPDATES,
+        "        if self._is_active(SERVICE) and self._computer.health() is None:\n"
+        "            raise Failure(_NOT_OFF)\n",
+        "",
+    ),
+    Mutation(
+        "Fremde Pakete bauen als root",
+        BUILDER,
+        '                *("runuser", "-u", _BUILDER, "--", "setpriv", "--no-new-privs"),\n',
+        "",
+    ),
+    Mutation(
+        "Beim Bauen lassen sich Rechte gewinnen", BUILDER, ', "setpriv", "--no-new-privs"),', "),"
+    ),
+    Mutation(
+        "Als root holt pip noch etwas aus dem Netz",
+        BUILDER,
+        '"install", "--quiet", "--no-index",',
+        '"install", "--quiet",',
+    ),
+    Mutation(
+        "Gebaut wird, bis die Platte voll ist",
+        BUILDER,
+        "    if free < _NEEDED_MEGABYTES:\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein Update wechselt nie zu main",
+        SOURCE,
+        "    follows_main = _MAIN in found and found[_MAIN] >= "
+        "found.get(source.branch, (0, 0, 0))\n",
+        "    follows_main = source.branch not in found\n",
+    ),
+    Mutation(
+        "Ein Update geht auf ein älteres main zurück",
+        SOURCE,
+        "    follows_main = _MAIN in found and found[_MAIN] >= "
+        "found.get(source.branch, (0, 0, 0))\n",
+        "    follows_main = _MAIN in found\n",
+    ),
+    Mutation(
+        "Versionen werden als Text verglichen",
+        SOURCE,
+        "(int(found[1]), int(found[2]), int(found[3]))",
+        "(found[1], found[2], found[3])",
+    ),
+    Mutation(
+        "Ein Zweig, den es nicht mehr gibt, beendet jedes Update",
+        SOURCE,
+        "            complaints.append(str(failure))\n            continue\n",
+        "            raise\n",
+    ),
+    Mutation(
+        "Nach einem Stromausfall ist eine neue Datei leer",
+        COMPUTER,
+        "                self._onto_the_disk(file.fileno())\n",
+        "",
+    ),
+    Mutation(
+        "Eine halb geschriebene Datei gilt",
+        COMPUTER,
+        '        new = path.with_name(f".{path.name}.new")\n'
+        "        new.unlink(missing_ok=True)\n"
+        "        try:\n",
+        "        new = path\n        new.unlink(missing_ok=True)\n        try:\n",
+    ),
+    Mutation(
+        "Ein geschlossenes Terminal beendet die Probezeit",
+        COMPUTER,
+        "(signal.SIGINT, signal.SIGTERM, signal.SIGHUP)",
+        "(signal.SIGINT, signal.SIGTERM)",
+    ),
+    Mutation(
+        "Hört niemand mehr zu, bricht das Update ab",
+        COMPUTER,
+        "        except OSError:\n            sys.stdout",
+        "        except ValueError:\n            sys.stdout",
+    ),
+    Mutation(
+        "Zwei Updates laufen zugleich",
+        COMPUTER,
+        "                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+        "                pass\n",
+    ),
+    Mutation(
+        "Ohne einen Menschen gilt jede Frage als bejaht",
+        COMPUTER,
+        "        if not sys.stdin.isatty():\n            return False\n",
+        "        if not sys.stdin.isatty():\n            return True\n",
+    ),
+    Mutation(
+        "Zwei Netze mit demselben Bereich: Die Karte antwortet nur manchmal",
+        CARD_PORT,
+        "            if ipaddress.ip_interface(address).network.overlaps(network):\n",
+        "            if False:\n",
+    ),
+    Mutation(
+        "Der Rechner nimmt sich die Adresse der Karte",
+        CARD_PORT,
+        "(1 if int(ipaddress.ip_address(card)) % 256 != 1 else 2)",
+        "1",
+    ),
+    Mutation(
+        "Für die Karte wird auch das WLAN angeboten",
+        CARD_PORT,
+        ' or (folder / "wireless").exists()',
+        "",
+    ),
+    Mutation(
+        "Ein leerer Bildschirm gilt als Bild",
+        SCREEN_RULES,
+        "    return len(colours) < _EMPTY_BELOW_COLOURS\n",
+        "    return len(colours) < 2\n",
+    ),
+    Mutation(
+        "Ein halbes Bild gilt als leer",
+        SCREEN_RULES,
+        "    if head is None or len(picture) - head.end() != int(head[1]) * "
+        "int(head[2]) * 3:\n"
+        "        return None\n",
+        "    if head is None or len(picture) - head.end() != int(head[1]) * "
+        "int(head[2]) * 3:\n"
+        "        return True\n",
+    ),
+    Mutation(
+        "Das Fenster öffnet fremde Adressen",
+        SCREEN_RULES,
+        "        return (wanted.scheme, wanted.hostname, wanted.port) == "
+        "(own.scheme, own.hostname, own.port)\n",
+        '        return wanted.scheme in {"http", "https"}\n',
+    ),
+    Mutation(
+        "Auf einem langsamen Rechner lädt die Seite ohne Ende neu",
+        SCREEN_RULES,
+        "        self._limit = min(2 * self._limit, self.at_most_seconds)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem langsamen Start bleibt eine eingefrorene Seite lange stehen",
+        SCREEN_RULES,
+        "            self._limit = self.at_first_seconds\n",
+        "            pass\n",
+    ),
+    Mutation(
+        "Ohne 3D-Vorschau bleibt es bei der ersten Art zu zeichnen",
+        SCREEN_RULES,
+        "            if self.seen.get(way, (True, True)) == (True, True):\n",
+        "            if self.seen.get(way, (True, True))[0]:\n",
+    ),
+    Mutation(
+        "Nach dem Austausch der Grafikkarte gilt, was mit der alten ging",
+        SCREEN_RULES,
+        '            if document["computer"] == computer:\n',
+        "            if True:\n",
+    ),
+    Mutation(
+        "Ohne Service steht nicht da, dass sich die Maschine nicht anhalten lässt",
+        SCREEN_RULES,
+        "<p><strong>Anhalten lässt sich die Maschine von hier aus gerade nicht.</strong>\n"
+        "Im Notfall hält nur der Not-Aus sie an.</p>",
+        "",
+    ),
+    Mutation(
+        "systemd beendet den Echtzeitteil zusammen mit dem Starter",
+        MACHINE_UNIT,
+        "KillMode=process\n",
+        "KillMode=mixed\n",
+    ),
+    Mutation(
+        "LinuxCNC läuft ohne Echtzeit, weil ihm die Rechte fehlen",
+        MACHINE_UNIT,
+        "ProtectHome=yes\n",
+        "ProtectHome=yes\nProtectKernelTunables=yes\n",
+    ),
+    Mutation(
+        "LinuxCNC bekommt zum Anhalten zu wenig Zeit",
+        MACHINE_UNIT,
+        "TimeoutStopSec=60\n",
+        "TimeoutStopSec=20\n",
+    ),
+    Mutation(
+        "Ein zu großes Programm beendet die Maschine", SERVICE_UNIT, "OOMPolicy=continue\n", ""
+    ),
+    Mutation(
+        "Ein hängender Service bleibt stehen",
+        SERVICE_UNIT,
+        "WatchdogSec=60\n",
+        "WatchdogSec=600000\n",
+    ),
+    Mutation(
+        "Der Service darf das Programm ändern, das root startet",
+        SERVICE_UNIT,
+        "ProtectSystem=strict\n",
+        "ProtectSystem=yes\n",
+    ),
+    Mutation("Der Service kann sich Rechte verschaffen", SERVICE_UNIT, "NoNewPrivileges=yes\n", ""),
+    Mutation(
+        "systemd gibt den Service nach fünf Versuchen auf",
+        SERVICE_UNIT,
+        "StartLimitIntervalSec=0\n",
+        "",
+    ),
+    Mutation(
+        "Jedes Konto darf den Echtzeitteil starten",
+        MACHINE_SOCKET,
+        "SocketMode=0660\n",
+        "SocketMode=0666\n",
+    ),
+    Mutation("Zwei Starter zugleich", MACHINE_SOCKET, "MaxConnections=1\n", "MaxConnections=2\n"),
+    Mutation(
+        "Ein beendetes Fenster bleibt weg", SCREEN_UNIT, "Restart=always\n", "Restart=on-failure\n"
+    ),
+    Mutation(
+        "Das Fenster wartet auf den Service, statt es zu sagen",
+        SCREEN_UNIT,
+        "After=xorian-way-back.service\n",
+        "After=xorian-way-back.service xoriand.service\n",
+    ),
+    Mutation(
+        "Den Weg zurück geht das Werkzeug der neuen Version",
+        WAY_BACK_UNIT,
+        "/opt/xoriancnc/way-back/deploy/xoriancnc",
+        "/opt/xoriancnc/current/deploy/xoriancnc",
+    ),
+    Mutation(
+        "Nach einem Stromausfall startet zuerst die neue Version",
+        WAY_BACK_UNIT,
+        "Before=sockets.target xorian-machine.socket xoriand.service xorian-screen.service\n",
+        "Before=sockets.target\n",
+    ),
+    Mutation(
+        "Von einem Stick lässt sich etwas ausführen",
+        STICK_SCRIPT,
+        "options=nosuid,nodev,noexec,noatime",
+        "options=nosuid,nodev,noatime",
+    ),
+    Mutation(
+        "Ein schreibgeschützter Stick geht gar nicht",
+        STICK_SCRIPT,
+        ' || mount -o "$options,ro" "$device" "$place"',
+        "",
+    ),
+    Mutation(
+        "Ubuntu spielt mitten im Programm Updates ein",
+        APT_RULES,
+        'APT::Periodic::Unattended-Upgrade "0";',
+        'APT::Periodic::Unattended-Upgrade "1";',
+    ),
+    Mutation(
+        "Nach einem apt startet Ubuntu den Service neu",
+        RESTART_RULES,
+        "$nrconf{override_rc}{qr(^xorian)} = 0;\n",
+        "",
+    ),
+    Mutation(
+        "Ein zweites Fenster gilt als der Bildschirm der Maschine",
+        STATUS_STREAM,
+        '"has_screen": any(session.is_screen for session in operators),',
+        '"has_screen": bool(operators),',
+    ),
+    Mutation(
+        "Die Installation fragt den Service über einen Proxy",
+        COMPUTER,
+        "urllib.request.build_opener(urllib.request.ProxyHandler({}))",
+        "urllib.request.build_opener()",
+    ),
+    Mutation(
+        "Fremde Bausteine kommen in irgendeiner Version",
+        BUILDER,
+        '"--wheel-dir", f"{_WORK}/wheels", "--constraint", f"{source}/service/constraints.txt"),',
+        '"--wheel-dir", f"{_WORK}/wheels"),',
+    ),
+    Mutation(
+        "Die erste Installation will einen Dienst beenden, den es noch nicht gibt",
+        UPDATES,
+        "        if self._is_known(SERVICE):\n",
+        "        if True:\n",
+    ),
+    Mutation(
+        "Die Installation wartet nicht, bis Ubuntu mit seinen Updates fertig ist",
+        HOST,
+        "        self._wait_for_ubuntu()\n",
+        "",
+    ),
+    Mutation(
+        "Die Installation wartet ohne Ende auf Ubuntu",
+        HOST,
+        "if computer.now() > end:",
+        "if False:",
+    ),
+    Mutation(
+        "Die Sperre von apt erkennt niemand",
+        COMPUTER,
+        "            except (BlockingIOError, PermissionError):\n                return True\n",
+        "            except (BlockingIOError, PermissionError):\n                return False\n",
+    ),
+    Mutation(
+        "Der Anschluss der Karte lässt sich mitten in der Fahrt umstellen",
+        CLI,
+        "            updates.refuse_unless_off()\n\n            def choose(",
+        "            def choose(",
+    ),
+    Mutation(
+        "Wer beim Auswählen die Maschine einschaltet, verliert die Karte",
+        CLI,
+        "                updates.refuse_unless_off()\n                return port\n",
+        "                return port\n",
+    ),
 )
 
 # Zurzeit ist kein Test bekannt, der ein falsches Verhalten festschreibt.
@@ -18690,7 +18926,9 @@ def _tests_in_order(directory: Path, mutation: Mutation | None) -> tuple[list[Pa
     wartenden zuletzt. Am Ergebnis ändert die Reihenfolge nichts.
     """
     if mutation is not None and mutation.path == mutation.file:
-        names = SCRIPT_TESTS.get(mutation.file, ANY_SCRIPT_TESTS)
+        names = next(
+            tests for place, tests in DEPLOY_TESTS.items() if mutation.file.startswith(place)
+        )
         return [directory / name for name in names], []
     module = mutation.file.removesuffix(".py").replace("/", ".") if mutation else ""
     named_alike = f"test_{module.rpartition('.')[2]}.py"
