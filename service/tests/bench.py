@@ -10,6 +10,8 @@ import json
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,8 @@ from core.preview.cuts import Cuts
 from core.preview.interpreter import interpret
 from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState, Summary
 from core.preview.whereabouts import Trace
+from core.preview.worker import write_document
+from core.program_check import other_parts
 from core.run_beginning import at_the_beginning
 from core.state_machine import RunMode
 from core.tool_data import ToolData
@@ -28,6 +32,7 @@ from core.work_place import (
     Point,
     Program,
     Whereabouts,
+    WorkPlace,
     WorkPlaces,
     is_beside_an_edge,
     zero_in,
@@ -89,6 +94,8 @@ class Look:
     hits: Mapping[str, float]
     """So tief fährt es in andere Klötze, und in seine eigenen, bevor es an ihnen fräst oder tiefer,
     als es dort je gefräst hat."""
+    other_parts: tuple[WorkPlace, ...] = ()
+    """Diese nennt der Dialog, und ein Knopf vergisst sie."""
 
     @property
     def asks(self) -> bool:
@@ -129,7 +136,10 @@ class Bench:
             self.is_interrupted and leaves is not None
         )
         hits = self._hits(way, own)
-        return Look(text, summary.whereabouts, starts_low, tuple(way), summary.cuts, hits)
+        others = other_parts(
+            self.places, summary, [(offsets.system, zero_in(offsets))], mode="normal"
+        )
+        return Look(text, summary.whereabouts, starts_low, tuple(way), summary.cuts, hits, others)
 
     def summary(
         self,
@@ -140,6 +150,24 @@ class Bench:
     ) -> Summary:
         """Rechne nur die Vorschau. In ``way`` steht danach, wo es langgeht. In einer anderen
         Laufart beginnt es woanders, so wie es der Service rechnet."""
+        summary = self._interpret(text, offsets, way, mode)[2]
+        return Summary.from_document(json.loads(summary.as_json()))
+
+    def document(self, text: str, offsets: Offsets) -> dict[str, Any]:
+        """Nenne, was die Oberfläche als Vorschau bekommt."""
+        file = StringIO()
+        write_document(file, *self._interpret(text, offsets), datetime(2027, 1, 2, tzinfo=UTC))
+        document = json.loads(file.getvalue())
+        assert isinstance(document, dict)
+        return document
+
+    def _interpret(
+        self,
+        text: str,
+        offsets: Offsets,
+        way: list[Drive] | None = None,
+        mode: RunMode = "normal",
+    ) -> tuple[PreviewJob, recorder.Recorder, Summary]:
         start = StartState(self.axes, offsets, tool=self.tool.number, spindle=self.tool)
         if mode != "normal":
             start = at_the_beginning(start, mode, self.summary(text, offsets))
@@ -150,8 +178,7 @@ class Bench:
         (self.directory / PARAMETER_FILE).write_bytes(job.parameters)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(recorder, "Trace", _that_writes_down([] if way is None else way))
-            summary = interpret(job, self.directory, **doubles())[1]
-        return Summary.from_document(json.loads(summary.as_json()))
+            return job, *interpret(job, self.directory, **doubles())
 
     def _hits(self, way: Sequence[Drive], own: Sequence[str]) -> dict[str, float]:
         found: dict[str, float] = {}
@@ -190,6 +217,11 @@ class Bench:
         self.is_interrupted = stops_after is not None and self.axes[2] < 0.0
         if stops_after is None:
             self._now_knows(self.places.with_finished(look.work, program))
+
+    def forget(self, look: Look, *still_there: WorkPlace) -> None:
+        """Halte „Keines davon ist mehr da“, oder kreuze vorher an, was noch dasteht."""
+        gone = [part for part in look.other_parts if part not in still_there]
+        self._now_knows(self.places.without(gone))
 
     def go(self, x: float | None = None, y: float | None = None, z: float | None = None) -> None:
         """Fahre von Hand. ``z`` ist die Höhe der Achse, 0 ist ganz oben."""

@@ -46,6 +46,7 @@ from tests.fakes import (
     way_in_the_system_that_holds,
     way_without_shift,
 )
+from tests.overwriting import replace_program
 
 FITS = Summary((Extent(0.0, 10.0), Extent(0.0, 10.0), Extent(-10.0, 0.0)))
 TOO_FAR = Summary((Extent(0.0, 900.0, None, 3), *FITS.extents[1:]))
@@ -126,7 +127,7 @@ def test_linuxcnc_opens_the_copy_and_never_the_stored_file(shop: Shop, tmp_path:
     )
     assert tmp_path not in path.parents
 
-    shop.store.put("part.ngc", "M2\n")
+    replace_program(shop.store, "part.ngc", "M2\n")
     assert path.read_text(encoding="utf-8") == text
     shop.store.delete("part.ngc")
     assert path.read_text(encoding="utf-8") == text
@@ -144,7 +145,7 @@ def test_the_status_describes_the_loaded_version(shop: Shop) -> None:
     assert len(str(loaded["checksum"])) == 64
     assert datetime.fromisoformat(str(loaded["loaded_at"])).tzinfo is not None
 
-    shop.store.put("part.ngc", "M2\n")
+    replace_program(shop.store, "part.ngc", "M2\n")
     shop.service.programs.source_changed("part.ngc")
     shop.source_becomes("changed")
     assert shop.program["checksum"] == loaded["checksum"]
@@ -182,7 +183,7 @@ def test_a_load_whose_answer_got_lost_is_not_startable(shop: Shop) -> None:
     """# SAFETY: LinuxCNC hat dann die neue Fassung offen, der Service kennt nur die alte."""
     shop.load()
     checked = shop.check()
-    shop.store.put("part.ngc", "G1 Z-50 F100\nM2\n")
+    replace_program(shop.store, "part.ngc", "G1 Z-50 F100\nM2\n")
     lose_answers = shop.control.request
 
     def without_answer(*arguments: object, **options: object) -> object:
@@ -256,7 +257,7 @@ def test_checked_is_the_loaded_version_not_the_stored_one(shop: Shop) -> None:
     """# SAFETY: Sonst gälte die Prüfung einem anderen Programm als dem, das gleich fährt."""
     text = shop.store.read("part.ngc")
     shop.load()
-    shop.store.put("part.ngc", "M2\n")
+    replace_program(shop.store, "part.ngc", "M2\n")
 
     shop.check()
     asyncio.run(shop.service.programs.preview())
@@ -553,7 +554,9 @@ def test_without_a_preview_a_confirmed_start_is_possible(shop: Shop) -> None:
 def test_without_a_preview_the_text_tells_what_the_spindle_cannot_do(tmp_path: Path) -> None:
     """# SAFETY: Sonst ließe sich der Start bestätigen, und der Vorschub wartete ohne Ende."""
     shop = Shop(tmp_path, mesa_profiles.load(tmp_path))
-    shop.store.put("part.ngc", "G21 G90\nO100 while [1]\nG95 F0.1\nO100 endwhile\nM2\n")
+    replace_program(
+        shop.store, "part.ngc", "G21 G90\nO100 while [1]\nG95 F0.1\nO100 endwhile\nM2\n"
+    )
     shop.load()
     shop.previews.error = PreviewError("Das Programm ist endlos.", reason="preview_limit")
 
@@ -1833,7 +1836,7 @@ def test_a_program_that_turns_the_probe_never_starts(shop: Shop) -> None:
 
 def test_a_program_that_takes_the_brake_away_never_starts(shop: Shop) -> None:
     """# SAFETY: Das sagt sein Text, auch wo die Vorschau nichts davon merkt (B-198)."""
-    shop.store.put("part.ngc", "G21 G90\nG1 X9 F99\nM53 P0\nM2\n")
+    replace_program(shop.store, "part.ngc", "G21 G90\nG1 X9 F99\nM53 P0\nM2\n")
     shop.load()
     data = shop.check()["data"]
     assert isinstance(data, dict)

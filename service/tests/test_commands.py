@@ -322,6 +322,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "override.set": {"target": "feed", "value": 90.0},
     "program.load": {"name": "part.ngc"},
     "program.set_single_block": {"enabled": True},
+    "program.forget_parts": {"check_id": "x", "parts": [{"program": None, "wcs": "g54"}]},
     "program.start": {"check_id": "x", "mode": "normal", "confirmed": []},
     "tool_change.confirm": {"event_id": "x", "tool": 1},
     "tool.table.update": {"tools": []},
@@ -367,7 +368,7 @@ OF_TOOLS = {
     "tool.length_reference.set",
     "tool.length_from_position",
 }
-OF_THE_SERVICE = {"position.measure_from_here", "program.check"}
+OF_THE_SERVICE = {"position.measure_from_here", "program.check", "program.forget_parts"}
 # Und diese test_probe_commands.py. Sie brauchen ein Werkzeug in der Spindel.
 OF_PROBING = {*PROBE_ACTIONS}
 

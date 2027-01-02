@@ -330,6 +330,11 @@ class MachineCommandService:
             await self._operator_sets(arrived_at, partial(_typing, line))
         elif action == "program.load":
             await self.programs.load(_program_name(params), arrived_at)
+        elif action == "program.forget_parts":
+            async with self._alone():  # Ein Start hält gerade fest, was dort steht.
+                parts = cast(list[Mapping[str, str | None]], params["parts"])
+                names = [(part["program"], str(part["wcs"])) for part in parts]
+                self.programs.forget_parts(str(params["check_id"]), names)
         elif action == "program.start":
             async with self._alone():
                 await self.programs.start(params, arrived_at)

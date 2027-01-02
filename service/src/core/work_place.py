@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
@@ -535,6 +535,10 @@ class WorkPlace:
         x, y = zero[:2] if is_for_it else self.zero[:2]
         return is_same_zero((x, y, *self.zero[2:]), zero)
 
+    def is_at_one_of(self, zeros: Collection[tuple[int, Zero]]) -> bool:
+        """Melde, ob es an einem dieser Nullpunkte steht, jeweils mit seinem System."""
+        return any(self.is_at(system, zero) for system, zero in zeros)
+
     def is_missed_by(self, leg: Leg, within: Area | None = None) -> bool:
         """Melde, ob ein Stück Weg daran vorbeiführt oder darüber hinweg."""
         part = leg.within(self.reach(leg.radius_mm) if within is None else within)
@@ -939,6 +943,19 @@ class WorkPlaces:
             in_one_go=tuple(one for one in self.in_one_go if one != system),
         )
 
+    def besides(self, zeros: Collection[tuple[int, Zero]]) -> tuple[WorkPlace, ...]:
+        """Nenne alle Teile, die an keinem dieser Nullpunkte stehen, das neueste zuerst."""
+        return tuple(place for place in reversed(self.known) if not place.is_at_one_of(zeros))
+
+    def without(self, gone: Collection[WorkPlace]) -> WorkPlaces:
+        """Nenne, was gilt, wenn diese Teile nicht mehr auf dem Tisch stehen.
+
+        SAFETY: Only these, and nobody claims that there is air now. What somebody has milled or
+        touched since then is not among them any more, so it stays. And whoever does not know what
+        else stands there still asks for it.
+        """
+        return replace(self, known=tuple(place for place in self.known if place not in gone))
+
     def kept(self) -> WorkPlaces:
         """Nenne davon so viele, wie er sich merkt.
 
@@ -1126,6 +1143,15 @@ def less_around(overrun_mm: tuple[float, float]) -> tuple[float, float]:
     """Nenne davon nur, was weiter reicht als ein Programm um sein eigenes Teil fährt."""
     x_mm, y_mm = overrun_mm
     return max(0.0, x_mm - AROUND_MM), max(0.0, y_mm - AROUND_MM)
+
+
+def in_the_program(zero: Zero, x_mm: float, y_mm: float) -> tuple[float, float]:
+    """Rechne eine Stelle der Maschine so um, wie sie im Programm stünde."""
+    angle, x, y = math.radians(zero[3]), x_mm - zero[0], y_mm - zero[1]
+    return (
+        x * math.cos(angle) + y * math.sin(angle),
+        y * math.cos(angle) - x * math.sin(angle),
+    )
 
 
 def zero_in(offsets: Offsets) -> Zero:

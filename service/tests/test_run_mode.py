@@ -32,6 +32,7 @@ from core.work_place import Area, Leg, Meeting, Point, Program, Whereabouts, Wor
 from core.zero_points import SystemUse
 from core.zeroed_with import ZeroedWith
 from tests.fakes import process_event, start_params, start_program, validate_snapshot
+from tests.overwriting import replace_program
 from tests.test_program_runner import Shop
 
 INSIDE = (Extent(0.0, 200.0), Extent(0.0, 200.0), Extent(-60.0, 0.0))
@@ -542,7 +543,7 @@ def test_a_thread_in_step_with_the_spindle_would_wait_for_ever(shop: Shop) -> No
 
 
 def test_the_brake_stays_on_in_a_dry_run_too(shop: Shop) -> None:
-    shop.store.put("part.ngc", "M53 P0\nG0 X1\nM2\n")
+    replace_program(shop.store, "part.ngc", "M53 P0\nG0 X1\nM2\n")
     shop.load()
     assert _message(_check(shop, DRY)) == BRAKE_STAYS_ON
 
@@ -580,7 +581,7 @@ def test_the_probe_never_rides_along(
 def test_who_looks_for_a_contact_gets_no_dry_run(shop: Shop, has_preview: bool) -> None:
     """# SAFETY: Mit „G38.3“ endet die Suche auch ohne Berührung, und „G10 L20 Z0“ machte daraus
     einen Nullpunkt. Er blieb danach stehen, und die Spitze fuhr 15 mm in das Teil (B-393)."""
-    shop.store.put("part.ngc", "G21 G90\nG38.3 Z-20 F100\nG10 L20 P1 Z0\nG0 Z5\nM2\n")
+    replace_program(shop.store, "part.ngc", "G21 G90\nG38.3 Z-20 F100\nG10 L20 P1 Z0\nG0 Z5\nM2\n")
     shop.load()
     shop.previews.summary = Summary(INSIDE, probing_line=2)
     if not has_preview:

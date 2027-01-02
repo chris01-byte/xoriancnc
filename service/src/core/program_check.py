@@ -5,7 +5,6 @@ Reine Rechnung. Woher Vorschau und Zustand kommen, weiß ``core.program_runner``
 
 from __future__ import annotations
 
-import math
 import re
 import uuid
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
@@ -36,7 +35,7 @@ from core.tool_data import (
     may_be_in,
     what_was_in,
 )
-from core.work_place import Meeting
+from core.work_place import Meeting, WorkPlace, WorkPlaces, Zero, in_the_program
 from core.zero_history import Change
 from core.zeroed_with import OtherLength
 
@@ -320,12 +319,8 @@ class Origin:
 
     def in_the_program(self, x_mm: float, y_mm: float) -> tuple[float, float]:
         """Rechne eine Stelle der Maschine so um, wie sie im Programm stünde."""
-        angle = math.radians(self.rotation_deg)
-        x, y = x_mm - self.position["x"], y_mm - self.position["y"]
-        return (
-            x * math.cos(angle) + y * math.sin(angle),
-            y * math.cos(angle) - x * math.sin(angle),
-        )
+        x, y, z = (self.position[axis] for axis in AXES)
+        return in_the_program((x, y, z, self.rotation_deg), x_mm, y_mm)
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``program.schema.json``."""
@@ -421,6 +416,9 @@ class ProgramCheck:
     mode: RunMode = "normal"
     first_cut: tuple[float, float] | None = None
     """Hier schneidet es zum ersten Mal, in X und Y des Nullpunkts aus ``origin``."""
+    other_parts: tuple[WorkPlace, ...] = ()
+    """Was außer seinem eigenen Teil noch auf dem Tisch stehen soll, das neueste zuerst. Leer, wenn
+    kein Befund von einem davon handelt."""
     check_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
@@ -459,12 +457,18 @@ class ProgramCheck:
             if self.first_cut is None
             else {"x_mm": round(self.first_cut[0], 4), "y_mm": round(self.first_cut[1], 4)},
             "findings": [finding.as_document() for finding in self.findings],
+            "other_parts": self._other_parts(),
             "axes": self._ranges(),
             "tools": [{"tool": number, "length_mm": length} for number, length in self.tools],
             "origin": self.origin.as_document(),
             "tool_changes": self.tool_changes,
             "estimated_seconds": self.seconds,
         }
+
+    def _other_parts(self) -> list[dict[str, object]]:
+        """Nenne jedes einmal. Dasselbe Programm hat vielleicht an mehreren Stellen gefräst."""
+        names = dict.fromkeys(map(name_of, self.other_parts))
+        return [{"program": program, "wcs": wcs} for program, wcs in names]
 
     def _ranges(self) -> dict[str, object] | None:
         if self.extents is None:
@@ -1001,6 +1005,36 @@ def _at_the_very_top(situation: Situation) -> Iterator[Finding]:
         f"{is_there}, fährt es vielleicht hinein.{also} Dann abbrechen und {what}.",
         line,
     )
+
+
+def name_of(part: WorkPlace) -> tuple[str | None, str]:
+    """So kennt ein Bediener dieses Teil: das Programm, das dort zuletzt gefräst hat, und das
+    Nullpunktsystem. ``None``: Dort hat zuletzt jemand genullt."""
+    program = None if part.program is None else part.program.name
+    return program, COORDINATE_SYSTEMS[part.system - 1]
+
+
+def other_parts(
+    known: WorkPlaces, preview: Summary, zeros: Iterable[tuple[int, Zero]], mode: RunMode
+) -> tuple[WorkPlace, ...]:
+    """Nenne, was der Service außer dem Teil dieses Programms auf dem Tisch vermutet, das neueste
+    zuerst. Leer, wenn der Dialog in dieser Laufart nach keinem davon fragt.
+
+    ``zeros`` sind die Nullpunkte, die es benutzt, mit ihrem System.
+
+    SAFETY: Whatever stands at one of them belongs to this program, and so does what somebody has
+    only touched there. Its own part is never among those that one press forgets.
+    """
+    own = {*zeros, *((place.system, place.zero) for place in preview.whereabouts.places)}
+    asked = (
+        meeting.place
+        for meeting in preview.whereabouts.meetings
+        # Im Probelauf zählt nur, was selbst ganz oben noch im Weg steht.
+        if mode != "z_locked" or meeting.is_at_the_top
+    )
+    if all(place is None or place.is_at_one_of(own) for place in asked):
+        return ()
+    return known.besides(own)
 
 
 def _that_matter(meetings: Iterable[Meeting], zeroed_from_start: int | None) -> list[Meeting]:

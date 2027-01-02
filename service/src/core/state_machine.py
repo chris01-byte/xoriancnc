@@ -182,6 +182,7 @@ COMMAND_RULES: dict[str, CommandRule] = {
     "program.load": CommandRule(_NOTHING_MOVES),
     "program.set_single_block": CommandRule(frozenset({"idle", "program_paused"})),
     "program.check": CommandRule(_IDLE, requires_homed=True, requires_program=True),
+    "program.forget_parts": CommandRule(_IDLE, requires_homed=True, requires_program=True),
     "program.start": CommandRule(_IDLE, requires_homed=True, requires_program=True),
     "program.pause": CommandRule(frozenset({"program"})),
     "program.resume": CommandRule(frozenset({"program_paused"})),
@@ -213,6 +214,7 @@ KEEPS_THE_CHECK_VALID = frozenset(
 ANSWERED_BY_THE_SERVICE = frozenset(
     {
         "position.measure_from_here",
+        "program.forget_parts",
         "tool.length_reference.set",
         "tool.length_from_position",
     }
