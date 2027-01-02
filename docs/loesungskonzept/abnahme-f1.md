@@ -120,7 +120,9 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
       Kürzel eintragen und „Seite beginnen". Die Seite verlangt einen Schritt mit X. **Einen Augenblick nichts tun:** Es geht
       nicht von selbst weiter. Erst nach dem Schritt fragt sie, wohin X gefahren ist.
 - [ ] Die vier Seiten durchgehen, so weit man mag. Im Simulator fährt Z nach der Referenzfahrt nur mit „Z−", denn sie steht
-      oben. Auf der Seite „Maßstab" zeigt die gedachte Messuhr genau so viel, wie gefahren ist.
+      oben. Auf der Seite „Maßstab" vor „Seite beginnen" zwei Schritte zu 1 mm fahren, sonst sagt die Seite selbst, dass sie
+      fehlen. Die gedachte Messuhr zeigt danach genau so viel, wie gefahren ist.
+- [ ] Bei einem nachgewiesenen Punkt „Noch einmal" drücken: Die Seite fragt, bevor das Ergebnis verfällt. Abbrechen.
 - [ ] Unter **Einrichten** „Parken und ausschalten" drücken. Der Dialog nennt vier Schritte. Die Taste eine Sekunde halten:
       Z fährt ganz nach oben, dann X und Y zur Seite, dann Z langsam hinunter, und erst dort geht die Maschine aus.
 - [ ] Einschalten und referenzieren. Dasselbe noch einmal, und „Stopp" drücken, während X fährt: Alles steht, und die

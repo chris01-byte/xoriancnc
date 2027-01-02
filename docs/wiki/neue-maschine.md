@@ -25,8 +25,10 @@ XorianCNC noch nie benutzt hat, beginnt im [Simulator](inbetriebnahme.md#teil-1-
 - **Der Not-Aus ist Hardware.** Er nimmt den Antrieben und der Spindel den Strom, ohne dass eine Software mitredet. Die
   Karte und ihre Klemmen hängen nicht daran, siehe [Anschluss](maschinenprofil.md#welche-karten-gehen).
 - **Der Schaltplan** mit der Nummer jeder Klemme, dazu die Datenblätter der Antriebe und des Umrichters.
-- **Eine Messuhr** mit mindestens 5 mm Weg, besser 10 mm.
+- **Ein Spannungsmesser.** Ob der Not-Aus den Antrieben wirklich den Strom nimmt, zeigt nur er.
+- **Ein Lineal und eine Messuhr** mit mindestens 5 mm Weg, besser 10 mm.
 - **Ein Schraubendreher** für die Klemmen: Jeder Draht wird einmal abgezogen.
+- **Eine zweite Person,** sobald sich etwas bewegt: Eine bedient, die andere hat die Hand am Not-Aus.
 
 Alles auf einmal muss man nicht schaffen: Aufhören geht jederzeit, was nachgewiesen ist, bleibt.
 
@@ -36,7 +38,8 @@ Das geht am Schreibtisch. Hier entsteht das [Maschinenprofil](maschinenprofil.md
 bevor jemand es aktiviert.
 
 1. Die Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen.
-2. **„Neues Profil anlegen“** drücken.
+2. **„Neues Profil anlegen“** drücken. Gibt es schon eines für diese Maschine, stattdessen **„Entwurf aus Profil
+   erstellen“**. Vorher sind **„Angaben“** und **„Expertenmodus“** gesperrt.
 3. Die acht Seiten ausfüllen: **„Maschine“**, **„Achsen“**, **„Antriebe“**, **„Schalter“**, **„Referenz“**,
    **„Spindel“**, **„Taster“**, **„Extras“**. Wer ein Feld antippt, liest darunter, was es bedeutet und wo der Wert steht.
    Was noch fehlt, ist gelb umrandet.
@@ -49,13 +52,16 @@ bevor jemand es aktiviert.
 
 ![Die Angaben zu den Antrieben](bilder/angaben.png)
 
-**Was man nicht weiß, nicht raten.** Ob eine Achse andersherum laufen muss und ob Z ohne Strom absinkt, zeigt erst die
-Inbetriebnahme. Die Drehrichtung lässt man deshalb auf **„nein“** und Z auf **„unbekannt“**.
+**Was man nicht weiß, nicht raten.** Ob eine Achse andersherum laufen muss, zeigt erst die Inbetriebnahme: Bei
+**„Andersherum“** deshalb überall **„nein“** wählen. Ob Z ohne Strom absinkt, bleibt auf **„unbekannt“**.
+
+**Zahlen ohne Punkt für die Tausender.** „24.000“ kann auch 24 heißen. Das nimmt der Bildschirm nicht an und fragt nach.
 
 ## Teil 2: Die Inbetriebnahme
 
 Jetzt zeigt sich an der Maschine, ob die Angaben stimmen. Rechts **„Inbetriebnahme“** drücken, unter
-**„Wer prüft?“** Name oder Kürzel eintragen und **„Seite beginnen“**. Dann steht groß da, was zu tun ist.
+**„Wer prüft?“** Name oder Kürzel eintragen und **„Seite beginnen“**. Ist auf einer Seite schon etwas nachgewiesen, heißt
+die Taste **„Weiter prüfen“**. Dann steht groß da, was zu tun ist.
 
 **Häkchen gibt es nicht.** Die Steuerung sieht selbst zu, und weiter geht es erst, wenn sie das Signal wirklich gesehen
 hat. Zu jedem Punkt merkt sie sich Datum, Name und Messwert.
@@ -68,41 +74,100 @@ hat. Zu jedem Punkt merkt sie sich Datum, Name und Messwert.
 | 4 **„Antriebe“** | zuletzt ein | Die Zeiten mit dem Datenblatt vergleichen. Dann messen, ob Z ohne Strom absinkt |
 | 5 **„Drehrichtung“** | ein | Jede Achse fährt einen kleinen Schritt, und man sagt, wohin |
 | 6 **„Maßstab“** | ein | Mit der Messuhr nachmessen, ob 10 mm wirklich 10 mm sind |
-| 7 **„Referenzfahrt“** | ein | Jede Achse sucht ihren Schalter. Vorher zeigt sich, dass sie an einem Endschalter stehen bleibt |
+| 7 **„Referenzfahrt“** | ein | Jede Achse fährt langsam auf jeden ihrer Schalter. Danach sucht sie ihre Referenz |
 | 8 **„Spindel“** | ein | Ohne Werkzeug kurz laufen lassen und sagen, wie herum sie dreht |
 | 9 **„Taster“** | aus | Taster und Messtaster antippen, dann ihren Draht abziehen |
 
-Was an der eigenen Maschine nicht vorkommt, fehlt auch hier. **Nach Seite 3 bekommen die Motoren zum ersten Mal Strom.**
+Was an der eigenen Maschine nicht vorkommt, fehlt auch hier.
 
 **Auf jeder Seite**
 
 - **„Prüfen beenden“** hört auf. Später geht es mit **„Weiter prüfen“** an derselben Stelle weiter.
-- **„Noch einmal“** wiederholt einen einzelnen Punkt.
-- **„Übergehen …“** gibt es nur dort, wo manche Maschine nicht mitspielt: bei einer Störungsmeldung, die sich nicht
-  auslösen lässt, oder bei einem gelöteten Draht. Der Grund steht danach im Protokoll. Not-Aus, Schalter, Drehrichtung,
-  Maßstab und Referenz lassen sich nicht übergehen.
+- **„Noch einmal“** wiederholt einen einzelnen Punkt. **Das alte Ergebnis gilt dann sofort nicht mehr,** auch wenn man die
+  neue Prüfung abbricht.
+- **„Übergehen …“** gibt es nur dort, wo manche Maschine nicht mitspielt: beim Netzwerkkabel, bei einer Störungsmeldung,
+  einem gelöteten Draht, Z ohne Strom, der Fahrt auf einen Schalter und der Spindel. Name und Grund stehen danach im
+  Protokoll. Not-Aus, Schalter, Antriebe, Drehrichtung, Maßstab und Referenz lassen sich nicht übergehen.
+- **Auf den Seiten 1 bis 3 und 9 fasst jemand in die Maschine.** So lange schaltet niemand ein, auch kein anderes Gerät,
+  bis **„Prüfen beenden“** gedrückt ist. Antworten und beenden kann nur das Gerät, das begonnen hat.
 
-**Zur Seite „Schalter“:** Verlangt ist immer genau einer. Drückt man einen anderen, sagt die Seite, welcher Eingang sich
-gemeldet hat. Hängen mehrere Schalter an einem Eingang, kann die Steuerung sie nicht unterscheiden. Dann steht das dabei.
+**Eine Achse von Hand schieben geht nur mit gedrücktem Not-Aus.** Sonst hält der Motor sie fest, bei manchen Antrieben auch
+dann, wenn die Maschine ausgeschaltet ist.
 
-**Zur Seite „Antriebe“:** Z von Hand in die Mitte stellen, die Höhe anzeichnen oder eine Messuhr anstellen, einschalten,
-den **Not-Aus** drücken und mindestens zehn Sekunden warten. Nur auszuschalten genügt nicht: Manche Antriebe halten den
-Motor dann weiter fest. Was zu tun ist, wenn Z absinkt, steht unter
+### Seite 1 bis 3, noch ohne Motoren
+
+**Vorher:** Die Motoren bleiben ohne Strom, die Antriebe brauchen ihn aber. Sonst melden sie eine Störung, und die Seite
+**„Schalter“** kommt nicht weiter. Hat ein Antrieb keine eigene Steuerspannung, ihn ausschalten, sein Motorkabel abziehen
+und ihn wieder einschalten. Nie unter Strom abziehen, das kann den Antrieb zerstören.
+
+**Not-Aus:** Den Draht dort abziehen, wo er herkommt: am Hilfskontakt des Not-Aus oder am Sicherheitsrelais, nicht an der
+Karte. Beim Drücken fallen auch die Meldungen der Antriebe ab. Welcher Eingang wirklich zum Not-Aus gehört, zeigt deshalb
+nur sein eigener Draht.
+
+**Schalter:** Vorher jede Achse so stellen, dass sie auf keinem ihrer Schalter steht. Verlangt ist immer genau einer, und
+der Bildschirm sagt in Worten, an welchem Ende er sitzt. „Ganz links“
+meint das Werkzeug über dem Tisch. Wer den vom anderen Ende drückt, hat beide vertauscht, und das fällt erst auf Seite 7
+auf. Jeden von Hand betätigen und nicht mit der Achse. Melden sich zwei zugleich, zählt keiner. Hängen mehrere an einem
+Eingang, kann die Steuerung sie nicht unterscheiden. Dann steht das dabei.
+
+### Seite 4: Zum ersten Mal Strom
+
+**Vorher mit dem Spannungsmesser prüfen, dass der Not-Aus jedem Antrieb und dem Umrichter wirklich den Strom nimmt.** Seite
+2 zeigt nur, dass die Steuerung ihn sieht. Erst danach die Motoren anschließen, bei ausgeschalteten Antrieben.
+
+**Z ohne Strom:** Z von Hand in die Mitte stellen und die Höhe anzeichnen. Keine Messuhr darunter stellen: Sinkt Z ganz ab,
+zerdrückt sie die Uhr. Einschalten, den **Not-Aus** drücken und 30 Sekunden warten. Nur auszuschalten genügt nicht: Manche
+Antriebe halten den Motor dann weiter fest. Alles zählt, was zu sehen ist, denn ein Zehntel in einer halben Minute ist ein
+Zentimeter in der Stunde. Was zu tun ist, wenn Z absinkt, steht unter
 [Wenn Z ohne Strom absinkt](maschinenprofil.md#wenn-z-ohne-strom-absinkt).
 
-**Zur Seite „Drehrichtung“:** Vorher alle Achsen von Hand etwa in die Mitte stellen. Gefahren wird im
+### Seite 5: Drehrichtung
+
+**Vorher** alle Achsen von Hand etwa in die Mitte stellen, die Spindel leer, der Tisch frei. Gefahren wird im
 [Einrichtbetrieb](bedienung.md#einrichtbetrieb), je Druck genau ein Schritt. Beim Fahren auf die Achse sehen und nicht auf
-den Bildschirm. Der Pfeil zeigt, wohin **das Werkzeug über dem Teil** wandern soll. Fährt bei dieser Maschine der Tisch,
-bewegt er sich genau andersherum.
+den Bildschirm. Gefragt ist immer nach dem letzten Schritt. Der Pfeil zeigt, wohin **das Werkzeug über dem Teil** gewandert
+sein soll. Fährt bei dieser Maschine der Tisch, bewegt er sich genau andersherum.
 
 ![Wohin ist die Achse gefahren?](bilder/drehrichtung.png)
 
-**Zur Seite „Maßstab“:** Zuerst zwei Schritte in die Richtung fahren, in der gemessen wird. Damit ist das Spiel heraus.
-Dann die Messuhr auf null stellen, die Seite beginnen und nur noch in diese Richtung fahren. Weicht das Maß um mehr als
-0,5 % ab, rechnet die Steuerung den richtigen Wert aus.
+### Seite 6: Maßstab
 
-**Zur Seite „Referenzfahrt“:** Während die Achse sucht, von Hand einen ihrer Endschalter betätigen und festhalten, bis die
-Maschine aus ist. Erst danach sucht sie ihren Referenzschalter wirklich.
+1. 1 mm fahren und mit dem Lineal ansehen. Fährt die Achse zehnmal so weit, zerdrückt sie sonst die Messuhr.
+2. Noch mindestens 2 mm in die Richtung fahren, in der gemessen wird. Damit ist das Spiel heraus.
+3. Die Messuhr auf null stellen und die Seite beginnen.
+4. Immer dieselbe Taste drücken, bis 5 oder besser 10 mm gefahren sind, und nach jedem Druck auf die Uhr sehen.
+
+Weicht das Maß um 0,5 % oder mehr ab, rechnet die Steuerung den richtigen Wert aus.
+
+### Seite 7: Referenzfahrt
+
+**Vorher nachsehen,** ob jeder Schalter gedrückt bleibt, bis die Achse an ihrem Ende steht, und ob hinter jedem Endschalter
+noch Platz zum Bremsen ist. Wie man das prüft, steht in der
+[Checkliste](../service/hardware-inbetriebnahme.md#endschalter-und-referenzschalter).
+
+**Zuerst fährt jede Achse langsam auf jeden ihrer Schalter,** Z vor den anderen, damit das Werkzeug oben ist:
+
+1. Bei gedrücktem Not-Aus von Hand bis etwa 5 mm vor den Schalter stellen, entriegeln, einschalten.
+2. Mit 1 mm je Druck auf ihn fahren. An einem Endschalter muss die Maschine **von selbst ausgehen.** Tut sie es nicht,
+   sofort Not-Aus. An einem Referenzschalter bleibt sie an.
+3. Mit **„Vom Endschalter wegfahren“** geht es wieder herunter.
+
+Erst so steht fest, an welchem Ende jeder Schalter sitzt. Meldet sich der vom anderen Ende, fragt der Bildschirm noch
+einmal nach der Fahrt und schlägt dann vor, was im Profil zu tauschen ist. An einer fahrenden Achse hat dabei niemand die
+Hand.
+
+![Mit 1 mm je Druck auf den Endschalter](bilder/auf-den-endschalter.png)
+
+**Danach sucht jede Achse ihre Referenz.** Vorher nachsehen, dass der Weg frei ist.
+
+### Seite 8: Spindel
+
+**Vorher** den Umrichter ohne Motor prüfen, wie es in der
+[Checkliste](../service/hardware-inbetriebnahme.md#spindel) steht. Wer an seine Klemmen geht, trennt ihn zuerst **vom Netz**
+und wartet die Entladezeit aus seinem Handbuch ab. Bis dahin sind sie lebensgefährlich, auch wenn alles steht.
+
+Dann alle Achsen referenzieren und unter **„Werkzeuge“** mit **„Was steckt?“** sagen, dass die Spindel leer ist. Mit der
+kleinsten Drehzahl beginnen und Abstand halten. Hängt sie nur an einem Relais, läuft sie sofort mit voller Drehzahl.
 
 ## Wenn etwas nicht stimmt
 
@@ -114,14 +179,17 @@ Profil zu berichtigen:
 | Was sich zeigt | Was man tut |
 |---|---|
 | Ein anderer Eingang meldet sich | War es der verlangte Schalter: **„Das war …: Eingang … ins Profil“**. War es der falsche: den richtigen betätigen |
-| Der Schalter meldet sich schon, bevor ihn jemand berührt | Steht die Achse darauf, sie von Hand wegstellen. Drückt ihn niemand, ist er falsch herum eingetragen oder sein Draht ab |
+| Der Schalter meldet sich schon, bevor ihn jemand berührt | Steht die Achse darauf, sie von Hand wegstellen. Sonst ist er falsch herum eingetragen, sein Draht ist ab, oder er hängt an einer anderen Klemme. Ihn trotzdem betätigen, dann zeigt es sich |
 | Die Achse fährt gegen den Pfeil | **„Andersherum“** |
 | Die Achse fährt gar nicht | **„Gar nicht“**. Hat der Antrieb Strom, ist er freigegeben, stimmt der Schrittkanal? |
 | Das Maß stimmt nicht | Nichts weiter, die Steuerung hat es schon ausgerechnet |
+| Auf Seite 7 meldet sich der Schalter vom anderen Ende | Die Frage beantworten, ob die Achse wirklich so gefahren ist |
+| Die Spindel dreht falsch herum | Am einfachsten im Umrichter umkehren. Wer Motorkabel tauscht: zuerst vom Netz trennen und die Entladezeit abwarten |
 
-Alles davon sammelt die Seite unter **„Im Profil zu berichtigen“**. **„Entwurf mit diesen Werten“** macht daraus ein neues
-Profil. Es geht denselben Weg wie jedes andere: prüfen, Warnungen lesen, aktivieren. Danach ist nur das Berichtigte noch
-einmal zu prüfen.
+Alles davon sammelt die Seite unter **„Im Profil zu berichtigen“**, und die Prüfung geht mit dem nächsten Punkt weiter. Was
+ohne die Berichtigung nicht mehr gelingt, wartet so lange. **„Entwurf mit diesen Werten“** macht aus allem zusammen ein
+neues Profil. Es geht denselben Weg wie jedes andere: prüfen, Warnungen lesen, aktivieren. Danach ist nur noch einmal zu
+prüfen, was an den geänderten Werten hängt. Bei den Schritten je Millimeter gehört dazu auch der Vergleich auf Seite 4.
 
 ## Was ohne Nachweis nicht geht
 
@@ -131,7 +199,7 @@ An einer Karte lehnt die Steuerung ab, was noch gefährlich wäre. Das prüft si
 |---|---|
 | **„Maschine einschalten“** | Seite 1 bis 3 |
 | **„Einrichtbetrieb“** | dazu Seite 4 |
-| **„Referenzfahrt“** | die Drehrichtung jeder Achse, die dabei sucht |
+| **„Referenzfahrt“** | dazu von jeder Achse, die dabei ist: Drehrichtung, Maßstab und jeder ihrer Schalter angefahren |
 | Programm starten | nichts. Fehlt auf Seite 1 bis 8 noch etwas, fragt der Startdialog aber jedes Mal |
 
 ## Später etwas ändern
@@ -140,7 +208,8 @@ Die Nachweise gehören zur Maschine, also zu ihrem Namen, und nicht zu einem bes
 
 - **Anderer Verfahrweg, andere Beschleunigung:** Alles bleibt nachgewiesen.
 - **Andere Geschwindigkeit:** Nur die Rechnung zum Antrieb auf Seite 4 ist noch einmal zu vergleichen.
-- **Andere Klemme, anderer Kontakt, anderer Antrieb:** Was daran hing, steht auf **„neu nötig“**.
+- **Andere Klemme, anderer Kontakt, anderer Antrieb:** Was daran hing, steht auf **„neu nötig“**. Das gilt auch, wenn sich
+  nur die Richtung oder die Schritte je Millimeter ändern.
 - **Umgeklemmt, ohne das Profil zu ändern:** Davon merkt die Steuerung nichts. Den Punkt dann selbst mit **„Noch einmal“**
   wiederholen.
 - **Die Maschine umbenannt:** Beim Aktivieren **„Ja, sie heißt nur anders“** antworten. Dann behält sie Nachweise,
@@ -149,8 +218,9 @@ Die Nachweise gehören zur Maschine, also zu ihrem Namen, und nicht zu einem bes
 ## Danach
 
 Die Inbetriebnahme beweist, dass das Profil zur Maschine passt. Ob die Maschine auch im Fehlerfall tut, was sie soll,
-prüft man danach einmal nach der [Checkliste](../service/hardware-inbetriebnahme.md): Not-Aus und Ausfälle in langsamer
-Fahrt, der Bremsweg, der erste [Probelauf](programme.md#probelauf) und, wenn es einen gibt, der [Taster](antasten.md).
+prüft man nach der [Checkliste](../service/hardware-inbetriebnahme.md). Was daraus **vor** eine Seite gehört, steht oben bei
+ihr. Der Rest kommt jetzt: Not-Aus und Ausfälle in langsamer Fahrt, der Bremsweg, der erste
+[Probelauf](programme.md#probelauf) und, wenn es einen gibt, der [Taster](antasten.md).
 
 ## Im Simulator üben
 

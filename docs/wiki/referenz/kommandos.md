@@ -90,7 +90,7 @@ Angenommen heißt: Die Maschine ist aus.
 
 ## `machine.park_and_disable`
 
-Die Spindel ausschalten, Z ganz nach oben fahren, X und Y zur Parkstelle, warten, bis die Spindel sicher steht, Z langsam hinunter und erst dann ausschalten (ADR-0043). Mit `wrong_tool` lehnt er ab, wenn ein längeres Werkzeug steckt, als dort Platz hat, oder niemand weiß, was steckt. Gelingt es nicht ganz, oder kommt ein „Stopp“, bleibt die Maschine an.
+Die Spindel ausschalten, Z ganz nach oben fahren, X und Y zur Parkstelle, warten, bis die Spindel sicher steht, Z langsam hinunter und erst dann ausschalten (ADR-0043). Mit `wrong_tool` lehnt er ab, wenn ein Werkzeug steckt, das dort keinen Platz hat oder dessen Länge niemand gemessen hat, oder wenn niemand weiß, was steckt. Mit `not_available`, solange ein Regler auf 0 % steht. Gelingt es nicht ganz, oder kommt ein „Stopp“, bleibt die Maschine an.
 
 Angenommen heißt: Sie fährt.
 
@@ -110,7 +110,7 @@ Angenommen heißt: Sie startet. Danach gilt Not-Aus, nichts ist referenziert, ke
 
 ## `axis.home`
 
-Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Ist Taster oder Messtaster ausgelöst, und eine Achse führe zur Seite oder nach unten, bevor Z oben ist, muss `untouched` ihn nennen, sonst `confirmation_required` (ADR-0031). Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025).
+Referenzfahrt in der Reihenfolge des Profils. `on_switch` muss genau die Achsen nennen, deren Referenzschalter schon ausgelöst ist, sonst `confirmation_required`. Achsen ohne Referenzschalter setzt er dort, wo sie stehen, wenn `at_mark` sie nennt, sonst `confirmation_required`. Ist Taster oder Messtaster ausgelöst, und eine Achse führe zur Seite oder nach unten, bevor Z oben ist, muss `untouched` ihn nennen, sonst `confirmation_required` (ADR-0031). Hat ein anderes Gerät den Einrichtbetrieb eingeschaltet, lehnt er mit `busy` ab (ADR-0041). Klemmt ein Schalter, löst er zu früh aus oder findet die Achse ihn nicht, bricht der Maschinenprozess ab (ADR-0025).
 
 Angenommen heißt: Sie hat begonnen.
 
@@ -127,7 +127,7 @@ Angenommen heißt: Sie hat begonnen.
 
 ## `axis.leave_limit`
 
-Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Auch nur 1 mm, solange niemand ihre Drehrichtung nachgewiesen hat (ADR-0042). Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029).
+Schaltet ein wie `machine.enable`, fährt eine Achse mit 2 mm/s von ihrem ausgelösten Endschalter weg und lässt die Maschine an: 5 mm, oder 1 mm, wenn mehr als ein Endschalter ausgelöst ist, denn sie können an einem Eingang hängen. Auch nur 1 mm, solange niemand nachgewiesen hat, wohin sie fährt und an welchen Enden ihre Schalter sitzen (ADR-0042). Gelingt es nicht ganz, geht sie wieder aus. Braucht das Einschalten länger als 1 s, fährt sie gar nicht: Dann ist der Knopf längst losgelassen. Weiter auf den Schalter zu lehnt er mit `limit_violation` ab, ohne ausgelösten Schalter mit `not_available` (ADR-0029).
 
 Angenommen heißt: Sie fährt.
 
@@ -136,7 +136,7 @@ Fährt eine Achse langsam von ihrem ausgelösten Endschalter weg (io.limits.*). 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `axis` | `"x"`, `"y"`, `"z"` | ja | Achse. |
-| `direction` | `"plus"`, `"minus"` | ja | Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder hat noch niemand nachgewiesen, dass sie in die richtige Richtung fährt (commissioning.directions_unproven), weiß nur der Bediener die Richtung, und sie fährt 1 mm. |
+| `direction` | `"plus"`, `"minus"` | ja | Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder ist noch nicht nachgewiesen, wohin die Achse fährt und wo ihre Endschalter sitzen (commissioning.unproven_axes), weiß nur der Bediener die Richtung, und sie fährt 1 mm. |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "axis.leave_limit", "params": {"axis": "x", "direction": "plus"}}
@@ -247,7 +247,7 @@ Angenommen heißt: Er ist aus.
 
 ## `spindle.try`
 
-Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, nach dem Hochlauf noch 5 s, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt.
+Die Spindel läuft mit `M3` oder `M4` und der genannten Drehzahl, nach dem Hochlauf noch 5 s, und geht von selbst wieder aus (ADR-0042). Der Service lehnt mit `wrong_tool` ab, solange nicht feststeht, dass kein Werkzeug steckt, und mit `limit_violation`, was sie laut Profil nicht kann: Hängt sie nur an einem Relais, geht nur ihre eine Drehzahl.
 
 Angenommen heißt: Sie ist eingeschaltet.
 
@@ -256,7 +256,7 @@ Lässt die Spindel zur Probe laufen, ohne Werkzeug: nach dem Hochlauf noch 5 s, 
 | Parameter | Werte | Pflicht | Bedeutung |
 |---|---|---|---|
 | `direction` | `"cw"`, `"ccw"` | ja | cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4. |
-| `rpm` | Zahl über 0 | ja | Drehzahl in U/min, im Bereich aus dem Profil. |
+| `rpm` | Zahl über 0 | ja | Drehzahl in U/min, im Bereich aus dem Profil. Kann die Steuerung die Spindel nur ein- und ausschalten, genau deren Drehzahl (commissioning.get, spindle.highest_rpm). |
 
 ```json
 {"v": 1, "type": "command", "id": "<zufällig>", "action": "spindle.try", "params": {"direction": "cw", "rpm": 6000}}
@@ -799,21 +799,27 @@ Die Antwort trägt in `data`:
 | `revision` | ganze Zahl ab 0 |  |
 | `machine` | Text | machine.name aus dem Profil. Zu ihr gehören die Nachweise. |
 | `proofs` | Liste | Alle Punkte dieser Maschine in der Reihenfolge, in der sie an der Reihe sind. |
-| `proofs[].id` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
+| `proofs[].id` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = mit der Achse langsam auf diesen Endschalter oder Referenzschalter gefahren; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
 | `proofs[].page` | `"card"`, `"estop"`, `"switches"`, `"drives"`, `"direction"`, `"scale"`, `"homing"`, `"spindle"`, `"probes"` | Seite der Inbetriebnahme, in dieser Reihenfolge. card = Karte; estop = Not-Aus; switches = Schalter und Störungsmeldungen; drives = Antriebe; direction = Drehrichtung; scale = Maßstab; homing = Referenzfahrt; spindle = Spindel; probes = Taster und Messtaster. Eine Seite geht erst auf, wenn alle davor fertig sind. |
 | `proofs[].state` | `"open"`, `"proven"`, `"outdated"`, `"skipped"` | open = fehlt noch; proven = nachgewiesen; outdated = nachgewiesen, aber das Profil nennt inzwischen andere Werte; skipped = übergangen. |
+| `proofs[].waits` | `true`, `false` | true: Mit diesem Profil ist er nicht mehr nachzuweisen. Eine Berichtigung wartet, und mit ihr hängt er von anderen Werten ab, etwa der Draht an einer Klemme, die danach eine andere Aufgabe hat. Auch eine Referenz wartet, wenn ihrer Achse so lange etwas fehlt. commissioning.begin ohne proof übergeht ihn. |
 | `proofs[].can_skip` | `true`, `false` | Lässt sich mit commissioning.skip übergehen. |
 | `proofs[].terminals` | Liste aus: ganze Zahl von 0 bis 31 | Eingänge, um die es geht. |
+| `proofs[].side` | `"min"`, `"max"`, `null` | An diesem Ende des Wegs sitzt der Schalter laut Profil: min = dorthin fährt die Achse nach minus, max = nach plus. null, wenn es um kein Ende geht. |
 | `proofs[].about` | Text oder `null` | Was dazu im Profil steht oder sich daraus ergibt, auf Deutsch, etwa die Rechnung zu einem Antrieb. |
 | `proofs[].result` | Text oder `null` | Was gesehen oder gemessen wurde, auf Deutsch, oder der Grund, aus dem jemand es übergangen hat. |
 | `proofs[].by` | Text bis 40 Zeichen oder `null` | null, wenn die Steuerung es selbst festgestellt hat oder es noch fehlt. |
 | `proofs[].at` | Text oder `null` | ISO 8601, UTC. |
-| `corrections` | Liste | Was sich bisher als falsch herausgestellt hat. Leer nach jedem Start der Steuerung. |
-| `corrections[].proof` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = Halt am Endschalter; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
+| `corrections` | Liste | Was sich bisher als falsch herausgestellt hat. Bleibt auch nach einem Neustart, bis im Profil andere Werte stehen oder jemand den Punkt neu beginnt. |
+| `corrections[].proof` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = mit der Achse langsam auf diesen Endschalter oder Referenzschalter gefahren; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
 | `corrections[].path` | Text bis 100 Zeichen | Stelle im Profil nach profile.schema.json, etwa axes.x.drive.steps_per_mm. |
 | `corrections[].value` | Zahl oder `true`, `false` oder Text |  |
 | `corrections[].before` | Zahl oder `true`, `false` oder Text oder `null` | null, wenn dort bisher nichts stand. |
 | `corrections[].text` | Text | Was das bedeutet, auf Deutsch. |
+| `spindle` | Abschnitt | Womit die Spindel laut Profil laufen kann. |
+| `spindle.lowest_rpm` | Zahl ab 0 |  |
+| `spindle.highest_rpm` | Zahl über 0 |  |
+| `spindle.is_fixed` | `true`, `false` | true: Die Steuerung kann sie nur ein- und ausschalten. Sie läuft sofort mit highest_rpm. |
 
 ## `commissioning.begin`
 

@@ -205,7 +205,8 @@ Tabelle. Mit `G43 H…` rechnet die Steuerung sie ein.
 > Fehlt nach einem Wechsel das `G43`, gilt die Länge des vorigen Werkzeugs weiter. Ist das neue länger, fährt es zu tief. Der Startdialog
 > warnt davor, auch wenn es zuerst im Eilgang hinabgeht. In MDI warnt niemand.
 
-Alle Längen müssen vom selben Punkt aus gemessen sein, zum Beispiel ab der Spindelnase. Welcher es ist, ist
+Alle Längen müssen vom selben Punkt aus gemessen sein, am besten ab der Spindelnase. Nur dann geht auch
+[**„Parken und ausschalten“**](bedienung.md#parken-und-ausschalten) mit Werkzeug. Welcher es ist, ist
 egal, solange es für alle Werkzeuge und den Nullpunkt derselbe ist. Nur 0 ist keine gute Länge: Die Steuerung
 hält sie für „nicht gemessen“ und fragt vor jedem Start danach. Wer mit einem Bezugswerkzeug arbeitet, gibt ihm
 zum Beispiel 100 mm. Ist T2 dann 30 mm länger als dieses, bekommt es 130 mm, ist es 20 mm kürzer, 80 mm.

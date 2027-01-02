@@ -98,13 +98,14 @@ Start.
   steht „Nur Endschalter halten an“, daneben, wie weit jede Achse seit dem Einschalten gefahren ist. Solange ein Schritt
   fährt, sind alle Tasten grau. Wer die Ansicht verlässt, beendet ihn.
 - **Parken und ausschalten** (ADR-0043) nennt jeden Weg, bevor etwas fährt, und ist eine Sekunde zu halten.
-- **Angaben:** acht Seiten mit Feldern, je Achse nebeneinander. Was das angetippte Feld bedeutet, steht fest darunter und
+- **Angaben:** Von selbst geht kein Profil auf. Erst wählt jemand eines in der Liste oder legt ein neues an, vorher sind
+  Angaben, Expertenmodus und Prüfung gesperrt. Dann acht Seiten mit Feldern, je Achse nebeneinander. Was das angetippte Feld bedeutet, steht fest darunter und
   schiebt nichts. Ein fehlender Wert ist gelb umrandet und heißt „fehlt“, er wird nie geraten. Jede Änderung rechnet der
   Service in den Text ein, und der Expertenmodus zeigt denselben Text.
 - **Inbetriebnahme** (ADR-0042): links die Seiten in fester Reihenfolge, in der Mitte groß der Auftrag, lesbar aus zwei
   Schritten Abstand, darunter die Liste der Punkte mit Ergebnis. Die Fahrtasten liegen fest am unteren Rand: Erscheint nach
-  einem Schritt die Frage, bleibt jede an ihrem Platz. Weiter geht es, wenn der Service das Signal gesehen hat, nie auf
-  Knopfdruck.
+  einem Schritt die Frage, bleibt jede an ihrem Platz. Lehnt der Service etwas ab, steht der Grund fest über diesen Tasten.
+  Weiter geht es, wenn der Service das Signal gesehen hat, nie auf Knopfdruck.
 - **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026). Sobald feststeht, wo das Programm zum
   ersten Mal schneidet, steht darin die Wahl zwischen „Von hier aus" und „Sicher anfahren". Jede Antwort wird für sich
   geprüft, und der Satz darunter sagt, was zuerst fährt. „Fortsetzen" ist eine Sekunde zu halten.
@@ -140,6 +141,9 @@ damit ein Finger, der etwas zu tief aufsetzt, nicht trifft, was dort durchrollt.
 - Was zur Wahl steht, sind Tasten (`Choice`), nie eine Liste des Browsers. Ist die aufgeklappt, schließt der
   nächste Druck sie nur, auch einer auf „Stopp". Dasselbe gilt für Menüs, Rückfragen und Passwortfelder des
   Browsers. `safety-styles.test.ts` lehnt sie ab.
+- Ein Fehler, den niemand fängt, leert in React die ganze Seite, und „Stopp" ist weg. Dafür gibt es `CrashGuard`: Er
+  sagt, was die Maschine noch anhält, und lädt die Seite neu. Ein Effekt gibt deshalb nur zurück, womit er aufräumt.
+  Neuere Browser liefern aus `scrollIntoView` ein Promise, und daran zerbrach sie. ESLint lehnt es ab.
 - Große Listen und Bahnen dürfen die Seite nie anhalten, sonst hängt auch „Stopp". Gezeichnet wird nur, was zu
   sehen ist oder sich geändert hat.
 

@@ -22,7 +22,8 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Achse ohne Referenzschalter | Laut Profil referenziert sie von Hand und gilt dort als referenziert, wo sie steht | Nur bestätigen, wenn sie genau an ihrer Marke steht |
 | Endschalter ausgelöst: … | Eine Achse steht auf ihrem Endschalter. So lange lässt sich die Maschine nicht einschalten | Unter „Einrichten“ **„Vom Endschalter wegfahren“**. Steht sie nicht darauf, Schalter und Kabel prüfen: Ein abgerissener Draht sieht genauso aus |
 | Der Antrieb … meldet eine Störung. Hat er Strom? | Karte und Steuerung arbeiten, der Antrieb nicht | Not-Aus entriegelt? Sonst nachsehen, was der Antrieb anzeigt |
-| Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht. … | Alle Achsen stehen, und die Steuerung hat sich beendet: Was die Karte zuletzt an Schaltern meldete, gilt nicht mehr | Ihren Strom, den an den Klemmen und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
+| Die Mesa-Karte antwortet nicht mehr. … | Alle Achsen stehen, und die Steuerung hat sich beendet: Was die Karte zuletzt an Schaltern meldete, gilt nicht mehr | Ihr Netzwerkkabel und ihren Strom prüfen, dann **„Steuerung neu starten“** |
+| Die Mesa-Karte hat sich abgeschaltet, oder ihren Klemmen fehlt der Strom. … | Ebenso. Sie antwortet aber noch: Ihr Watchdog hat ausgelöst, weil ein Takt zu spät kam, oder die 24 V an den Klemmen sind weg | Den Strom an den Klemmen prüfen, dann **„Steuerung neu starten“**. Kommt es wieder, ist der Rechner überlastet |
 | Die Referenzfahrt ist abgebrochen. … | Ein Referenzschalter löste zu früh aus, klemmt oder war nicht zu finden. Der erste Satz nennt Achse und Grund | An der Maschine nachsehen, dann neu beginnen |
 
 Die Nullpunkte gehören dazu: Fällt der Strom des Rechners in dem Augenblick aus, in dem

@@ -35,6 +35,7 @@ XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
 | **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
 | **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen oder die Adresse in das Feld einfügen. Am Kiosk: Maschine sicher stillsetzen, Rechner neu starten |
 | „Das Maschinenprofil … gilt nicht“ | Das aktive Profil passt nicht zur neuen Fassung | Unter **„Konfiguration“** eine Kopie berichtigen und aktivieren |
+| **„Die Anzeige ist ausgefallen“** | Nur der Bildschirm ist abgestürzt. Die Maschine macht weiter, was sie gerade tat, auch ein Programm | Soll sie stehen: Not-Aus. Sonst kommt die Anzeige nach wenigen Sekunden von selbst wieder. Kommt es noch einmal vor, den Text unter **„Für einen Fehlerbericht“** festhalten |
 | Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
 | **„vielleicht T…“** | Nach einem abgebrochenen Wechsel ist unklar, was steckt | Nachsehen und [mit Nummer und Länge nennen](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt) |
 | Eine Taste ist grau | Es geht gerade nicht | Das Zustandsfeld sagt, was vorher nötig ist |
@@ -125,7 +126,9 @@ sudo chown -R xorian:xorian /var/lib/xoriancnc
 | „Endschalter ausgelöst: …“ | [Vom Endschalter wegfahren](bedienung.md#eine-achse-steht-auf-ihrem-endschalter) |
 | „Der Antrieb … meldet eine Störung. Hat er Strom?“ | Nachsehen, was der Antrieb anzeigt. Meist fehlt ihm der Strom |
 | „Das Einschalten hat zu lange gedauert, die Achse ist nicht gefahren.“ | Die Antriebe brauchten noch, etwa nach dem Not-Aus. Den Knopf noch einmal halten |
-| „Die Mesa-Karte hat sich abgeschaltet oder antwortet nicht.“ | Ihren Strom, bei der 7i76E auch die 24 V an den Klemmen, und das Netzwerkkabel prüfen, dann **„Steuerung neu starten“** |
+| „Die Mesa-Karte antwortet nicht mehr.“ | Das Netzwerkkabel und ihren Strom prüfen, dann **„Steuerung neu starten“** |
+| „Die Mesa-Karte hat sich abgeschaltet, oder ihren Klemmen fehlt der Strom.“ | Bei der 7i76E die 24 V an den Klemmen prüfen, dann **„Steuerung neu starten“**. Kommt es wieder, ist der Rechner überlastet |
+| „Gerade prüft … die Seite …“ | An einem Gerät läuft die Inbetriebnahme, und jemand hat die Hände in der Maschine. Erst dort **„Prüfen beenden“** drücken |
 
 Unter **„Diagnose“** steht, welcher Schalter ausgelöst und welcher Antrieb gestört ist. Steht dort **„keiner“** oder
 **„nicht angeschlossen“**, gibt es dieses Signal laut Profil nicht.
@@ -138,8 +141,14 @@ Was die Seite verlangt, steht groß da, und darunter, was ihr aufgefallen ist. W
 |---|---|
 | Man drückt den Schalter, und nichts ändert sich | Am Eingang kommt nichts an. Bei einem Öffner mit dem Messgerät prüfen, ob er unterbricht. Unter **„Diagnose“** steht, an welchem Eingang Strom fließt |
 | „Gemeldet hat sich stattdessen Eingang …“ | Die Drähte sind anders angeschlossen als eingetragen. Was man dann tut, steht unter [Wenn etwas nicht stimmt](neue-maschine.md#wenn-etwas-nicht-stimmt) |
-| „… meldet sich schon“, obwohl ihn niemand berührt | Die Achse steht darauf, sein Draht ist ab, oder er ist ein Schließer und als Öffner eingetragen |
-| „Die Achse ist zurückgefahren“ beim Maßstab | Ihr Spiel zählt jetzt mit. Zwei Schritte in einer Richtung fahren, die Messuhr auf null stellen und die Seite neu beginnen |
+| „… meldet sich schon“, obwohl ihn niemand berührt | Die Achse steht darauf, sein Draht ist ab, er ist ein Schließer und als Öffner eingetragen, oder er hängt an einer anderen Klemme. Ihn trotzdem betätigen, dann zeigt es sich |
+| „Zugleich haben sich Eingang … gemeldet.“ | Zwei Schalter wurden zusammen betätigt, oder ein Draht liegt an zwei Klemmen. Nur den verlangten auslösen |
+| „Störungsmeldung … liegt schon an“ | Der Antrieb hat keinen Strom. Auf den Seiten 1 bis 3 [die Motorkabel abziehen und den Antrieb einschalten](neue-maschine.md#seite-1-bis-3-noch-ohne-motoren) |
+| **„Seite beginnen“** ist grau, und darüber steht, was zu berichtigen ist | Alles andere auf dieser Seite ist fertig. **„Entwurf mit diesen Werten“** drücken und aktivieren |
+| „Bitte zuerst 2 mm in die Richtung fahren, in der gemessen wird.“ | Das Spiel ist noch nicht heraus. Zwei Schritte zu 1 mm, dann die Messuhr auf null |
+| „Die Achse ist zurückgefahren“ oder „Der Einrichtbetrieb war zwischendurch aus“ beim Maßstab | Die Messung zählt nicht mehr. Zwei Schritte in einer Richtung fahren, die Messuhr auf null stellen und die Seite neu beginnen |
+| „Er hat sich gemeldet, aber die Achse fuhr gerade nicht.“ | Gezählt wird nur, wenn die Achse selbst auf den Schalter fährt. Die Hand bleibt weg |
+| „Achse … bekommt erst dann eine Referenz, wenn feststeht, wohin und wie weit sie fährt.“ | Es fehlen noch Punkte auf den Seiten 5 bis 7. Die Meldung nennt sie |
 | „Referenziert, aber der Schalter ist noch ausgelöst.“ | Unter **„Angaben“**, Seite **„Referenz“**, den Wert **„Danach weg vom Schalter“** größer eintragen |
 | **„Laufen lassen“** ist grau | Alle Achsen referenzieren, unter **„Werkzeuge“** mit **„Was steckt?“** sagen, dass nichts steckt, und warten, bis die Spindel steht |
 | „Der Endschalter hat sich gemeldet, aber die Maschine ging nicht aus.“ | **Nicht weiterarbeiten.** Genau das darf nie geschehen. Protokoll speichern und [Hilfe holen](#hilfe-holen) |

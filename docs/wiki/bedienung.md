@@ -185,7 +185,8 @@ mit höchstens 2 mm/s.
 > **Darin gibt es keine Grenzen.** Anhalten können nur Endschalter, „Stopp“ und der Not-Aus.
 
 Joggen, MDI, Programme und Spindel gehen so lange nicht. Er endet von selbst: nach fünf Minuten ohne Druck, mit jeder
-Referenzfahrt, mit „Stopp“, mit dem Ausschalten und sobald jemand die Ansicht verlässt.
+Referenzfahrt, mit „Stopp“, mit dem Ausschalten und sobald jemand die Ansicht verlässt. Fahren und referenzieren kann so
+lange nur das Gerät, das ihn eingeschaltet hat.
 
 An einer Karte geht er erst, wenn Not-Aus, Schalter und Antriebe
 [nachgewiesen](neue-maschine.md#was-ohne-nachweis-nicht-geht) sind.
@@ -249,8 +250,9 @@ darunter liegt. Steht im Profil eine [Parkstelle](maschinenprofil.md#wenn-z-ohne
 Die Rückfrage nennt jeden Weg: Z ganz nach oben, X und Y zur Parkstelle, Z langsam hinunter. Erst dort geht die Maschine
 aus. Auf dem ganzen Weg darf nichts stehen. Dann die Taste eine Sekunde halten.
 
-- **Ein zu langes Werkzeug** träfe unten zuerst auf. Ist es länger, als dort Platz hat, oder hat niemand gesagt, was
-  steckt, fährt nichts los.
+- **Ein zu langes Werkzeug** träfe unten zuerst auf. Ist es länger, als dort Platz hat, steht seine Länge nicht in der
+  Werkzeugtabelle, oder hat niemand gesagt, was steckt, fährt nichts los.
+- **Steht ein Regler auf 0 %,** fährt auch nichts los. Sonst käme Z erst herunter, wenn ihn jemand wieder aufdreht.
 - **„Stopp“** hält auch das Parken an. Die Maschine bleibt dann eingeschaltet, und Z hält.
 - **„Maschine ausschalten“** schaltet weiter immer sofort ab, und der Not-Aus auch. Z bleibt dann, wo es ist, und sinkt
   vielleicht ab.

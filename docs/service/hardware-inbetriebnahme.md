@@ -6,28 +6,31 @@
 > Maschine oder die Software nicht.
 
 **Zwei Teile gehören zusammen.** Ob das Profil zur Maschine passt, weist die Inbetriebnahme am Bildschirm nach, Seite für
-Seite: [Eine Maschine einrichten](../wiki/neue-maschine.md). Diese Liste nennt, was danach noch ein Mensch ausprobiert,
-denn das kann keine Software von selbst: ob die Maschine auch im Fehlerfall tut, was sie soll.
+Seite: [Eine Maschine einrichten](../wiki/neue-maschine.md). Diese Liste nennt, was ein Mensch dazu ausprobieren muss, denn
+das kann keine Software von selbst: ob die Maschine auch im Fehlerfall tut, was sie soll.
 
-| Stufe | Seiten am Bildschirm | Abschnitte hier |
-|---|---|---|
-| **F2** Elektrik, Motoren stromlos | 1 bis 3 | [Karte und Verdrahtung](#karte-und-verdrahtung-motoren-stromlos-f2) |
-| **F3** Achsen ohne Werkzeug | 4 bis 9 | alle übrigen, der Reihe nach |
+**Manches gehört vor eine Seite am Bildschirm.** In dieser Reihenfolge:
+
+| Stufe | Zuerst hier | Dann am Bildschirm | Danach hier |
+|---|---|---|---|
+| **F2** Elektrik, Motoren stromlos | | Seite 1 bis 3 | [Karte und Verdrahtung](#karte-und-verdrahtung-motoren-stromlos-f2) |
+| **F3** Achsen ohne Werkzeug | [Vor den ersten Bewegungen](#vor-den-ersten-bewegungen-f3) | Seite 4 bis 6 | [Einrichtbetrieb](#einrichtbetrieb) |
+| | [Nocken und Platz](#endschalter-und-referenzschalter), Schritt 1 und 2 | Seite 7 | dort ab Schritt 3 |
+| | [Umrichter ohne Motor](#spindel), Schritt 1 | Seite 8 und 9 | alle übrigen Abschnitte, der Reihe nach |
 
 Jede Seite am Bildschirm hält Datum, Name und Messwert selbst fest. Was hier steht, notiert man von Hand.
 
 ## Karte und Verdrahtung, Motoren stromlos (F2)
 
-**Die Leistung aller Motoren und der Spindel ist abgeklemmt,** nicht nur der Not-Aus gedrückt. Karte, Schalter und die
-Steuerspannung der Antriebe haben Strom. Hat ein Antrieb keine eigene Steuerspannung, stromlos sein Motorkabel abziehen und
-ihn dann einschalten: Sonst meldet er eine Störung, und die Maschine lässt sich nicht einschalten. Jeder Kartentyp braucht
-diesen Durchgang einmal für sich.
+**Kein Motor und keine Spindel bekommt Strom,** auch nicht bei entriegeltem Not-Aus. Karte, Schalter und die
+Steuerspannung der Antriebe haben welchen. Hat ein Antrieb keine eigene Steuerspannung, ihn ausschalten, sein Motorkabel
+abziehen und ihn dann einschalten: Ohne Strom meldet er eine Störung, und weder die Seite **„Schalter“** noch das
+Einschalten geht dann. Jeder Kartentyp braucht diesen Durchgang einmal für sich.
 
 1. Das Profil [ausfüllen](../wiki/neue-maschine.md#teil-1-die-angaben) und aktivieren. Pulszeiten und Klemmen gegen
    Datenblatt und Schaltplan prüfen, jede Warnung lesen.
 2. Am Bildschirm die Seiten **„Karte“**, **„Not-Aus“** und **„Schalter“** durchgehen, samt jedem Draht.
-3. Unter **„Diagnose“** muss danach „Mesa-Karte: in Ordnung“ stehen. Bleiben die Antriebe ohne Strom, steht „Antriebe:
-   gestört“ da, das ist dann richtig.
+3. Unter **„Diagnose“** muss danach „Mesa-Karte: in Ordnung“ stehen und „Antriebe: in Ordnung“.
 4. Maschine einschalten, das geht erst jetzt. Einen Endschalter auslösen: Sie muss ausgehen und die Achse nennen. Den
    Schalter festhalten und einschalten: Es muss abgelehnt werden. **„Vom Endschalter wegfahren“** muss genau eine Richtung
    anbieten, weg vom Schalter. Hängen mehrere Schalter an einem Eingang, stehen alle da, zu denen er gehört.
@@ -43,36 +46,38 @@ diesen Durchgang einmal für sich.
 
 1. **Den Not-Aus messen, bevor die Motoren angeschlossen werden:** Gedrückt darf an keinem Antrieb und am Umrichter keine
    Leistung mehr anliegen. Die Karte und ihre Klemmen behalten ihren Strom.
-2. Motoren anschließen. Alle Achsen stromlos von Hand etwa in die Mitte stellen. Die Spindel bleibt leer, der Tisch frei,
-   und eine Hand liegt am Not-Aus.
+2. Alles ausschalten und die Motoren anschließen. Ab jetzt zu zweit: Eine Person bedient, die andere hat die Hand am
+   Not-Aus. Alle Achsen bei gedrücktem Not-Aus von Hand etwa in die Mitte stellen. Die Spindel bleibt leer, der Tisch frei.
 3. Am Bildschirm die Seite **„Antriebe“** durchgehen. Sinkt Z ohne Strom ab, **jetzt eine Bremse oder einen
    Gewichtsausgleich nachrüsten.** Bis dahin liegt unter Z bei jedem Ausschalten etwas Weiches.
 4. Mit der Seite **„Drehrichtung“** bewegt sich zum ersten Mal etwas, mit der Seite **„Maßstab“** zum ersten Mal genau.
 
 ## Endschalter und Referenzschalter
 
-Vor der Seite **„Referenzfahrt“**. Die Maschine ist für die ersten beiden Punkte aus.
+Die ersten beiden Schritte gehören **vor die Seite „Referenzfahrt“**. Der Not-Aus ist dafür gedrückt.
 
-1. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Endschalter steht.** Die Achse von Hand ganz ans
-   Ende schieben und in der Diagnose nachsehen. Ist er dort wieder „frei“, ist sein Nocken zu kurz: Eine Achse dahinter
-   sucht ihn in der falschen Richtung, bis der Endschalter sie aufhält. Fehlt der, endet sie im Anschlag.
+1. **Jeder Referenzschalter muss ausgelöst bleiben, bis die Achse an ihrem Endschalter steht,** und jeder Endschalter bis
+   zum Anschlag. Die Achse von Hand ganz ans Ende schieben und in der Diagnose nachsehen. Ist einer dort wieder „frei“, ist
+   sein Nocken zu kurz: Eine Achse dahinter sucht ihren Referenzschalter in der falschen Richtung, bis der Endschalter sie
+   aufhält. Fehlt der, endet sie im Anschlag.
 2. **Hinter jedem Endschalter muss Platz bleiben,** bevor der Anschlag kommt. Den Weg messen und notieren. Er muss länger
    sein als der Bremsweg, den man [weiter unten](#stopp-totmann-und-referenz) misst.
-3. **Jeden Endschalter mit der Achse selbst anfahren.** Sie stromlos von Hand bis kurz davor stellen, einschalten und im
-   Einrichtbetrieb mit 1 mm je Druck auf ihn fahren. Die Maschine muss ausgehen. **„Vom Endschalter wegfahren“** muss von
-   ihm weg fahren. Das an allen Enden.
-4. Jetzt die Seite **„Referenzfahrt“**. Sie beginnt damit, dass jemand während der Suche einen Endschalter auslöst.
-5. Steht dort nach der Fahrt, der Schalter sei noch ausgelöst, im Profil den Weg danach vergrößern (`backoff_mm`). Sonst
-   fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht mehr nach, bevor er bestätigt.
-6. **Ein loses Kabel:** Während Z referenziert, den Referenzschalter von X von Hand auslösen und halten. Die Fahrt muss
-   enden, bevor X sich bewegt. Danach X allein referenzieren und ihren Schalter unterwegs, weit vor ihrem Ende, auslösen
-   und halten: Sie kehrt um und muss nach etwa 25 mm stehen. Dasselbe noch einmal, den Schalter aber nur eine halbe Sekunde
-   halten und danach mehrmals kurz antippen: „Bereit“ mit referenzierter X-Achse darf danach nicht dastehen. Endet auch
-   eine gewöhnliche Fahrt mit der Frage nach einem losen Kabel, obwohl es fest sitzt, prellt der Schalter länger als 50 ms
-   und gehört ersetzt.
-7. Die Referenzfahrt aller Achsen zusammen prüfen. Die Reihenfolge muss stimmen, Z zuerst. Eine Achse, die laut Profil von
+3. Jetzt die Seite **„Referenzfahrt“**. Jede Achse fährt dort zuerst mit 1 mm je Druck auf jeden ihrer Schalter. An einem
+   Endschalter muss die Maschine von selbst ausgehen, und **„Vom Endschalter wegfahren“** muss danach von ihm weg fahren.
+   Hat jemand ein Ende übergangen: nachholen, sobald es geht, etwa wenn die Bremse von Z gelöst werden kann.
+4. Steht dort nach der Fahrt, der Schalter sei noch ausgelöst, unter **„Angaben“**, Seite **„Referenz“**, bei **„Danach weg
+   vom Schalter“** einen größeren Weg eintragen. Sonst fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht
+   mehr nach, bevor er bestätigt.
+5. **Ein loses Kabel.** Dafür zieht eine zweite Person im Schaltschrank den Draht des Schalters ab. Mit der Hand geht dabei
+   niemand in die Nähe der Achse. Während Z referenziert, den Draht am Referenzschalter von X abziehen: Die Fahrt muss
+   enden, bevor X sich bewegt. Danach X allein referenzieren und den Draht unterwegs, weit vor ihrem Ende, abziehen: Sie
+   kehrt um und muss nach etwa 25 mm stehen. Dasselbe noch einmal, ihn aber nach einer halben Sekunde wieder anlegen und
+   danach mehrmals kurz antippen: „Bereit“ mit referenzierter X-Achse darf danach nicht dastehen. An einem Schließer statt
+   abzuziehen die beiden Drähte kurz verbinden. Endet auch eine gewöhnliche Fahrt mit der Frage nach einem losen Kabel,
+   obwohl es fest sitzt, prellt der Schalter länger als 50 ms und gehört ersetzt.
+6. Die Referenzfahrt aller Achsen zusammen prüfen. Die Reihenfolge muss stimmen, Z zuerst. Eine Achse, die laut Profil von
    Hand referenziert, bewegt sich nicht. Sie muss vorher genau an ihrer Marke stehen.
-8. Dieselbe Stelle dreimal anfahren, jedes Mal nach neuem Einschalten und Referenzieren, und mit der Messuhr vergleichen.
+7. Dieselbe Stelle dreimal anfahren, jedes Mal nach neuem Einschalten und Referenzieren, und mit der Messuhr vergleichen.
    Die Abweichung ist die Wiederholgenauigkeit der Referenzschalter. Notieren.
 
 ## Einrichtbetrieb
@@ -83,16 +88,19 @@ Vor der Seite **„Referenzfahrt“**. Die Maschine ist für die ersten beiden P
 
 ## Spindel
 
-Vor der Seite **„Spindel“**, mit leerer Spindel.
+Auf der Seite **„Spindel“**, mit leerer Spindel. **Wer an die Klemmen des Umrichters geht, trennt ihn zuerst vom Netz und
+wartet die Entladezeit aus seinem Handbuch ab.** Seine Kondensatoren bleiben minutenlang geladen, und der Not-Aus ändert
+daran nichts.
 
-1. **Zuerst mit abgeklemmtem Motor:** Auf der Seite „Laufen lassen“ und am Umrichter nachmessen. Die Freigabe muss kommen,
-   die Spannung am Analogausgang muss zur Drehzahl passen, und beides muss nach wenigen Sekunden von selbst weggehen. Fragt
-   die Seite danach, wie herum sie lief, „Gar nicht“ antworten.
-2. Motor anschließen und die Seite wiederholen. Die kleinste Drehzahl wählen und aus sicherem Abstand hinsehen.
+1. **Zuerst mit abgeklemmtem Motor:** Auf der Seite **„Laufen lassen“** halten und am Umrichter nachmessen. Die Freigabe
+   muss kommen, die Spannung am Analogausgang muss zur Drehzahl passen, und beides muss nach wenigen Sekunden von selbst
+   weggehen. Fragt die Seite danach, wie herum sie lief, **„Gar nicht“** antworten.
+2. Umrichter vom Netz trennen, warten, den Motor anschließen und die Seite wiederholen. Mit der kleinsten Drehzahl beginnen
+   und aus sicherem Abstand hinsehen. Hängt sie nur an einem Relais, läuft sie sofort mit voller.
 3. Mit `M3 S…` in MDI die Drehzahl an drei Stellen mit einem Drehzahlmesser vergleichen. „Stopp“ und Not-Aus müssen sie
    jedes Mal ausschalten.
-4. Die Zeit vom Stillstand bis zur größten Drehzahl und zurück bis zum Stillstand stoppen. Die längere von beiden gehört als
-   `spinup_s` ins Profil.
+4. Die Zeit vom Stillstand bis zur größten Drehzahl und zurück bis zum Stillstand stoppen. Die längere von beiden gehört ins
+   Profil, unter **„Hochlauf“**.
 
 ## Freigabekette
 
@@ -341,7 +349,7 @@ Nummer stehen, und unter den Jog-Tasten „Mit dem Taster höchstens …". Steht
 19. Mit „Was steckt?" sagen, die Spindel sei leer, und „Werkzeuglänge" wählen. Die Steuerung muss ablehnen: Ohne Werkzeug
     drückte die Spannmutter den Messtaster zusammen.
 20. Mit einem Fräser die Spindel kurz ein- und wieder ausschalten und gleich danach messen wollen. Die Steuerung muss
-    ablehnen, bis sie sicher steht. Dreht sie dann noch, im Profil `spindle.spinup_s` größer eintragen.
+    ablehnen, bis sie sicher steht. Dreht sie dann noch, unter **„Hochlauf“** mehr eintragen.
 21. Einen Planfräser messen, der breiter ist als die Tastfläche. Auf die Frage, wo er am tiefsten ist, „außen an den
     Schneiden" wählen. Der Dialog sagt, wohin eine Schneide zeigen muss, und genau sie muss den Messtaster treffen. Danach
     einen breiten Bohrer oder Senker mit „in der Mitte": Dort muss seine Spitze ankommen.
@@ -353,9 +361,10 @@ Nur, wenn im Profil eine Parkstelle steht. Beim ersten Mal mit leerer Spindel, f
 1. Im Dialog steht jeder Weg. Genau so muss sie fahren: Z ganz nach oben, erst dann X und Y, erst dann Z langsam hinunter.
    Die Maschine geht erst unten aus.
 2. Unten angekommen, sinkt Z vielleicht noch ein Stück. Sie muss danach aufliegen oder frei hängen, ohne etwas zu drücken.
-   Sonst `z_mm` im Profil ändern.
+   Sonst die Höhe der Parkstelle im Profil ändern.
 3. Noch einmal, und „Stopp“ drücken, während Z hinunterfährt: Alles hält an, und die Maschine bleibt ein.
-4. Mit „Was steckt?“ ein Werkzeug nennen, das länger ist als `max_tool_mm`. Es darf nichts losfahren.
+4. Mit „Was steckt?“ ein Werkzeug nennen, das länger ist als **„Längstes Werkzeug dabei“**, und danach eines, dessen Länge
+   niemand gemessen hat. Beide Male darf nichts losfahren.
 
 ## Abschluss
 

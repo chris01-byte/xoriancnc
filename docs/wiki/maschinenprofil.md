@@ -158,14 +158,14 @@ lief.
 
 | Angabe | Woher |
 |---|---|
-| Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt `backoff_mm` außerhalb des Verfahrwegs, ohne Angabe 1 mm. Lieber einige Millimeter weniger als bis zum Anschlag |
+| Verfahrwege | vom Schaltpunkt des Referenzschalters aus messen. Er liegt um **„Danach weg vom Schalter“** (`backoff_mm`) außerhalb des Verfahrwegs, ohne Angabe 1 mm. Lieber einige Millimeter weniger als bis zum Anschlag |
 | Schritte je Millimeter | Schritte je Umdrehung × Mikroschritte ÷ Spindelsteigung. Danach mit der Messuhr prüfen. Unter 1 lehnt die Prüfung ab, das wären meist Millimeter je Schritt |
-| Pulszeiten (`pulse_ns`, `pause_ns`, `dir_setup_ns`, `dir_hold_ns`) | Datenblatt des Antriebs, in Nanosekunden. 2,5 µs sind 2500. Unter 100 lehnt die Prüfung ab, das wäre meist eine Angabe in µs. Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach |
+| Pulszeiten: **„Puls mindestens“**, **„Pause mindestens“**, **„Richtung davor“**, **„Richtung danach“** | Datenblatt des Antriebs, am Bildschirm in Mikrosekunden (µs). Zu kurz verliert er Schritte, zu lang schafft er die Geschwindigkeit nicht. Das zweite rechnet die Prüfung nach. Im Text des Profils stehen sie in Nanosekunden (`pulse_ns` und so weiter), 2,5 µs sind dort 2500. Unter 100 lehnt die Prüfung ab, das wäre meist eine Angabe in µs |
 | Höchstgeschwindigkeit, Beschleunigung | Datenblatt des Antriebs, dann vorsichtig herantasten. Aus beiden folgt auch, wie lange die Achsen bei einem Ausfall noch bremsen dürfen |
 | Richtung und Reihenfolge der Referenzfahrt | **Z zuerst und nach oben,** damit das Werkzeug frei ist. Alles andere muss man bestätigen |
 | Geschwindigkeit der Referenzfahrt (`homing.velocity_mm_min`) | langsam anfangen, etwa 300. Hinter dem Schalter bremst die Achse erst. Sind das mehr als 1 mm, warnt die Prüfung und nennt den Weg und eine Geschwindigkeit, bei der es weniger ist |
 | Eingänge und Ausgänge | Handbuch der Karte und eigener Schaltplan |
-| Drehzahlen der Spindel, Hochlaufzeit `spinup_s` | Datenblatt, die Zeit vom Stillstand bis zur größten Drehzahl gemessen. Lieber etwas zu lang: So lange wartet der Vorschub |
+| Drehzahlen der Spindel, **„Hochlauf“** (`spinup_s`) | Datenblatt, die Zeit vom Stillstand bis zur größten Drehzahl gemessen. Lieber etwas zu lang: So lange wartet der Vorschub |
 
 **Drehrichtung, Maßstab und Klemmen muss man nicht auf Anhieb treffen.** Die
 [Inbetriebnahme](neue-maschine.md#teil-2-die-inbetriebnahme) findet jeden Fehler darin und berichtigt ihn.
@@ -181,7 +181,7 @@ lief.
 **Eine Oberfräse, die nur ihren eigenen Schalter hat, gehört an ein Relais.** Sonst schalten weder „Stopp“ noch die
 Freigabekette sie aus, und die Steuerung weiß nicht, ob sie läuft. Auch der Not-Aus muss ihr den Strom nehmen.
 
-**Der Vorschub wartet, bis die Spindel ihre Drehzahl haben kann.** Das rechnet LinuxCNC aus `spinup_s`: vom Stillstand
+**Der Vorschub wartet, bis die Spindel ihre Drehzahl haben kann.** Das rechnet LinuxCNC aus dem **„Hochlauf“**: vom Stillstand
 bis zur größten Drehzahl die ganze Zeit, zu einer kleineren entsprechend kürzer, beim Umkehren doppelt so lang. Meldet
 der Umrichter „Drehzahl erreicht“ (`at_speed`), wartet er auch darauf.
 
@@ -207,21 +207,25 @@ Fehler, bei Endschaltern und Störungsmeldungen eine Warnung.
 
 Ein Schrittmotor hält nur, solange er Strom hat. Eine schwere Z-Achse ohne Bremse und ohne Gewichtsausgleich sinkt danach
 ab, und das Werkzeug trifft, was darunter liegt. Ob das bei dieser Maschine so ist, misst die Inbetriebnahme, und das
-Ergebnis steht danach als `holds_without_power` im Profil.
+Ergebnis steht danach auf der Seite **„Achsen“** unter **„Hält ohne Strom“** (`holds_without_power`).
 
-- `true`: Sie bleibt stehen. Dann ist alles gut.
-- `false`: Sie sinkt ab. **Sicher davor schützt nur die Mechanik,** also eine Bremse oder ein Gewichtsausgleich. Die Software
-  kann aber vor dem Ausschalten dorthin fahren, wo es nichts ausmacht.
-- Nichts eingetragen: Niemand weiß es.
+- **„ja“**: Sie bleibt stehen. Dann ist alles gut.
+- **„nein“**: Sie sinkt ab. **Sicher davor schützt nur die Mechanik,** also eine Bremse oder ein Gewichtsausgleich. Die
+  Software kann aber vor dem Ausschalten dorthin fahren, wo es nichts ausmacht.
+- **„unbekannt“**: Niemand hat es gemessen.
 
 Dafür trägt man unter **„Extras“** eine **„Parkstelle“** ein. In der Ansicht **„Einrichten“** gibt es dann die Taste
 [**„Parken und ausschalten“**](bedienung.md#parken-und-ausschalten).
 
 | Angabe | Bedeutung |
 |---|---|
-| `x_mm`, `y_mm` | Stelle auf dem Tisch, in Maschinenkoordinaten. Fehlen beide, bleiben X und Y, wo sie sind |
-| `z_mm` | so tief fährt Z dort, gemessen mit leerer Spindel. Am besten liegt ihre Nase dann fast auf, zum Beispiel auf einem Klotz Holz |
-| `max_tool_mm` | so lang darf ein Werkzeug dabei sein, ohne unten anzustoßen. 0 heißt: nur mit leerer Spindel |
+| **„X“**, **„Y“** (`x_mm`, `y_mm`) | Stelle auf dem Tisch, in Maschinenkoordinaten. Fehlen beide, bleiben X und Y, wo sie sind |
+| **„Höhe der leeren Spindel“** (`z_mm`) | so tief fährt Z dort. Am besten liegt ihre Nase dann fast auf, zum Beispiel auf einem Klotz Holz |
+| **„Längstes Werkzeug dabei“** (`max_tool_mm`) | so lang darf ein Werkzeug dabei sein, ohne unten anzustoßen. 0 heißt: nur mit leerer Spindel |
+
+**Ein Werkzeug darf nur stecken bleiben, wenn alle Längen in der Werkzeugtabelle ab der Nase der leeren Spindel gemessen
+sind.** Wer sie von einem anderen Punkt aus misst, etwa gegen ein Bezugswerkzeug, lässt hier 0 stehen. Die Steuerung
+vergliche sonst zwei verschiedene Maße und führe ein langes Werkzeug auf den Tisch.
 
 **Bei Not-Aus, Stromausfall und jeder Störung hilft das nicht.** Da bleibt Z, wo es ist, und sinkt von dort ab.
 
@@ -247,6 +251,7 @@ Dafür trägt man unter **„Extras“** eine **„Parkstelle“** ein. In der A
 | Z referenziert nicht zuerst oder nicht nach oben | Ein Werkzeug über dem Teil trifft es, wenn X und Y fahren |
 | Freigabe für den Antrieb der Z-Achse | Bei „Maschine aus“ wird ihr Motor stromlos, und sie [sinkt vielleicht ab](#wenn-z-ohne-strom-absinkt). Hat jemand gemessen, dass sie stehen bleibt, entfällt die Warnung |
 | Z sinkt ohne Strom ab | Auch bei Not-Aus und nach jedem Ausfall trifft das Werkzeug, was darunter liegt |
+| beim Parken darf ein Werkzeug stecken | Seine Länge muss ab der Nase der leeren Spindel gemessen sein, sonst trifft es den Tisch |
 | die Spindel meldet weder Drehzahl noch Störung | Der Vorschub beginnt nach der gerechneten Zeit, auch wenn sie steht |
 | die Spindel meldet keine Störung | Bleibt sie im Schnitt stehen, fahren die Achsen weiter, und das Werkzeug bricht |
 | eine Achse fährt hinter ihrem Referenzschalter noch mehr als 1 mm weiter | Ist dort weniger Platz, trifft sie den Endschalter oder den Anschlag |
