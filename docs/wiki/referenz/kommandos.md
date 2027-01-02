@@ -423,10 +423,14 @@ Die Antwort trägt in `data`:
 | `other_parts[].number` | ganze Zahl ab 1 | So nennt es program.forget_parts. Gilt nur zusammen mit dieser check_id. |
 | `other_parts[].program` | Text oder `null` | Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat. |
 | `other_parts[].wcs` | `"g54"`, `"g55"`, `"g56"`, `"g57"`, `"g58"`, `"g59"`, `"g59.1"`, `"g59.2"`, `"g59.3"` | Koordinatensystem für das Werkstück. |
-| `other_parts[].spots` | Liste | Wo es auf dem Tisch steht: die Mitte von allem, was dort gefräst oder beim Nullen berührt ist, soweit es nah beieinander liegt. Mehrere heißen: Dazwischen ist Platz, und von einem Nullpunkt aus sind vielleicht mehrere Teile gefräst. Solange an einem dieser Plätze noch etwas steht, darf der Service keines davon vergessen. |
-| `other_parts[].spots[].x_mm` | Zahl | In Maschinenkoordinaten. |
-| `other_parts[].spots[].y_mm` | Zahl | In Maschinenkoordinaten. |
-| `other_parts[].may_be_own` | `true`, `false` | SAFETY: Dort fräst auch dieses Programm, höchstens 50 mm daneben. Vielleicht ist es dasselbe Teil, von einem anderen Nullpunkt aus. Es trägt dann den Namen des Programms davor. Die UI kreuzt es deshalb von sich aus als vorhanden an, und weg ist es erst, wenn jemand den Haken wegnimmt. |
+| `other_parts[].region` | Abschnitt | SAFETY: Hier muss jemand nachsehen, bevor der Service diesen Eintrag vergisst, denn hier warnt er danach nicht mehr. Der Bereich reicht von allem, was dort gefräst oder beim Nullen berührt ist, bis zum Nullpunkt und 50 mm weiter, höchstens bis ans Ende des Verfahrwegs. Darin können mehrere Teile stehen, auch eines gleich daneben, das ein anderes Programm gefräst hat. Solange dort noch ein früheres steht, darf er nichts vergessen. |
+| `other_parts[].region.x` | Abschnitt | Ein Stück einer Achse, in Maschinenkoordinaten. |
+| `other_parts[].region.x.min_mm` | Zahl |  |
+| `other_parts[].region.x.max_mm` | Zahl |  |
+| `other_parts[].region.y` | Abschnitt | Ein Stück einer Achse, in Maschinenkoordinaten. |
+| `other_parts[].region.y.min_mm` | Zahl |  |
+| `other_parts[].region.y.max_mm` | Zahl |  |
+| `other_parts[].may_be_own` | `true`, `false` | SAFETY: In diesem Bereich fräst auch dieses Programm. Vielleicht steht dort noch dasselbe Teil, und es arbeitet von einem anderen Nullpunkt aus daran weiter. Der Eintrag trägt dann den Namen des Programms davor. Die UI kreuzt ihn deshalb von sich aus an, und weg ist er erst, wenn jemand den Haken wegnimmt. |
 | `axes` | Abschnitt oder `null` | Bereich je Achse; null, wenn die Vorschau nicht möglich war. |
 | `axes.x, y, z` | Abschnitt | Bereich, den eine Achse vom jetzigen Stand an fährt, in Maschinenkoordinaten der Achse. Anders als in der Vorschau ist die Werkzeuglänge eingerechnet. |
 | `axes.x, y, z.min_mm` | Zahl | Kleinster Wert, den das Programm anfährt. |

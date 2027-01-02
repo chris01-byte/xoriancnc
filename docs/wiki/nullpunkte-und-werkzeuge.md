@@ -87,29 +87,29 @@ und nennt das Programm, das dort war:
   festen Platz zum Werkzeugwechsel, hilft das nicht, und es steht dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm
   oder im CAM eine größere Sicherheitshöhe. Das gilt auch für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz
   nach oben.
-- **Ist es weg:** darunter **„Keines davon ist mehr da“** eine Sekunde halten, so wie gleich beschrieben. Dann ist die Frage
+- **Ist es weg:** darunter **„Hier steht keines mehr“** eine Sekunde halten, so wie gleich beschrieben. Dann ist die Frage
   erledigt.
 - **Steht es noch da, und dort ist sicher Platz:** die Frage bestätigen. Auf demselben Weg fragt der Dialog danach nicht
   mehr, bis dort wieder jemand fräst oder nullt.
 
-**„Stehen diese Teile noch auf dem Tisch?“** steht unter so einer Frage. Der Service kann nicht nachsehen, und deshalb
-nennt er jedes andere Teil, das er noch dort vermutet: das Programm, das Koordinatensystem und wo auf dem Tisch es steht,
-etwa „vorn links“. Die Zahlen dahinter sind seine Mitte in Maschinenkoordinaten. So findet man das richtige auch, wenn
-jedes Programm `1001.nc` heißt. Stehen bei einer Zeile zwei Plätze, hat ein Programm von einem Nullpunkt aus an beiden
-gefräst: an beiden nachsehen.
+**„Steht hier noch ein früheres Teil?“** steht unter so einer Frage. Der Service kann nicht nachsehen, und deshalb nennt er
+jeden Bereich, in dem er noch eines vermutet: in Maschinenkoordinaten, mit Worten wie „vorn links“ und mit dem Programm, das
+dort zuletzt war. Jeder Bereich reicht 5 cm weiter als alles, was dort gefräst ist. Wo etwa X 170 liegt, zeigen die Istwerte
+mit der Taste **„Maschine“**.
 
-1. Ankreuzen, was noch dasteht.
-2. Ist eine Zeile schon angekreuzt, fräst dieses Programm genau dort. Steht dort jetzt ein neues Teil, den Haken wegnehmen.
-   Ist es noch dasselbe, weil etwa nach der ersten Seite die zweite drankommt, den Haken lassen.
-3. **„Keines davon ist mehr da“** eine Sekunde halten, oder **„Die anderen sind weg“**, wenn etwas angekreuzt ist.
-4. Der Dialog prüft noch einmal, jetzt ohne diese Teile.
+1. Jeden Bereich ganz ansehen. Vielleicht hat das Programm dort eine Reihe von Teilen gefräst, und gleich daneben kann noch
+   eines stehen.
+2. Ankreuzen, wo noch ein früheres Teil steht. Das neue, das gleich drankommt, zählt nicht.
+3. Ist ein Bereich schon angekreuzt, fräst auch dieses Programm dort. Liegt dort nur ein neues Teil, den Haken wegnehmen.
+   Geht es am selben Teil weiter, weil etwa nach der ersten Seite die zweite drankommt, den Haken lassen.
+4. **„Hier steht keines mehr“** eine Sekunde halten, oder **„In den anderen steht keines mehr“**, wenn etwas angekreuzt ist.
+5. Der Dialog prüft noch einmal, jetzt ohne diese Bereiche.
 
-![Das flache Teil ist schon angekreuzt, denn dort fräst auch die zweite Seite](bilder/startdialog-fruehere-teile.png)
+![Ein Bereich ist schon angekreuzt, denn dort fräst auch die zweite Seite](bilder/startdialog-fruehere-teile.png)
 
 > [!CAUTION]
-> **Erst hinsehen, dann halten.** Was die Steuerung so vergessen hat, davor warnt sie nicht mehr, bis dort wieder jemand
-> fräst oder nullt. In der Liste steht der Name des Programms, das zuletzt dort war, und nicht der des Teils: Ein Teil mit
-> zwei Programmen heißt darin wie das erste.
+> **Erst hinsehen, dann halten.** Wo die Steuerung ein Teil vergessen hat, warnt sie nicht mehr, bis dort wieder jemand fräst
+> oder nullt.
 
 Steht unter der Frage keine Liste, geht es um das Teil dieses Programms selbst, oder der Service weiß nicht, was dasteht.
 Dann hilft nur nachsehen, **„Sicher anfahren“** oder bestätigen.
@@ -120,7 +120,7 @@ gefragt. Und wer mit nur einem Koordinatensystem auskommt und das zweite Teil ne
 erste bleibt bekannt.
 
 **Auf einem großen Tisch, auf dem jedes Stück woanders liegt,** fragt die Steuerung öfter nach einem Teil, das längst weg
-ist. Von selbst vergisst sie es erst, wenn dort wieder jemand arbeitet, sonst mit **„Keines davon ist mehr da“**. Am
+ist. Von selbst vergisst sie es erst, wenn dort wieder jemand arbeitet, sonst mit **„Hier steht keines mehr“**. Am
 seltensten fragt sie bei Programmen, die mit `G53 G0 Z0` beginnen und dann über ihr Teil fahren.
 
 **Die Längen der Fräser eintragen.** Ohne Länge in der Werkzeugtabelle merkt die Steuerung nicht, wenn unter derselben

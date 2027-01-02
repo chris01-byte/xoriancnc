@@ -121,8 +121,8 @@ Der Bildschirm nennt den Grund. Meist ist es eine gesperrte Zeile, dann steht ih
 
 ### Der Startdialog fragt nach einem Teil, das längst weg ist.
 
-Die Steuerung kann nicht nachsehen. Unter der Frage stehen die Teile, die sie noch dort vermutet. Ist keines mehr da,
-**„Keines davon ist mehr da“** eine Sekunde halten, und sie fragt nicht wieder danach
+Die Steuerung kann nicht nachsehen. Unter der Frage stehen die Bereiche, in denen sie noch eines vermutet. Steht dort keines
+mehr, **„Hier steht keines mehr“** eine Sekunde halten, und sie fragt nicht wieder danach
 ([mehr dazu](nullpunkte-und-werkzeuge.md#mehrere-teile)).
 
 ### Zwei Leute ändern dasselbe Programm. Wer gewinnt?

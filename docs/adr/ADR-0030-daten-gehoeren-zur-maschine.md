@@ -293,23 +293,28 @@ Was sie nicht sieht:
 Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Von selbst vergisst er es erst, wenn dort wieder jemand
 arbeitet.
 
-**„Keines davon ist mehr da“** (LP-14, 02.01.2027). Der Startdialog nennt dann alle Teile, die der Service außer dem am
-Nullpunkt dieses Programms noch auf dem Tisch vermutet, mit Programm, Nullpunktsystem und Platz auf dem Tisch. Ein Knopf,
-den man eine Sekunde hält, nimmt ihm die Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das
-behält er. Vorgemerkt war der Knopf als „Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue
-Teil.
+**„Hier steht keines mehr“** (LP-14, 02.01.2027). Der Startdialog nennt dann jeden Bereich auf dem Tisch, in dem der Service
+außer am Nullpunkt dieses Programms noch ein Teil vermutet, in Maschinenkoordinaten, mit Programm und Nullpunktsystem. Wo
+noch eines steht, kreuzt man an. Die übrigen vergisst er, wenn jemand den Knopf eine Sekunde hält. Vorgemerkt war der Knopf
+als „Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue Teil.
 
-Drei Dinge hat erst die Gegenprüfung gezeigt:
+Gefragt ist nach dem Bereich und nicht nach dem Teil. Er ist genau der, in dem der Service bis dahin warnt: alles, was dort
+gefräst oder berührt ist, bis zum Nullpunkt und 50 mm darüber hinaus. Wer ihn ganz ansieht, nimmt also keine Warnung weg,
+die noch nötig wäre. Davor stand in der Liste das Programm und die Mitte dessen, was es gefräst hat, und damit ließ auch ein
+aufmerksamer Bediener vergessen, was noch dastand:
 
-- Mancher nennt jedes Teil `1001.nc` und nimmt immer G54. In der ersten Fassung stand hinter einer Zeile dann mehr als ein
-  Teil. Jetzt hat jedes seine eigene, mit dem Platz auf dem Tisch. Hat ein Programm von einem Nullpunkt aus an zwei Stellen
-  gefräst, stehen beide da. In der Mitte dazwischen sähe man nichts.
-- Nach dem ersten Programm kommt oft ein zweites am selben Teil, mit einem eigenen Nullpunkt. Das Teil steht noch da und
-  heißt in der Liste wie das erste Programm. Wer nur den Namen liest, hält es für weg. Was dort steht, wo auch das neue
-  Programm fräst, bis 50 mm daneben, ist deshalb **von Anfang an angekreuzt**, und es steht dabei, warum. Ganz weglassen
-  hilft nicht: Auf einem großen Tisch liegt das neue Stück meist ein Stück weit dort, wo das vorige lag. Genau danach fragt
-  der Dialog am öftesten, und der Knopf nützte dort in keinem einzigen Fall.
-- Haken bleiben, solange der Dialog offen ist, auch nach der nächsten Prüfung. Vorher stand dieselbe Zeile wieder leer da.
+- Mancher nennt jedes Teil `1001.nc` und nimmt immer G54. Hinter einer Zeile stand dann mehr als ein Teil (B-457).
+- Ein Programm fräst eine ganze Reihe, und nur das mittlere Teil kommt weg. Genannt war die Mitte der Reihe, und dort stand
+  wirklich nichts mehr (B-466).
+- Zwei Teile sind in einem Zug geplant, und das rechte bekommt noch ein eigenes Programm. Was so nah daneben liegt, gilt
+  seitdem als ersetzt. Kam das rechte weg, stand nur dessen Platz in der Liste, und vor dem linken warnte danach niemand
+  mehr (B-467).
+
+Fräst auch dieses Programm in einem Bereich, ist er **von Anfang an angekreuzt**, und es steht dabei, warum: Nach dem ersten
+Programm kommt oft ein zweites am selben Teil, mit einem eigenen Nullpunkt (B-458). Ganz weglassen hilft nicht. Auf einem
+großen Tisch liegt das neue Stück meist ein Stück weit dort, wo das vorige lag. Genau danach fragt der Dialog am öftesten,
+und der Knopf nützte dort in keinem einzigen Fall. Haken bleiben, solange der Dialog offen ist, auch nach der nächsten
+Prüfung (B-459).
 
 Was der Knopf nie tut: Er behauptet nicht, dass irgendwo Luft ist, er vergisst nicht, was am Nullpunkt dieses Programms
 steht, und weiß der Service nach einem Update nicht, was sonst noch dasteht, fragt er danach weiter.
@@ -336,7 +341,7 @@ von 100 Starts. Beginnen sie mit `G0 Z5`, waren es im Mittel 39 und im ungünsti
 Tisch und dem Start aus der Referenzlage. Wer auf einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob
 es noch daliegt, weiß niemand.
 
-Der Knopf „Keines davon ist mehr da“ senkt das. In einer anderen Nachrechnung stand auf dem großen Tisch immer nur ein
+Der Knopf „Hier steht keines mehr“ senkt das. In einer anderen Nachrechnung stand auf dem großen Tisch immer nur ein
 Teil, jedes an einer anderen Stelle, und gezählt sind alle Starts, auch die wiederholten. Umsonst gefragt hat er dort bei
 85 von 960, mit dem Knopf bei 54. Im ungünstigsten Fall waren es 85 von 640 und mit dem Knopf 42. Die übrigen sind jeweils
 die erste Frage nach einem Teil, und die muss sein: Erst danach weiß er, dass es weg ist.
