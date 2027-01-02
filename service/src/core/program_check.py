@@ -35,7 +35,7 @@ from core.tool_data import (
     may_be_in,
     what_was_in,
 )
-from core.work_place import Meeting, WorkPlace, WorkPlaces, Zero, in_the_program
+from core.work_place import Area, Meeting, WorkPlace, WorkPlaces, Zero, in_the_program
 from core.zero_history import Change
 from core.zeroed_with import OtherLength
 
@@ -466,21 +466,34 @@ class ProgramCheck:
         }
 
     def _other_parts(self) -> list[dict[str, object]]:
-        """Nenne jedes mit allem, woran ein Bediener es wiederfindet.
+        """Nenne jedes mit dem Bereich, in dem ein Bediener nachsehen muss.
 
         SAFETY: Many call every part „1001.nc“ and always take G54. By the name alone nobody could
-        tell which of them is gone. So its place on the table stands there as well.
+        tell which of them is gone.
         """
         return [
             {
                 "number": number,
                 "program": None if part.place.program is None else part.place.program.name,
                 "wcs": COORDINATE_SYSTEMS[part.place.system - 1],
-                "spots": [{"x_mm": round(x, 1), "y_mm": round(y, 1)} for x, y in part.place.spots],
+                "region": self._on_the_table(part.place.region),
                 "may_be_own": part.may_be_own,
             }
             for number, part in enumerate(self.other_parts, start=1)
         ]
+
+    def _on_the_table(self, region: Area) -> dict[str, dict[str, float]]:
+        """Nenne den Bereich, soweit dort eine Achse hinkommt."""
+        return {
+            axis: {
+                name: round(min(max(end, travel.travel_min_mm), travel.travel_max_mm), 1)
+                for name, end in zip(("min_mm", "max_mm"), ends, strict=True)
+            }
+            for axis, travel, ends in (
+                ("x", self.axes["x"], region.x),
+                ("y", self.axes["y"], region.y),
+            )
+        }
 
     def _ranges(self) -> dict[str, object] | None:
         if self.extents is None:

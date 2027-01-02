@@ -430,19 +430,14 @@ class WorkPlace:
     Dann liegt er auf keinem Teil. Meist ist Z noch nie genullt."""
 
     @property
-    def spots(self) -> list[tuple[float, float]]:
-        """Nenne, wo ein Bediener es auf dem Tisch wiederfindet: die Mitte von allem, was nah
-        beieinander liegt, in X und Y der Maschine.
+    def region(self) -> Area:
+        """Nenne, wo jemand nachsehen muss, bevor der Service dieses Teil vergisst.
 
-        SAFETY: From one zero point a program may mill two parts. In the middle between them there
-        is nothing, and whoever looks there believes that both are gone.
+        SAFETY: Here he warns of it, and then no more. A program may have milled a whole row of
+        parts from one zero point, and only the one in the middle is gone. And what stands right
+        beside has perhaps been taken for gone when this one was milled, see :meth:`without`.
         """
-        own = [area for area in self.areas if not area.is_edge] or self.areas
-        middles = [
-            ((ground.x[0] + ground.x[1]) / 2.0, (ground.y[0] + ground.y[1]) / 2.0)
-            for ground in grounds_of(own)
-        ]
-        return sorted(middles) or [(self.zero[0], self.zero[1])]
+        return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM)
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> WorkPlace:
@@ -478,7 +473,7 @@ class WorkPlace:
         """
         if not self.is_outlined:
             return Area(_EVERYWHERE, _EVERYWHERE)
-        return Area.around_all((*self.areas, *self.corner)).wider(BEYOND_MM + radius_mm)
+        return self.region.wider(radius_mm)
 
     @property
     def height_mm(self) -> float | None:
@@ -555,11 +550,9 @@ class WorkPlace:
         Nullpunkt aus gefräst.
 
         SAFETY: After the first program of a job comes the second, with a zero point of its own. The
-        part is still there, and it bears the name of the first. It may reach this far beyond both.
+        part is still there, and it bears the name of the first.
         """
-        return any(
-            here.apart_from(there) <= BEYOND_MM for here in self.places for there in own.places
-        )
+        return any(self.region.apart_from(there) <= 0.0 for there in own.places)
 
     def is_at_one_of(self, zeros: Collection[tuple[int, Zero]]) -> bool:
         """Melde, ob es an einem dieser Nullpunkte steht, jeweils mit seinem System."""

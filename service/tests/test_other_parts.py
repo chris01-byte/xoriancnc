@@ -1,13 +1,13 @@
-"""„Keines davon ist mehr da“: Der Dialog nennt frühere Teile, ein Knopf vergisst sie.
+"""„Hier steht keines mehr“: Der Dialog nennt Bereiche auf dem Tisch, ein Knopf vergisst sie.
 
-Der Service kann nicht nachsehen. Deshalb vergisst er nur, was jemand beim Namen gelesen hat, und
-nie das Teil am Nullpunkt, von dem aus das Programm gleich fräst (ADR-0030).
+Der Service kann nicht nachsehen. Deshalb vergisst er nur, wo ein Mensch nachgesehen hat, und nie
+das Teil am Nullpunkt, von dem aus das Programm gleich fräst (ADR-0030).
 """
 
 from __future__ import annotations
 
 import random
-from collections.abc import Collection
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -263,11 +263,11 @@ def test_a_dry_run_names_only_what_is_in_the_way_at_the_very_top(bench: Bench) -
 # ---- Teile kommen und gehen ----------------------------------------------------------------------
 
 
-def _is_gone(part: OtherPart, blocks: Collection[Block]) -> bool:
-    """Er sieht an jedem Platz nach, den der Dialog nennt: Steht dort noch etwas?"""
-    return not any(
-        block.x[0] - 5.0 <= x <= block.x[1] + 5.0 and block.y[0] - 5.0 <= y <= block.y[1] + 5.0
-        for x, y in part.place.spots
+def _still_has_one(part: OtherPart, blocks: Iterable[Block]) -> bool:
+    """Er sieht im ganzen Bereich nach, den der Dialog nennt: Steht dort noch eines von diesen?"""
+    (left, right), (front, back) = part.place.region.x, part.place.region.y
+    return any(
+        block.x[0] <= right and left <= block.x[1] and block.y[0] <= back and front <= block.y[1]
         for block in blocks
     )
 
@@ -281,6 +281,8 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
     dice, has_one_name, trusts_the_marks = random.Random(seed), seed % 2 == 1, seed % 4 < 2
     spots = {1: (60.0, 60.0), 2: (200.0, 60.0), 3: (340.0, 60.0), 4: (130.0, 200.0)}
     bench, known, turned = Bench(directory, {}), set[str](), set[str]()
+    # Daran hat er seit dem Aufspannen schon gefräst. Für das nächste Programm ist es ein früheres.
+    worked = set[str]()
     zeros: dict[str, Offsets] = {}
     held = warned = 0
     for _ in range(14):
@@ -293,6 +295,7 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
             zeros[part] = bench.zero(Offsets(1 if has_one_name else system, origin=(x, y, top_mm)))
             known.add(part)
             turned.discard(part)
+            worked.discard(part)
         elif dice.random() < 0.3:
             del bench.blocks[part]
             known.discard(part)
@@ -310,14 +313,16 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
         text = f"G43\n{begin}{middle}{end}".replace("{0}", str(high))
         for _ in range(2):
             look = bench.look(text, zeros[part], part)
-            own = [one for one in look.other_parts if not _is_gone(one, [bench.blocks[part]])]
-            assert all(one.may_be_own for one in own), (
+            own = [bench.blocks[part]] if part in worked else []
+            mine = [one for one in look.other_parts if _still_has_one(one, own)]
+            assert all(one.may_be_own for one in mine), (
                 f"Sein eigenes Teil ist nicht angekreuzt: {seed}, {part}"
             )
+            earlier = [*own, *(block for name, block in bench.blocks.items() if name != part)]
             there = [
                 one
                 for one in look.other_parts
-                if (trusts_the_marks and one.may_be_own) or not _is_gone(one, bench.blocks.values())
+                if (trusts_the_marks and one.may_be_own) or _still_has_one(one, earlier)
             ]
             if len(there) < len(look.other_parts):
                 held += 1
@@ -330,6 +335,7 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
             assert look.asks or not seen, (seed, part, look.hits, text)
             if not look.hits:
                 bench.drive(look, "1001" if has_one_name else f"{part}{dice.choice('ab')}")
+                worked.add(part)
                 break
             warned += bool(seen)
             bench.go_over(zeros[part])
@@ -338,12 +344,94 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
 
 @pytest.mark.parametrize("seeds", [range(n, n + 25) for n in range(0, 150, 25)], ids=str)
 def test_who_tells_the_truth_is_warned_as_before(tmp_path: Path, seeds: range) -> None:
-    """# SAFETY: Er sieht an jedem Platz nach, den der Dialog nennt, kreuzt an, was noch dasteht,
-    und hält den Knopf für den Rest. Vor jedem Teil, das noch da ist, warnt der Dialog dann wie
-    immer, und sein eigenes war von Anfang an angekreuzt."""
+    """# SAFETY: Er sieht in jedem Bereich nach, den der Dialog nennt, kreuzt an, wo noch eines
+    steht, und hält den Knopf für den Rest. Vor jedem Teil, das noch da ist, warnt der Dialog dann
+    wie immer, und sein eigenes war von Anfang an angekreuzt."""
     results = [_a_week_at_the_bench(tmp_path, seed) for seed in seeds]
     held, warned = map(sum, zip(*results, strict=True))
     assert held > 5 and warned > 5, "Sonst prüfte das hier nichts."
+
+
+def _around(x: float, width: float, depth: float = 50.0) -> str:
+    """Fahre einmal außen um ein Teil herum, das so weit rechts vom Nullpunkt beginnt."""
+    return (
+        f"G0 X{x - 4} Y-4\nG0 Z5\nG1 Z-3 F600\nG1 X{x + width + 4}\nG1 Y{depth + 4}\n"
+        f"G1 X{x - 4}\nG1 Y-4\nG0 Z5\n"
+    )
+
+
+def _in_it(x: float, width: float, depth: float = 50.0) -> str:
+    """Fräse eine Tasche hinein."""
+    return (
+        f"G0 X{x + 6} Y6\nG0 Z5\nG1 Z-1 F600\nG1 X{x + width - 6}\nG1 Y{depth - 6}\n"
+        f"G1 X{x + 6}\nG0 Z5\n"
+    )
+
+
+def _drilled(x: float, width: float, depth: float = 50.0) -> str:
+    """Bohre zwei Löcher, an zwei Ecken."""
+    return (
+        f"G0 X{x + 6} Y6\nG0 Z5\nG1 Z-3 F300\nG0 Z5\n"
+        f"G0 X{x + width - 6} Y{depth - 6}\nG1 Z-3\nG0 Z5\n"
+    )
+
+
+def _a_week_with_rows(directory: Path, seed: int) -> int:
+    """Spanne jeden Tag ein bis drei gleiche Teile auf und fräse sie von einem Nullpunkt aus. Sage,
+    wie oft er den Knopf hielt.
+
+    In jeder zweiten Woche nimmt er immer G54 und nennt jedes Programm „1001“.
+    """
+    dice, has_one_name = random.Random(seed), seed % 2 == 1
+    bench, milled, held = Bench(directory, {}), set[str](), 0
+    for day in range(6):
+        for name in [name for name in bench.blocks if dice.random() < 0.45]:
+            del bench.blocks[name]
+        width, gap = dice.choice((30.0, 40.0, 60.0, 80.0)), dice.choice((10.0, 20.0, 30.0, 50.0))
+        step, top_mm = width + gap, dice.choice((-90.0, -130.0, -130.0))
+        x, y = dice.choice(range(40, 300, 10)), dice.choice((60.0, 60.0, 180.0))
+        new = {
+            f"{day}{n}": Block((x + n * step, x + n * step + width), (y, y + 50.0), top_mm)
+            for n in range(dice.choice((1, 1, 2, 3)))
+        }
+        if any(_overlap(one, other) for one in new.values() for other in bench.blocks.values()):
+            continue
+        bench.blocks.update(new)
+        (corner, *_) = new.values()
+        zero = Offsets(1 if has_one_name else dice.randint(1, 5), origin=(x, y, top_mm))
+        zero = _set_up(bench, zero, corner)
+        shape = dice.choice((_around, _in_it, _drilled))
+        cuts = "".join(shape(n * step, width) for n in range(len(new)))
+        bench.axes = (dice.choice((0.0, 600.0)), dice.choice((85.0, 205.0)), 0.0)
+        look = bench.look(f"G43\nG0 Z5\n{cuts}{PARKS}", zero, *new)
+        earlier = [block for name, block in bench.blocks.items() if name not in new]
+        there = [one for one in look.other_parts if _still_has_one(one, earlier)]
+        if len(there) < len(look.other_parts):
+            held += 1
+            bench.forget(look, *there)
+            look = bench.look(look.text, zero, *new)
+            seen = milled.intersection(look.hits)
+            assert look.asks or not seen, (seed, day, look.hits)
+        bench.drive(look, "1001" if has_one_name else f"{day}")
+        milled.update(new)
+    return held
+
+
+def _overlap(one: Block, other: Block) -> bool:
+    """Melde, ob sie sich im Weg stünden, samt dem Fräser dazwischen."""
+    return all(
+        here[0] - 8.0 < there[1] and there[0] < here[1] + 8.0
+        for here, there in ((one.x, other.x), (one.y, other.y))
+    )
+
+
+@pytest.mark.parametrize("seeds", [range(n, n + 50) for n in range(0, 200, 50)], ids=str)
+def test_who_looks_at_the_whole_region_forgets_nothing_that_is_there(
+    tmp_path: Path, seeds: range
+) -> None:
+    """# SAFETY: Ein Programm fräst eine ganze Reihe, und nur das mittlere Teil kommt weg. Der
+    Dialog nannte die Mitte der Reihe, und dort stand nichts. Vergessen war danach die ganze."""
+    assert sum(_a_week_with_rows(tmp_path, seed) for seed in seeds) > 10
 
 
 # ---- Über das Kommando ---------------------------------------------------------------------------
@@ -411,9 +499,11 @@ def test_parts_of_the_same_name_are_told_apart_by_their_place(shop: Shop) -> Non
     check = shop.check()
     assert _told(check) == [(1, "part.ngc", "g54"), (2, "part.ngc", "g54")]
     assert [part["may_be_own"] for part in _parts(check)] == [False, False]
-    (here,), (there,) = (part["spots"] for part in _parts(check))
-    assert (here["x_mm"], here["y_mm"]) == pytest.approx(high.spots[0], abs=0.1)
-    assert there == {**here, "y_mm": pytest.approx(here["y_mm"] + 150.0)}
+    here, there = (part["region"] for part in _parts(check))
+    assert here["x"] == there["x"]
+    assert there["y"]["max_mm"] == here["y"]["max_mm"] + 150.0
+    # Weiter als bis ans Ende der Achse muss niemand nachsehen.
+    assert here["y"]["min_mm"] == 0.0 < there["y"]["min_mm"]
     assert _forget(shop, check, 2)["status"] == "accepted"
     assert notes.now.places.known == (high,)
 
@@ -441,31 +531,68 @@ def test_it_says_which_one_may_be_its_own(shop: Shop) -> None:
     beside = _moved(high, FLAT_ZERO[0] - HIGH_ZERO[0] + 20.0, 0.0)
     notes.change(places=replace(notes.now.places, known=(high, beside)))
     _asks_for(shop, FLAT_ZERO)
-    told = [(part["spots"][0]["x_mm"] > 150.0, part["may_be_own"]) for part in _parts(shop.check())]
-    assert told == [(True, True), (False, False)]
+    regions = [(part["region"]["x"], part["may_be_own"]) for part in _parts(shop.check())]
+    assert regions == [
+        ({"min_mm": 150.0, "max_mm": 290.0}, True),
+        ({"min_mm": 0.0, "max_mm": 130.0}, False),
+    ]
 
 
-def test_a_part_is_where_it_was_milled_and_not_where_its_zero_is() -> None:
-    """Der Nullpunkt liegt oft auf einer Ecke oder gleich daneben."""
-    inside, aside = Area((100.0, 140.0), (50.0, 60.0)), Area((120.0, 180.0), (40.0, 55.0))
-    only_an_edge = Area((-300.0, 500.0), (0.0, 400.0), is_edge=True)
-    part = WorkPlace(1, (90.0, 30.0, 0.0, 0.0), (inside, aside, only_an_edge))
-    assert part.spots == [(140.0, 50.0)]
-    assert replace(part, areas=(only_an_edge,)).spots == [(100.0, 200.0)]
-    assert replace(part, areas=()).spots == [(90.0, 30.0)]
+def test_he_looks_from_the_cuts_to_the_zero_point_and_a_bit_beyond() -> None:
+    """Auch dort, wo nur ein Messerkopf über den Rand lief, und bis zur Ecke, an der genullt ist."""
+    cut, edge = Area((100.0, 140.0), (50.0, 60.0)), Area((90.0, 180.0), (40.0, 75.0), is_edge=True)
+    part = WorkPlace(1, (80.0, 30.0, 0.0, 0.0), (cut, edge))
+    assert part.region == Area((30.0, 230.0), (-20.0, 125.0))
+    assert replace(part, reaches_zero=False).region == Area((40.0, 230.0), (-10.0, 125.0))
+    assert replace(part, areas=()).region == Area((30.0, 130.0), (-20.0, 80.0))
 
 
-def test_two_parts_from_one_zero_have_two_places(bench: Bench) -> None:
-    """# SAFETY: Ein Programm fräst von G54 aus an zwei Teilen. In der Mitte dazwischen ist nichts,
-    und wer nur dort nachsah, hielt beide für weg."""
-    bench.blocks["high_too"] = Block((60.0, 120.0), (260.0, 310.0), -90.0)
-    both = f"{DOWN_FIRST}G0 X5 Y205\nG1 Z-1 F600\nG1 X40\nG1 Y235\nG0 Z5\n{PARKS}"
-    bench.run(both, HIGH, "high", "high_too", name="both.ngc")
-    flat = _set_up(bench, FLAT, bench.blocks["flat"])
+def test_a_row_is_looked_at_from_one_end_to_the_other(bench: Bench) -> None:
+    """# SAFETY: Drei Teile von einem Nullpunkt aus. Das mittlere ist fertig, und dort liegt jetzt
+    ein flaches. Der Dialog nannte nur die Mitte der Reihe. Dort war das frühere wirklich weg, und
+    wer den Haken wegnahm, den fragte nach dem linken niemand mehr: 35 mm tief hinein."""
+    bench.blocks = {
+        f"{n}": Block((60.0 + n * 100.0, 120.0 + n * 100.0), (60.0, 110.0), -90.0) for n in range(3)
+    }
+    row = "".join(_around(n * 100.0, 60.0) for n in range(3))
+    bench.run(f"G43\nG53 G0 Z0\n{row}{PARKS}", HIGH, *bench.blocks, name="row.ngc")
+    bench.blocks["1"] = Block((160.0, 220.0), (60.0, 110.0), -130.0)
+    new = _set_up(bench, Offsets(2, origin=(160.0, 60.0, -130.0)), bench.blocks["1"])
     bench.axes = (0.0, 80.0, 0.0)
-    look = bench.look(DOWN_FIRST, flat, "flat")
-    assert _named(look) == [("both.ngc", "g54")]
-    assert [round(y) for _, y in look.other_parts[0].place.spots] == [78, 280]
+    look = bench.look(DOWN_FIRST, new, "1")
+    assert look.asks and look.hits == {"0": pytest.approx(35.0)}
+    (named,) = look.other_parts
+    assert named.may_be_own
+    for left_over in ("0", "2"):
+        assert _still_has_one(named, [bench.blocks[left_over]])
+
+
+@pytest.mark.parametrize(("width_mm", "gap_mm"), [(30.0, 10.0), (35.0, 10.0), (25.0, 20.0)])
+def test_what_stands_right_beside_is_looked_at_as_well(
+    bench: Bench, width_mm: float, gap_mm: float
+) -> None:
+    """# SAFETY: Zwei Teile in einem Zug geplant. Das rechte bekommt noch ein Programm, und was so
+    nah daneben liegt, gilt seitdem als weg. Dann kommt das rechte weg. Der Dialog nannte nur dessen
+    Platz, und nach dem Knopf fuhr das nächste Programm ohne Frage in das linke."""
+    right_mm = 60.0 + width_mm + gap_mm
+    bench.blocks = {
+        "left": Block((60.0, 60.0 + width_mm), (60.0, 110.0), -90.0),
+        "right": Block((right_mm, right_mm + 120.0), (60.0, 110.0), -90.0),
+    }
+    end_mm = width_mm + gap_mm + 125.0
+    face = f"G0 X-5 Y10\nG0 Z5\nG1 Z-0.5 F600\nG1 X{end_mm}\nG1 Y40\nG1 X-5\nG0 Z5\n"
+    bench.run(f"G43\nG53 G0 Z0\n{face}{PARKS}", HIGH, "left", "right", name="face.ngc")
+    zero = _set_up(bench, Offsets(2, origin=(right_mm, 60.0, -90.0)), bench.blocks["right"])
+    bench.run(f"G43\nG53 G0 Z0\n{_around(0.0, 120.0)}{PARKS}", zero, "right", name="right.ngc")
+    del bench.blocks["right"]
+    bench.blocks["new"] = Block((420.0, 480.0), (60.0, 110.0), -130.0)
+    new = _set_up(bench, Offsets(3, origin=(420.0, 60.0, -130.0)), bench.blocks["new"])
+    bench.axes = (0.0, 80.0, 0.0)
+    look = bench.look(DOWN_FIRST, new, "new")
+    assert look.asks and look.hits == {"left": pytest.approx(35.0)}
+    # Ohne den Bereich wüsste er davon nichts: Genannt ist nur das rechte Teil.
+    assert _named(look) == [("right.ngc", "g55")]
+    assert _still_has_one(look.other_parts[0], [bench.blocks["left"]])
 
 
 def test_only_what_the_last_look_at_the_machine_has_named(shop: Shop) -> None:

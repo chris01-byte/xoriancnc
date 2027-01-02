@@ -218,7 +218,7 @@ class Bench:
             self._now_knows(self.places.with_finished(look.work, program))
 
     def forget(self, look: Look, *still_there: OtherPart) -> None:
-        """Halte „Keines davon ist mehr da“, oder kreuze vorher an, was noch dasteht."""
+        """Halte „Hier steht keines mehr“, oder kreuze vorher an, wo noch eines steht."""
         gone = [part.place for part in look.other_parts if part not in still_there]
         self._now_knows(self.places.without(gone))
 
