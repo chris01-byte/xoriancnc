@@ -113,18 +113,30 @@ def test_what_was_measured_has_to_stand_in_the_profile(
 
 def test_switching_off_does_not_show_whether_z_holds(mill: Mill) -> None:
     """# SAFETY: Ohne Ausgang für die Freigabe hat der Motor dann weiter Strom. Z bliebe stehen, und
-    im Profil stünde, sie halte auch ohne."""
+    im Profil stünde, sie halte auch ohne. Mit einem Ausgang hat er keinen mehr, und Z liegt schon
+    unten, bis jemand den Not-Aus drückt. Auch das sah aus, als hielte sie (B-436)."""
     mill.done_before("drives")
     mill.begin("drives", "rest.z")
     mill.activity = "idle"
     mill.look()
     mill.activity = "off"
-    mill.look(400)
+    mill.look(2)
+    assert _step(mill) == "trip", "Vielleicht kommt der Not-Aus gerade erst an."
+    mill.look(2)
 
-    assert _step(mill) == "trip"
-    assert _refusal(lambda: mill.measure("rest.z", 0.0))[0] == "not_available"
+    assert _step(mill) == "switch_on" and "nicht durch den Not-Aus" in mill.hint()
     _press_the_estop(mill)
-    assert _step(mill) == "measure"
+    mill.look(400)
+    assert _refusal(lambda: mill.measure("rest.z", 0.0))[0] == "not_available"
+    mill.pressed.discard("estop")
+    mill.activity = "idle"
+    mill.look()
+    mill.activity = (
+        "off"  # Der Not-Aus schaltet ab, und seine Rückmeldung kommt einen Blick danach.
+    )
+    mill.look(1)
+    _press_the_estop(mill)
+    assert _step(mill) == "measure" and (mill.running or {})["hint"] is None
 
 
 def test_z_rests_only_while_the_estop_is_pressed(mill: Mill) -> None:
@@ -437,6 +449,26 @@ def test_every_axis_goes_to_her_ends_before_any_of_them_searches(mill: Mill) -> 
     ]
 
 
+@pytest.mark.parametrize("sequence", [None, 1])
+def test_z_goes_first_even_without_a_switch_for_it(tmp_path: Path, sequence: int | None) -> None:
+    """# SAFETY: Ohne Referenzschalter kam Z zuletzt dran, und X und Y fuhren an ihre Enden, während
+    das Werkzeug noch unten hing (B-449). Ebenso, wenn sie laut Profil später sucht."""
+    changes: dict[str, object] = (
+        {"axes__z__homing": {"method": "manual", "at_mm": 0}, "axes__z__switches__home": None}
+        if sequence is None
+        else {"axes__z__homing__sequence": sequence, "axes__x__homing__sequence": 0}
+    )
+    mill = Mill.with_card(tmp_path, **changes)
+    order = [
+        str(one["id"])
+        for one in mill.commissioning.document()["proofs"]  # type: ignore[attr-defined]
+        if one["page"] == "homing"
+    ]
+
+    assert [name.split(".")[1] for name in order[:2]] == ["z", "z"]
+    assert order.index("reference.z") == min(order.index(f"reference.{axis}") for axis in "xyz")
+
+
 def test_one_switch_for_both_is_driven_onto_once(tmp_path: Path) -> None:
     """Hängt der Referenzschalter am Endschalter, zeigt der schon, wo er sitzt."""
     mill = Mill.with_card(tmp_path, axes__x__switches__home=closed(1))
@@ -477,12 +509,12 @@ def test_no_other_order_flashes_up_while_it_shows_who_reported(mill: Mill) -> No
     mill._go("x", 0.1)
     mill.switch_off()
     steps = []
-    for reports in ((), ("x-min",), ("x-min",)):  # Auch wenn er sich erst danach meldet.
+    for reports in ((), ("x-min",), (), (), ()):  # Auch wenn er sich erst danach meldet.
         mill.pressed |= set(reports)
         mill.look(1)
         steps.append(_step(mill))
 
-    assert steps == ["drive", "drive", "answer"]
+    assert steps == ["drive", "drive", "drive", "drive", "answer"]
 
 
 @pytest.mark.parametrize("step_mm", [-1.0, -0.1, -0.02])
@@ -496,7 +528,7 @@ def test_also_the_shortest_last_step_counts(mill: Mill, step_mm: float) -> None:
     mill.place["x"] += step_mm / 2.0
     mill.pressed.add("x-min")
     mill.switch_off()
-    mill.look(3)
+    mill.look(4)
 
     assert mill.state("stop.x.min") == "proven"
 
@@ -536,10 +568,11 @@ def test_on_the_way_to_her_limit_she_passes_the_reference_switch(mill: Mill) -> 
 
 def _swapped_at_the_mill(mill: Mill, proof: str, step_mm: float, name: str) -> None:
     """Sie fährt, und es meldet sich der Schalter, der am anderen Ende sitzen sollte."""
+    axis = name[0]
     mill.done_before("homing")
-    mill.drive("x")
+    mill.drive(axis)
     mill.begin("homing", proof)
-    mill.drive_onto("x", step_mm, name)
+    mill.drive_onto(axis, step_mm, name)
     assert mill.state(proof) == "open"
     assert (_step(mill), (mill.running or {})["moved_mm"]) == (
         "answer",
@@ -593,21 +626,20 @@ def test_the_page_goes_on_with_what_the_swapped_ends_do_not_hold_up(mill: Mill) 
 
 
 def test_contact_and_reference_switch_go_with_the_ends(tmp_path: Path) -> None:
-    """Der Referenzschalter hängt am Endschalter, zu dem sie sucht. Ohne ihn wäre der Entwurf
-    ungültig."""
+    """Der Referenzschalter von Z hängt am Endschalter oben. Ohne ihn wäre der Entwurf ungültig."""
     mill = Mill.with_card(
-        tmp_path, axes__x__switches__max=opened(2), axes__x__switches__home=closed(1)
+        tmp_path, axes__z__switches__min=opened(9), axes__z__switches__home=closed(10)
     )
-    _swapped_at_the_mill(mill, "stop.x.min", -1.0, "x-max")
-    mill.answer("stop.x.min", "as_shown")
+    _swapped_at_the_mill(mill, "stop.z.max", 1.0, "z-min")
+    mill.answer("stop.z.max", "as_shown")
 
     assert mill.fixes == {
-        "axes.x.switches.min.input": 2,
-        "axes.x.switches.min.contact": "normally_open",
-        "axes.x.switches.max.input": 1,
-        "axes.x.switches.max.contact": "normally_closed",
-        "axes.x.switches.home.input": 2,
-        "axes.x.switches.home.contact": "normally_open",
+        "axes.z.switches.min.input": 10,
+        "axes.z.switches.min.contact": "normally_closed",
+        "axes.z.switches.max.input": 9,
+        "axes.z.switches.max.contact": "normally_open",
+        "axes.z.switches.home.input": 9,
+        "axes.z.switches.home.contact": "normally_open",
     }
 
 
@@ -620,6 +652,23 @@ def test_the_reference_switch_at_the_other_end_turns_the_search(mill: Mill) -> N
     mill.answer("stop.x.home", "as_shown")
 
     assert mill.fixes == {"axes.x.homing.direction": "plus"}
+
+
+def test_a_short_cam_reports_from_behind_as_well(mill: Mill) -> None:
+    """# SAFETY: Sie stand schon zwischen ihm und ihrem Ende. Dann stimmt die Richtung, und er fährt
+    noch einmal von der anderen Seite darauf."""
+    mill.done_before("homing")
+    mill.drive("x")
+    mill.begin("homing", "stop.x.home")
+    mill.drive_onto("x", 1.0, "x-home", goes_off=False)
+    assert _step(mill) == "answer"
+    mill.pressed.clear()
+    mill.drive("x", 1.0, 1.0)
+
+    mill.begin("homing", "stop.x.home")
+    mill.drive_onto("x", -1.0, "x-home", goes_off=False)
+
+    assert mill.state("stop.x.home") == "proven" and mill.fixes == {}
 
 
 def test_a_single_switch_at_the_other_end_is_moved_by_hand(tmp_path: Path) -> None:
@@ -730,7 +779,27 @@ def test_standing_on_it_already_she_has_to_leave_first(mill: Mill) -> None:
     assert mill.state("stop.x.min") == "open"
 
     mill.pressed.clear()
+    mill.look()
+    assert (mill.running or {})["hint"] is None, "Jetzt steht sie nicht mehr darauf."
     mill.drive("x", 1.0)
+    mill.drive_onto("x", -1.0, "x-min")
+    assert mill.state("stop.x.min") == "proven"
+
+
+def test_with_a_reference_she_never_reaches_the_switch(mill: Mill) -> None:
+    """„Noch einmal“ an einer fertigen Maschine endete an „Hier endet der Verfahrweg“, und wie es
+    weitergeht, stand nirgends."""
+    mill.done_before("probes")
+    mill.activity, mill.homed["x"] = "idle", True
+    mill.begin("homing", "stop.x.min")
+    assert _step(mill) == "switch_on" and "hat noch ihre Referenz" in mill.hint()
+
+    mill.switch_off()
+    mill.homed["x"] = False
+    mill.look()
+    assert (_step(mill), (mill.running or {})["hint"]) == ("switch_on", None)
+    mill.drive("x")
+    assert _step(mill) == "drive"
     mill.drive_onto("x", -1.0, "x-min")
     assert mill.state("stop.x.min") == "proven"
 
@@ -747,6 +816,90 @@ def test_a_machine_that_stays_on_is_told_loudly(mill: Mill) -> None:
     assert "die Maschine ging nicht aus" in mill.hint()
 
 
+@pytest.mark.parametrize("by", ["the E-stop", "the key"])
+@pytest.mark.parametrize("after", [1, 3, 15])
+def test_only_by_herself_the_machine_goes_off_at_a_switch(mill: Mill, after: int, by: str) -> None:
+    """# SAFETY: Sie blieb an, und der Bildschirm verlangte „sofort Not-Aus“. Wer das tat, hatte
+    damit nachgewiesen, was gerade nicht ging (B-434). Auf „Maschine ausschalten“ ist niemand so
+    schnell."""
+    mill.done_before("homing")
+    mill.drive("x")
+    mill.begin("homing", "stop.x.min")
+    mill.drive("x", -1.0)
+    mill.moving = "x"
+    mill._go("x", -0.5)
+    mill.look(1)
+    mill.pressed.add("x-min")
+    for _ in range(after):
+        mill._go("x", -0.05)
+        mill.look(1)
+    mill.switch_off()
+    if by == "the E-stop":
+        mill.pressed.add("estop")
+        mill.activity = "estop"
+    mill.look(10)
+
+    if by == "the key" and after < 15:
+        return  # So früh war es der Endschalter.
+    assert mill.state("stop.x.min") == "open"
+    wanted = "Der Not-Aus kam dazwischen." if after < 15 else "die Maschine ging nicht aus"
+    assert wanted in mill.hint()
+
+
+@pytest.mark.parametrize("late", [0, 1, 2])
+@pytest.mark.parametrize("has_one_input", [False, True])
+def test_the_estop_may_take_the_power_from_the_switch(
+    tmp_path: Path, has_one_input: bool, late: int
+) -> None:
+    """# SAFETY: X fuhr gerade mitten in ihrem Weg, und mit dem Strom fiel ihr Endschalter ab. Hat
+    sie nur einen oder beide an einem Eingang, galt ihr Ende als nachgewiesen (B-434)."""
+    mill = Mill.with_card(tmp_path, axes__x__switches__max=closed(1) if has_one_input else None)
+    mill.done_before("homing")
+    mill.drive("x")
+    mill.begin("homing", "stop.x.min")
+    mill.moving = "x"
+    mill._go("x", -0.5)
+    mill.look(1)
+
+    mill.pressed.add("x-min")
+    mill._go("x", -0.1)
+    mill.switch_off()
+    mill.look(late)  # Die Rückmeldung kommt manchmal erst danach an.
+    mill.pressed.add("estop")
+    mill.activity = "estop"
+    mill.look(10)
+
+    assert mill.state("stop.x.min") == "open"
+    assert "Der Not-Aus kam dazwischen." in mill.hint()
+
+
+def test_the_estop_proves_no_reference_switch(mill: Mill) -> None:
+    mill.done_before("homing")
+    mill.drive("x")
+    mill.begin("homing", "stop.x.home")
+    mill.drive_onto("x", -1.0, "x-home", "estop")
+
+    assert mill.state("stop.x.home") == "open"
+    assert "Der Not-Aus kam dazwischen." in mill.hint()
+
+
+def test_a_failure_of_the_control_proves_no_switch(mill: Mill) -> None:
+    """# SAFETY: Ohne Karte stehen im Status nur Platzhalter: jede Achse bei null und nirgends
+    Strom. Das sah aus wie ein Sprung auf den Referenzschalter (B-437)."""
+    mill.done_before("homing")
+    mill.drive("x")
+    mill.begin("homing", "stop.x.home")
+    mill.drive("x", 1.0, 1.0)
+
+    mill.link, mill.lost_card = "failed", True
+    mill.current.update(dict.fromkeys(range(32), False))
+    mill.place["x"] = 0.0
+    mill.switch_off()
+    mill.look(5)
+
+    assert mill.state("stop.x.home") == "open" and mill.running is None
+
+
 def test_a_short_twitch_is_not_an_end(mill: Mill) -> None:
     mill.done_before("homing")
     mill.drive("x")
@@ -759,7 +912,7 @@ def test_a_short_twitch_is_not_an_end(mill: Mill) -> None:
     mill.switch_off()
     mill.look(1)
     mill.pressed.clear()
-    mill.look()
+    mill.look(4)
 
     assert mill.state("stop.x.min") == "open" and "nur kurz gemeldet" in mill.hint()
 

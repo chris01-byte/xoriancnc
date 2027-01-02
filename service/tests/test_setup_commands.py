@@ -16,7 +16,7 @@ from config.inputs import uses_by_input
 from config.profile import MachineProfile
 from core.commands import MachineCommandService
 from core.commissioning.items import PAGES, items_of
-from core.commissioning.proof import Proof
+from core.commissioning.proof import Correction, Fix, Proof
 from core.machine.control import Answer
 from core.machine.release_chain import CARD_FAILED, CARD_SILENT
 from core.state_machine import Activity
@@ -32,6 +32,8 @@ from tests.fakes import (
 from tests.mesa_profiles import closed, load, probe, toolsetter
 
 PARKING = {"x_mm": 380, "y_mm": 20, "z_mm": -95, "max_tool_mm": 30}
+FEELERS = {"probe": probe(closed(15)), "toolsetter": toolsetter(closed(16))}
+"""Die nachgebildete Steuerung meldet immer beide. Im Profil müssen sie dann auch stehen."""
 
 
 class _Ticks:
@@ -208,7 +210,7 @@ def test_nobody_switches_on_while_somebody_reaches_in(
 ) -> None:
     """# SAFETY: A sollte einen Endschalter betätigen, B schaltete ein und fuhr los. Bei A
     verschwand nur der Auftrag (B-410)."""
-    control, service, _ = _at_a_card(tmp_path, before="probes", activity="off")
+    control, service, _ = _at_a_card(tmp_path, before="probes", activity="off", **FEELERS)
     _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="CB")
 
     answer = _run(service, action, client, **params)
@@ -223,8 +225,61 @@ def test_nobody_switches_on_while_somebody_reaches_in(
     for current in (False, True):
         cast(Any, control.terminals)[1]["current"] = current
         _look(service)
-    assert _commissioning(service)["running"] is None
+    # SAFETY: Losgelassen ist der Schalter, aber die Hand ist noch darin (B-435).
+    assert _commissioning(service)["running"]["step"] == "done"
+    validate_snapshot(service.snapshot())
+    assert _run(service, action, client, **params)["reason"] == "busy"
+    _run(service, "commissioning.end")
     assert _run(service, action, client, **params)["status"] == "accepted"
+
+
+def test_a_sleeping_tablet_does_not_unlock_the_machine(tmp_path: Path) -> None:
+    """# SAFETY: Danach kann jedes Gerät sagen, dass niemand mehr hineinfasst (B-435)."""
+    control, service, _ = _at_a_card(tmp_path, before="probes", activity="off", **FEELERS)
+    _run(service, "commissioning.begin", "tablet", page="switches", proof="switch.x.min", by="CB")
+    _run(service, "commissioning.end", "tablet")
+    _run(service, "commissioning.begin", "tablet", page="switches", by="CB")
+
+    asyncio.run(service.client_disconnected("tablet"))
+    _look(service)
+
+    assert _commissioning(service)["running"]["step"] == "abandoned"
+    validate_snapshot(service.snapshot())
+    answer = _run(service, "machine.enable", "kiosk")
+    assert (answer["reason"], control.names) == ("busy", ["jog.stop"])
+    assert "ist nicht mehr verbunden" in answer["message"]
+    assert _run(service, "commissioning.end", "kiosk")["status"] == "accepted"
+    assert _commissioning(service)["running"] is None
+
+
+def test_the_next_session_knows_who_reaches_in(tmp_path: Path) -> None:
+    """# SAFETY: Jeder Neustart der Steuerung beginnt eine neue (B-435)."""
+    control, service, profile = _at_a_card(tmp_path, before="probes", activity="off")
+    _run(service, "commissioning.begin", page="switches", proof="switch.x.min", by="CB")
+
+    following = command_service(control, profile, proven=False)
+    following.setup.go_on_from(service.setup)
+
+    assert _commissioning(following)["running"]["step"] == "done"
+    assert _run(following, "machine.enable", "kiosk")["reason"] == "busy"
+
+
+def test_what_leads_deeper_onto_a_switch_is_refused(tmp_path: Path) -> None:
+    """# SAFETY: Dass die Enden von X vertauscht sind, stand schon unter „zu berichtigen“
+    (B-447)."""
+    control, service, _ = _at_a_card(tmp_path, before="homing", activity="off")
+    item = service.setup.proofs._items["stop.x.max"]
+    fixes = (
+        Fix("axes.x.switches.min.input", 2, 1, "Endschalter X minus: Eingang 2 statt 1."),
+        Fix("axes.x.switches.max.input", 1, 2, "Endschalter X plus: Eingang 1 statt 2."),
+    )
+    control.notes.change(corrections={"stop.x.max": Correction(fixes, item.basis)})
+
+    answer = _run(service, "axis.leave_limit", axis="x", direction="plus")
+
+    assert (answer["reason"], control.names) == ("not_available", [])
+    assert "Achse X führe so noch tiefer hinein" in answer["message"]
+    assert _run(service, "axis.leave_limit", axis="y", direction="plus")["status"] == "accepted"
 
 
 def test_nobody_reaches_in_while_it_switches_on(tmp_path: Path) -> None:
@@ -249,13 +304,19 @@ def test_nobody_reaches_in_while_it_switches_on(tmp_path: Path) -> None:
 
 
 def test_a_page_waits_until_the_last_step_has_ended(tmp_path: Path) -> None:
-    """# SAFETY: Die Messuhr stünde nicht still, während sie jemand auf null stellt."""
+    """# SAFETY: Die Messuhr stünde nicht still, während sie jemand auf null stellt. Gefragt war
+    dafür nach etwas, das der Maschinenprozess gar nicht meldet, und aus einem richtigen Maßstab
+    wurde einer, der 6 % falsch ist (B-446)."""
     control, service, _ = _at_a_card(tmp_path, before="direction", activity="setup")
-    control.occupied = True
+    nowhere = {"x": 0.0, "y": 0.0, "z": 0.0}
+    control.setup = {"moving": "x", "moved_mm": nowhere}
 
     answer = _run(service, "commissioning.begin", page="direction", by="CB")
 
     assert answer["reason"] == "busy" and _commissioning(service)["running"] is None
+    control.setup = {"moving": None, "moved_mm": nowhere}
+    answer = _run(service, "commissioning.begin", page="direction", by="CB")
+    assert answer["status"] == "accepted"
 
 
 def test_another_device_neither_answers_nor_ends(tmp_path: Path) -> None:
@@ -277,8 +338,7 @@ def test_another_device_neither_answers_nor_ends(tmp_path: Path) -> None:
 
     assert _commissioning(service)["running"]["by"] == "CB"
     assert _commissioning(service)["pages"]["estop"] == "done"
-    # Geht seine Verbindung verloren, ist die Seite wieder frei.
-    asyncio.run(service.client_disconnected("ui"))
+    _run(service, "commissioning.end")
     answer = _run(service, "commissioning.begin", "kiosk", page="switches", by="XY")
     assert answer["status"] == "accepted", answer
 
@@ -398,8 +458,7 @@ def _look(service: MachineCommandService, times: int = 2) -> None:
 
 def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
     """Jede Antwort und jeder Status hält sich an den Vertrag."""
-    feelers = {"probe": probe(closed(15)), "toolsetter": toolsetter(closed(16))}
-    control, service, _ = _at_a_card(tmp_path, before="estop", activity="off", **feelers)
+    control, service, _ = _at_a_card(tmp_path, before="estop", activity="off", **FEELERS)
     _look(service)
     assert _commissioning(service)["next"] == "estop"
 
@@ -417,6 +476,8 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
         _look(service, 7)
 
     assert steps == ["trip", "clear", "pull_wire", "reconnect"]
+    validate_snapshot(service.snapshot())
+    _run(service, "commissioning.end")
     summary = _commissioning(service)
     assert (summary["pages"]["estop"], summary["next"], summary["running"]) == (
         "done",
@@ -430,7 +491,7 @@ def test_a_page_from_the_first_command_to_the_record(tmp_path: Path) -> None:
     assert control.names == [], "An der Maschine ändert all das nichts."
     # Aufgehoben ist es bei den Daten der Maschine, und die nächste Sitzung kennt es.
     assert "estop" in control.notes.now.proofs
-    again = command_service(control, load(tmp_path, **feelers), proven=False)
+    again = command_service(control, load(tmp_path, **FEELERS), proven=False)
     assert _commissioning(again)["pages"]["estop"] == "done"
 
 
@@ -486,8 +547,7 @@ def test_answers_come_back_through_the_contract(tmp_path: Path) -> None:
 
 def test_the_right_terminal_comes_with_its_number(tmp_path: Path) -> None:
     """Der Vertrag verlangt sie, und gespeichert ist die Berichtigung bei der Maschine."""
-    feelers = {"probe": probe(closed(15)), "toolsetter": toolsetter(closed(16))}
-    control, service, profile = _at_a_card(tmp_path, before="switches", activity="off", **feelers)
+    control, service, profile = _at_a_card(tmp_path, before="switches", activity="off", **FEELERS)
     _run(service, "commissioning.begin", page="switches", by="CB")
     for current in (False, True):
         cast(Any, control.terminals)[2]["current"] = current

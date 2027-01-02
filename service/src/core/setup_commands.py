@@ -88,6 +88,7 @@ class SetupCommands:
                 await self._switch_on(action, params, sent_at, "Einschalten")
                 return
             case "axis.leave_limit":
+                self.proofs.require_a_way_off(cast(AxisName, params["axis"]))
                 # SAFETY: Nobody knows yet which way she really goes, or at which end the switch is.
                 # Then it is 1 mm at a time.
                 is_proven = params["axis"] not in self.proofs.unproven_axes
@@ -202,13 +203,14 @@ class SetupCommands:
                 reason = check_control(self._control.control_state)
                 if reason is not None:
                     raise CommandRejectedError(reason)
-                if self._switching_on or self._control.read_state().occupied:
-                    # SAFETY: The machine goes on in a moment, or an axis still moves. Nobody may be
-                    # told to reach into her now.
+                view = self._view()
+                if self._switching_on or (view is not None and view.moving is not None):
+                    # SAFETY: The machine goes on in a moment, or an axis is still on her way. Then
+                    # the gauge was set to zero too early, and the scale came out 6 % wrong (B-446).
                     text = "Die Maschine führt gerade noch etwas aus. Bitte gleich noch einmal."
                     raise CommandRejectedError("busy", text)
                 self.proofs.begin(
-                    params["page"], params["by"], client_id, params.get("proof"), self._view()
+                    params["page"], params["by"], client_id, params.get("proof"), view
                 )
             case "answer":
                 self.proofs.answer(
@@ -226,9 +228,12 @@ class SetupCommands:
             case "discard":
                 self.proofs.discard(params["proof"], client_id)
             case _:
-                self.proofs.require_same_device(client_id)
-                self.proofs.end()
+                self.proofs.end(client_id, self._view())
         return None
+
+    def go_on_from(self, previous: SetupCommands) -> None:
+        """Diese Sitzung löst jene ab. Wer gerade in die Maschine fasst, tut es immer noch."""
+        self.proofs.go_on_from(previous.proofs)
 
     def observe(self) -> None:
         """Sieh nach, ob sich gerade etwas zeigt. Kommt alle 0,1 s."""

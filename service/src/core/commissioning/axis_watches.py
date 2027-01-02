@@ -7,7 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from config.inputs import input_uses
 from config.profile import InputSignal, MachineProfile, StepDirDrive, SwitchHoming
+from core.commissioning.corrections import turned_round
 from core.commissioning.items import Item
 from core.commissioning.proof import Fix
 from core.commissioning.watch import (
@@ -34,7 +36,10 @@ _JITTER_MM: Final = 0.005
 _STILL_GOING_SECONDS: Final = 0.35
 """Zwischen zwei Blicken weiß niemand genauer, ob sie noch fuhr, als sich der Schalter meldete."""
 _RESTS_FOR_SECONDS: Final = 30.0
-_GOES_OFF_WITHIN_SECONDS: Final = 2.0
+_SHOWS_WITHIN_SECONDS: Final = 0.25
+"""Ein Not-Aus nimmt manchem Schalter den Strom, noch bevor seine eigene Meldung ankommt."""
+_GOES_OFF_WITHIN_SECONDS: Final = 0.5
+"""So schnell schaltet LinuxCNC an einem Endschalter ab, und so schnell ist niemand am Not-Aus."""
 
 
 def _reversed(axis: str, drive: StepDirDrive) -> Fix:
@@ -72,13 +77,20 @@ class RestWatch(Watch):
         self._chain = Steady()
         self._pressed_at: float | None = None
         self._rested_seconds = 0.0
+        self._off_since: float | None = None
+        """Seitdem ist die Maschine aus, ohne dass jemand den Not-Aus gedrückt hat."""
 
     def see(self, view: View) -> None:
         is_pressed = not self._chain.take(view.estop_closed)
         if not view.is_off:
             self.step, self.hint, self._pressed_at, self._rested_seconds = "trip", None, None, 0.0
+            self._off_since = None
         elif self.step == "trip" and is_pressed:
             self.step, self._pressed_at = "measure", view.now
+        elif self.step == "trip" and self._went_off_otherwise(view):
+            # SAFETY: A drive that is switched off with the machine has no power now. Z sank all the
+            # way down, and with the E-stop pressed minutes later she seemed to hold (B-436).
+            self.step, self.hint = "switch_on", _WENT_OFF_OTHERWISE
         if self._pressed_at is None:
             return
         if is_pressed:
@@ -92,6 +104,14 @@ class RestWatch(Watch):
                 f"sinkt vielleicht nur langsam. Bitte noch einmal, mindestens "
                 f"{seconds_text(_RESTS_FOR_SECONDS, digits=0)} lang."
             )
+
+    def _went_off_otherwise(self, view: View) -> bool:
+        """Sage, ob die Maschine aus ist und die Kette geschlossen blieb."""
+        if view.estop_closed and self._off_since is None:
+            self._off_since = view.now
+        elif not view.estop_closed:
+            self._off_since = None
+        return self._off_since is not None and view.now - self._off_since >= _SHOWS_WITHIN_SECONDS
 
     def measure(self, measured_mm: float) -> None:
         if self.step != "measure":
@@ -109,6 +129,12 @@ class RestWatch(Watch):
         self.measured["holds"] = holds
         sunk = "nicht" if holds else f"{decimal_text(measured_mm)} mm"
         self.has_shown(f"In {seconds_text(seconds, digits=0)} ohne Strom {sunk} gesunken.")
+
+
+_WENT_OFF_OTHERWISE: Final = (
+    "Die Maschine ging aus, aber nicht durch den Not-Aus. Vielleicht ist Z dabei schon gesunken. "
+    "Bitte Z wieder in die Mitte stellen, einschalten und erst dann den Not-Aus drücken."
+)
 
 
 # ---- Im Einrichtbetrieb --------------------------------------------------------------------------
@@ -319,6 +345,9 @@ class StopWatch(_StepWatch):
         self._wanted: Final = _SIGNS[item.side]
         self._values: Final = profile.axes[self._axis]
         self._switches: Final[Mapping[str, InputSignal]] = self._values.switches
+        self._inputs_of_others: Final = frozenset(
+            use.signal.input for use in input_uses(profile) if use.axis != self._axis
+        )
         self._reported: frozenset[str] | None = None
         self._went: tuple[float, int] | None = None
         """Wann und in welche Richtung sie zuletzt fuhr."""
@@ -344,9 +373,16 @@ class StopWatch(_StepWatch):
             self._judge(self._hit, now, view)
         elif now - before:
             self._notice_a_report(now - before, view)
-        if self._contradicts is None and self._hit is None and not self._is_going(view):
-            # Nicht früher: Sonst stünde einen Augenblick lang da, sie sei neu hinzustellen.
-            self.step = once_switched_on(view, "drive")
+        elif self._kind not in now and self.hint in (_STANDS_ON_A_LIMIT, _STANDS_ON_IT):
+            self.hint = None
+        if self._contradicts is not None or self._hit is not None or self._is_going(view):
+            return  # Sonst stünde einen Augenblick lang da, sie sei neu hinzustellen.
+        self.step = once_switched_on(view, "drive")
+        if view.homed[self._axis]:
+            # Mit Referenz hält sie am Ende ihres Verfahrwegs an, und der Schalter liegt dahinter.
+            self.step, self.hint = "switch_on", _KNOWS_HER_END
+        elif self.hint == _KNOWS_HER_END:
+            self.hint = None
 
     def _reports_in(self, view: View) -> frozenset[str]:
         # Den Referenzschalter überfährt sie auf dem Weg zum Endschalter. Das zählt hier nicht.
@@ -382,9 +418,22 @@ class StopWatch(_StepWatch):
         self.hint, self._hit = None, _Hit(view.now, self._went[1])
 
     def _judge(self, hit: _Hit, now: frozenset[str], view: View) -> None:
-        """Beim nächsten Blick steht fest, wer sich meldet, und ob die Maschine aus ist."""
+        """Kurz danach steht fest, wer sich meldet, und ob die Maschine von selbst ausging."""
+        if not view.estop_closed:
+            # SAFETY: Then the E-stop has switched her off. Whoever presses it at once, as he is
+            # told, had proven just what did not work. And it may be the E-stop that took the power
+            # from the switch (B-434).
+            self._hit = self._went = None
+            self.hint = (
+                "Der Not-Aus kam dazwischen. Ob sich der Schalter von selbst gemeldet und die "
+                "Maschine abgeschaltet hätte, hat sich so nicht gezeigt. Bitte noch einmal."
+            )
+            return
+        since = view.now - hit.at
+        if since < _SHOWS_WITHIN_SECONDS:
+            return
         if self._kind != "home" and not view.is_off:
-            if view.now - hit.at > _GOES_OFF_WITHIN_SECONDS:
+            if since > _GOES_OFF_WITHIN_SECONDS:
                 # SAFETY: The very thing this is about. Nobody may overlook it.
                 self._hit = self._went = None
                 self.hint = (
@@ -457,18 +506,21 @@ class StopWatch(_StepWatch):
         name, homing = self._axis.upper(), self._values.homing
         if self._kind == "home":
             assert isinstance(homing, SwitchHoming)
-            turned = "plus" if homing.direction == "minus" else "minus"
-            text = f"Achse {name} sucht ihren Referenzschalter künftig nach {turned}."
-            return (Fix(f"axes.{self._axis}.homing.direction", turned, homing.direction, text),)
+            return (turned_round(self._axis, homing),)
         if not {"min", "max"} <= self._switches.keys():
             return ()
         now = {"min": self._switches["max"], "max": self._switches["min"]}
-        home = self._switches.get("home")
+        home, fixes = self._switches.get("home"), []
         if home is not None and isinstance(homing, SwitchHoming):
             at = "min" if homing.direction == "minus" else "max"
             if home.input == self._switches[at].input:
-                now["home"] = now[at]  # Er hängt mit dem Endschalter zusammen, zu dem sie sucht.
-        fixes = []
+                # Er hängt mit dem Endschalter zusammen, zu dem sie sucht, und sitzt jetzt also am
+                # anderen Ende.
+                if self._axis == "z" and now[at].input not in self._inputs_of_others:
+                    # SAFETY: Z has to go up for her reference. The switch up there can be both.
+                    now["home"] = now[at]
+                else:
+                    fixes.append(turned_round(self._axis, homing))
         for kind, signal in now.items():
             was, label = self._switches[kind], _LABELS[kind].format(name)
             path = f"axes.{self._axis}.switches.{kind}"
@@ -488,6 +540,10 @@ _STANDS_ON_A_LIMIT: Final = (
 )
 _STANDS_ON_IT: Final = (
     "Die Achse steht schon auf diesem Schalter. Zuerst ein paar Schritte zurückfahren."
+)
+_KNOWS_HER_END: Final = (
+    "Die Achse hat noch ihre Referenz. Damit hält sie vor dem Schalter an. Bitte die Maschine "
+    "ausschalten und wieder einschalten, dann ist die Referenz weg."
 )
 
 

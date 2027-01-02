@@ -147,6 +147,8 @@ PROOF_INPUTS = "core/commissioning/input_watches.py"
 PROOF_AXES = "core/commissioning/axis_watches.py"
 PROOF_SPINDLE = "core/commissioning/spindle_watch.py"
 PROOF_RECORD = "core/commissioning/record.py"
+PROOF_CORRECTIONS = "core/commissioning/corrections.py"
+AFTER_ESTOP = "core/commissioning/after_estop.py"
 PROOFS = "core/commissioning/proof.py"
 INPUTS = "config/inputs.py"
 PROFILE_TEXT = "config/profile_text.py"
@@ -202,7 +204,7 @@ FIRST_TESTS = {
     PROGRAM_STORE: ("test_program_store.py",),
     APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
-    PROFILE_CHECK: ("test_profile.py",),
+    PROFILE_CHECK: ("test_profile.py", "test_commissioning_corrections.py"),
     CARDS: ("test_profile.py", "test_profile_management.py"),
     MESA_HAL: ("test_mesa_logic.py", "test_mesa_hal.py", "test_z_lock.py"),
     MESA_CARDS: ("test_mesa_hal.py",),
@@ -280,14 +282,18 @@ FIRST_TESTS = {
     SETUP_COMMANDS: ("test_setup_commands.py", "test_commissioning.py"),
     PROOF_ITEMS: ("test_commissioning.py", "test_commissioning_axes.py"),
     PROOF_WATCH: ("test_commissioning.py", "test_commissioning_axes.py"),
-    PROOF_INPUTS: ("test_commissioning.py",),
-    PROOF_AXES: ("test_commissioning_axes.py",),
+    PROOF_INPUTS: ("test_commissioning.py", "test_commissioning_hands.py"),
+    PROOF_AXES: ("test_commissioning_axes.py", "test_commissioning_corrections.py"),
     PROOF_SPINDLE: ("test_commissioning_axes.py",),
     PROOF_RECORD: (
         "test_commissioning.py",
+        "test_commissioning_hands.py",
+        "test_commissioning_corrections.py",
         "test_commissioning_axes.py",
         "test_setup_commands.py",
     ),
+    PROOF_CORRECTIONS: ("test_commissioning_corrections.py", "test_commissioning.py"),
+    AFTER_ESTOP: ("test_commissioning_hands.py",),
     PROOFS: ("test_machine_notes.py", "test_commissioning.py", "test_setup_commands.py"),
     INPUTS: ("test_profile.py", "test_commissioning.py"),
     PROFILE_TEXT: ("test_profile_text.py", "test_profile_edit.py"),
@@ -7189,7 +7195,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein doppelt belegter Eingang wird akzeptiert",
         PROFILE_CHECK,
-        "        elif len(uses) > 1 and not _may_share(profile, uses):\n",
+        "        elif not may_share(profile, uses):\n",
         "        elif False:\n",
     ),
     Mutation(
@@ -11645,8 +11651,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Öffner und Schließer an einem Eingang fallen nicht auf",
         PROFILE_CHECK,
-        "        if len({use.signal.contact for use in uses}) > 1:\n",
-        "        if False:\n",
+        "        if not _agree_on_the_contact(uses):\n            yield",
+        "        if False:\n            yield",
     ),
     Mutation(
         "Not-Aus und Endschalter dürfen sich einen Eingang teilen",
@@ -16586,12 +16592,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Wird mitten im Prüfen der Schalter eingeschaltet, geht es einfach weiter",
         PROOF_RECORD,
-        "        if run.page in _WITHOUT_POWER and is_ready and not view.is_off:\n",
+        "        if run.page in _WITHOUT_POWER and not view.is_off:\n",
         "        if False:\n",
     ),
     Mutation(
         "Ein Schalter, der am Ende der Seite ausgelöst bleibt, fällt nicht auf",
         PROOF_RECORD,
+        "        if run.watch is None and view is not None:\n"
         "            self._look_once_more(run.page, view)\n",
         "",
     ),
@@ -16605,20 +16612,20 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ist das Gerät weg, prüft der Service allein weiter",
         PROOF_RECORD,
-        "        if self._run is not None and self._run.client == client:\n",
-        "        if False:\n",
+        "        if run is None or run.client != client:\n            return\n",
+        "        if True:\n            return\n",
     ),
     Mutation(
         "Der Abbau irgendeiner Verbindung bricht die Prüfung ab",
         PROOF_RECORD,
-        "        if self._run is not None and self._run.client == client:\n",
-        "        if self._run is not None:\n",
+        "        if run is None or run.client != client:\n            return\n",
+        "        if run is None:\n            return\n",
     ),
     Mutation(
         "Jede Antwort zählt für den Punkt, der gerade dran ist",
         PROOF_RECORD,
-        "        if run is None or run.watch.proof != proof_id:\n",
-        "        if run is None:\n",
+        "watch is None or watch.proof != proof_id or run.pause",
+        "watch is None or run.pause",
     ),
     Mutation(
         "Übergehen lässt sich alles, auch der Not-Aus",
@@ -16641,8 +16648,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Karte muss jemand von Hand nachweisen",
         PROOF_RECORD,
-        '            if "card" in self._items and self._state("card") != "proven":\n',
-        "            if False:\n",
+        '        if "card" in self._items and self._state("card") != "proven":\n',
+        "        if False:\n",
     ),
     Mutation(
         "Der Not-Aus fehlt in der Inbetriebnahme",
@@ -17078,13 +17085,13 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Während die Maschine einschaltet, darf jemand an die Drähte",
         SETUP_COMMANDS,
-        "if self._switching_on or self._control.read_state().occupied:",
-        "if self._control.read_state().occupied:",
+        "if self._switching_on or (view is not None and view.moving is not None):",
+        "if view is not None and view.moving is not None:",
     ),
     Mutation(
         "Während eine Achse noch fährt, beginnt schon der nächste Nachweis",
         SETUP_COMMANDS,
-        "if self._switching_on or self._control.read_state().occupied:",
+        "if self._switching_on or (view is not None and view.moving is not None):",
         "if self._switching_on:",
     ),
     Mutation(
@@ -17101,10 +17108,9 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Ein zweites Gerät beendet, was das erste prüft",
-        SETUP_COMMANDS,
-        "                self.proofs.require_same_device(client_id)\n"
-        "                self.proofs.end()\n",
-        "                self.proofs.end()\n",
+        PROOF_RECORD,
+        "        if run.client is not None:\n            self.require_same_device(client)\n",
+        "",
     ),
     Mutation(
         "Die Nummer von der Taste kommt beim Nachweis nicht an",
@@ -17176,8 +17182,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "X und Y fahren zu ihren Enden, bevor Z oben ist",
         PROOF_ITEMS,
-        "        return number, AXES.index(axis)\n",
-        "        return -number, AXES.index(axis)\n",
+        '        return axis != "z", number, AXES.index(axis)\n',
+        '        return axis == "z", number, AXES.index(axis)\n',
     ),
     Mutation(
         "Z steht nach der Fahrt auf ihre Schalter unten",
@@ -17272,8 +17278,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Schritt gleich nach dem Beginn fehlt im Maßstab",
         PROOF_RECORD,
-        "        watch.see(view)\n        if proof_id is not None:\n",
-        "        if proof_id is not None:\n",
+        "            watch.see(view)\n        if proof_id is not None:\n",
+        "            pass\n        if proof_id is not None:\n",
     ),
     Mutation(
         "Im Protokoll fehlt, wer etwas nachgewiesen hat",
@@ -17345,8 +17351,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Berichtigung bleibt stehen, auch wenn das Profil schon anders lautet",
         PROOF_RECORD,
-        "if proof_id in self._items and self._items[proof_id].basis == correction.basis",
-        "if proof_id in self._items",
+        "            and self._items[proof_id].basis == correction.basis\n"
+        "            and still_fits(self._profile, correction)\n",
+        "",
     ),
     Mutation(
         "Nachgewiesen und trotzdem noch zu berichtigen",
@@ -17366,8 +17373,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein anderes Gerät antwortet für den, der gerade prüft",
         PROOF_RECORD,
-        "        if run is not None and run.client != client:\n",
-        "        if False:\n",
+        "        if run is None or run.client == client:\n            return\n",
+        "        if True:\n            return\n",
     ),
     Mutation(
         "Auch auf den anderen Seiten sperrt eine Prüfung das Einschalten",
@@ -17468,10 +17475,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein Öffner lässt sich als Schließer eintragen, obwohl er richtig gemeldet hat",
         PROOF_INPUTS,
-        '        if self.step != "answer":\n'
-        "            raise NotAskedError(\n"
-        '                "Umgekehrt',
-        '        if False:\n            raise NotAskedError(\n                "Umgekehrt',
+        '        if self.step != "answer" or reports is None:\n',
+        "        if reports is None:\n",
     ),
     Mutation(
         "Zwei Schalter zugleich zählen als der verlangte",
@@ -17509,14 +17514,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein zu lang gehaltener Schalter weist gleich den nächsten nach",
         PROOF_INPUTS,
-        '        self.step = "clear"\n        self.is_done = number not in reports.now\n',
-        '        self.step = "clear"\n        self.is_done = True\n',
+        "        if self._found_at not in reports.now:\n            self.is_wrong(*self._found)\n",
+        "        if True:\n            self.is_wrong(*self._found)\n",
     ),
     Mutation(
         "Wer den falschen Schalter loslässt, kommt trotzdem nicht weiter",
         PROOF_INPUTS,
-        "        self.is_done = self._found_at not in reports.now\n        return True\n",
-        "        self.is_done = False\n        return True\n",
+        "        if self._found_at not in reports.now:\n            self.is_wrong(*self._found)\n",
+        "        if False:\n            self.is_wrong(*self._found)\n",
     ),
     Mutation(
         "Beim Not-Aus genügt ein Druck, den Draht zieht niemand ab",
@@ -17543,14 +17548,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Läuft ein Antrieb nach dem Not-Aus wieder an, gilt das als Meldung",
         PROOF_INPUTS,
-        "            if self._only_when_opening and flows:\n",
+        "            if lasts and self._only_when_opening and flows:\n",
         "            if False:\n",
     ),
     Mutation(
         "Nach dem Umklemmen des Not-Aus ist das neue Profil ungültig",
-        PROOF_INPUTS,
-        "        for use in self._uses.get(number, ()):\n",
-        "        for use in ():\n",
+        PROOF_CORRECTIONS,
+        "    known = (*known, *_making_room(profile, known))\n",
+        "",
     ),
     Mutation(
         "Dass eine freie Klemme auf den Not-Aus reagiert, sagt niemand",
@@ -17710,7 +17715,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Geht die Maschine am Endschalter nicht aus, sagt es niemand",
         PROOF_AXES,
-        "            if view.now - hit.at > _GOES_OFF_WITHIN_SECONDS:\n",
+        "            if since > _GOES_OFF_WITHIN_SECONDS:\n",
         "            if False:\n",
     ),
     Mutation(
@@ -17722,14 +17727,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nach der Fahrt auf den Schalter blitzt ein Auftrag auf, der nicht stimmt",
         PROOF_AXES,
-        "self._hit is None and not self._is_going(view):",
-        "self._hit is None:",
+        "if self._contradicts is not None or self._hit is not None or self._is_going(view):",
+        "if self._contradicts is not None or self._hit is not None:",
     ),
     Mutation(
         "Solange noch nicht feststeht, wer sich gemeldet hat, ist die Achse neu hinzustellen",
         PROOF_AXES,
-        "self._contradicts is None and self._hit is None and not self._is_going(view):",
-        "self._contradicts is None:",
+        "if self._contradicts is not None or self._hit is not None or self._is_going(view):",
+        "if self._contradicts is not None:",
     ),
     Mutation(
         "Der Schalter am falschen Ende gilt als richtig",
@@ -17862,6 +17867,441 @@ FAULTS: tuple[Mutation, ...] = (
         PROFILE_CHECK,
         "    yield from _parking_warnings(profile)\n",
         "",
+    ),
+    Mutation(
+        "Nach dem letzten Schalter ist die Maschine sofort wieder frei",
+        PROOF_RECORD,
+        "            run.watch = None\n        else:\n            self._run = None\n",
+        "            self._run = None\n        else:\n            self._run = None\n",
+    ),
+    Mutation(
+        "Geht ein Tablet schlafen, ist die Maschine wieder frei",
+        PROOF_RECORD,
+        "        if run.page in _WITHOUT_POWER:\n"
+        "            run.client = None\n"
+        "        else:\n"
+        "            self._run = None\n",
+        "        self._run = None\n",
+    ),
+    Mutation(
+        "Ist das Gerät weg, bleibt die Prüfung auch dort stehen, wo etwas fährt",
+        PROOF_RECORD,
+        "        if run.page in _WITHOUT_POWER:\n"
+        "            run.client = None\n"
+        "        else:\n"
+        "            self._run = None\n",
+        "        run.client = None\n",
+    ),
+    Mutation(
+        "Was verlangt ist, zählt auch, wenn es niemand mehr liest",
+        PROOF_RECORD,
+        "        if run is None or run.client is None:\n"
+        "            return\n"
+        "        if run.page in _WITHOUT_POWER and not view.is_off:\n",
+        "        if run is None:\n"
+        "            return\n"
+        "        if run.page in _WITHOUT_POWER and not view.is_off:\n",
+    ),
+    Mutation(
+        "Der Bildschirm verschweigt, dass das andere Gerät weg ist",
+        PROOF_RECORD,
+        '        if self.client is None:\n            return "abandoned"\n',
+        "",
+    ),
+    Mutation(
+        "Wer sein Gerät verloren hat, bekommt die Maschine nie wieder frei",
+        PROOF_RECORD,
+        "        if run.client is not None:\n            self.require_same_device(client)\n",
+        "        self.require_same_device(client)\n",
+    ),
+    Mutation(
+        "Nach einem Neustart der Steuerung weiß niemand mehr, wer in die Maschine fasst",
+        SETUP_COMMANDS,
+        "        self.proofs.go_on_from(previous.proofs)\n",
+        "        del previous\n",
+    ),
+    Mutation(
+        "Ein Neustart der Steuerung löst die Sperre",
+        APP,
+        "        self._session.commands.setup.go_on_from(previous.commands.setup)\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Neustart fährt eine Prüfung weiter, die niemand mehr sieht",
+        PROOF_RECORD,
+        "        if run is not None and run.page in _WITHOUT_POWER:\n"
+        "            self._run = _Run(run.page, run.by, run.client, None)\n",
+        "        if run is not None:\n"
+        "            self._run = _Run(run.page, run.by, run.client, None)\n",
+    ),
+    Mutation(
+        "Nach einem Neustart gehört die Prüfung niemandem mehr",
+        PROOF_RECORD,
+        "            self._run = _Run(run.page, run.by, run.client, None)\n",
+        "            self._run = _Run(run.page, run.by, None, None)\n",
+    ),
+    Mutation(
+        "Während jemand Drähte abzieht, wechselt das Profil",
+        APP,
+        '            self._session.commands.setup.proofs.require_nobody_inside("Ein Profil zu '
+        'aktivieren")\n',
+        "            pass\n",
+    ),
+    Mutation(
+        "Ein Not-Aus dazwischen weist Drähte nach",
+        PROOF_RECORD,
+        "            if pause is not None:\n"
+        "                return\n"
+        "        if run.watch is None:\n",
+        "        if run.watch is None:\n",
+    ),
+    Mutation(
+        "Nach einem Not-Aus zählt, was davor zu sehen war",
+        PROOF_RECORD,
+        "            elif pause is None and was_paused:\n                run.watch.start_again()\n",
+        "",
+    ),
+    Mutation(
+        "Bei gedrücktem Not-Aus begonnen, gilt das als Ruhe",
+        PROOF_RECORD,
+        "        pause = self._after_estop.take(view) if page in _WITH_THE_ESTOP_RELEASED else "
+        "None\n"
+        "        if pause is None:\n",
+        "        pause = None\n        if pause is None:\n",
+    ),
+    Mutation(
+        "Auch auf der Seite Not-Aus ist er zuerst zu entriegeln",
+        PROOF_RECORD,
+        '_WITH_THE_ESTOP_RELEASED: Final = frozenset[Page]({"switches", "probes"})',
+        '_WITH_THE_ESTOP_RELEASED: Final = frozenset[Page]({"estop", "switches", "probes"})',
+    ),
+    Mutation(
+        "Solange nichts zählt, nimmt der Service trotzdem eine Antwort",
+        PROOF_RECORD,
+        "watch.proof != proof_id or run.pause is not None:",
+        "watch.proof != proof_id:",
+    ),
+    Mutation(
+        "Solange nichts zählt, steht auf dem Bildschirm, was davor war",
+        PROOF_RECORD,
+        "        seen = watch if run.pause is None and run.client is not None else None\n",
+        "        seen = watch\n",
+    ),
+    Mutation(
+        "Gleich nach dem Entriegeln zählt schon wieder alles",
+        AFTER_ESTOP,
+        "        if self._is_over:\n            return None\n        if self._closed_at is None:\n",
+        "        if True:\n            return None\n        if self._closed_at is None:\n",
+    ),
+    Mutation(
+        "Ein gedrückter Not-Aus hält nichts auf",
+        AFTER_ESTOP,
+        "        if not view.estop_closed:\n"
+        "            self.begin()\n"
+        '            return "release_estop"\n',
+        "",
+    ),
+    Mutation(
+        "Nach dem Not-Aus wartet niemand, bis die Antriebe laufen",
+        AFTER_ESTOP,
+        "_STARTS_WITHIN_SECONDS: Final = 3.0",
+        "_STARTS_WITHIN_SECONDS: Final = 0.0",
+    ),
+    Mutation(
+        "Auf einen langsamen Antrieb wartet niemand",
+        AFTER_ESTOP,
+        "            _WAITS_NO_LONGER_THAN_SECONDS if has_fault else _STARTS_WITHIN_SECONDS\n",
+        "            _STARTS_WITHIN_SECONDS\n",
+    ),
+    Mutation(
+        "Auf einen Antrieb mit Störung wartet der Service für immer",
+        AFTER_ESTOP,
+        "_WAITS_NO_LONGER_THAN_SECONDS: Final = 10.0",
+        "_WAITS_NO_LONGER_THAN_SECONDS: Final = 1.0e9",
+    ),
+    Mutation(
+        "Auch wenn sich noch etwas ändert, geht es nach dem Not-Aus weiter",
+        AFTER_ESTOP,
+        "        self._is_over = is_quiet and is_long_enough\n",
+        "        self._is_over = is_long_enough\n",
+    ),
+    Mutation(
+        "Nach einem Ausfall der Steuerung zählen ihre Platzhalter",
+        PROOF_RECORD,
+        '        if status["link"]["linuxcnc"] != "connected":\n'
+        "            self._go_on_without_the_control(view)\n"
+        "            return\n",
+        "",
+    ),
+    Mutation(
+        "Nach einem Ausfall der Steuerung geht es sofort weiter",
+        PROOF_RECORD,
+        "        self._after_estop.begin()\n        run = self._run\n",
+        "        run = self._run\n",
+    ),
+    Mutation(
+        "Fällt die Steuerung aus, fährt die Prüfung der Achsen danach weiter",
+        PROOF_RECORD,
+        "        if run.page not in _WITHOUT_POWER:\n"
+        "            self._run = None\n"
+        "        elif isinstance",
+        "        if False:\n            self._run = None\n        elif isinstance",
+    ),
+    Mutation(
+        "Hält er ihn wieder, heißt es noch, er melde sich nicht",
+        PROOF_INPUTS,
+        '        if self.step == "answer":\n'
+        "            self.hint = _what_it_does_now(self._use.kind, is_tripped=is_tripped)\n",
+        "",
+    ),
+    Mutation(
+        "Gleich nach einem Wechsel zählt die Antwort auf die Frage davor",
+        PROOF_INPUTS,
+        "        if reports.lasts_for < _SETTLES_AFTER_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Die Berichtigung zählt schon, bevor er losgelassen hat",
+        PROOF_INPUTS,
+        "        self._found_at, self._found = number, tuple(fixes)\n",
+        "        self._found_at, self._found = number, tuple(fixes)\n"
+        "        self.wrong[self.item.id] = self._found\n",
+    ),
+    Mutation(
+        "Wer umgekehrt antwortet und noch hält, bekommt gleich den nächsten",
+        PROOF_INPUTS,
+        "        self._knows(self._mine, fixes, reports)\n",
+        "        self.is_wrong(*fixes)\n",
+    ),
+    Mutation(
+        "Kommt er nicht in Ruhe, sagt niemand, warum",
+        PROOF_INPUTS,
+        "            self.hint = self._still_reports\n",
+        "            self.hint = None\n",
+    ),
+    Mutation(
+        "Von zweien an einem Eingang wird nur einer umgekehrt",
+        PROOF_INPUTS,
+        "        fixes = (_other_contact(use, contact) for use in self._together)\n",
+        "        fixes = (_other_contact(self._use, contact),)\n",
+    ),
+    Mutation(
+        "Ein Antrieb ist verkehrt angeschlossen, und der Bildschirm redet von einem Finger",
+        PROOF_INPUTS,
+        "def _what_it_does_now(kind: str, *, is_tripped: bool) -> str:\n",
+        'def _what_it_does_now(kind: str, *, is_tripped: bool) -> str:\n    kind = "limit"\n',
+    ),
+    Mutation(
+        "Läuft ein Antrieb lange nicht an, ist von einem Finger die Rede",
+        PROOF_INPUTS,
+        "        self._still_reports = _still_not_at_rest(self._use.kind)\n",
+        '        self._still_reports = _still_not_at_rest("limit")\n',
+    ),
+    Mutation(
+        "Zuckt gerade ein Signal, beginnt es trotzdem von vorn",
+        PROOF_INPUTS,
+        "        rests = self.lasts_for >= _SETTLES_AFTER_SECONDS and self.now == seen\n",
+        "        rests = self.lasts_for >= _SETTLES_AFTER_SECONDS\n",
+    ),
+    Mutation(
+        "Am Ende der Seite sagt niemand, was sich noch meldet",
+        PROOF_RECORD,
+        "                run.hint = self._what_still_reports(run.page, view)\n",
+        "                run.hint = None\n",
+    ),
+    Mutation(
+        "Ein Not-Aus am Ende der Seite löscht Nachweise",
+        PROOF_RECORD,
+        "        if page not in _WITH_THE_ESTOP_RELEASED or self._after_estop.take(view) is not "
+        "None:\n",
+        "        if page not in _WITH_THE_ESTOP_RELEASED:\n",
+    ),
+    Mutation(
+        "Eine Berichtigung, die nicht zur Ruhe passt, bleibt",
+        PROOF_RECORD,
+        "            elif any(proof_id == item.id for proof_id, _ in fixes):\n"
+        "                signal = signals[use.path]\n",
+        "            elif False:\n                signal = signals[use.path]\n",
+    ),
+    Mutation(
+        "Verglichen wird mit dem alten Kontakt",
+        PROOF_RECORD,
+        "                signal = signals[use.path]\n",
+        "                signal = use.signal\n",
+    ),
+    Mutation(
+        "Eine überholte Berichtigung hält die ganze Inbetriebnahme an",
+        PROOF_RECORD,
+        "            and still_fits(self._profile, correction)\n",
+        "",
+    ),
+    Mutation(
+        "Steht dort inzwischen etwas anderes, wird es trotzdem berichtigt",
+        PROOF_CORRECTIONS,
+        "    return all(_value_at(profile, _place_of(fix.path)) == fix.before for fix in "
+        "correction.fixes)\n",
+        "    return all(_value_at(profile, _place_of(fix.path)) is not None for fix in "
+        "correction.fixes)\n",
+    ),
+    Mutation(
+        "Läuft sie doch verkehrt herum, bleiben ihre Enden vertauscht",
+        PROOF_RECORD,
+        '        if item.id.startswith("direction."):\n',
+        "        if False:\n",
+    ),
+    Mutation(
+        "Läuft eine Achse verkehrt herum, fallen die Enden aller weg",
+        PROOF_RECORD,
+        'if one.startswith(f"stop.{item.axis}.")]:',
+        'if one.startswith("stop.")]:',
+    ),
+    Mutation(
+        "Was Platz machen muss, kommt an eine Klemme, die schon vergeben ist",
+        PROOF_CORRECTIONS,
+        "        free = next((place for place in left if place not in taken), None)\n",
+        "        free = next(iter(left), None)\n",
+    ),
+    Mutation(
+        "Auch wer sich einen Eingang teilen darf, muss weichen",
+        PROOF_CORRECTIONS,
+        "        if not came or not stayed or may_share(after, here):\n",
+        "        if not came or not stayed:\n",
+    ),
+    Mutation(
+        "Für zwei, die Platz machen, bleibt dieselbe Klemme",
+        PROOF_CORRECTIONS,
+        "        taken.add(int(free))\n",
+        "",
+    ),
+    Mutation(
+        "Sitzt der Referenzschalter am anderen Ende, sucht sie ihn trotzdem wie bisher",
+        PROOF_CORRECTIONS,
+        "        if cause is not None and is_sure and ends and _END_OF[axis.homing.direction] "
+        "not in ends:\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Wo der Referenzschalter hängt, gilt als sicher, bevor ihn jemand gedrückt hat",
+        PROOF_CORRECTIONS,
+        '        is_sure = f"{path}home" in shown or f"{path}home{_TERMINAL}" in causes\n',
+        "        is_sure = True\n",
+    ),
+    Mutation(
+        "Dass der Referenzschalter sich gezeigt hat, zählt nicht",
+        PROOF_RECORD,
+        'if item.use is not None and not _is_a_wire(item) and self._state(item.id) == "proven"',
+        "if False",
+    ),
+    Mutation(
+        "Ist kein Platz mehr frei, ist der Entwurf ungültig",
+        PROOF_CORRECTIONS,
+        "    return (*known, *_turning_searches_round(profile, known, everywhere))\n",
+        "    return tuple(known)\n",
+    ),
+    Mutation(
+        "Gleicher Eingang, anderer Kontakt: Beide bleiben",
+        PROFILE_CHECK,
+        "    if not _agree_on_the_contact(uses):\n        return False\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Tausch der Enden sucht Z nach unten",
+        PROOF_AXES,
+        '                if self._axis == "z" and now[at].input not in self._inputs_of_others:\n',
+        "                if False:\n",
+    ),
+    Mutation(
+        "Nach dem Tausch hängt die Referenz von Z an einer anderen Achse",
+        PROOF_AXES,
+        '                if self._axis == "z" and now[at].input not in self._inputs_of_others:\n',
+        '                if self._axis == "z":\n',
+    ),
+    Mutation(
+        "Nach dem Tausch zieht auch der Referenzschalter von X um",
+        PROOF_AXES,
+        '                if self._axis == "z" and now[at].input not in self._inputs_of_others:\n',
+        "                if now[at].input not in self._inputs_of_others:\n",
+    ),
+    Mutation(
+        "Ohne Referenzschalter fährt Z zuletzt an ihre Enden",
+        PROOF_ITEMS,
+        '        return axis != "z", number, AXES.index(axis)\n',
+        "        return False, number, AXES.index(axis)\n",
+    ),
+    Mutation(
+        "Ein Not-Aus weist den Endschalter nach",
+        PROOF_AXES,
+        "        if not view.estop_closed:\n            # SAFETY: Then the E-stop has",
+        "        if False:\n            # SAFETY: Then the E-stop has",
+    ),
+    Mutation(
+        "Geht die Maschine erst nach zwei Sekunden aus, war es trotzdem der Endschalter",
+        PROOF_AXES,
+        "_GOES_OFF_WITHIN_SECONDS: Final = 0.5",
+        "_GOES_OFF_WITHIN_SECONDS: Final = 2.0",
+    ),
+    Mutation(
+        "Wer den Strom genommen hat, wartet niemand ab",
+        PROOF_AXES,
+        "        if since < _SHOWS_WITHIN_SECONDS:\n            return\n",
+        "",
+    ),
+    Mutation(
+        "Dass die Achse auf dem Schalter steht, heißt es noch, wenn sie längst frei ist",
+        PROOF_AXES,
+        "        elif self._kind not in now and self.hint in (_STANDS_ON_A_LIMIT, "
+        "_STANDS_ON_IT):\n"
+        "            self.hint = None\n",
+        "",
+    ),
+    Mutation(
+        "Mit Referenz soll sie auf einen Schalter fahren, den sie nie erreicht",
+        PROOF_AXES,
+        "        if view.homed[self._axis]:\n            # Mit Referenz",
+        "        if False:\n            # Mit Referenz",
+    ),
+    Mutation(
+        "Ohne Referenz heißt es noch, sie habe eine",
+        PROOF_AXES,
+        "        elif self.hint == _KNOWS_HER_END:\n            self.hint = None\n",
+        "",
+    ),
+    Mutation(
+        "Ausgeschaltet statt Not-Aus gedrückt: Z hält scheinbar",
+        PROOF_AXES,
+        '        elif self.step == "trip" and self._went_off_otherwise(view):\n',
+        "        elif False:\n",
+    ),
+    Mutation(
+        "Kommt der Not-Aus einen Blick später an, ist Z neu hinzustellen",
+        PROOF_AXES,
+        "        return self._off_since is not None and view.now - self._off_since >= "
+        "_SHOWS_WITHIN_SECONDS\n",
+        "        return self._off_since is not None\n",
+    ),
+    Mutation(
+        "Beim zweiten Mal zählt noch, dass die Maschine vorhin aus war",
+        PROOF_AXES,
+        '            self._off_since = None\n        elif self.step == "trip" and is_pressed:\n',
+        '        elif self.step == "trip" and is_pressed:\n',
+    ),
+    Mutation(
+        "Vom Endschalter weg geht es tiefer hinein, obwohl es schon bekannt ist",
+        SETUP_COMMANDS,
+        '                self.proofs.require_a_way_off(cast(AxisName, params["axis"]))\n',
+        "",
+    ),
+    Mutation(
+        "Nur vertauschte Enden sperren den falschen Weg, eine verkehrte Drehrichtung nicht",
+        PROOF_RECORD,
+        '        known = (f"direction.{axis}", f"stop.{axis}.min", f"stop.{axis}.max")\n',
+        '        known = (f"stop.{axis}.min", f"stop.{axis}.max")\n',
+    ),
+    Mutation(
+        "Dass die Enden vertauscht sind, hält niemanden auf",
+        PROOF_RECORD,
+        '        known = (f"direction.{axis}", f"stop.{axis}.min", f"stop.{axis}.max")\n',
+        '        known = (f"direction.{axis}",)\n',
     ),
 )
 

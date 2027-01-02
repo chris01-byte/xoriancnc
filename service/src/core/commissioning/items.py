@@ -5,14 +5,13 @@ Reine Rechnung auf dem Profil. Was darin nicht vorkommt, fehlt auch hier.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass, field, replace
-from typing import Any, Final, Literal
+from collections.abc import Iterator, Mapping
+from dataclasses import asdict, dataclass, field
+from typing import Final, Literal
 
 from config.inputs import InputUse, input_uses, uses_by_input
 from config.profile import MachineProfile, StepDirDrive, SwitchHoming
 from config.profile_check import STEP_RATE_RESERVE
-from core.commissioning.proof import Fix
 from core.state_machine import AXES, AxisName
 from core.texts import decimal_text
 
@@ -91,23 +90,6 @@ def items_of(profile: MachineProfile) -> tuple[Item, ...]:
         *_of_the_spindle(profile),
     ]
     return tuple(sorted(found, key=lambda item: PAGES.index(item.page)))
-
-
-def corrected(profile: MachineProfile, fixes: Iterable[Fix]) -> MachineProfile:
-    """Nenne das Profil so, wie es mit diesen Berichtigungen lautet. Ob es gilt, prüft hier niemand.
-
-    Im Profil steht die Rückmeldung des Not-Aus unter ``safety``, hier nicht.
-    """
-    for fix in fixes:
-        profile = _changed(profile, fix.path.removeprefix("safety.").split("."), fix.value)
-    return profile
-
-
-def _changed(node: Any, path: list[str], value: object) -> Any:
-    name, *rest = path
-    if isinstance(node, Mapping):
-        return {**node, name: _changed(node[name], rest, value) if rest else value}
-    return replace(node, **{name: _changed(getattr(node, name), rest, value) if rest else value})
 
 
 def _of_the_card(profile: MachineProfile) -> Iterator[Item]:
@@ -237,14 +219,15 @@ def _steps(profile: MachineProfile, axis: AxisName) -> dict[str, object]:
 def _of_the_ends(profile: MachineProfile) -> Iterator[Item]:
     """Nenne zuerst jeden Schalter, auf den eine Achse fahren soll, dann jede Referenz.
 
-    SAFETY: In the order in which the axes search their references, and that is Z first. X and Y
-    would else go to their ends while the tool still hangs down (B-409).
+    SAFETY: In the order in which the axes search their references, but Z always first, even if she
+    has no switch for it. X and Y would else go to their ends while the tool still hangs down
+    (B-409, B-449).
     """
 
-    def turn(axis: AxisName) -> tuple[int, int]:
+    def turn(axis: AxisName) -> tuple[bool, int, int]:
         homing = profile.axes[axis].homing
         number = homing.sequence if isinstance(homing, SwitchHoming) else len(AXES)
-        return number, AXES.index(axis)
+        return axis != "z", number, AXES.index(axis)
 
     for axis in sorted(AXES, key=turn):
         yield from _of_her_switches(profile, axis)

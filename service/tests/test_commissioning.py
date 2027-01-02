@@ -234,14 +234,14 @@ def test_only_the_device_that_began_goes_on(mill: Mill) -> None:
         lambda: mill.answer("switch.x.min", "this_switch", client="b"),
         lambda: commissioning.skip("fault.x", "CB", "eilig", "b", mill.view),
         lambda: commissioning.discard("switch.x.min", "b"),
-        lambda: commissioning.require_same_device("b"),
+        lambda: mill.finish(client="b"),
     )
     for other in others:
         reason, message = _refusal(other)
         assert reason == "busy" and "an einem anderen Gerät" in message
     assert mill.fixes == {} and (mill.running or {})["proof"] == "switch.x.min"
 
-    commissioning.end()
+    mill.finish()
     mill.begin("switches", client="b")
     assert mill.running is not None
 
@@ -272,6 +272,8 @@ def test_the_cable_is_proven_by_the_failure(mill: Mill) -> None:
     mill.look()
 
     assert mill.state("cable") == "proven" and mill.pages["card"] == "done"
+    assert mill.step == "done"
+    mill.finish()
     assert mill.running is None
 
 
@@ -368,10 +370,10 @@ def test_an_estop_at_another_terminal_shows_by_its_wire(
     mill.look(7)
     assert (mill.running or {})["other_terminal"] == number
     mill.answer("estop", "this_switch")
-    assert (mill.running or {})["step"] == "reconnect"
+    assert (mill.running or {})["step"] == "reconnect" and mill.fixes == {}
     mill.current[number] = True
     mill.look()
-    assert mill.running is None and mill.state("estop") == "open"
+    assert mill.step == "done" and mill.state("estop") == "open"
 
     fixes = {"safety.estop_feedback.input": number}
     for use in uses.get(number, []):
@@ -502,7 +504,6 @@ def test_a_switch_held_too_long_does_not_count_as_the_next_one(tmp_path: Path) -
     assert (mill.running or {})["other_terminal"] == 7
     mill.answer("switch.y.home", "this_switch")
 
-    assert mill.fixes == {"axes.y.switches.home.input": 7}
     running = mill.running or {}
     assert (running["proof"], running["step"], running["tripped"]) == (
         "switch.y.home",
@@ -515,6 +516,8 @@ def test_a_switch_held_too_long_does_not_count_as_the_next_one(tmp_path: Path) -
     running = mill.running or {}
     assert (running["proof"], running["step"]) == ("fault.y", "trip")
     assert mill.state("fault.y") == "open"
+    # Was an 7 vermutlich hängt, macht dem Gefundenen Platz, bis es selbst gefragt ist.
+    assert mill.fixes == {"axes.y.switches.home.input": 7, "axes.y.drive.fault.input": 8}
 
 
 def test_another_switch_does_not_count(mill: Mill) -> None:
@@ -589,7 +592,7 @@ def test_when_one_of_two_stays_it_begins_anew(mill: Mill, stays: str) -> None:
 
     if stays == "x-min":
         # SAFETY: So wie er jetzt steht, könnte er auch verkehrt herum angeschlossen sein.
-        assert (mill.running or {})["step"] == "clear" and "meldet sich schon" in mill.hint()
+        assert (mill.running or {})["step"] == "already" and "meldet sich schon" in mill.hint()
         mill.pressed.clear()
         mill.look(8)
         assert ((mill.running or {})["step"], mill.state("switch.x.min")) == ("answer", "open")
@@ -652,7 +655,7 @@ def test_a_switch_at_a_free_terminal_is_found(
     if nothing_at_its_own:
         mill.broken.add(1)
     _at_switches(mill)
-    assert (mill.running or {})["step"] == ("clear" if nothing_at_its_own else "trip")
+    assert (mill.running or {})["step"] == ("already" if nothing_at_its_own else "trip")
     if nothing_at_its_own:
         assert "an einer anderen Klemme" in mill.hint()
 
@@ -664,16 +667,17 @@ def test_a_switch_at_a_free_terminal_is_found(
     wanted: dict[str, object] = {"axes.x.switches.min.input": 24}
     if contact is not None:
         wanted["axes.x.switches.min.contact"] = contact
-    assert mill.fixes == wanted
     assert (mill.running or {})["proof"] == "switch.x.min", "Jemand hält ihn noch."
     mill.current[24] = at_rest
     mill.look()
     assert (mill.running or {})["proof"] == "switch.x.max"
+    assert mill.fixes == wanted
 
 
 def test_nobody_confirms_a_signal_that_never_came(mill: Mill) -> None:
     """# SAFETY: Ein Häkchen beweist nichts."""
     _at_switches(mill)
+    mill.look(10)
 
     for answer in ("this_switch", "inverted", "compared", "as_shown"):
         reason, _ = _refusal(lambda answer=answer: mill.answer("switch.x.min", answer, terminal=1))
@@ -689,7 +693,7 @@ def test_a_switch_the_wrong_way_round_never_passes(tmp_path: Path) -> None:
     # Im Profil steht ein Öffner, angeschlossen ist ein Schließer.
     mill.current[1] = False
     _at_switches(mill)
-    assert ((mill.running or {})["step"], (mill.running or {})["tripped"]) == ("clear", True)
+    assert ((mill.running or {})["step"], (mill.running or {})["tripped"]) == ("already", True)
     assert "falsche Kontaktart" in (mill.running or {})["hint"]
 
     assert _refusal(lambda: mill.answer("switch.x.min", "inverted"))[0], "Noch drückt niemand."
@@ -700,7 +704,9 @@ def test_a_switch_the_wrong_way_round_never_passes(tmp_path: Path) -> None:
     mill.current[1] = False  # losgelassen
     mill.look(4)
     assert mill.state("switch.x.min") == "open"
+    assert "gerade erst geändert" in _refusal(lambda: mill.answer("switch.x.min", "inverted"))[1]
 
+    mill.look(4)
     mill.answer("switch.x.min", "inverted")
     assert mill.fixes == {"axes.x.switches.min.contact": "normally_open"}
     assert (mill.running or {})["proof"] == "switch.x.max"
@@ -734,8 +740,11 @@ def test_a_switch_that_stays_tripped_is_found_at_the_end(mill: Mill, is_checking
     if is_checking:
         mill.skip("wire.1", "Der Draht ist gelötet.")
         mill.look()
+        assert mill.state("switch.x.min") == "proven" and mill.step == "done"
+        assert "Es meldet sich aber noch: Endschalter X minus." in mill.hint()
+        mill.finish()
     else:
-        mill.commissioning.end()
+        mill.finish()
         mill.skip("wire.1", "Der Draht ist gelötet.")
 
     assert mill.state("switch.x.min") == "open"
@@ -804,7 +813,7 @@ def test_probe_and_tool_setter_count_like_a_switch(tmp_path: Path) -> None:
     assert (mill.running or {})["step"] == "pull_wires"
     mill.pull(15)
 
-    assert mill.pages["probes"] == "done" and mill.running is None
+    assert mill.pages["probes"] == "done" and mill.step == "done"
 
 
 # ---- Aufheben, übergehen, veralten ---------------------------------------------------------------
@@ -895,7 +904,7 @@ def test_a_proof_can_be_shown_once_more(mill: Mill) -> None:
     assert mill.commissioning.summary()["revision"] != revision
     mill.begin("switches")
     mill.press("y-home")
-    assert mill.pages["switches"] == "done" and mill.running is None
+    assert mill.pages["switches"] == "done" and mill.step == "done"
 
 
 def test_an_answer_belongs_to_what_is_asked(mill: Mill) -> None:
@@ -957,7 +966,7 @@ def test_whoever_checks_again_doubts_it(mill: Mill) -> None:
 
     assert mill.state("switch.y.home") == "open" and mill.pages["switches"] == "open"
     assert mill.commissioning.summary()["revision"] != revision
-    mill.commissioning.end()
+    mill.finish()
     assert _refusal(lambda: mill.commissioning.require(BEFORE_POWER, "Einschalten"))[0]
 
 
@@ -986,7 +995,7 @@ def test_going_on_keeps_what_was_found(mill: Mill) -> None:
     verkehrte Achsen brauchten so drei Entwürfe (B-417)."""
     _with_two_corrections(mill)
     found = mill.fixes
-    mill.commissioning.end()
+    mill.finish()
 
     mill.begin("switches")
 
@@ -1014,7 +1023,8 @@ def test_what_changes_with_a_correction_waits_for_it(mill: Mill) -> None:
     for number in range(1, 15):
         if number not in (2, 13):
             mill.pull(number)
-    assert mill.running is None and mill.pages["switches"] == "open"
+    assert mill.step == "done" and mill.pages["switches"] == "open"
+    mill.finish()
     assert "zu berichtigen" in _refusal(lambda: mill.begin("switches"))[1]
 
 
@@ -1025,6 +1035,8 @@ def test_every_correction_says_what_waits_for_it(mill: Mill) -> None:
     mill.drive_onto("y", 1.0, "y-min")
     mill.answer("stop.y.max", "as_shown")
 
+    mill.pressed.clear()
+    mill.look()
     # Beide Enden sind getauscht. Der Referenzschalter bleibt, wo er ist.
     assert mill.waits == {"stop.y.min", "stop.y.max", "reference.y"}
     assert mill.fixes == {"axes.y.switches.min.input": 6, "axes.y.switches.max.input": 5}
@@ -1081,29 +1093,28 @@ def test_whoever_begins_again_or_skips_drops_the_correction(mill: Mill) -> None:
     """Was dazu gefunden war, hat er gerade angezweifelt."""
     _with_two_corrections(mill)
     mill.press("x-home")
-    mill.press("x-min")
+    mill.current[20] = False  # Ein Schließer.
+    mill.look()
+    mill.current[20] = True
+    mill.look(7)
     mill.answer("fault.x", "this_switch")
-    mill.commissioning.end()
-    assert len(mill.fixes) == 3
+    mill.current[20] = False
+    mill.look()
+    mill.finish()
+    assert len(mill.fixes) == 4
 
     mill.begin("switches", "switch.x.min")
     assert "axes.x.switches.min.input" not in mill.fixes
-    mill.commissioning.end()
+    mill.finish()
     mill.skip("fault.x")
     assert set(mill.fixes) == {"axes.x.switches.max.input"}
     mill.commissioning.discard("switch.x.max", "a")
     assert mill.fixes == {}
 
 
-def test_it_ends_with_the_device_that_began_it(mill: Mill) -> None:
-    """Dann liest niemand mehr, was zu drücken ist."""
-    _at_switches(mill)
-
-    mill.commissioning.client_disconnected("b")
-    assert mill.running is not None
-    mill.commissioning.client_disconnected("a")
-    assert mill.running is None
-
-
 def _proofs(mill: Mill) -> list[dict[str, object]]:
     return list(mill.commissioning.document()["proofs"])  # type: ignore[call-overload]
+
+
+def _corrections(mill: Mill) -> list[dict[str, object]]:
+    return list(mill.commissioning.document()["corrections"])  # type: ignore[call-overload]

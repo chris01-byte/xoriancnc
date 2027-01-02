@@ -15,7 +15,10 @@ from core.commissioning.proof import Fix
 
 Step = Literal[
     "unplug",
+    "release_estop",
+    "wait",
     "trip",
+    "already",
     "clear",
     "pull_wire",
     "reconnect",
@@ -27,6 +30,8 @@ Step = Literal[
     "run",
     "answer",
     "measure",
+    "done",
+    "abandoned",
 ]
 ROUNDING_MM: Final = 0.0015
 """So genau nennt der Status den Weg."""
@@ -139,6 +144,9 @@ class Watch:
 
     def see(self, view: View) -> None:
         """Nimm den nächsten Augenblick."""
+
+    def start_again(self) -> None:
+        """Vergiss, was zu sehen war. So wie es beim nächsten Blick ist, ist es in Ruhe."""
 
     def drop(self, proof_id: str) -> None:
         """Achte darauf nicht mehr. Jemand hat ihn übergangen."""

@@ -15,6 +15,7 @@ from aiohttp import ClientSession
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from config.profile import MachineProfile, ManualHoming, load_profile
+from core.commissioning.record import Commissioning, _Run
 from core.configuration import default_runtime_directory
 from core.errors import SimulatorRuntimeError
 from core.machine_data import folder_of, measured_with
@@ -481,6 +482,53 @@ def test_nothing_is_activated_while_a_tool_table_is_being_saved(run) -> None:  #
         await plant.until(lambda status: status["profile_activation"]["state"] != "starting")
 
     run(scenario)
+
+
+def _somebody_reaches_in(plant: Plant) -> Commissioning:
+    """Im Simulator gibt es keine Klemmen, also auch keine Seite dafür."""
+    proofs = plant.supervisor._session.commands.setup.proofs
+    proofs._run = _Run("switches", "CB", "tablet", None)
+    return proofs
+
+
+def test_nobody_changes_the_profile_under_somebodys_hands(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Mit einem anderen Profil bedeuten die Ausgänge vielleicht etwas anderes, und die
+    Spindel läuft an (B-435)."""
+
+    async def scenario(plant: Plant) -> None:
+        plant.add_profile("candidate")
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+        proofs = _somebody_reaches_in(plant)
+
+        refused = plant.activate("candidate")
+        assert (refused.status, refused.reason) == ("rejected", "busy")
+        assert "Ein Profil zu aktivieren geht erst, wenn dort „Prüfen beenden“" in str(
+            refused.message
+        )
+
+        proofs.end("tablet", None)
+        assert plant.activate("candidate").status == "accepted"
+        await plant.settled()
+
+    run(scenario)
+
+
+def test_a_restart_remembers_who_reaches_in(run) -> None:  # type: ignore[no-untyped-def]
+    """# SAFETY: Nach jedem Ausfall der Steuerung war die Sperre weg, und mit ihr beginnt die erste
+    Seite (B-435)."""
+
+    async def scenario(plant: Plant) -> None:
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "failed", 2.0)
+        _somebody_reaches_in(plant)
+        fake_linuxcnc.play(plant.fake, fake_linuxcnc.SERVE)
+        assert (await plant.command("control.restart"))["status"] == "accepted"
+        await plant.until(lambda status: status["link"]["linuxcnc"] == "connected")
+
+        refused = await plant.command("machine.enable")
+        assert refused["reason"] == "busy"
+        assert "Gerade prüft CB die Seite „Schalter“" in str(refused["message"])
+
+    run(scenario, "ready\nwait 0.3\nfail milltask hat sich beendet.\nexit 4")
 
 
 def test_a_profile_that_runs_but_is_not_kept_is_an_error(run) -> None:  # type: ignore[no-untyped-def]

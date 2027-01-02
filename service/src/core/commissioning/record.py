@@ -11,12 +11,15 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Protocol
 
+from config.inputs import input_uses
 from config.profile import MachineProfile
+from core.commissioning.after_estop import AfterEstop
 from core.commissioning.axis_watches import LEAD_IN_MM
-from core.commissioning.input_watches import WiresWatch
-from core.commissioning.items import PAGE_NAMES, PAGES, Item, Page, corrected, items_of
+from core.commissioning.corrections import corrected, still_fits, with_what_follows
+from core.commissioning.input_watches import CableWatch, WiresWatch
+from core.commissioning.items import PAGE_NAMES, PAGES, Item, Page, items_of
 from core.commissioning.proof import Correction, Fix, Proof
-from core.commissioning.watch import ROUNDING_MM, NotAskedError, View, Watch
+from core.commissioning.watch import ROUNDING_MM, NotAskedError, Step, View, Watch
 from core.commissioning.watches import watch_for
 from core.errors import CommandRejectedError
 from core.operation_log import record
@@ -28,6 +31,8 @@ BEFORE_POWER: Final[tuple[Page, ...]] = ("card", "estop", "switches")
 BEFORE_SETUP: Final[tuple[Page, ...]] = (*BEFORE_POWER, "drives")
 _WITHOUT_POWER: Final = frozenset[Page]({"card", "estop", "switches", "probes"})
 """SAFETY: There somebody pulls wires and presses switches, with his hands in the machine."""
+_WITH_THE_ESTOP_RELEASED: Final = frozenset[Page]({"switches", "probes"})
+"""SAFETY: Pressed, it takes the power from drives and switches, and every input tells only that."""
 _IN_A_ROW: Final = frozenset[Page]({"switches", "homing", "probes"})
 """Hier geht es nach einem Punkt von selbst mit dem nächsten weiter."""
 _WHERE: Final = "Unter „Konfiguration“ die „Inbetriebnahme“ öffnen."
@@ -49,8 +54,22 @@ class _Run:
 
     page: Page
     by: str
-    client: str
-    watch: Watch
+    client: str | None
+    """``None``: Dieses Gerät ist nicht mehr verbunden."""
+    watch: Watch | None
+    """``None``: Hier geht gerade nichts mehr. Nur hat noch niemand gesagt, dass alle Hände heraus
+    sind."""
+    pause: Step | None = None
+    """So lange zählt nichts, was sich meldet."""
+    hint: str | None = None
+    """Was noch nicht in Ruhe ist, wenn hier nichts mehr geht."""
+
+    @property
+    def step(self) -> Step:
+        """Nenne, was jetzt zu tun ist."""
+        if self.client is None:
+            return "abandoned"
+        return "done" if self.watch is None else self.pause or self.watch.step
 
 
 class Commissioning:
@@ -66,6 +85,7 @@ class Commissioning:
         self._stored = stored
         self._keep = keep
         self._run: _Run | None = None
+        self._after_estop = AfterEstop()
         self._revision = 0
         self._ways: dict[AxisName, float] = dict.fromkeys(AXES, 0.0)
         """So weit fuhr jede Achse im Einrichtbetrieb, seit sie zuletzt umkehrte."""
@@ -118,12 +138,31 @@ class Commissioning:
         SAFETY: Whoever pulls a wire does not see that somebody else presses „Einschalten“ (B-410).
         """
         run = self._run
-        if run is not None and run.page in _WITHOUT_POWER:
+        if run is None or run.page not in _WITHOUT_POWER:
+            return
+        text = (
+            f"Gerade prüft {run.by} die Seite „{PAGE_NAMES[run.page]}“ und fasst dafür in die "
+            f"Maschine. {what} geht erst, wenn dort „Prüfen beenden“ gedrückt ist."
+            if run.client is not None
+            else f"{_abandoned(run)} {what} geht erst danach. {_WHERE}"
+        )
+        raise CommandRejectedError("busy", text)
+
+    def require_a_way_off(self, axis: AxisName) -> None:
+        """Lehne „Vom Endschalter wegfahren“ ab, wenn es tiefer hineinführt.
+
+        SAFETY: LinuxCNC only goes away from the switch that reports. With the two ends swapped in
+        the profile, or a drive that runs the wrong way round, that is further onto it. Here it is
+        known already, and only the corrected profile is still missing (B-447).
+        """
+        known = (f"direction.{axis}", f"stop.{axis}.min", f"stop.{axis}.max")
+        if any(proof_id in self._corrections for proof_id in known):
             text = (
-                f"Gerade prüft {run.by} die Seite „{PAGE_NAMES[run.page]}“ und fasst dafür in die "
-                f"Maschine. {what} geht erst, wenn dort „Prüfen beenden“ gedrückt ist."
+                f"Achse {axis.upper()} führe so noch tiefer hinein: Im Profil sind ihre Enden "
+                "vertauscht, oder sie läuft verkehrt herum. Bei gedrücktem Not-Aus von Hand "
+                "wegdrehen."
             )
-            raise CommandRejectedError("busy", text)
+            raise CommandRejectedError("not_available", text)
 
     @property
     def unproven_axes(self) -> tuple[AxisName, ...]:
@@ -176,8 +215,28 @@ class Commissioning:
         return {
             proof_id: correction
             for proof_id, correction in self._stored().corrections.items()
-            if proof_id in self._items and self._items[proof_id].basis == correction.basis
+            if proof_id in self._items
+            and self._items[proof_id].basis == correction.basis
+            and still_fits(self._profile, correction)
         }
+
+    @property
+    def _fixes(self) -> list[tuple[str, Fix]]:
+        """Nenne jeden Wert, der sich als falsch gezeigt hat, mit dem Punkt, bei dem."""
+        return [
+            (proof_id, fix)
+            for proof_id, correction in self._corrections.items()
+            for fix in correction.fixes
+        ]
+
+    def _draft(self) -> tuple[tuple[str, Fix], ...]:
+        """Nenne alles, was in einem neuen Entwurf anders heißen muss, damit er gilt."""
+        shown = {
+            item.use.path
+            for item in self._items.values()
+            if item.use is not None and not _is_a_wire(item) and self._state(item.id) == "proven"
+        }
+        return with_what_follows(self._profile, self._fixes, shown)
 
     def _waiting(self) -> set[str]:
         """Nenne alles, was mit diesem Profil nicht mehr gelingt, weil eine Berichtigung wartet.
@@ -185,7 +244,7 @@ class Commissioning:
         Nicht nur der vertauschte Schalter selbst. Wer den Draht an seiner Klemme abzieht, müsste es
         danach noch einmal tun, und seine Achse bekommt so lange keine Referenz.
         """
-        fixes = [fix for correction in self._corrections.values() for fix in correction.fixes]
+        fixes = [fix for _, fix in self._fixes]
         if not fixes:
             return set()
         after = {item.id: item.basis for item in items_of(corrected(self._profile, fixes))}
@@ -219,15 +278,17 @@ class Commissioning:
         if run is None:
             return None
         watch = run.watch
+        # Was die Aufsicht davor sah, gilt nicht, solange nichts zählt.
+        seen = watch if run.pause is None and run.client is not None else None
         return {
             "page": run.page,
-            "proof": watch.proof,
+            "proof": None if watch is None else watch.proof,
             "by": run.by,
-            "step": watch.step,
-            "tripped": watch.tripped,
-            "other_terminal": watch.other_terminal,
-            "moved_mm": watch.moved_mm,
-            "hint": watch.hint,
+            "step": run.step,
+            "tripped": None if seen is None else seen.tripped,
+            "other_terminal": None if seen is None else seen.other_terminal,
+            "moved_mm": None if seen is None else seen.moved_mm,
+            "hint": run.hint if seen is None else seen.hint,
         }
 
     def document(self) -> dict[str, object]:
@@ -255,11 +316,7 @@ class Commissioning:
             "revision": self._revision,
             "machine": self._profile.machine_name,
             "proofs": found,
-            "corrections": [
-                {"proof": proof_id, **asdict(fix)}
-                for proof_id, correction in self._corrections.items()
-                for fix in correction.fixes
-            ],
+            "corrections": [{"proof": proof_id, **asdict(fix)} for proof_id, fix in self._draft()],
             "spindle": {
                 "lowest_rpm": spindle.rpm_min,
                 "highest_rpm": spindle.rpm_max,
@@ -306,13 +363,15 @@ class Commissioning:
         else:
             item = found
         watch = self._watch(item)
-        # SAFETY: From this very moment on. A step right after it would be missing in the scale.
-        watch.see(view)
+        pause = self._after_estop.take(view) if page in _WITH_THE_ESTOP_RELEASED else None
+        if pause is None:
+            # SAFETY: From this very moment on. A step right after it would be missing in the scale.
+            watch.see(view)
         if proof_id is not None:
             # SAFETY: He doubts it. Whatever comes of the new check, and even if he gives it up, the
             # old result must not keep the machine released (B-404).
             self._correct(item, ())
-        self._run = _Run(page, by.strip(), client, watch)
+        self._run = _Run(page, by.strip(), client, watch, pause)
 
     def _open_before(self, page: Page) -> Page | None:
         return next((other for other in PAGES[: PAGES.index(page)] if self._is_open(other)), None)
@@ -324,12 +383,15 @@ class Commissioning:
         log under the name of whoever began (B-410).
         """
         run = self._run
-        if run is not None and run.client != client:
-            text = (
-                f"Gerade prüft {run.by} an einem anderen Gerät die Seite „{PAGE_NAMES[run.page]}“. "
-                "Hier geht es erst weiter, wenn dort „Prüfen beenden“ gedrückt ist."
-            )
-            raise CommandRejectedError("busy", text)
+        if run is None or run.client == client:
+            return
+        text = (
+            f"Gerade prüft {run.by} an einem anderen Gerät die Seite „{PAGE_NAMES[run.page]}“. "
+            "Hier geht es erst weiter, wenn dort „Prüfen beenden“ gedrückt ist."
+            if run.client is not None
+            else _abandoned(run)
+        )
+        raise CommandRejectedError("busy", text)
 
     def _watch(self, item: Item) -> Watch:
         if item.id == "card":
@@ -356,40 +418,95 @@ class Commissioning:
             item, self._profile, came_from_mm=came_from_mm, is_right_proven=is_right_proven
         )
 
-    def end(self) -> None:
-        """Achte nicht weiter darauf. Was nachgewiesen ist, bleibt."""
+    def end(self, client: str, view: View | None) -> None:
+        """Jemand sagt, dass er fertig ist und nichts mehr anfasst. Was nachgewiesen ist, bleibt.
+
+        SAFETY: Only the device that began may say so, or anybody, once that one is gone (B-435).
+        """
+        run = self._run
+        if run is None:
+            return
+        if run.client is not None:
+            self.require_same_device(client)
+        if run.watch is None and view is not None:
+            self._look_once_more(run.page, view)
         self._run = None
 
     def client_disconnected(self, client: str) -> None:
-        """Wer es begonnen hat, ist weg. Dann sieht niemand, was verlangt ist."""
-        if self._run is not None and self._run.client == client:
-            self.end()
+        """Wer es begonnen hat, ist weg. Dann sieht niemand mehr, was verlangt ist.
+
+        SAFETY: His hands may still be in the machine. A tablet goes to sleep while he pulls wires,
+        and then somebody else could have switched her on (B-435).
+        """
+        run = self._run
+        if run is None or run.client != client:
+            return
+        if run.page in _WITHOUT_POWER:
+            run.client = None
+        else:
+            self._run = None
+
+    def go_on_from(self, previous: Commissioning) -> None:
+        """Die Steuerung startet neu. Wer gerade in die Maschine fasst, tut es danach immer noch."""
+        run = previous._run
+        if run is not None and run.page in _WITHOUT_POWER:
+            self._run = _Run(run.page, run.by, run.client, None)
 
     def observe(self, status: Mapping[str, Any], now: float, *, lost_card: bool) -> None:
         """Nimm den nächsten Status. Kommt alle 0,1 s, auch wenn gerade niemand etwas prüft."""
         view = View.of(status, now, lost_card=lost_card)
         if view is None:
             return
-        is_ready = status["link"]["linuxcnc"] == "connected"
-        if is_ready:
-            self._follow_the_ways(view)
-            if "card" in self._items and self._state("card") != "proven":
-                card = self._items["card"]
-                self._show(card, None, f"Die Steuerung läuft mit der {self._profile.card.label}.")
-        run = self._run
-        if run is None or not (is_ready or lost_card):
+        if status["link"]["linuxcnc"] != "connected":
+            self._go_on_without_the_control(view)
             return
-        if run.page in _WITHOUT_POWER and is_ready and not view.is_off:
-            self.end()  # Jemand hat eingeschaltet.
+        pause = self._after_estop.take(view)
+        self._follow_the_ways(view)
+        if "card" in self._items and self._state("card") != "proven":
+            card = self._items["card"]
+            self._show(card, None, f"Die Steuerung läuft mit der {self._profile.card.label}.")
+        run = self._run
+        if run is None or run.client is None:
+            return
+        if run.page in _WITHOUT_POWER and not view.is_off:
+            self._run = None  # Jemand hat eingeschaltet.
+            return
+        if run.page in _WITH_THE_ESTOP_RELEASED:
+            was_paused, run.pause = run.pause is not None, pause
+            if run.watch is None:
+                run.hint = self._what_still_reports(run.page, view)
+            elif pause is None and was_paused:
+                run.watch.start_again()
+            if pause is not None:
+                return
+        if run.watch is None:
             return
         if not run.watch.is_done:
             run.watch.see(view)
-        self._go_on(run, view)
+        self._go_on(run, run.watch, view)
 
-    def _go_on(self, run: _Run, view: View) -> None:
+    def _go_on_without_the_control(self, view: View) -> None:
+        """Jetzt enthält der Status nur Platzhalter.
+
+        SAFETY: With them every opener seems to report, and the axes seem to have jumped to zero.
+        That had proven a reference switch (B-437). Only the cable is meant to be seen like this.
+        """
+        self._after_estop.begin()
+        run = self._run
+        if run is None or run.client is None:
+            return
+        if run.page not in _WITHOUT_POWER:
+            self._run = None
+        elif isinstance(run.watch, CableWatch):
+            run.watch.see(view)
+            self._go_on(run, run.watch, view)
+        elif run.page in _WITH_THE_ESTOP_RELEASED:
+            run.pause = "wait"
+
+    def _go_on(self, run: _Run, watch: Watch, view: View) -> None:
         """Ist dieser Punkt erledigt, komm zum nächsten, oder höre auf."""
-        self._take(run)
-        if not run.watch.is_done:
+        self._take(run, watch)
+        if not watch.is_done:
             return
         # Vielleicht hat sich gerade gezeigt, dass auf einer Seite davor doch etwas nicht stimmt.
         if run.page in _IN_A_ROW and self._open_before(run.page) is None:
@@ -398,12 +515,15 @@ class Commissioning:
                 run.watch = self._watch(item)
                 run.watch.see(view)  # So war es, bevor jemand nach dem nächsten greift.
                 return
-            self._look_once_more(run.page, view)
-        self.end()
+        if run.page in _WITHOUT_POWER:
+            # SAFETY: He has just let go of the last switch, and his hand is still in there. Nobody
+            # switches on until he says that he is done (B-435).
+            run.watch = None
+        else:
+            self._run = None
 
-    def _take(self, run: _Run) -> None:
+    def _take(self, run: _Run, watch: Watch) -> None:
         """Halte fest, was sich gezeigt hat."""
-        watch = run.watch
         for proof_id, result in watch.shown.items():
             self._show(self._items[proof_id], run.by, result, watch.measured)
         for proof_id, fixes in watch.wrong.items():
@@ -412,18 +532,45 @@ class Commissioning:
         watch.shown.clear()
         watch.wrong.clear()
 
-    def _look_once_more(self, page: Page, view: View) -> None:
-        """Am Ende einer Seite muss jeder Schalter in Ruhe sein.
+    def _not_at_rest(self, page: Page, view: View) -> list[Item]:
+        """Nenne jeden Schalter dieser Seite, der sich so meldet, wie er jetzt eingetragen ist oder
+        eingetragen werden soll.
 
-        SAFETY: One wired the wrong way round may have slipped through: pressed when it should have
-        been free, and the other way round.
+        SAFETY: At the end of a page nobody touches any of them. One wired the wrong way round may
+        have slipped through: pressed when it should have been free, and the other way round.
         """
+        if page not in _WITH_THE_ESTOP_RELEASED or self._after_estop.take(view) is not None:
+            return []
+        found, fixes = [], self._fixes
+        after = corrected(self._profile, (fix for _, fix in fixes))
+        signals = {use.path: use.signal for use in input_uses(after)}
         for item in self._items.values():
             use = item.use
             if item.page != page or use is None or _is_a_wire(item):
                 continue
-            if view.tripped.get(use.name) and self._state(item.id) == "proven":
-                self._correct(item, ())
+            if self._state(item.id) == "proven":
+                signal = use.signal
+            elif any(proof_id == item.id for proof_id, _ in fixes):
+                signal = signals[use.path]
+            else:
+                continue
+            if view.currents[signal.input] != signal.is_normally_closed:
+                found.append(item)
+        return found
+
+    def _what_still_reports(self, page: Page, view: View) -> str | None:
+        names = [item.label for item in self._not_at_rest(page, view)]
+        if not names:
+            return None
+        return (
+            "Jetzt sollte sich nichts mehr melden. Es meldet sich aber noch: "
+            f"{_listed(names)}. Ist dort nichts betätigt, abgezogen oder ausgesteckt, stimmt die "
+            "Kontaktart nicht. Wer so beendet, prüft es danach noch einmal."
+        )
+
+    def _look_once_more(self, page: Page, view: View) -> None:
+        for item in self._not_at_rest(page, view):
+            self._correct(item, ())
 
     def _follow_the_ways(self, view: View) -> None:
         """Merke dir, wie weit jede Achse im Einrichtbetrieb schon in einer Richtung fährt."""
@@ -453,18 +600,19 @@ class Commissioning:
         """Nimm, was der Bediener gesehen oder gemessen hat."""
         self.require_same_device(client)
         run = self._run
-        if run is None or run.watch.proof != proof_id:
+        watch = None if run is None else run.watch
+        if run is None or watch is None or watch.proof != proof_id or run.pause is not None:
             raise CommandRejectedError("not_available", "Dieser Punkt ist gerade nicht dran.")
         try:
             if measured_mm is not None:
-                run.watch.measure(measured_mm)
+                watch.measure(measured_mm)
             else:
-                run.watch.answer(str(answer), terminal)
+                watch.answer(str(answer), terminal)
         except NotAskedError as error:
             raise CommandRejectedError("not_available", str(error)) from error
-        self._take(run)
+        self._take(run, watch)
         if view is not None:
-            self._go_on(run, view)
+            self._go_on(run, watch, view)
 
     def skip(self, proof_id: str, by: str, reason: str, client: str, view: View | None) -> None:
         """Übergehe einen Punkt, der sich an dieser Maschine nicht prüfen lässt."""
@@ -475,7 +623,8 @@ class Commissioning:
             raise CommandRejectedError("not_available", text)
         self._show(item, by.strip(), reason.strip(), is_skipped=True)
         if self._run is not None:
-            self._run.watch.drop(proof_id)
+            if self._run.watch is not None:
+                self._run.watch.drop(proof_id)
         elif view is not None and not self._is_open(item.page):
             self._look_once_more(item.page, view)
 
@@ -523,6 +672,11 @@ class Commissioning:
         proofs, corrections = dict(self._stored().proofs), self._corrections
         was_shown = not is_shown and proofs.pop(item.id, None) is not None
         was_wrong = corrections.pop(item.id, None) is not None
+        if item.id.startswith("direction."):
+            # SAFETY: Which of her switches sits at which end was concluded from the way she went.
+            # Turned round as well, the draft had the two ends swapped once too often (B-444).
+            for proof_id in [one for one in corrections if one.startswith(f"stop.{item.axis}.")]:
+                del corrections[proof_id]
         if fixes:
             corrections[item.id] = Correction(fixes, item.basis)
         elif not (was_shown or was_wrong):
@@ -536,6 +690,14 @@ class Commissioning:
 
 def _is_a_wire(item: Item) -> bool:
     return item.id.startswith("wire.")
+
+
+def _abandoned(run: _Run) -> str:
+    return (
+        f"Das Gerät, an dem {run.by} die Seite „{PAGE_NAMES[run.page]}“ geprüft hat, ist nicht "
+        "mehr verbunden. Bitte nachsehen, ob noch jemand in die Maschine fasst, und dann dort "
+        "„Prüfen beenden“ drücken."
+    )
 
 
 def _listed(names: list[str]) -> str:

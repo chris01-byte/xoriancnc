@@ -345,14 +345,14 @@ def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
                 )
             continue
         names = listed(uses)
-        if len({use.signal.contact for use in uses}) > 1:
+        if not _agree_on_the_contact(uses):
             yield ProfileIssue(
                 f"{uses[1].path}.contact",
                 "dieselbe Kontaktart an einem Eingang",
                 "beide",
                 f"{names} hängen an Eingang {number}, einer als Öffner und einer als Schließer.",
             )
-        elif len(uses) > 1 and not _may_share(profile, uses):
+        elif not may_share(profile, uses):
             yield ProfileIssue(
                 f"{uses[1].path}.input",
                 "ein freier Eingang",
@@ -363,8 +363,16 @@ def _input_issues(profile: MachineProfile) -> Iterator[ProfileIssue]:
             )
 
 
-def _may_share(profile: MachineProfile, uses: Sequence[InputUse]) -> bool:
-    """Dürfen sie das? Nur, wenn ihr Signal für alle dasselbe bedeutet."""
+def _agree_on_the_contact(uses: Sequence[InputUse]) -> bool:
+    return len({use.signal.contact for use in uses}) == 1
+
+
+def may_share(profile: MachineProfile, uses: Sequence[InputUse]) -> bool:
+    """Dürfen sie sich einen Eingang teilen? Nur, wenn ihr Signal für alle dasselbe bedeutet."""
+    if len(uses) == 1:
+        return True
+    if not _agree_on_the_contact(uses):
+        return False
     kinds = {use.kind for use in uses}
     if kinds <= {"limit"} or kinds <= _FAULTS or kinds == _FEELERS:
         return True

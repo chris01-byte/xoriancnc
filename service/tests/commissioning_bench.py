@@ -133,6 +133,10 @@ class Mill:
     def skip(self, proof: str, reason: str = "Geht hier nicht.") -> None:
         self.commissioning.skip(proof, "CB", reason, ME, self.view)
 
+    def finish(self, *, client: str = ME) -> None:
+        """Drücke „Prüfen beenden“."""
+        self.commissioning.end(client, self.view)
+
     def press(self, *names: str, times: int = 2) -> None:
         """Löse diese Schalter zusammen aus und lass sie wieder los."""
         self.pressed |= set(names)
@@ -163,7 +167,7 @@ class Mill:
 
     def drive_onto(self, axis: str, step_mm: float, *names: str, goes_off: bool = True) -> None:
         """Fahre einen Schritt, in dem sich diese Schalter melden. An einem Endschalter geht die
-        Maschine aus, und der Einrichtbetrieb ist zu Ende."""
+        Maschine aus, und der Einrichtbetrieb ist zu Ende. Was das heißt, steht kurz danach fest."""
         self.drive(axis)
         self.moving = axis
         self._go(axis, step_mm / 2.0)
@@ -172,7 +176,7 @@ class Mill:
         self._go(axis, step_mm / 10.0)
         if goes_off:
             self.switch_off()
-        self.look(3)
+        self.look(4)
         self.moving = None
 
     def _go(self, axis: str, way_mm: float) -> None:
@@ -188,6 +192,11 @@ class Mill:
     @property
     def running(self) -> Mapping[str, Any] | None:
         return self.commissioning.summary()["running"]  # type: ignore[return-value]
+
+    @property
+    def step(self) -> str | None:
+        """Was gerade zu tun ist, ``None``, wenn niemand etwas prüft."""
+        return None if self.running is None else str(self.running["step"])
 
     @property
     def pages(self) -> Mapping[str, str]:

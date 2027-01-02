@@ -39,7 +39,7 @@ from config.profile import (
 )
 from core.commands import MachineCommandService, accepted_response, rejected_response
 from core.configuration import default_runtime_directory
-from core.errors import SimulatorRuntimeError, plain_reason
+from core.errors import CommandRejectedError, SimulatorRuntimeError, plain_reason
 from core.events import new_event
 from core.machine_data import (
     MachineFacts,
@@ -539,6 +539,12 @@ class RuntimeSupervisor:
             # SAFETY: Both profiles may be stands of one machine and share its table. The new
             # control would begin with the old lengths while the screen shows the new ones.
             return "busy", "Gerade wird die Werkzeugtabelle gespeichert."
+        try:
+            # SAFETY: With another profile the outputs may mean something else. A spindle could
+            # start while somebody still pulls wires (B-435).
+            self._session.commands.setup.proofs.require_nobody_inside("Ein Profil zu aktivieren")
+        except CommandRejectedError as error:
+            return error.reason, str(error.message)
         return _activation_blocker(
             {} if is_old else self.snapshot(), in_transition=self._in_transition
         )
@@ -625,6 +631,7 @@ class RuntimeSupervisor:
         except TimeoutError:
             profile = replace(profile, obstacle=_NOBODY_KNOWS_WHAT_COUNTS)
         self._session = self._new_session(profile)
+        self._session.commands.setup.go_on_from(previous.commands.setup)
         ready = await self._replace(previous, self._session)
         activation = self._activation
         if ready and had_none:

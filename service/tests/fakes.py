@@ -174,8 +174,6 @@ class FakeMachineControl:
         """Womit er ein Kommando beantwortet, statt es auszuführen."""
         self.silent: set[str] = set()
         """Kommandos, auf die noch keine Antwort kommt."""
-        self.occupied = False
-        """Der Maschinenprozess führt gerade noch etwas aus."""
         self.open: list[Future[Answer]] = []
         self.sent_at: list[float | None] = []
         """Je Kommando die Zeit, ab der es zählt."""
@@ -232,7 +230,7 @@ class FakeMachineControl:
         if self.control_state != "connected":
             return MachineState(self._activity_without_control(), {})
         program_state = cast(ProgramState, self.program["state"])
-        return MachineState(self.activity, self.homed, program_state, occupied=self.occupied)
+        return MachineState(self.activity, self.homed, program_state)
 
     def position(self) -> Mapping[AxisName, float]:
         return self.positions

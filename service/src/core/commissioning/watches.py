@@ -31,7 +31,7 @@ def watch_for(
         case "estop":
             return EstopWatch(item, profile)
         case "switch" | "fault":
-            return SwitchWatch(item)
+            return SwitchWatch(item, profile)
         case "drive":
             return CompareWatch(item)
         case "rest":
