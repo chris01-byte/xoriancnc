@@ -293,15 +293,26 @@ Was sie nicht sieht:
 Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Von selbst vergisst er es erst, wenn dort wieder jemand
 arbeitet.
 
-**„Keines davon ist mehr da“** (LP-14, 02.01.2027). Der Startdialog nennt dann alle Teile, die der Service außer dem
-eigenen noch auf dem Tisch vermutet, mit Programm, Nullpunktsystem und Platz auf dem Tisch. Ein Knopf, den man eine Sekunde
-hält, nimmt ihm die Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das behält er. Vorgemerkt
-war der Knopf als „Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue Teil. Und wer ein
-Teil mit zwei Programmen von zwei Nullpunkten aus fräst, hätte damit guten Gewissens die Frage nach genau diesem Teil
-weggewischt. In der Liste liest er den Namen des ersten Programms. Der Platz gehört dazu, weil mancher jedes Teil `1001.nc`
-nennt und immer G54 nimmt: In der ersten Fassung stand hinter einer Zeile dann mehr als ein Teil. Was der Knopf nie tut: Er
-behauptet nicht, dass irgendwo Luft ist, er vergisst das Teil dieses Programms nicht, und weiß der Service nach einem
-Update nicht, was sonst noch dasteht, fragt er danach weiter.
+**„Keines davon ist mehr da“** (LP-14, 02.01.2027). Der Startdialog nennt dann alle Teile, die der Service außer dem am
+Nullpunkt dieses Programms noch auf dem Tisch vermutet, mit Programm, Nullpunktsystem und Platz auf dem Tisch. Ein Knopf,
+den man eine Sekunde hält, nimmt ihm die Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das
+behält er. Vorgemerkt war der Knopf als „Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue
+Teil.
+
+Drei Dinge hat erst die Gegenprüfung gezeigt:
+
+- Mancher nennt jedes Teil `1001.nc` und nimmt immer G54. In der ersten Fassung stand hinter einer Zeile dann mehr als ein
+  Teil. Jetzt hat jedes seine eigene, mit dem Platz auf dem Tisch. Hat ein Programm von einem Nullpunkt aus an zwei Stellen
+  gefräst, stehen beide da. In der Mitte dazwischen sähe man nichts.
+- Nach dem ersten Programm kommt oft ein zweites am selben Teil, mit einem eigenen Nullpunkt. Das Teil steht noch da und
+  heißt in der Liste wie das erste Programm. Wer nur den Namen liest, hält es für weg. Was dort steht, wo auch das neue
+  Programm fräst, bis 50 mm daneben, ist deshalb **von Anfang an angekreuzt**, und es steht dabei, warum. Ganz weglassen
+  hilft nicht: Auf einem großen Tisch liegt das neue Stück meist ein Stück weit dort, wo das vorige lag. Genau danach fragt
+  der Dialog am öftesten, und der Knopf nützte dort in keinem einzigen Fall.
+- Haken bleiben, solange der Dialog offen ist, auch nach der nächsten Prüfung. Vorher stand dieselbe Zeile wieder leer da.
+
+Was der Knopf nie tut: Er behauptet nicht, dass irgendwo Luft ist, er vergisst nicht, was am Nullpunkt dieses Programms
+steht, und weiß der Service nach einem Update nicht, was sonst noch dasteht, fragt er danach weiter.
 
 **Wie gut die Regel ist,** sagen drei nachgebildete Werkstätten, in denen allein Klötze entscheiden, ob etwas getroffen
 wird:
@@ -327,7 +338,7 @@ es noch daliegt, weiß niemand.
 
 Der Knopf „Keines davon ist mehr da“ senkt das. In einer anderen Nachrechnung stand auf dem großen Tisch immer nur ein
 Teil, jedes an einer anderen Stelle, und gezählt sind alle Starts, auch die wiederholten. Umsonst gefragt hat er dort bei
-85 von 960, mit dem Knopf bei 53. Im ungünstigsten Fall waren es 99 von 640 und mit dem Knopf 44. Die übrigen sind jeweils
+85 von 960, mit dem Knopf bei 54. Im ungünstigsten Fall waren es 85 von 640 und mit dem Knopf 42. Die übrigen sind jeweils
 die erste Frage nach einem Teil, und die muss sein: Erst danach weiß er, dass es weg ist.
 
 **Die Frage ist also eine Hilfe und kein Schutz.** Sicher ist der Weg zum Teil nur, wie das Wiki ihn rät: Jedes Programm

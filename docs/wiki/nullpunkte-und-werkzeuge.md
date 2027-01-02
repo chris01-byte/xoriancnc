@@ -87,22 +87,32 @@ und nennt das Programm, das dort war:
   festen Platz zum Werkzeugwechsel, hilft das nicht, und es steht dabei. Dann gehört davor ein `G53 G0 Z0` ins Programm
   oder im CAM eine größere Sicherheitshöhe. Das gilt auch für ein Programm mit mehreren Teilen: Vor jedem `G55` erst ganz
   nach oben.
-- **Ist es weg:** darunter **„Keines davon ist mehr da“** eine Sekunde halten (siehe unten). Dann ist die Frage erledigt.
+- **Ist es weg:** darunter **„Keines davon ist mehr da“** eine Sekunde halten, so wie gleich beschrieben. Dann ist die Frage
+  erledigt.
 - **Steht es noch da, und dort ist sicher Platz:** die Frage bestätigen. Auf demselben Weg fragt der Dialog danach nicht
   mehr, bis dort wieder jemand fräst oder nullt.
 
 **„Stehen diese Teile noch auf dem Tisch?“** steht unter so einer Frage. Der Service kann nicht nachsehen, und deshalb
 nennt er jedes andere Teil, das er noch dort vermutet: das Programm, das Koordinatensystem und wo auf dem Tisch es steht,
 etwa „vorn links“. Die Zahlen dahinter sind seine Mitte in Maschinenkoordinaten. So findet man das richtige auch, wenn
-jedes Programm `1001.nc` heißt.
+jedes Programm `1001.nc` heißt. Stehen bei einer Zeile zwei Plätze, hat ein Programm von einem Nullpunkt aus an beiden
+gefräst: an beiden nachsehen.
 
-1. Ankreuzen, was noch dasteht. Meist ist das nichts.
-2. **„Keines davon ist mehr da“** eine Sekunde halten, oder **„Die anderen sind weg“**, wenn etwas angekreuzt ist.
-3. Der Dialog prüft noch einmal, jetzt ohne diese Teile.
+1. Ankreuzen, was noch dasteht.
+2. Ist eine Zeile schon angekreuzt, fräst dieses Programm genau dort. Steht dort jetzt ein neues Teil, den Haken wegnehmen.
+   Ist es noch dasselbe, weil etwa nach der ersten Seite die zweite drankommt, den Haken lassen.
+3. **„Keines davon ist mehr da“** eine Sekunde halten, oder **„Die anderen sind weg“**, wenn etwas angekreuzt ist.
+4. Der Dialog prüft noch einmal, jetzt ohne diese Teile.
+
+![Das flache Teil ist schon angekreuzt, denn dort fräst auch die zweite Seite](bilder/startdialog-fruehere-teile.png)
 
 > [!CAUTION]
 > **Erst hinsehen, dann halten.** Was die Steuerung so vergessen hat, davor warnt sie nicht mehr, bis dort wieder jemand
-> fräst oder nullt. Das Teil dieses Programms steht nie in der Liste.
+> fräst oder nullt. In der Liste steht der Name des Programms, das zuletzt dort war, und nicht der des Teils: Ein Teil mit
+> zwei Programmen heißt darin wie das erste.
+
+Steht unter der Frage keine Liste, geht es um das Teil dieses Programms selbst, oder der Service weiß nicht, was dasteht.
+Dann hilft nur nachsehen, **„Sicher anfahren“** oder bestätigen.
 
 **Jedes neue Teil mit den Knöpfen nullen, in X, Y und Z.** Daran erkennt die Steuerung, dass dort ein anderes steht und
 wie hoch es ist. Wer Einzelstücke nacheinander in denselben Schraubstock spannt, wird dann fast nie nach dem vorigen

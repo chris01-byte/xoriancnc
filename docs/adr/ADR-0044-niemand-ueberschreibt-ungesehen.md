@@ -25,14 +25,19 @@ Einzelheiten stehen im [Vertrag](../api/README.md#fassung).
 
 **Ohne Angabe wird nur angelegt.** Wer nichts nennt, hat nichts gesehen. Das gilt auch für das Hochladen.
 
+**Löschen ist Ersetzen durch nichts** und verlangt dieselbe Angabe. In der Liste der Profile steht kein Text, aber zu jedem
+die Fassung. Und was sich nicht lesen lässt, etwa weil es kein UTF-8 ist, lässt sich trotzdem löschen: Die Ablehnung beim
+Lesen nennt seine Fassung. Nur was die Platte selbst nicht hergibt, hat keine. Das geht ohne, denn niemand könnte sie nennen.
+
 **Derselbe Text ist kein Konflikt.** Ging nur die Antwort verloren, gelingt der zweite Versuch.
 
 **Vergleichen und Speichern sind ein Schritt,** und der geschieht im Service. Von zwei Geräten mit derselben Fassung
 gewinnt eines, das andere wird gefragt.
 
 **Gefragt wird ein Mensch, mit Namen und Folge.** Nach „Überschreiben“ schickt die Oberfläche genau die Fassung mit, nach
-der sie gefragt hat. Kam schon wieder etwas dazwischen, fragt sie noch einmal. Auch „Löschen“ nennt die Fassung, die auf
-dem Bildschirm stand.
+der sie gefragt hat. Kam schon wieder etwas dazwischen, fragt sie noch einmal. Ist der Bediener inzwischen in einer anderen
+Ansicht, steht oben in der Meldezeile, dass nichts gespeichert ist. Sonst lüde er danach das alte Programm und hielte es für
+das neue.
 
 **Was noch nicht gespeichert ist, übersteht auch ein Neuladen der Seite.** Der Entwurf eines Programms und der eines
 Profils liegen im Speicher des Fensters, bis jemand sie speichert oder verwirft. Nötig ist das seit LP-13: Zerbricht die
@@ -46,6 +51,8 @@ Anzeige, lädt sie sich von selbst neu, damit „Stopp“ wieder da ist.
 - Wer Dateien am Rechner von Hand in den Ordner kopiert, umgeht den Service. Bemerkt wird das beim nächsten Speichern,
   denn dann passt die Fassung nicht.
 - Der Speicher des Fensters endet mit dem Fenster. Nach einem Stromausfall ist ein ungespeicherter Entwurf weg.
+- Zum Entwurf eines Profils gehört eine Angabe, sobald jemand ihr Feld verlässt. Was beim Neuladen noch im Feld steht, ohne
+  dass es verlassen war, fehlt danach.
 
 ## Verworfen
 

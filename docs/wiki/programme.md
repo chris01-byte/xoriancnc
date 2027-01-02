@@ -54,7 +54,8 @@ hinein.
 
 **„Programm hochladen“** legt eine Datei vom Rechner an der Maschine ab. Gibt es dort schon ein Programm mit diesem
 Namen, fragt der Bildschirm, bevor er es ersetzt. Im CAM heißt leicht jedes Teil `1001.nc`: Dann lieber **„Abbrechen“**
-und die Datei vorher umbenennen.
+und die Datei vorher umbenennen. Umlaute und Leerzeichen im Namen nimmt der Service nicht. Der Bildschirm schlägt dann einen
+Namen ohne sie vor.
 
 **„Bearbeiten“** öffnet das gewählte Programm in einem Editor mit Zeilennummern. Gespeichert ist darin nichts, bevor
 jemand **„Speichern“** drückt:
@@ -64,7 +65,7 @@ jemand **„Speichern“** drückt:
 | Taste | Wirkung |
 |---|---|
 | **„Prüfen“** | liest den Text, ohne ihn zu speichern. Ein Fehler steht mit Zeile da. Ohne Fehler steht da, **wo es zum ersten Mal schneidet**, mit Zeile, X, Y und Nullpunkt. Daneben liegt eine Taste, die dorthin springt. Heißt es, es schneide nirgends, ist Z meist noch nicht genullt: Die Null liegt dann ganz oben, und dort fährt das Programm nur durch die Luft |
-| **„Suchen und ersetzen“** | öffnet darüber zwei Felder |
+| **„Suchen und ersetzen“** | öffnet über dem Text zwei Felder |
 | **„Speichern“** | ersetzt das Programm, das man geöffnet hat |
 | **„Speichern unter“** | legt es unter einem anderen Namen ab. Gibt es ihn schon, kommt eine Rückfrage |
 | **„Verwerfen“** | schließt den Editor. Ist etwas geändert, erst nach einer Rückfrage |
@@ -76,9 +77,10 @@ jemand **„Speichern“** drückt:
 **Was noch nicht gespeichert ist, bleibt stehen,** auch wenn man die Ansicht wechselt oder die Seite neu lädt. Erst mit
 dem Fenster ist es weg, oder wenn der Strom ausfällt.
 
-**Hat jemand dasselbe Programm inzwischen an einem anderen Gerät geändert,** ersetzt es niemand aus Versehen. Beim
-Speichern und beim Löschen steht dann da, dass dort etwas anderes steht. Wer nachsehen will, was, nimmt **„Abbrechen“**
-und **„Speichern unter“** mit einem neuen Namen. Dann lassen sich beide in Ruhe vergleichen.
+**Hat inzwischen jemand anderes dasselbe Programm geändert,** in einem zweiten Fenster oder mit einem eigenen Programm,
+ersetzt es niemand aus Versehen. Beim Speichern und beim Löschen steht dann da, dass dort etwas anderes steht. Wer
+nachsehen will, was, nimmt **„Abbrechen“** und **„Speichern unter“** mit einem neuen Namen. Dann lassen sich beide in Ruhe
+vergleichen.
 
 **Das geladene Programm** darf man auch ändern. Gefahren wird weiter die Kopie vom Laden. Die Änderung gilt erst, wenn es
 neu geladen ist.
@@ -247,14 +249,14 @@ Am häufigsten kommen diese:
 | Das Programm rechnet ohne die Länge des Werkzeugs | Es fehlt ein `G43`, oder es kommt erst nach der ersten Fahrt hinab. Bestätigen nur, wenn Z ohne Längenkorrektur mit genau diesem Werkzeug auf 0 gesetzt ist. Wer wie hier [Z einrichtet](nullpunkte-und-werkzeuge.md#z-einrichten-schritt-für-schritt), bricht ab und ergänzt `G43` |
 | Das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug jetzt steht | Das Werkzeug steht tief, vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z nach oben fahren, neu prüfen |
 | Z in G54 ist mit T… genullt. Da war es … mm lang, jetzt sind es … mm | Jemand hat die Länge seither um mehr als 0,5 mm kürzer eingetragen oder unter „Vergleichen“ die Maße der Tabelle genommen. Ist es noch derselbe Fräser, stimmt entweder die Länge nicht oder der Nullpunkt, und er kommt zu tief. Abbrechen, Z mit diesem Werkzeug neu setzen, neu prüfen. Steckt unter der Nummer ein anderer, kürzerer Fräser, bestätigen |
-| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. [Steht das Teil noch da](nullpunkte-und-werkzeuge.md#mehrere-teile), [„Sicher anfahren“](#sicher-anfahren) wählen. Ist es weg, darunter **„Keines davon ist mehr da“** halten. Selten fragt der Dialog danach, wenn jedes Teil in X, Y und Z neu genullt wird und jedes Programm mit `G53 G0 Z0`, dann `G0 X… Y…` beginnt |
+| Hier hat zuletzt „…“ gefräst, oder jemand hat genullt, und dieses Programm fährt daran vorbei | Es kommt dort tiefer, als bisher Luft war. [Steht das Teil noch da](nullpunkte-und-werkzeuge.md#mehrere-teile), [„Sicher anfahren“](#sicher-anfahren) wählen. Ist es weg, darunter [ankreuzen, was noch dasteht, und halten](nullpunkte-und-werkzeuge.md#mehrere-teile). Selten fragt der Dialog danach, wenn jedes Teil in X, Y und Z neu genullt wird und jedes Programm mit `G53 G0 Z0`, dann `G0 X… Y…` beginnt |
 | An einer Kante dieses Teils stand die Spitze beim Nullen höher, als dieses Programm darüber fährt | Meist ist das neue Teil höher als das vorige, und Z ist noch nicht neu genullt. Abbrechen, Z an diesem Teil nullen, neu prüfen |
 | Hier fährt es über sein eigenes Teil, bevor es daran fräst | Später fährt es dort höher. Vielleicht hat das Programm zwei verschieden hohe Teile, und das Werkzeug steht vom letzten Mal über dem hohen. [„Sicher anfahren“](#sicher-anfahren) wählen |
 | Hier fährt es über ein Teil, an dem es davor selbst gefräst hat | Das Programm hat zwei verschieden hohe Teile, und nach dem ersten fährt es gleich auf die Höhe des zweiten. So passiert es leicht, wenn man zwei Programme hintereinander kopiert. Im Programm vor `G55` ein `G53 G0 Z0` einfügen und neu laden |
 | Der Service weiß nicht, was auf dem Tisch steht | So ist es beim allerersten Programm, nach einem Update, einem Stromausfall oder wenn mehr als 60 Teile dazugekommen sind. Nachsehen, ob auf dem Weg etwas Höheres steht, und bestätigen. Er fragt das nur einmal |
 | Der letzte Lauf ist abgebrochen, und Z war seither nicht ganz oben | Der Fräser steckt vielleicht noch im Werkstück. [„Sicher anfahren“](#sicher-anfahren) wählen, oder abbrechen, Z **ganz** nach oben fahren, neu prüfen. Danach fragt der Dialog nicht mehr |
 | „Sicher anfahren“ oder ein Probelauf geht hier nicht | Das Programm zählt von dort aus, wo das Werkzeug beim Start steht, es tastet an, oder es schneidet nirgends. [Warum das nicht geht](#sicher-anfahren) |
-| Hier fährt das Werkzeug ganz oben über eine Stelle, an der zuletzt „…“ gefräst hat | Höher geht es nicht, und trotzdem reicht das Werkzeug dort in das Teil. Das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren. Ist es schon weg, darunter **„Keines davon ist mehr da“** halten |
+| Hier fährt das Werkzeug ganz oben über eine Stelle, an der zuletzt „…“ gefräst hat | Höher geht es nicht, und trotzdem reicht das Werkzeug dort in das Teil. Das Teil wegnehmen, ein kürzeres Werkzeug einsetzen oder von Hand außen herumfahren. Ist es schon weg, darunter [ankreuzen, was noch dasteht, und halten](nullpunkte-und-werkzeuge.md#mehrere-teile) |
 | Hier fährt das Werkzeug ganz oben über das Teil, an dem dieses Programm fräst | Dasselbe mit dem eigenen Teil: Dieses Werkzeug ist zu lang dafür. Ein kürzeres einsetzen oder das Teil tiefer spannen. Im Probelauf geht es um das Werkzeug, das jetzt steckt |
 | Das Programm legt seinen Nullpunkt dorthin, wo die Maschine beim Start steht | Es beginnt mit `G92` oder `G10 L20`. Bestätigen nur, wenn die Spitze jetzt genau an dieser Stelle steht |
 | Zuletzt galt ein anderes Koordinatensystem | Jedes Ende mit `M2` oder `M30` stellt auf `G54` zurück, ein „Stopp“ nicht. Das richtige wählen und neu prüfen |

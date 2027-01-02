@@ -131,11 +131,12 @@ GET /api/v1/programs/teil.ngc       → 200, ETag: "3f7a…"
 PUT /api/v1/programs/teil.ngc       If-Match: "3f7a…"  → 201, ETag: "c0de…"
 PUT /api/v1/programs/teil.ngc       If-Match: "3f7a…"  → 412, text_outdated: Inzwischen steht dort etwas anderes
 PUT /api/v1/programs/teil.ngc       ohne If-Match      → 428, text_outdated: Dort steht schon etwas
+DELETE /api/v1/programs/teil.ngc    ohne If-Match      → 428, text_outdated: Auch das Löschen nennt die Fassung
 ```
 
 Ohne `If-Match` legt `PUT` nur an. Steht dort schon genau dieser Text, gelingt es trotzdem. Nach `412` oder `428` **nicht
 einfach mit der neuen Fassung wiederholen**, sondern lesen, was dort steht, und einen Menschen fragen. Dasselbe gilt für
-Entwürfe von Maschinenprofilen.
+Entwürfe von Maschinenprofilen. Deren Fassungen stehen auch in der Liste, `GET /api/v1/profiles`.
 
 ## Ein ganzer Ablauf
 
