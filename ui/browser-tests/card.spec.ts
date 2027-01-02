@@ -157,7 +157,9 @@ const softkey = (page: Page, name: string) =>
 /** Macht aus allem, was sich bis hier gezeigt hat, ein neues Profil und aktiviert es. */
 async function correctTheProfile(page: Page): Promise<string[]> {
   const found = page.getByRole('region', { name: 'Im Profil zu berichtigen' });
-  const texts = await found.getByRole('listitem').allTextContents();
+  const texts = (await found.locator('li > span > span').allTextContents()).map((one) =>
+    one.trim(),
+  );
   if (await isOn(page)) {
     await softkey(page, 'Maschine ausschalten').click();
     await expect.poll(() => isOn(page)).toBe(false);
@@ -244,6 +246,10 @@ class Person {
     if (title.includes('Spindel')) await this.preparesTheSpindle();
     await page.getByRole('button', { name: /^(Seite beginnen|Weiter prüfen)$/ }).click();
     await expect(page.locator('.task')).toBeVisible();
+    // Gleich nach dem Not-Aus laufen die Antriebe erst wieder an.
+    await expect(page.locator('.task')).not.toHaveAttribute('data-step', 'wait', {
+      timeout: 15_000,
+    });
 
     // SAFETY: Ohne ein echtes Signal geht es nicht weiter, wie lange sie auch wartet.
     const first = await this.read();
@@ -291,12 +297,19 @@ class Person {
       // Ja, genau den hat sie gemeint. Den Schalter lässt sie vorher los, den Draht noch nicht.
       await this.letsGo();
       await wasIt.click();
-    } else if (/^Netzwerkkabel der Karte abziehen/.test(order)) {
-      await touch('unplug');
+    } else if (/^Netzwerkkabel der Karte abziehen/.test(order)) await touch('unplug');
+    else if (/Kabel wieder anstecken$/.test(order)) {
       await page.waitForTimeout(3000); // So lange geht sie zurück zum Bildschirm.
       await key('Steuerung neu starten').click({ timeout: 20_000 });
       await expect(stateField(page)).toContainText(/Not-Aus|Maschine aus/, { timeout: 40_000 });
-    } else if (order === 'Not-Aus drücken') await this.holds('estop');
+    } else if (/^Fertig: alle Hände aus der Maschine/.test(order)) {
+      // SAFETY: Erst jetzt nimmt sie die Hände heraus. Bis dahin schaltet niemand ein (B-435).
+      await expect(softkey(page, 'Maschine einschalten')).toBeDisabled();
+      await expect(page.locator('.task .note')).toHaveCount(0);
+      await button(page, 'Prüfen beenden').click();
+    } else if (order === 'Not-Aus entriegeln') await this.letsGo();
+    else if (/^Kurz warten/.test(order)) await page.waitForTimeout(100);
+    else if (order === 'Not-Aus drücken') await this.holds('estop');
     else if (order === 'Not-Aus wieder entriegeln') {
       // Er ist gar nicht gedrückt, und die Kette ist trotzdem offen. Auch dazu steht etwas da.
       if (this.held === '' && hint.includes('Dann den Not-Aus drücken')) await this.holds('estop');
