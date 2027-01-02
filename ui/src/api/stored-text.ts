@@ -22,3 +22,15 @@ export function onlyThisVersion(seen: string | null): Record<string, string> {
 
 /** Unter diesem Namen steht etwas anderes, als der Bediener gesehen hat. */
 export const isOutdated = 'text_outdated';
+
+/** Die Fassung, die jetzt dort steht, falls der Service deshalb ablehnt. */
+export function unseenVersion(cause: unknown): string | null {
+  if (!(cause instanceof Error) || !('reason' in cause) || !('version' in cause)) return null;
+  const { reason, version } = cause;
+  return reason === isOutdated && typeof version === 'string' ? version : null;
+}
+
+/** Unter diesem Namen gibt es nichts mehr. */
+export function isMissing(cause: unknown): boolean {
+  return cause instanceof Error && 'reason' in cause && cause.reason === 'not_found';
+}

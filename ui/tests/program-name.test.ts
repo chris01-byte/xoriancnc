@@ -9,10 +9,15 @@ describe('Name eines Programms', () => {
   it.each([
     ['teil.ngc', 'teil.ngc'],
     ['1001.nc', '1001.nc'],
+    ['op10-.nc', 'op10-.nc'],
+    ['teil-', 'teil-'],
     ['Halter oben.nc', 'Halter-oben.nc'],
     ['Größe Ö-Ring (neu).ngc', 'Groesse-Oe-Ring-neu.ngc'],
     ['café  №5.ngc', 'cafe-5.ngc'],
     ['.versteckt.ngc', 'versteckt.ngc'],
+    // Am Tablet hängt oft ein Leerzeichen daran, und das Programm endete auf „.nc-“.
+    ['Halter.nc ', 'Halter.nc'],
+    ['Halter (neu)', 'Halter-neu'],
     ['../../etc/passwd', 'etc-passwd'],
     ['---', 'programm'],
     ['', 'programm'],

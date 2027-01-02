@@ -15,16 +15,21 @@ describe('ProfileApi', () => {
     const deleted = jsonResponse({ v: 1, deleted: 'alt' });
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(deleted);
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
-    await expect(api.remove('alt')).resolves.toBeUndefined();
+    await expect(api.remove('alt', '"a"')).resolves.toBeUndefined();
     expect(fetchFn).toHaveBeenCalledWith(
       'http://service.test/api/v1/profiles/alt',
-      expect.objectContaining({ method: 'DELETE' }),
+      expect.objectContaining({ method: 'DELETE', headers: { 'if-match': '"a"' } }),
     );
+    const refusal = { v: 1, status: 'rejected', reason: 'text_outdated', message: 'Geändert.' };
+    fetchFn.mockResolvedValueOnce(
+      Response.json(refusal, { status: 412, headers: { etag: '"b"' } }),
+    );
+    await expect(api.remove('alt', '"a"')).rejects.toMatchObject({ version: '"b"' });
     const message = '„sim“ gilt oder galt schon einmal.';
     fetchFn.mockResolvedValueOnce(
       jsonResponse({ v: 1, status: 'rejected', reason: 'invalid_params', message }, 400),
     );
-    await expect(api.remove('sim')).rejects.toThrow(message);
+    await expect(api.remove('sim', null)).rejects.toThrow(message);
   });
 
   it('liest den aktivierten Text, und „den weiß niemand“ ist kein Fehler', async () => {
@@ -53,6 +58,7 @@ describe('ProfileApi', () => {
           active: false,
           changed_by_hand: false,
           file_missing: false,
+          version: null,
         },
       }),
     );

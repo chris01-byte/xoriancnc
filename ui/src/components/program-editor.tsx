@@ -115,6 +115,11 @@ interface SearchBarProps {
 function SearchBar({ onFind, onReplace }: SearchBarProps) {
   const [search, setSearch] = useState('');
   const [replacement, setReplacement] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  // Auf einem Telefon geht die Suche weit über der Taste auf, und niemand sah sie.
+  useEffect(() => {
+    field.current?.focus();
+  }, []);
   return (
     <form
       className="editor__search"
@@ -123,23 +128,31 @@ function SearchBar({ onFind, onReplace }: SearchBarProps) {
         if (search.length > 0) onFind(search);
       }}
     >
-      <label>
-        <span>{de.program.search}</span>
-        <input onChange={(event) => setSearch(event.currentTarget.value)} value={search} />
-      </label>
-      <TouchButton disabled={search.length === 0} type="submit">
-        {de.program.findNext}
-      </TouchButton>
-      <label>
-        <span>{de.program.replace}</span>
-        <input
-          onChange={(event) => setReplacement(event.currentTarget.value)}
-          value={replacement}
-        />
-      </label>
-      <TouchButton disabled={search.length === 0} onClick={() => onReplace(search, replacement)}>
-        {de.program.replaceAll}
-      </TouchButton>
+      <div>
+        <label>
+          <span>{de.program.search}</span>
+          <input
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            ref={field}
+            value={search}
+          />
+        </label>
+        <TouchButton disabled={search.length === 0} type="submit">
+          {de.program.findNext}
+        </TouchButton>
+      </div>
+      <div>
+        <label>
+          <span>{de.program.replace}</span>
+          <input
+            onChange={(event) => setReplacement(event.currentTarget.value)}
+            value={replacement}
+          />
+        </label>
+        <TouchButton disabled={search.length === 0} onClick={() => onReplace(search, replacement)}>
+          {de.program.replaceAll}
+        </TouchButton>
+      </div>
     </form>
   );
 }
@@ -149,4 +162,6 @@ function showLine(area: HTMLTextAreaElement, line: number): void {
   const inSight = Math.floor(area.clientHeight / lineHeightPx);
   const above = Math.min(contextLines, Math.floor(inSight / 2));
   area.scrollTop = Math.max(0, line - 1 - above) * lineHeightPx;
+  // Passt nicht alles auf den Bildschirm, liegt der Text selbst vielleicht außerhalb.
+  area.scrollIntoView({ block: 'nearest' });
 }

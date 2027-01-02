@@ -652,6 +652,8 @@ export const de = {
     delete: 'Löschen',
     deleteTitle: 'Entwurf löschen',
     deleteText: 'Soll der Entwurf „{name}“ endgültig gelöscht werden?',
+    deleteChanged:
+      '„{name}“ wurde geändert, seit diese Liste geladen ist. Beim Löschen gehen auch diese Änderungen verloren.',
     deleteConfirm: 'Entwurf löschen',
     machineKeeps: 'Danach gilt, was an der Maschine „{name}“ schon eingerichtet ist: {parts}.',
     machineIsNew:
@@ -1347,9 +1349,13 @@ export const de = {
     blocked: 'Start gesperrt',
     otherParts: 'Stehen diese Teile noch auf dem Tisch?',
     otherPartsHint:
-      'Der Service kann nicht nachsehen. Ankreuzen, was noch dasteht. Was weg ist, vergisst er, und danach warnt er nicht mehr davor.',
+      'Der Service kann nicht nachsehen. Ankreuzen, was noch dasteht, auch wenn dieses Programm daran weiterarbeitet. Was weg ist, vergisst er, und danach warnt er nicht mehr davor.',
     milledPart: '„{program}“ in {wcs} steht noch da',
+    milledParts: '„{program}“ in {wcs}, davon steht noch etwas da',
     touchedPart: 'In {wcs} genullt, steht noch da',
+    touchedParts: 'In {wcs} genullt, davon steht noch etwas da',
+    mayBeOwn:
+      'Dort fräst auch dieses Programm. Den Haken nur wegnehmen, wenn dort jetzt ein anderes Teil steht.',
     partPlace: 'auf dem Tisch {side}, bei Maschine X {x}, Y {y}',
     inTheMiddle: 'in der Mitte',
     allGone: 'Keines davon ist mehr da',
@@ -1611,7 +1617,11 @@ export const de = {
       '„{name}“ wurde geändert, seit das Bearbeiten begann. Beim Überschreiben gehen diese Änderungen verloren.',
     nameTaken: '„{name}“ gibt es schon. Beim Überschreiben geht es verloren.',
     nameRefused:
-      '„{name}“ geht hier nicht als Name. Erlaubt sind Buchstaben, Ziffern, Punkt, Strich und Unterstrich.',
+      '„{name}“ geht hier nicht als Name. Erlaubt sind Buchstaben ohne Umlaute, Ziffern, Punkt, Strich und Unterstrich.',
+    storedAs: 'Gespeichert wird es als „{name}“.',
+    notStored: '„{name}“ ist nicht gespeichert. {message}',
+    takenThere:
+      'Unter diesem Namen gibt es schon etwas anderes. Bitte unter „Programm“ noch einmal versuchen und dann entscheiden.',
     searchAndReplace: 'Suchen und ersetzen',
     search: 'Suchen',
     findNext: 'Weitersuchen',

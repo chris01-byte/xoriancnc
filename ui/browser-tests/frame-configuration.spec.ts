@@ -1,7 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import type { RunningProof } from '../src/api/protocol';
-import { expectNothingSticksOut } from './measure';
+import { expectInside, expectNothingSticksOut, findInText } from './measure';
 import { button } from './pages';
 import { atTask, openProfile, openTask } from './profiles';
 
@@ -99,13 +99,9 @@ for (const [name, size] of Object.entries(screens)) {
       await openProfile(page);
       await button(page, 'Expertenmodus').click();
       const text = page.getByRole('textbox', { name: 'Expertenmodus' });
-      await text.fill('# Eine Zeile\n'.repeat(200));
+      await text.fill(`${'# Eine Zeile\n'.repeat(200)}[spindle]\n${'# Noch eine\n'.repeat(50)}`);
       await expectNothingSticksOut(page);
-      await button(page, 'Suchen und ersetzen').click();
-      await expect(page.getByLabel('Ersetzen durch')).toBeVisible();
-      await expectNothingSticksOut(page);
-      await text.scrollIntoViewIfNeeded();
-      expect((await text.boundingBox())!.height).toBeGreaterThan(100);
+      await findInText(page, text, '[spindle]', 201);
       if (!isPanel(size)) return;
       await expectInside(page, text);
       await expectInside(page, button(page, 'Entwurf speichern'));
@@ -136,22 +132,6 @@ for (const [name, size] of Object.entries(screens)) {
       });
     }
   });
-}
-
-/** Liegt ganz im Bild, und nichts verdeckt es. */
-async function expectInside(page: Page, target: Locator): Promise<void> {
-  const { height, width } = page.viewportSize()!;
-  const box = (await target.boundingBox())!;
-  const text = await target.innerText();
-  expect(box.x, text).toBeGreaterThanOrEqual(0);
-  expect(box.y, text).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width, text).toBeLessThanOrEqual(width + 0.5);
-  expect(box.y + box.height, text).toBeLessThanOrEqual(height + 0.5);
-  const isCovered = await target.evaluate((element) => {
-    const { height: high, left, top, width: wide } = element.getBoundingClientRect();
-    return !element.contains(document.elementFromPoint(left + wide / 2, top + high / 2));
-  });
-  expect(isCovered, text).toBe(false);
 }
 
 /** Bringt den Auftrag in Sicht, wie jemand, der ihn liest. Auf dem Telefon ist dafür zu rollen. */

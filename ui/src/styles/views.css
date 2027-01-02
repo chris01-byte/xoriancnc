@@ -271,30 +271,44 @@
   flex: 1 1 260px;
 }
 
+/* Neben Hinweisen und Suche blieb auf einem kleinen Bildschirm eine einzige Zeile Text. */
+.program-view > .code:has(> .editor) {
+  overflow: auto;
+}
+
 .editor {
   display: flex;
   flex: 1;
   flex-direction: column;
-  min-height: 0;
 }
 
+/* Untereinander, wenn nebeneinander für die Felder nichts übrig bliebe. */
 .editor__search {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 8px;
+  padding: 8px;
+}
+
+.editor__search > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: end;
-  padding: 8px;
 }
 
 .editor__search label {
   display: grid;
-  gap: 2px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+  align-items: center;
   font-size: var(--text-small);
 }
 
+/* Fünf Zeilen sind immer zu sehen. Was dann nicht mehr passt, rollt außen herum. */
 .editor__text {
   display: grid;
-  flex: 1;
+  flex: 1 0 calc(5 * var(--code-line));
   grid-template-columns: 72px minmax(0, 1fr);
   min-height: 0;
   background: var(--color-field);

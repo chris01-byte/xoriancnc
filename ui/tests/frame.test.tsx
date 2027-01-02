@@ -703,7 +703,14 @@ describe('Tastenreihen', () => {
     const list = {
       v: 1,
       profiles: [
-        { name: 'sim', draft: false, active: true, changed_by_hand: false, file_missing: false },
+        {
+          name: 'sim',
+          draft: false,
+          active: true,
+          changed_by_hand: false,
+          file_missing: false,
+          version: null,
+        },
       ],
     };
     const answer = (url: string) =>
@@ -739,7 +746,14 @@ describe('Tastenreihen', () => {
   it('SAFETY: zeigen in der offenen Liste das Profil, das eine Störung nennt', async () => {
     // Dort stand nur das alte, und wer es für seine berichtigte Datei hielt, aktivierte es (B-275).
     const profiles = [
-      { name: 'sim', draft: false, active: true, changed_by_hand: false, file_missing: false },
+      {
+        name: 'sim',
+        draft: false,
+        active: true,
+        changed_by_hand: false,
+        file_missing: false,
+        version: null,
+      },
     ];
     const answer = async (url: string) =>
       new Response(url.endsWith('/profiles') ? JSON.stringify({ v: 1, profiles }) : '');
@@ -755,6 +769,7 @@ describe('Tastenreihen', () => {
       active: false,
       changed_by_hand: false,
       file_missing: false,
+      version: null,
     });
     const cause = 'Der Inhalt der Datei liegt als Entwurf „sim-2“ bereit.';
     const linuxcnc_failure = { cause, during: 'start' as const, output: [] };
@@ -806,6 +821,7 @@ describe('Tastenreihen', () => {
               active: true,
               changed_by_hand: false,
               file_missing: false,
+              version: null,
             },
           ],
         },
@@ -816,6 +832,7 @@ describe('Tastenreihen', () => {
             active: false,
             changed_by_hand: false,
             file_missing: false,
+            version: null,
           },
         },
         '/validate': { name: 'draft-sim', valid: true, errors: [], warnings: [], machine: null },
@@ -858,6 +875,7 @@ describe('Tastenreihen', () => {
           active: false,
           changed_by_hand: false,
           file_missing: false,
+          version: null,
         },
       };
       const { answered, documents } = await openEditor({

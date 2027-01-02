@@ -37,19 +37,21 @@ export class Shelf {
   }
 
   public save(name: string, text: string, seen: string | null): string {
-    const present = this.texts.get(name);
-    const version = present === undefined ? null : versionOf(present);
-    if (present !== text && version !== seen) throw this.refuse(version);
+    const version = this.version(name);
+    if (version !== versionOf(text) && version !== seen) throw this.refuse(version);
     this.texts.set(name, text);
     return versionOf(text);
   }
 
   public remove(name: string, seen: string | null): void {
-    const present = this.texts.get(name);
-    if (present !== undefined && seen !== null && versionOf(present) !== seen) {
-      throw this.refuse(versionOf(present));
-    }
+    const version = this.version(name);
+    if (version !== null && version !== seen) throw this.refuse(version);
     this.texts.delete(name);
+  }
+
+  public version(name: string): string | null {
+    const present = this.texts.get(name);
+    return present === undefined ? null : versionOf(present);
   }
 }
 
@@ -58,4 +60,5 @@ const message = 'Dort steht inzwischen etwas anderes.';
 export const refusedProgram = (version: string | null) =>
   new ProgramApiError({ message, reason: isOutdated, status: 412, version });
 
-export const refusedProfile = () => new ProfileApiError(message, isOutdated, 412);
+export const refusedProfile = (version: string | null) =>
+  new ProfileApiError(message, isOutdated, 412, version);

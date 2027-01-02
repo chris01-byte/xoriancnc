@@ -109,6 +109,7 @@ export async function openProfile(page: Page): Promise<FakeService> {
     changed_by_hand: false,
     draft: false,
     file_missing: false,
+    version: null,
   };
   const draft = { ...fraese, name: 'draft-fraese', active: false, draft: true };
   await page.route('**/api/v1/profile**', async (route) => {

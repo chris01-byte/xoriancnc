@@ -768,6 +768,7 @@ test('Im Simulator lässt sich die Inbetriebnahme üben', async ({ page }) => {
 test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand sagt', async ({
   page,
 }) => {
+  test.slow(); // Drei Durchläufe an zwei Teilen, und dazwischen fährt die Maschine quer über den Tisch.
   const milling = (wcs: string) => [
     `G21 G90 G17 ${wcs}`,
     'T5 M6',
@@ -826,6 +827,20 @@ test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand
   await expect(dialog).not.toContainText('hohes-teil.ngc');
   await expect(parts).toHaveCount(0);
   await finish();
+
+  // Ein zweites Programm am selben Teil, mit einem eigenen Nullpunkt 30 mm tiefer. Das Teil steht noch
+  // da und heißt wie das erste Programm. Deshalb ist es schon angekreuzt, und halten lässt sich nichts.
+  await execute(page, 'G10 L2 P3 X300 Y100 Z-110 R0');
+  await expect(page.getByLabel('MDI-Zeile')).toHaveValue('');
+  await upload(page, 'zweite-seite.ngc', milling('G56').join('\n'));
+  await button(page, 'In Maschine laden').click();
+  await expect(page.locator('.program-bar')).toContainText('zweite-seite.ngc');
+  await openDialog();
+  const own = parts.getByRole('checkbox', { name: /„flaches-teil\.ngc“ in G55 steht noch da/ });
+  await expect(own).toBeChecked();
+  await expect(parts).toContainText('Dort fräst auch dieses Programm.');
+  await expect(parts.getByRole('button', { name: /^Die anderen sind weg/ })).toBeDisabled();
+  await button(page, 'Abbrechen').click();
 });
 
 test.describe('SAFETY: Fallen aus dem Prüfbericht: Nichts ersetzt, was niemand gesehen hat', () => {

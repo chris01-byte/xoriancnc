@@ -36,6 +36,7 @@ export const descriptor = (
   draft: changes.active !== true,
   changed_by_hand: false,
   file_missing: false,
+  version: null,
   ...changes,
 });
 
@@ -56,18 +57,22 @@ export function fakeProfiles(initial: ProfileDescriptor[] = [active()]) {
     refusedProfile,
   );
   return {
-    list: vi.fn<ProfileApi['list']>().mockImplementation(async () => profiles),
+    list: vi
+      .fn<ProfileApi['list']>()
+      .mockImplementation(async () =>
+        profiles.map((profile) => ({ ...profile, version: shelf.version(profile.name) })),
+      ),
     read: vi
       .fn<ProfileApi['read']>()
       .mockImplementation(async (name) => stored(shelf.text(name) ?? profileToml)),
     readActivated: vi.fn<ProfileApi['readActivated']>().mockResolvedValue(profileToml),
     save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content, seen) => {
-      shelf.save(name, content, seen);
-      const saved = descriptor(name);
+      const saved = descriptor(name, { version: shelf.save(name, content, seen) });
       profiles = [...profiles.filter((profile) => profile.name !== name), saved];
       return saved;
     }),
-    remove: vi.fn<ProfileApi['remove']>().mockImplementation(async (name) => {
+    remove: vi.fn<ProfileApi['remove']>().mockImplementation(async (name, seen) => {
+      shelf.remove(name, seen);
       profiles = profiles.filter((profile) => profile.name !== name);
     }),
     edit: vi

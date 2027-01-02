@@ -48,9 +48,16 @@ export interface OtherPart {
   /** Dieses Programm hat dort zuletzt gefräst. `null`: Dort hat zuletzt jemand genullt. */
   program: string | null;
   wcs: Wcs;
-  /** Seine Mitte, in Maschinenkoordinaten. */
-  x_mm: number;
-  y_mm: number;
+  /**
+   * Wo es steht, in Maschinenkoordinaten. Mehrere heißen: Von einem Nullpunkt aus sind vielleicht
+   * zwei Teile gefräst, und dazwischen ist nichts.
+   */
+  spots: { x_mm: number; y_mm: number }[];
+  /**
+   * SAFETY: This program mills there as well. It may be the very part it goes on with, under the name
+   * of the program before. So it is marked as present until somebody says otherwise.
+   */
+  may_be_own: boolean;
 }
 
 export interface AxisRange {
@@ -123,8 +130,10 @@ function isOtherPart(value: unknown): value is OtherPart {
     isCount(value.number) &&
     (value.program === null || typeof value.program === 'string') &&
     wcsValues.includes(value.wcs as Wcs) &&
-    isNumber(value.x_mm) &&
-    isNumber(value.y_mm)
+    Array.isArray(value.spots) &&
+    value.spots.length > 0 &&
+    value.spots.every(isPlace) &&
+    typeof value.may_be_own === 'boolean'
   );
 }
 

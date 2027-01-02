@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import type { AxisRange, OtherPart, ProgramCheck } from '../api/program-check';
 import { de, interpolate } from '../i18n/de';
 import { HoldButton } from './hold-button';
@@ -10,20 +8,28 @@ interface OtherPartsProps {
   isDisabled: boolean;
   /** Die mit diesen Nummern stehen nicht mehr auf dem Tisch. */
   onGone: (numbers: readonly number[]) => void;
+  onMark: (marks: Marks) => void;
+  /** Gehören dem Dialog: Nach der nächsten Prüfung sind sie noch da. */
+  marks: Marks;
   parts: readonly OtherPart[];
 }
+
+/** Zu welchem Teil der Bediener selbst gesagt hat, ob es noch dasteht. */
+export type Marks = ReadonlyMap<string, boolean>;
 
 /**
  * Frühere Teile, von denen der Service glaubt, dass sie noch auf dem Tisch stehen (ADR-0030).
  *
  * SAFETY: He cannot look for himself, and about a part that is still there he warns no more. So every
- * one is named, with its place, for many call each part „1001.nc“. Nothing is chosen beforehand, the
- * mark is the harmless side, and it takes a second of holding. „Tisch ist leer“ would be wrong here,
- * for the part of this program stands on it.
+ * one is named, with its place, for many call each part „1001.nc“. The mark is the harmless side, and
+ * it takes a second of holding. What may be the very part this program goes on with is marked from the
+ * start. What somebody has marked stays marked: After the next check the same line stood there empty,
+ * above a key that says „Keines davon“.
  */
-export function OtherParts({ axes, isDisabled, onGone, parts }: OtherPartsProps) {
-  const [stillThere, setStillThere] = useState<ReadonlySet<number>>(new Set());
-  const gone = parts.map(({ number }) => number).filter((number) => !stillThere.has(number));
+export function OtherParts({ axes, isDisabled, marks, onGone, onMark, parts }: OtherPartsProps) {
+  const isStillThere = (part: OtherPart) => marks.get(nameOf(part)) ?? part.may_be_own;
+  const gone = parts.filter((part) => !isStillThere(part));
+  const isMarked = gone.length < parts.length;
   return (
     <fieldset className="note other-parts" data-tone="caution">
       <legend>{de.start.otherParts}</legend>
@@ -31,36 +37,47 @@ export function OtherParts({ axes, isDisabled, onGone, parts }: OtherPartsProps)
       {parts.map((part) => (
         <label key={part.number}>
           <input
-            checked={stillThere.has(part.number)}
-            onChange={() => {
-              const next = new Set(stillThere);
-              if (!next.delete(part.number)) next.add(part.number);
-              setStillThere(next);
-            }}
+            checked={isStillThere(part)}
+            onChange={() => onMark(new Map([...marks, [nameOf(part), !isStillThere(part)]]))}
             type="checkbox"
           />
           <span>
-            {interpolate(part.program === null ? de.start.touchedPart : de.start.milledPart, {
-              program: part.program ?? '',
-              wcs: part.wcs.toUpperCase(),
-            })}
-            <small>{describePlace(part, axes)}</small>
+            {describe(part)}
+            {part.spots.map((spot) => (
+              <small key={`${spot.x_mm} ${spot.y_mm}`}>{describePlace(spot, axes)}</small>
+            ))}
+            {part.may_be_own ? <small>{de.start.mayBeOwn}</small> : null}
           </span>
         </label>
       ))}
       <HoldButton
         className="other-parts__gone"
         disabled={isDisabled || gone.length === 0}
-        onHeld={() => onGone(gone)}
+        onHeld={() => onGone(gone.map(({ number }) => number))}
       >
-        {stillThere.size === 0 ? de.start.allGone : de.start.othersGone}
+        {isMarked ? de.start.othersGone : de.start.allGone}
       </HoldButton>
     </fieldset>
   );
 }
 
+/** Woran dasselbe Teil auch nach der nächsten Prüfung zu erkennen ist. Seine Nummer ist dann neu. */
+function nameOf({ program, spots, wcs }: OtherPart): string {
+  return JSON.stringify([program, wcs, spots]);
+}
+
+function describe({ program, spots, wcs }: OtherPart): string {
+  const { milledPart, milledParts, touchedPart, touchedParts } = de.start;
+  const [one, several] = program === null ? [touchedPart, touchedParts] : [milledPart, milledParts];
+  const values = { program: program ?? '', wcs: wcs.toUpperCase() };
+  return interpolate(spots.length === 1 ? one : several, values);
+}
+
 /** Sagt, wo es steht: mit Worten, so wie jemand davor es sieht, und mit Zahlen. */
-function describePlace({ x_mm: x, y_mm: y }: OtherPart, axes: ProgramCheck['axes']): string {
+function describePlace(
+  { x_mm: x, y_mm: y }: OtherPart['spots'][number],
+  axes: ProgramCheck['axes'],
+): string {
   const { back, front, left, right } = de.probing.sides;
   const words = axes === null ? [] : [endOf(y, axes.y, front, back), endOf(x, axes.x, left, right)];
   const side = words.filter((word) => word !== null).join(' ') || de.start.inTheMiddle;

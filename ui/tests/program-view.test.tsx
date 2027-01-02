@@ -52,8 +52,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 let sendCommand: ReturnType<typeof vi.fn<CommandSender>>;
+let onNotStored: ReturnType<typeof vi.fn<(message: string) => void>>;
 beforeEach(() => {
   sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'));
+  onNotStored = vi.fn<(message: string) => void>();
 });
 
 /** Die Ansicht mit ihrem Entwurf, den die App verwahrt. Mit `isShown` lässt sie sich verlassen. */
@@ -76,6 +78,7 @@ function View({
       draft={draft}
       mdi={mdi}
       onDraft={setDraft}
+      onNotStored={onNotStored}
       sendCommand={sendCommand}
       status={status}
     />
@@ -482,6 +485,68 @@ describe('ProgramView', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('speichert nicht noch einmal, solange das erste Mal unterwegs ist', async () => {
+    // „Wurde geändert, seit das Bearbeiten begann“, stand dann da, und das war er selbst.
+    const answer = slowUpload();
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
+      target: { value: 'G21\nG0 X1\nM2' },
+    });
+    const save = screen.getByRole('button', { name: de.program.save });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole('button', { name: de.program.saveAs })).toBeDisabled();
+    await answer();
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nG0 X1\nM2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['den Namen gibt es schon', refusedProgram('"fremd"'), de.program.takenThere],
+    [
+      'eine Zeile ist gesperrt',
+      new ProgramApiError({ message: 'Gesperrt.', reason: 'program_invalid', status: 422 }),
+      'Gesperrt.',
+    ],
+  ])(
+    'SAFETY: sagt auch in einer anderen Ansicht, dass nichts gespeichert ist: %s',
+    async (_what, cause, message) => {
+      // Niemand erfuhr davon, und „Neu laden“ nahm das alte Programm.
+      let refuse: () => void = () => undefined;
+      const isRefusedLater = () =>
+        api.save.mockImplementationOnce(
+          () => new Promise((_, reject) => (refuse = () => reject(cause))),
+        );
+      const rendered = render(view(withProgram()));
+      await screen.findByText('G999');
+      const leaveAndRefuse = async (name: string) => {
+        await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+        rendered.rerender(<View isShown={false} status={withProgram()} />);
+        await act(async () => refuse());
+        const text = interpolate(de.program.notStored, { message, name });
+        expect(onNotStored).toHaveBeenCalledExactlyOnceWith(text);
+      };
+      isRefusedLater();
+      choose('1001.nc', 'G0 X42');
+      await leaveAndRefuse('1001.nc');
+
+      rendered.rerender(view(withProgram()));
+      api.save.mockClear();
+      onNotStored.mockClear();
+      await edit('G21\nM2');
+      isRefusedLater();
+      press(de.program.save);
+      await leaveAndRefuse('part.ngc');
+      // Der Entwurf ist noch da.
+      rendered.rerender(view(withProgram()));
+      expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
+    },
+  );
+
   it('zeigt beim Speichern eine gesperrte Zeile und behält den Entwurf', async () => {
     const reason = 'Diese Zeile ist gesperrt. Ist es nur ein Kommentar, hilft ein Wort.';
     api.save.mockRejectedValueOnce(
@@ -552,11 +617,35 @@ describe('ProgramView', () => {
     expect(isChosen('other.ngc')).toBe(true);
   });
 
+  it('löscht nichts, solange niemand weiß, was dort steht', async () => {
+    // Die Verbindung war kurz weg, und „Löschen“ nahm danach, was auch immer dort stand.
+    api.read.mockRejectedValue(
+      new ProgramApiError({ message: 'Keine Verbindung.', reason: 'internal_error', status: 0 }),
+    );
+    render(view(withProgram()));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
+    expect(screen.getByRole('button', { name: de.program.delete })).toBeDisabled();
+  });
+
+  it('nimmt aus der Liste, was es nicht mehr gibt', async () => {
+    render(view(withProgram({ name: 'other.ngc' })));
+    fireEvent.click(await screen.findByRole('button', { name: 'part.ngc' }));
+    await screen.findByText('G999');
+    api.list.mockResolvedValue([]);
+    api.remove.mockRejectedValueOnce(
+      new ProgramApiError({ message: 'Fehlt.', reason: 'not_found', status: 404 }),
+    );
+    press(de.program.delete);
+    await confirm(de.program.deleteConfirm);
+    await waitFor(() => expect(screen.queryByText('part.ngc')).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('löscht auch, was sich nicht lesen lässt', async () => {
     // Jemand hat die Datei am Rechner in den Ordner kopiert, in einer anderen Kodierung.
-    api.read.mockRejectedValue(
-      new ProgramApiError({ message: 'Kein UTF-8.', reason: 'invalid_params', status: 400 }),
-    );
+    const version = versionOf(original);
+    const refusal = { message: 'Kein UTF-8.', reason: 'invalid_params', status: 400, version };
+    api.read.mockRejectedValue(new ProgramApiError(refusal));
     render(view(withProgram()));
     expect(await screen.findByRole('alert')).toHaveTextContent('Kein UTF-8.');
     press(de.program.delete);
@@ -621,8 +710,17 @@ describe('ProgramView', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await edit('G21\nM2');
 
-    saveAs('new.ngc');
-    await waitFor(() => expect(shelf.text('new.ngc')).toBe('G21\nM2'));
+    // Was der Service nicht nimmt, wird beim Tippen schon zu etwas, das er nimmt.
+    press(de.program.saveAs);
+    const dialog = within(screen.getByRole('dialog', { name: de.program.saveAs }));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Halter für Ring.nc' } });
+    const stored = interpolate(de.program.storedAs, { name: 'Halter-fuer-Ring.nc' });
+    expect(dialog.getByRole('status')).toHaveTextContent(stored);
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'ring.nc' } });
+    expect(dialog.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'Ring 2.nc' } });
+    fireEvent.click(dialog.getByRole('button', { name: de.program.save }));
+    await waitFor(() => expect(shelf.text('Ring-2.nc')).toBe('G21\nM2'));
   });
 
   it('speichert einen Entwurf nie in ein anderes Programm', async () => {

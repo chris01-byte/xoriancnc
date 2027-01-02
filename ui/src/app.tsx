@@ -254,6 +254,7 @@ export function App() {
                 draft={programDraft}
                 mdi={mdi}
                 onDraft={setProgramDraft}
+                onNotStored={(message) => store.recordFailure(message)}
                 sendCommand={sendCommand}
                 status={machine}
               />

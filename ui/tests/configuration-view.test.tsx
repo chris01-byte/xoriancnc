@@ -672,7 +672,44 @@ describe('Die Liste der Profile', () => {
     expect(api.remove).not.toHaveBeenCalled();
     press(texts.deleteConfirm);
     await waitFor(() => expect(screen.queryByText('kaputt')).not.toBeInTheDocument());
-    expect(api.remove).toHaveBeenCalledExactlyOnceWith('kaputt');
+    expect(api.remove).toHaveBeenCalledExactlyOnceWith('kaputt', versionOf(profileToml));
+  });
+
+  it('löscht keinen Entwurf ungesehen, den inzwischen jemand geändert hat', async () => {
+    // In der Liste stand er noch wie am Morgen, und eine Stunde Arbeit war weg.
+    const api = fakeProfiles([active(), descriptor('fraese')]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await listed('fraese');
+    api.shelf.becomes('fraese', '# eine Stunde Arbeit');
+    const remove = async () => {
+      await waitFor(() => expect(button(texts.delete)).toBeEnabled());
+      press(texts.delete);
+      await waitFor(() => expect(button(texts.deleteConfirm)).toBeEnabled());
+      press(texts.deleteConfirm);
+    };
+    await remove();
+    const question = interpolate(texts.deleteChanged, { name: 'fraese' });
+    expect(await screen.findByText(question)).toBeInTheDocument();
+    press(de.common.cancel);
+    expect(api.shelf.text('fraese')).toBe('# eine Stunde Arbeit');
+    // Die Liste ist inzwischen neu, und wer jetzt löscht, weiß, was er tut.
+    await remove();
+    await waitFor(() => expect(screen.queryByText('fraese')).not.toBeInTheDocument());
+    expect(api.shelf.text('fraese')).toBeUndefined();
+  });
+
+  it('nimmt aus der Liste, was es nicht mehr gibt', async () => {
+    const api = fakeProfiles([active(), descriptor('fraese')]);
+    render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
+    await listed('fraese');
+    api.remove.mockRejectedValueOnce(new ProfileApiError('Fehlt.', 'not_found', 404));
+    api.list.mockResolvedValue([active()]);
+    await waitFor(() => expect(button(texts.delete)).toBeEnabled());
+    press(texts.delete);
+    await waitFor(() => expect(button(texts.deleteConfirm)).toBeEnabled());
+    press(texts.deleteConfirm);
+    await waitFor(() => expect(screen.queryByText('fraese')).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('zeigt die übrigen Profile auch, wenn sich das aktive nicht lesen lässt', async () => {

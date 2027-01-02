@@ -16,7 +16,7 @@ import {
   withResult,
 } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
-import { expectNothingSticksOut, withItsFont } from './measure';
+import { expectNothingSticksOut, findInText, withItsFont } from './measure';
 import { button, chooseFile, openView, stopButton, views } from './pages';
 import { openProfile, openTask } from './profiles';
 
@@ -66,8 +66,11 @@ const formerParts: OtherPart[] = wcsValues.map((wcs, index) => ({
   number: index + 1,
   program: index === 1 ? null : longName,
   wcs,
-  x_mm: 1234.5,
-  y_mm: 1234.5,
+  spots: Array.from({ length: index === 0 ? 2 : 1 }, (_spot, nth) => ({
+    x_mm: 1234.5 - nth,
+    y_mm: 1234.5,
+  })),
+  may_be_own: index === 1,
 }));
 const overSomething = {
   code: 'low_start',
@@ -616,7 +619,7 @@ for (const [name, size] of Object.entries(screens)) {
         const line = group.locator('label').nth(index);
         await expectToRead(line);
         await expect(line).toContainText(`G5${index < 6 ? 4 + index : `9.${index - 5}`}`);
-        await expect(part).not.toBeChecked();
+        await expect(part).toBeChecked({ checked: index === 1 });
         expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(47.5);
       }
       const gone = group.getByRole('button');
@@ -655,6 +658,7 @@ for (const [name, size] of Object.entries(screens)) {
       expect(number.y).toBeGreaterThanOrEqual(field.y);
       expect(number.y + number.height).toBeLessThanOrEqual(field.y + field.height);
       expect(await lineAt(text, number.y + number.height / 2)).toBe(300);
+      await findInText(page, text, 'Z-1', 300);
     });
 
     test('Stopp ist in jedem Zustand ganz zu sehen und zu treffen', async ({ page }) => {

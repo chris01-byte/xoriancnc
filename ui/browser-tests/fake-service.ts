@@ -185,7 +185,9 @@ export class FakeService {
     const etag = (stored: string | undefined) =>
       stored === undefined ? {} : { headers: { etag: versionOf(stored) } };
     const isSeen = seen === (present === undefined ? undefined : versionOf(present));
-    if (method === 'PUT' ? present !== text && !isSeen : seen !== undefined && !isSeen) {
+    const changes =
+      method === 'PUT' ? present !== text : method === 'DELETE' && present !== undefined;
+    if (changes && !isSeen) {
       const message = 'Dort steht inzwischen etwas anderes.';
       const json = { error: 'text_outdated', reason: 'text_outdated', message };
       await route.fulfill({ status: seen === undefined ? 428 : 412, json, ...etag(present) });

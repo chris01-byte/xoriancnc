@@ -17,7 +17,7 @@ import {
   type ProfileDescriptor,
   type ProfileValidation,
 } from '../api/profile-api';
-import { isOutdated } from '../api/stored-text';
+import { isMissing, isOutdated, unseenVersion } from '../api/stored-text';
 import { axes, type ProfileActivationStatus, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { Pane } from '../components/pane';
@@ -58,6 +58,13 @@ interface ConfigurationViewProps {
   onFailure(message: string): void;
   /** Ein Profil ist nicht aktiv geworden. `open` nennt es, wenn die Antwort fehlt. */
   onNotActivated(message: string, open?: string): void;
+}
+
+/** Ein Entwurf, der gelöscht werden soll, in der Fassung, die zu sehen war. */
+interface Doomed {
+  name: string;
+  version: string | null;
+  isNew?: true;
 }
 
 /** Ob es auf dieser Seite um das Profil im Editor geht. */
@@ -173,8 +180,11 @@ export function ConfigurationView({
   const [waiting, setWaiting] = useState<Opening | null>(null);
   /** Berichtigungen, die das ersetzten, was noch niemand gespeichert hat. */
   const [correcting, setCorrecting] = useState<readonly ProfileChange[] | null>(null);
-  /** Der Entwurf, nach dessen Löschen gerade gefragt ist. */
-  const [doomed, setDoomed] = useState<string | null>(null);
+  /**
+   * Der Entwurf, nach dessen Löschen gerade gefragt ist. `isNew`: Erst beim Löschen kam heraus, dass
+   * es ihn inzwischen anders gibt, als er in der Liste stand.
+   */
+  const [doomed, setDoomed] = useState<Doomed | null>(null);
 
   const registered = profiles?.find(({ active }) => active);
   const isActive = registered?.name === profileName;
@@ -360,9 +370,15 @@ export function ConfigurationView({
   }, [activated, failure, isReady, isRunning, readList]);
 
   /** Löscht einen Entwurf. Was davon im Editor steht, bleibt dort und lässt sich neu speichern. */
-  const remove = async (name: string) => {
+  const remove = async ({ name, version }: Doomed) => {
     setDoomed(null);
-    await api.remove(name);
+    try {
+      await api.remove(name, version);
+    } catch (cause) {
+      const present = unseenVersion(cause);
+      if (present !== null) setDoomed({ name, version: present, isNew: true });
+      else if (!isMissing(cause)) throw cause;
+    }
     await readList();
   };
 
@@ -625,7 +641,7 @@ export function ConfigurationView({
                   </TouchButton>
                 ))}
                 {profile.draft ? (
-                  <TouchButton disabled={isBusy} onClick={() => setDoomed(profile.name)}>
+                  <TouchButton disabled={isBusy} onClick={() => setDoomed(profile)}>
                     {de.configuration.delete}
                   </TouchButton>
                 ) : null}
@@ -702,7 +718,10 @@ export function ConfigurationView({
           confirmLabel={de.configuration.deleteConfirm}
           onCancel={() => setDoomed(null)}
           onConfirm={() => void ask(() => remove(doomed))}
-          text={interpolate(de.configuration.deleteText, { name: doomed })}
+          text={interpolate(
+            doomed.isNew === true ? de.configuration.deleteChanged : de.configuration.deleteText,
+            { name: doomed.name },
+          )}
           title={de.configuration.deleteTitle}
         />
       ) : null}

@@ -14,7 +14,7 @@ import {
   type ProgramDescriptor,
 } from '../api/program-api';
 import type { StatusData } from '../api/protocol';
-import { isOutdated, type StoredText } from '../api/stored-text';
+import { isMissing, isOutdated, unseenVersion, type StoredText } from '../api/stored-text';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
@@ -41,6 +41,8 @@ interface ProgramViewProps {
   draft: ProgramDraft | null;
   mdi: Mdi;
   onDraft: Dispatch<SetStateAction<ProgramDraft | null>>;
+  /** Gespeichert ist nichts, und der Bediener sieht schon eine andere Ansicht. */
+  onNotStored(message: string): void;
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -73,6 +75,7 @@ export function ProgramView({
   draft,
   mdi,
   onDraft,
+  onNotStored,
   sendCommand,
   status,
 }: ProgramViewProps) {
@@ -81,10 +84,14 @@ export function ProgramView({
   /** Zählt Anlässe, den Text neu zu lesen. Unter demselben Namen kann ein anderer stehen. */
   const [readings, setReadings] = useState(0);
   const [source, setSource] = useState<({ name: string } & StoredText) | null>(null);
-  /** Dieses ließ sich zuletzt nicht lesen. */
-  const [unreadable, setUnreadable] = useState<string | null>(null);
+  /** Dieses kann der Service nicht lesen. Zu löschen ist es trotzdem, in genau dieser Fassung. */
+  const [unreadable, setUnreadable] = useState<
+    (Omit<StoredText, 'text'> & { name: string }) | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  /** Der Entwurf ist unterwegs. Ein zweites Mal gälte das erste als fremde Änderung. */
+  const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<'discard' | 'saveAs' | 'tooLarge' | null>(null);
   /** Hier stünde danach der Entwurf oder, mit `file`, die hochgeladene Datei. */
   const [overwriting, setOverwriting] = useState<(Unseen & { file?: Upload }) | null>(null);
@@ -121,6 +128,27 @@ export function ProgramView({
   useEffect(() => {
     present.current = { draft, name };
   }, [draft, name]);
+  /** Ob der Bediener diese Ansicht noch vor sich hat. */
+  const isShown = useRef(true);
+  useEffect(() => {
+    isShown.current = true;
+    return () => {
+      isShown.current = false;
+    };
+  }, []);
+
+  /**
+   * Meldet, was nach dem Wechsel der Ansicht nicht mehr zu sehen wäre.
+   *
+   * SAFETY: The file had a name that was taken, and nobody learned that the service refused it.
+   * „Neu laden“ then loaded the old program.
+   */
+  const tellElsewhere = (stored: string, cause: unknown): boolean => {
+    if (isShown.current) return false;
+    const message = unseenVersion(cause) === null ? errorMessage(cause) : de.program.takenThere;
+    onNotStored(interpolate(de.program.notStored, { message, name: stored }));
+    return true;
+  };
 
   const select = useCallback((next: string) => {
     setSelectedName(next);
@@ -171,7 +199,9 @@ export function ProgramView({
       (cause: unknown) => {
         if (signal.aborted) return;
         setSource(null);
-        setUnreadable(name);
+        // Ohne Antwort weiß niemand, was dort steht.
+        const isAnswered = cause instanceof ProgramApiError && cause.status > 0;
+        setUnreadable(isAnswered ? { name, version: cause.version } : null);
         fail(de.program.readError, cause);
       },
     );
@@ -202,6 +232,7 @@ export function ProgramView({
       setError(null);
       await refreshPrograms();
     } catch (cause) {
+      if (tellElsewhere(file.name, cause)) return;
       const [version, line] = [unseenVersion(cause), lineOf(cause)];
       if (version !== null) setOverwriting({ name: file.name, version, file });
       else if (line === null) fail(de.program.uploadError, cause);
@@ -218,20 +249,24 @@ export function ProgramView({
     setDoomed(null);
     try {
       await api.remove(removed, version);
-      // Nur wenn inzwischen niemand ein anderes gewählt hat.
-      setSelectedName((current) => (current === removed ? null : current));
-      setError(null);
-      await refreshPrograms();
     } catch (cause) {
       const present = unseenVersion(cause);
-      if (present === null) {
+      if (present !== null) {
+        // Wer jetzt abbricht, sieht, was inzwischen dort steht.
+        setReadings((count) => count + 1);
+        setDoomed({ name: removed, version: present, isNew: true });
+        return;
+      }
+      // Hat es jemand anderes schon gelöscht, ist es auch weg.
+      if (!isMissing(cause)) {
         fail(de.program.deleteError, cause);
         return;
       }
-      // Wer jetzt abbricht, sieht, was inzwischen dort steht.
-      setReadings((count) => count + 1);
-      setDoomed({ name: removed, version: present, isNew: true });
     }
+    // Nur wenn inzwischen niemand ein anderes gewählt hat.
+    setSelectedName((current) => (current === removed ? null : current));
+    setError(null);
+    await refreshPrograms();
   };
 
   const load = () => {
@@ -249,6 +284,7 @@ export function ProgramView({
     if (draft === null) return;
     setAsking(null);
     setOverwriting(null);
+    setSaving(true);
     const { text: saved } = draft;
     try {
       const version = await saveText(api, { name: target, text: saved }, seen);
@@ -265,6 +301,7 @@ export function ProgramView({
       });
       await refreshPrograms();
     } catch (cause) {
+      if (tellElsewhere(target, cause)) return;
       const version = unseenVersion(cause);
       if (version === null) {
         if (lineOf(cause) === null) fail(de.program.uploadError, cause);
@@ -272,6 +309,8 @@ export function ProgramView({
       } else if (present.current.draft?.name === draft.name) {
         setOverwriting({ name: target, version });
       }
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -400,10 +439,11 @@ export function ProgramView({
               disabled={
                 !programs.some((program) => program.name === name) ||
                 // Erst ansehen: Gelöscht wird nur, was hier steht, außer es lässt sich nicht lesen.
-                (shown === null && unreadable !== name)
+                (shown === null && unreadable?.name !== name)
               }
               onPress={() => {
-                if (name !== null) setDoomed({ name, version: shown?.version ?? null });
+                if (name !== null)
+                  setDoomed({ name, version: (shown ?? unreadable)?.version ?? null });
               }}
               slot={4}
             >
@@ -431,10 +471,14 @@ export function ProgramView({
             >
               {de.program.discard}
             </Softkey>
-            <Softkey onPress={() => setAsking('saveAs')} slot={6}>
+            <Softkey disabled={saving} onPress={() => setAsking('saveAs')} slot={6}>
               {de.program.saveAs}
             </Softkey>
-            <Softkey onPress={() => void save(draft.name, draft.version)} slot={7}>
+            <Softkey
+              disabled={saving}
+              onPress={() => void save(draft.name, draft.version)}
+              slot={7}
+            >
               {de.program.save}
             </Softkey>
           </>
@@ -542,11 +586,6 @@ async function saveText(
     if (!isGone || seen === null) throw cause;
     return api.save(name, text, null);
   }
-}
-
-/** Die Fassung, die dort steht, falls der Service deshalb ablehnt. */
-function unseenVersion(cause: unknown): string | null {
-  return cause instanceof ProgramApiError && cause.reason === isOutdated ? cause.version : null;
 }
 
 /** Was an einem Text nicht stimmt, und in welcher Zeile. */

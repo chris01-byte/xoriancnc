@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * Wartet auf die Schrift. Bis sie da ist, ordnet der Browser alles mit einer anderen an. Die ist breiter,
@@ -39,4 +39,51 @@ export async function expectNothingSticksOut(page: Page): Promise<void> {
     return found;
   });
   expect(problems).toEqual([]);
+}
+
+/** Liegt ganz im Bild, und nichts verdeckt es. */
+export async function expectInside(page: Page, target: Locator): Promise<void> {
+  const { height, width } = page.viewportSize()!;
+  const box = (await target.boundingBox())!;
+  const text = await target.innerText();
+  expect(box.x, text).toBeGreaterThanOrEqual(0);
+  expect(box.y, text).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width, text).toBeLessThanOrEqual(width + 0.5);
+  expect(box.y + box.height, text).toBeLessThanOrEqual(height + 0.5);
+  const isCovered = await target.evaluate((element) => {
+    const { height: high, left, top, width: wide } = element.getBoundingClientRect();
+    return !element.contains(document.elementFromPoint(left + wide / 2, top + high / 2));
+  });
+  expect(isCovered, text).toBe(false);
+}
+
+/** So hoch ist eine Zeile, `--code-line`. */
+const lineHeight = 26;
+
+/**
+ * Öffnet im Editor die Suche und sucht. Neben allen Hinweisen müssen noch fünf Zeilen Text Platz haben,
+ * in die Felder muss etwas hineinpassen, und die gefundene Zeile muss zu sehen sein.
+ */
+export async function findInText(page: Page, text: Locator, wanted: string, line: number) {
+  await page.getByRole('button', { name: 'Suchen und ersetzen' }).click();
+  const search = page.getByLabel('Suchen', { exact: true });
+  await expect(search).toBeFocused();
+  await expectInside(page, search);
+  for (const field of [search, page.getByLabel('Ersetzen durch')]) {
+    expect((await field.boundingBox())!.width).toBeGreaterThan(115);
+  }
+  await expectNothingSticksOut(page);
+  expect((await text.boundingBox())!.height).toBeGreaterThanOrEqual(5 * lineHeight);
+  await search.fill(wanted);
+  await search.press('Enter');
+  await expect(text).toBeFocused();
+  const isInSight = () =>
+    text.evaluate(
+      (area, middle) => {
+        const { left, top } = area.getBoundingClientRect();
+        return document.elementFromPoint(left + 20, top + middle - area.scrollTop) === area;
+      },
+      (line - 0.5) * lineHeight,
+    );
+  await expect.poll(isInSight).toBe(true);
 }

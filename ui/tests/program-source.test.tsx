@@ -148,6 +148,18 @@ describe('ProgramEditor', () => {
     fireEvent.click(replaceAll);
     expect(onChange).toHaveBeenLastCalledWith('G1 X9\nG1 X2\nG0 X9');
   });
+
+  it('ist beim Öffnen zu sehen und bringt auch ins Bild, was sie findet', () => {
+    // Auf einem Telefon ging sie weit über der Taste auf, und die gefundene Zeile lag darunter.
+    const seen = vi.spyOn(Element.prototype, 'scrollIntoView');
+    render(editor('G1 X1\nG1 X2', { showsSearch: true }));
+    const search = screen.getByLabelText(de.program.search);
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'X2' } });
+    expect(seen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: de.program.findNext }));
+    expect(seen.mock.contexts).toEqual([field()]);
+  });
 });
 
 describe('Größengrenze', () => {

@@ -16,6 +16,8 @@ export interface ProfileDescriptor {
   changed_by_hand: boolean;
   /** Seine Datei gibt es nicht mehr. Die Maschine arbeitet weiter damit, bis sie neu startet. */
   file_missing: boolean;
+  /** Fassung seiner Datei. Gelöscht wird nur, was in der Liste stand (ADR-0044). */
+  version: string | null;
 }
 
 export interface ProfileValidationError {
@@ -108,8 +110,8 @@ export interface ProfileApi {
   readActivated(name: string): Promise<string | null>;
   /** Speichert einen Entwurf. `seen` ist die Fassung, die er ersetzen soll. */
   save(name: string, content: string, seen: string | null): Promise<ProfileDescriptor>;
-  /** Löscht einen Entwurf, auch einen, der sich nicht mehr öffnen lässt. */
-  remove(name: string): Promise<void>;
+  /** Löscht genau die Fassung `seen` eines Entwurfs, auch wenn er sich nicht mehr öffnen lässt. */
+  remove(name: string, seen: string | null): Promise<void>;
   validate(name: string): Promise<ProfileValidation>;
   /**
    * Rechnet aus, wie ein Profiltext mit diesen Änderungen lautet. `null` beginnt mit einem leeren
@@ -132,12 +134,20 @@ export interface ProfileApi {
 export class ProfileApiError extends Error {
   public readonly reason: string;
   public readonly status: number;
+  /** Die Fassung, die jetzt dort steht, falls der Service sie nennt. */
+  public readonly version: string | null;
 
-  public constructor(message: string, reason: string, status: number) {
+  public constructor(
+    message: string,
+    reason: string,
+    status: number,
+    version: string | null = null,
+  ) {
     super(message);
     this.name = 'ProfileApiError';
     this.reason = reason;
     this.status = status;
+    this.version = version;
   }
 }
 
@@ -196,9 +206,9 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         if (!isProfilePut(document)) throw invalidResponse(200);
         return document.profile;
       }),
-    remove: (name) =>
+    remove: (name, seen) =>
       answered(async (signal) => {
-        await ask(pathOf(name), { method: 'DELETE', signal });
+        await ask(pathOf(name), { method: 'DELETE', headers: onlyThisVersion(seen), signal });
       }),
     validate: (name) =>
       answered(async (signal) => {
@@ -298,12 +308,16 @@ async function responseFromFetch(
 }
 
 async function responseError(response: Response): Promise<ProfileApiError> {
-  return errorFrom(await jsonDocument(response), response.status);
+  return errorFrom(await jsonDocument(response), response.status, versionOf(response));
 }
 
-function errorFrom(document: unknown, status: number): ProfileApiError {
+function errorFrom(
+  document: unknown,
+  status: number,
+  version: string | null = null,
+): ProfileApiError {
   return isError(document)
-    ? new ProfileApiError(document.message, document.reason, status)
+    ? new ProfileApiError(document.message, document.reason, status, version)
     : invalidResponse(status);
 }
 
@@ -339,7 +353,8 @@ function isProfile(value: unknown): value is ProfileDescriptor {
     typeof value.draft === 'boolean' &&
     typeof value.active === 'boolean' &&
     typeof value.changed_by_hand === 'boolean' &&
-    typeof value.file_missing === 'boolean'
+    typeof value.file_missing === 'boolean' &&
+    (value.version === null || typeof value.version === 'string')
   );
 }
 

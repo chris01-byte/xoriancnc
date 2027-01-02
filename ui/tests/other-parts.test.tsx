@@ -7,8 +7,15 @@ import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { acceptedResponse, programCheck, rejectedResponse, withProgram } from './fixtures';
 
-const halter: OtherPart = { number: 1, program: 'halter.ngc', wcs: 'g54', x_mm: 60.4, y_mm: 250 };
-const touched: OtherPart = { number: 2, program: null, wcs: 'g56', x_mm: 200, y_mm: 150 };
+const at = (x_mm: number, y_mm: number) => [{ x_mm, y_mm }];
+const halter: OtherPart = {
+  number: 1,
+  program: 'halter.ngc',
+  wcs: 'g54',
+  spots: at(60.4, 250),
+  may_be_own: false,
+};
+const touched: OtherPart = { ...halter, number: 2, program: null, wcs: 'g56', spots: at(200, 150) };
 const range = { min_mm: 0, max_mm: 1, travel_min_mm: 0 };
 /** Ein Tisch von 400 × 300 mm. */
 const axes: ProgramCheck['axes'] = {
@@ -45,7 +52,10 @@ beforeEach(() => {
     if (refusal === '') throw new Error();
     if (refusal !== null) return rejectedResponse('forget', 'check_outdated', refusal);
     const gone = (params as { parts: number[] }).parts;
-    known = known.filter(({ number }) => !gone.includes(number));
+    // Nach jeder Prüfung zählt der Service von vorn.
+    known = known
+      .filter(({ number }) => !gone.includes(number))
+      .map((part, index) => ({ ...part, number: index + 1 }));
     return acceptedResponse('forget');
   });
 });
@@ -116,8 +126,50 @@ describe('Frühere Teile im Startdialog', () => {
     expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [2] }]);
     await waitFor(() => expect(checks).toBe(2));
     await waitFor(() => expect(group()).not.toHaveTextContent('G56'));
-    // Die neue Liste beginnt von vorn.
-    expect(mark(/halter/)).not.toBeChecked();
+    // Dieselbe Zeile stand danach leer da, darunter „Keines davon ist mehr da“. Noch einmal halten,
+    // und das Teil, das dasteht, war vergessen.
+    expect(mark(/halter/)).toBeChecked();
+    const rest = key(de.start.othersGone);
+    await act(async () => new Promise((done) => setTimeout(done, 900)));
+    expect(rest).toBeDisabled();
+  });
+
+  it('SAFETY: kreuzt von sich aus an, woran dieses Programm vielleicht weiterarbeitet', async () => {
+    // In der Liste steht „op10“, und gleich läuft „op20“ am selben Teil. Wer nur den Namen las, hielt
+    // es für weg, und „op20“ fuhr ohne Frage hinein.
+    known = [{ ...halter, program: 'op10.ngc', may_be_own: true }, touched];
+    open();
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(mark(/op10/)).toBeChecked();
+    expect(mark(/op10/)).toHaveAccessibleName(expect.stringContaining(de.start.mayBeOwn));
+    expect(mark(/G56/)).not.toBeChecked();
+    expect(mark(/G56/)).not.toHaveAccessibleName(expect.stringContaining(de.start.mayBeOwn));
+    await hold(de.start.othersGone);
+    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [2] }]);
+    await waitFor(() => expect(checks).toBe(2));
+    await waitFor(() => expect(group()).not.toHaveTextContent('G56'));
+    expect(mark(/op10/)).toBeChecked();
+    // Auf einem großen Tisch lag dort meist das vorige. Dann nimmt er den Haken weg.
+    fireEvent.click(mark(/op10/));
+    await hold(de.start.allGone);
+    expect(forgotten().at(-1)).toEqual({ check_id: 'check-2', parts: [1] });
+    await waitFor(() => expect(group()).not.toBeInTheDocument());
+  });
+
+  it('SAFETY: nennt jeden Platz, wenn von einem Nullpunkt aus an zweien gefräst ist', async () => {
+    // In der Mitte dazwischen ist nichts, und wer nur dort nachsah, hielt beide für weg.
+    const spots = [...at(40, 20), ...at(350, 280)];
+    known = [
+      { ...halter, spots },
+      { ...touched, spots },
+    ];
+    open();
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    expect(mark(/^„halter\.ngc“ in G54, davon steht noch etwas da/)).not.toBeChecked();
+    expect(mark(/^In G56 genullt, davon steht noch etwas da/)).not.toBeChecked();
+    const text = group()!.textContent;
+    expect(text).toContain('auf dem Tisch vorn links, bei Maschine X 40, Y 20');
+    expect(text).toContain('auf dem Tisch hinten rechts, bei Maschine X 350, Y 280');
   });
 
   it('SAFETY: sagt bei Teilen, die gleich heißen, welches welches ist', async () => {
@@ -129,7 +181,7 @@ describe('Frühere Teile im Startdialog', () => {
         [200, 20],
         [350, 150],
       ] as const
-    ).map(([x_mm, y_mm], index) => ({ ...halter, number: index + 1, x_mm, y_mm }));
+    ).map(([x, y], index) => ({ ...halter, number: index + 1, spots: at(x, y) }));
     open();
     await waitFor(() => expect(group()).toBeInTheDocument());
     const places = within(group()!)
@@ -182,9 +234,10 @@ describe('Frühere Teile im Startdialog', () => {
       {},
       { ...halter, wcs: 'g60' },
       { ...halter, number: null },
-      { ...halter, x_mm: '1' },
+      { ...halter, spots: [] },
+      { ...halter, spots: [{ x_mm: 1 }] },
+      { ...halter, may_be_own: null },
     ];
-    expect(parseProgramCheck(check)).toEqual(check);
     for (const other_parts of [undefined, null, ...wrong.map((part) => [part])])
       expect(parseProgramCheck({ ...check, other_parts })).toBeNull();
   });

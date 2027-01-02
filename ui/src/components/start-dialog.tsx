@@ -13,7 +13,7 @@ import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format'
 import { useSettled } from '../state/press-guard';
 import { Choice } from './choice';
 import { Dialog } from './dialog';
-import { OtherParts } from './other-parts';
+import { OtherParts, type Marks } from './other-parts';
 import { SourceNotice } from './source-notice';
 import { TouchButton } from './touch-button';
 
@@ -47,6 +47,8 @@ export function StartDialog({
   const [canChoose, setCanChoose] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState<ReadonlySet<Finding>>(new Set());
+  /** Welche früheren Teile noch dastehen. Das gilt für jede Prüfung, solange der Dialog offen ist. */
+  const [marks, setMarks] = useState<Marks>(new Map());
   const [starting, setStarting] = useState(false);
   const isSettled = useSettled(check?.check_id ?? null);
 
@@ -184,6 +186,8 @@ export function StartDialog({
           {check.other_parts.length === 0 ? null : (
             <OtherParts
               axes={check.axes}
+              marks={marks}
+              onMark={setMarks}
               isDisabled={starting || !isSettled}
               onGone={(parts) => void forget(check, parts)}
               parts={check.other_parts}
