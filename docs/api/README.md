@@ -542,11 +542,13 @@ einzelnen Punkte liefert `commissioning.get`. Ändert sich `revision`, lädt die
 | `commissioning.begin` | Ab jetzt achtet der Service auf die Signale dieser Seite. `running.step` sagt, was zu tun ist, und rückt von selbst weiter, sobald das Signal da war |
 | `commissioning.answer` | Was nur ein Mensch sieht: Richtung, Messwert, „verglichen“ |
 | `commissioning.skip` | Übergeht einen Punkt, der sich hier nicht prüfen lässt, mit Name und Grund |
-| `commissioning.discard` | Der Punkt ist neu nachzuweisen |
-| `commissioning.end` | Nicht weiter darauf achten. Was nachgewiesen ist, bleibt |
+| `commissioning.discard` | Der Punkt ist neu nachzuweisen, und was dazu zu berichtigen war, ist verworfen |
+| `commissioning.end` | Nicht weiter darauf achten, und niemand fasst mehr in die Maschine. Was nachgewiesen ist, bleibt |
 
 `commissioning.begin` lehnt mit `not_available` ab, solange eine Seite davor nicht fertig ist. Bei den Seiten 1 bis 3 und 9
-muss die Maschine aus sein (`busy`): Dabei zieht jemand Drähte ab.
+muss die Maschine aus sein (`busy`): Dabei zieht jemand Drähte ab. SAFETY: Dort endet die Prüfung nur mit
+`commissioning.end`. Nach dem letzten Punkt steht `running.step` auf `done`, und wenn die Verbindung des Geräts abreißt, auf
+`abandoned`. Bis zum Ende lehnt der Service `machine.enable`, `axis.leave_limit` und jedes andere Profil mit `busy` ab.
 
 SAFETY: An einer Karte (`required`) hängt daran, was sonst geht. Der Service lehnt mit `not_available` ab:
 `machine.enable` und `axis.leave_limit`, solange Karte, Not-Aus oder Schalter nicht nachgewiesen sind, `setup.enter` auch bei

@@ -810,8 +810,8 @@ Die Antwort trägt in `data`:
 | `proofs[].result` | Text oder `null` | Was gesehen oder gemessen wurde, auf Deutsch, oder der Grund, aus dem jemand es übergangen hat. |
 | `proofs[].by` | Text bis 40 Zeichen oder `null` | null, wenn die Steuerung es selbst festgestellt hat oder es noch fehlt. |
 | `proofs[].at` | Text oder `null` | ISO 8601, UTC. |
-| `corrections` | Liste | Was sich bisher als falsch herausgestellt hat. Bleibt auch nach einem Neustart, bis im Profil andere Werte stehen oder jemand den Punkt neu beginnt. |
-| `corrections[].proof` | Text | Ein Punkt der Inbetriebnahme. card = die Karte aus dem Profil antwortet; cable = ihr Netzwerkkabel; estop = Not-Aus samt Draht; switch.* = Endschalter, Referenzschalter, Taster; fault.* = Störungsmeldung; wire.N = der Draht an Eingang N; drive.* = Rechnung und Datenblatt; rest.z = Z ohne Strom; direction.* = Drehrichtung; scale.* = Maßstab; stop.* = mit der Achse langsam auf diesen Endschalter oder Referenzschalter gefahren; reference.* = Referenz gefunden; spindle.* = Spindel rechts und links herum. |
+| `corrections` | Liste | Was sich bisher als falsch herausgestellt hat. Bleibt auch nach einem Neustart, bis im Profil andere Werte stehen oder jemand den Punkt neu beginnt oder verwirft. Wird die Drehrichtung einer Achse angezweifelt, fällt auch weg, was sich aus ihrer Fahrt über ihre Enden ergab. |
+| `corrections[].proof` | Text | Dabei hat es sich gezeigt. commissioning.discard dazu verwirft alle Berichtigungen mit dieser Angabe. |
 | `corrections[].path` | Text bis 100 Zeichen | Stelle im Profil nach profile.schema.json, etwa axes.x.drive.steps_per_mm. |
 | `corrections[].value` | Zahl oder `true`, `false` oder Text |  |
 | `corrections[].before` | Zahl oder `true`, `false` oder Text oder `null` | null, wenn dort bisher nichts stand. |
