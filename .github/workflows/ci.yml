@@ -27,7 +27,7 @@ jobs:
       matrix:
         part: [1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: service
@@ -60,8 +60,9 @@ jobs:
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ubuntu-latest
-    # Ein einziger Fehler in einem Shell-Skript braucht bis zu zehn Minuten.
-    timeout-minutes: 40
+    # Ein einziger Fehler in einem Shell-Skript braucht bis zu zehn Minuten. Meist dauert ein Teil
+    # 20 bis 35 Minuten, auf einem langsamen Rechner waren es schon mehr als 40.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: service
@@ -123,7 +124,7 @@ jobs:
   browser:
     name: Oberfläche im Browser
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: ui/browser-tests
