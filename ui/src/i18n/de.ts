@@ -1347,19 +1347,19 @@ export const de = {
     endedEarly:
       'Der letzte Lauf endete vorzeitig, das Teil ist nicht fertig. Ein neuer Start beginnt wieder mit der ersten Zeile.',
     blocked: 'Start gesperrt',
-    otherParts: 'Stehen diese Teile noch auf dem Tisch?',
+    otherParts: 'Steht hier noch ein früheres Teil?',
     otherPartsHint:
-      'Der Service kann nicht nachsehen. Ankreuzen, was noch dasteht, auch wenn dieses Programm daran weiterarbeitet. Was weg ist, vergisst er, und danach warnt er nicht mehr davor.',
-    milledPart: '„{program}“ in {wcs} steht noch da',
-    milledParts: '„{program}“ in {wcs}, davon steht noch etwas da',
-    touchedPart: 'In {wcs} genullt, steht noch da',
-    touchedParts: 'In {wcs} genullt, davon steht noch etwas da',
-    mayBeOwn:
-      'Dort fräst auch dieses Programm. Den Haken nur wegnehmen, wenn dort jetzt ein anderes Teil steht.',
-    partPlace: 'auf dem Tisch {side}, bei Maschine X {x}, Y {y}',
+      'In jedem Bereich nachsehen und ankreuzen, wo noch eines steht, auch wenn dieses Programm daran weiterarbeitet. Die anderen vergisst der Service, und dort warnt er danach nicht mehr.',
+    stillThere: 'Hier steht noch eines: Maschine X {x}, Y {y}',
+    between: '{from} bis {to}',
+    lastMilled: 'auf dem Tisch {side}, zuletzt „{program}“ in {wcs}',
+    lastZeroed: 'auf dem Tisch {side}, zuletzt in {wcs} genullt',
+    across: 'von {from} bis {to}',
     inTheMiddle: 'in der Mitte',
-    allGone: 'Keines davon ist mehr da',
-    othersGone: 'Die anderen sind weg',
+    mayBeOwn:
+      'Dort fräst auch dieses Programm. Den Haken nur wegnehmen, wenn dort außer einem neuen Teil nichts mehr steht.',
+    allGone: 'Hier steht keines mehr',
+    othersGone: 'In den anderen steht keines mehr',
     toConfirm: 'Vor dem Start bestätigen',
     notes: 'Hinweise',
     nothingFound: 'Die Bahn liegt im Verfahrweg, alle Werkzeuge stehen in der Tabelle.',
@@ -1619,7 +1619,9 @@ export const de = {
     nameRefused:
       '„{name}“ geht hier nicht als Name. Erlaubt sind Buchstaben ohne Umlaute, Ziffern, Punkt, Strich und Unterstrich.',
     storedAs: 'Gespeichert wird es als „{name}“.',
-    notStored: '„{name}“ ist nicht gespeichert. {message}',
+    notStored: 'Nicht gespeichert: „{name}“. {message}',
+    notDeleted: 'Nicht gelöscht: „{name}“. {message}',
+    changedThere: 'Es wurde inzwischen geändert.',
     takenThere:
       'Unter diesem Namen gibt es schon etwas anderes. Bitte unter „Programm“ noch einmal versuchen und dann entscheiden.',
     searchAndReplace: 'Suchen und ersetzen',

@@ -779,6 +779,30 @@ describe('Tastenreihen', () => {
     expect(screen.getByText('sim-2')).toBeInTheDocument();
   });
 
+  it('SAFETY: sagen in der Kopfzeile, wenn ein Programm erst danach abgelehnt wird', async () => {
+    // Wer gleich nach dem Hochladen wechselt, lud sonst das alte und hielt es für das neue.
+    let refuse: () => void = () => undefined;
+    const taken = { v: 1, status: 'rejected', reason: 'text_outdated', message: 'Gibt es schon.' };
+    const answer = async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return Response.json({ v: 1, programs: [] });
+      await new Promise<void>((done) => (refuse = done));
+      return Response.json(taken, { status: 428, headers: { etag: '"a"' } });
+    };
+    vi.stubGlobal('fetch', vi.fn(answer));
+    service.open();
+    fireEvent.keyDown(document.body, { key: 'F4' });
+    await pass(100);
+    const files = { item: () => ({ name: '1001.nc', text: async () => 'G0 X1' }) };
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files } });
+    await pass(100);
+    fireEvent.keyDown(document.body, { key: 'F2' });
+    refuse();
+    await pass(100);
+    const { notStored, takenThere } = de.program;
+    const text = interpolate(notStored, { message: takenThere, name: '1001.nc' });
+    expect(screen.getByRole('button', { name: /Nicht gespeichert/ })).toHaveTextContent(text);
+  });
+
   it('SAFETY: „Strecke messen“ zeigt danach die Strecke, und die Istwerte beginnen am Werkstück', async () => {
     service.open();
     const shown = () =>

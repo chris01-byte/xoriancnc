@@ -41,7 +41,13 @@ export interface Finding {
   line: number | null;
 }
 
-/** Ein früheres Teil und alles, woran ein Bediener es wiederfindet. */
+/** Ein Stück einer Achse, in Maschinenkoordinaten. */
+export interface Range {
+  min_mm: number;
+  max_mm: number;
+}
+
+/** Ein Bereich auf dem Tisch, in dem der Service noch ein früheres Teil vermutet. */
 export interface OtherPart {
   /** So nennt es `program.forget_parts`, zusammen mit der `check_id`. */
   number: number;
@@ -49,10 +55,10 @@ export interface OtherPart {
   program: string | null;
   wcs: Wcs;
   /**
-   * Wo es steht, in Maschinenkoordinaten. Mehrere heißen: Von einem Nullpunkt aus sind vielleicht
-   * zwei Teile gefräst, und dazwischen ist nichts.
+   * SAFETY: Here somebody has to look before the service forgets it, for here he warns no more. There
+   * may be a whole row of parts, and the one of another program right beside.
    */
-  spots: { x_mm: number; y_mm: number }[];
+  region: { x: Range; y: Range };
   /**
    * SAFETY: This program mills there as well. It may be the very part it goes on with, under the name
    * of the program before. So it is marked as present until somebody says otherwise.
@@ -60,9 +66,7 @@ export interface OtherPart {
   may_be_own: boolean;
 }
 
-export interface AxisRange {
-  min_mm: number;
-  max_mm: number;
+export interface AxisRange extends Range {
   travel_min_mm: number;
   travel_max_mm: number;
 }
@@ -130,11 +134,15 @@ function isOtherPart(value: unknown): value is OtherPart {
     isCount(value.number) &&
     (value.program === null || typeof value.program === 'string') &&
     wcsValues.includes(value.wcs as Wcs) &&
-    Array.isArray(value.spots) &&
-    value.spots.length > 0 &&
-    value.spots.every(isPlace) &&
+    isRecord(value.region) &&
+    isRange(value.region.x) &&
+    isRange(value.region.y) &&
     typeof value.may_be_own === 'boolean'
   );
+}
+
+function isRange(value: unknown): value is Range {
+  return isRecord(value) && isNumber(value.min_mm) && isNumber(value.max_mm);
 }
 
 function isRanges(value: unknown): value is Record<Axis, AxisRange> {
@@ -144,8 +152,7 @@ function isRanges(value: unknown): value is Record<Axis, AxisRange> {
       const range = value[axis];
       return (
         isRecord(range) &&
-        isNumber(range.min_mm) &&
-        isNumber(range.max_mm) &&
+        isRange(range) &&
         isNumber(range.travel_min_mm) &&
         isNumber(range.travel_max_mm)
       );

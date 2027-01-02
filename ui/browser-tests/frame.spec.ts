@@ -66,10 +66,10 @@ const formerParts: OtherPart[] = wcsValues.map((wcs, index) => ({
   number: index + 1,
   program: index === 1 ? null : longName,
   wcs,
-  spots: Array.from({ length: index === 0 ? 2 : 1 }, (_spot, nth) => ({
-    x_mm: 1234.5 - nth,
-    y_mm: 1234.5,
-  })),
+  region: {
+    x: { min_mm: -1234.5, max_mm: 1234.5 },
+    y: { min_mm: -1234.5, max_mm: 1234.5 },
+  },
   may_be_own: index === 1,
 }));
 const overSomething = {
@@ -188,7 +188,7 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     });
     await openView(page, 'Ausführen');
     await page.getByRole('button', { name: 'Start', exact: true }).click();
-    await expect(page.getByText('Stehen diese Teile noch auf dem Tisch?')).toBeAttached();
+    await expect(page.getByText('Steht hier noch ein früheres Teil?')).toBeAttached();
     return service;
   },
   Probelauf: async (page) => {
@@ -612,7 +612,7 @@ for (const [name, size] of Object.entries(screens)) {
       page,
     }) => {
       const service = await covers['Startdialog mit früheren Teilen']!(page);
-      const group = page.getByRole('group', { name: 'Stehen diese Teile noch auf dem Tisch?' });
+      const group = page.getByRole('group', { name: 'Steht hier noch ein früheres Teil?' });
       const parts = await group.getByRole('checkbox').all();
       expect(parts).toHaveLength(formerParts.length);
       for (const [index, part] of parts.entries()) {

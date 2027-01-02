@@ -41,8 +41,8 @@ interface ProgramViewProps {
   draft: ProgramDraft | null;
   mdi: Mdi;
   onDraft: Dispatch<SetStateAction<ProgramDraft | null>>;
-  /** Gespeichert ist nichts, und der Bediener sieht schon eine andere Ansicht. */
-  onNotStored(message: string): void;
+  /** Etwas Verlangtes ging nicht, und der Bediener sieht schon eine andere Ansicht. */
+  onFailure(message: string): void;
   sendCommand: CommandSender;
   status: StatusData | null;
 }
@@ -75,7 +75,7 @@ export function ProgramView({
   draft,
   mdi,
   onDraft,
-  onNotStored,
+  onFailure,
   sendCommand,
   status,
 }: ProgramViewProps) {
@@ -88,10 +88,18 @@ export function ProgramView({
   const [unreadable, setUnreadable] = useState<
     (Omit<StoredText, 'text'> & { name: string }) | null
   >(null);
+  /** Was der Bediener zuletzt verlangt hat und nicht ging. Es gilt, bis er das Nächste verlangt. */
   const [error, setError] = useState<string | null>(null);
+  // Jedes für sich: Kam danach die Liste oder ein später Text, verschwand sonst auch, warum nichts
+  // gespeichert ist.
+  const [readError, setReadError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const problem = error ?? readError ?? listError;
   const [uploading, setUploading] = useState(false);
   /** Der Entwurf ist unterwegs. Ein zweites Mal gälte das erste als fremde Änderung. */
   const [saving, setSaving] = useState(false);
+  /** Was von diesem Entwurf schon unterwegs war, ohne dass eine Antwort kam. Vielleicht steht es da. */
+  const unanswered = useRef<readonly Upload[]>([]);
   const [asking, setAsking] = useState<'discard' | 'saveAs' | 'tooLarge' | null>(null);
   /** Hier stünde danach der Entwurf oder, mit `file`, die hochgeladene Datei. */
   const [overwriting, setOverwriting] = useState<(Unseen & { file?: Upload }) | null>(null);
@@ -143,20 +151,20 @@ export function ProgramView({
    * SAFETY: The file had a name that was taken, and nobody learned that the service refused it.
    * „Neu laden“ then loaded the old program.
    */
-  const tellElsewhere = (stored: string, cause: unknown): boolean => {
+  const tellElsewhere = (told: string, unseen: string, name: string, cause: unknown): boolean => {
     if (isShown.current) return false;
-    const message = unseenVersion(cause) === null ? errorMessage(cause) : de.program.takenThere;
-    onNotStored(interpolate(de.program.notStored, { message, name: stored }));
+    const message = unseenVersion(cause) === null ? errorMessage(cause) : unseen;
+    onFailure(interpolate(told, { message, name }));
     return true;
   };
 
   const select = useCallback((next: string) => {
     setSelectedName(next);
     setReadings((count) => count + 1);
+    setError(null);
   }, []);
 
-  const fail = (template: string, cause: unknown) =>
-    setError(interpolate(template, { message: errorMessage(cause) }));
+  const fail = (template: string, cause: unknown) => setError(failure(template, cause));
 
   const refreshPrograms = useCallback(
     async (signal?: AbortSignal) => {
@@ -164,9 +172,9 @@ export function ProgramView({
         const next = await api.list(signal);
         if (signal?.aborted === true) return;
         setPrograms(next);
-        setError(null);
+        setListError(null);
       } catch (cause) {
-        if (signal?.aborted !== true) fail(de.program.listError, cause);
+        if (signal?.aborted !== true) setListError(failure(de.program.listError, cause));
       }
     },
     [api],
@@ -194,7 +202,7 @@ export function ProgramView({
         if (signal.aborted) return;
         setSource({ name, ...stored });
         setUnreadable(null);
-        setError(null);
+        setReadError(null);
       },
       (cause: unknown) => {
         if (signal.aborted) return;
@@ -202,7 +210,7 @@ export function ProgramView({
         // Ohne Antwort weiß niemand, was dort steht.
         const isAnswered = cause instanceof ProgramApiError && cause.status > 0;
         setUnreadable(isAnswered ? { name, version: cause.version } : null);
-        fail(de.program.readError, cause);
+        setReadError(failure(de.program.readError, cause));
       },
     );
     return () => controller.abort();
@@ -223,16 +231,16 @@ export function ProgramView({
   const upload = async (file: Upload, seen: string | null) => {
     setNameless(null);
     setOverwriting(null);
+    setError(null);
     setUploading(true);
     try {
       await saveText(api, file, seen);
       const { current } = present;
       const isSame = current.draft === null && current.name === name;
       if (isSame || current.name === file.name) select(file.name);
-      setError(null);
-      await refreshPrograms();
+      void refreshPrograms();
     } catch (cause) {
-      if (tellElsewhere(file.name, cause)) return;
+      if (tellElsewhere(de.program.notStored, de.program.takenThere, file.name, cause)) return;
       const [version, line] = [unseenVersion(cause), lineOf(cause)];
       if (version !== null) setOverwriting({ name: file.name, version, file });
       else if (line === null) fail(de.program.uploadError, cause);
@@ -247,10 +255,13 @@ export function ProgramView({
 
   const remove = async ({ name: removed, version }: { name: string; version: string | null }) => {
     setDoomed(null);
+    setError(null);
     try {
       await api.remove(removed, version);
     } catch (cause) {
       const present = unseenVersion(cause);
+      const { changedThere, notDeleted } = de.program;
+      if (!isMissing(cause) && tellElsewhere(notDeleted, changedThere, removed, cause)) return;
       if (present !== null) {
         // Wer jetzt abbricht, sieht, was inzwischen dort steht.
         setReadings((count) => count + 1);
@@ -265,15 +276,17 @@ export function ProgramView({
     }
     // Nur wenn inzwischen niemand ein anderes gewählt hat.
     setSelectedName((current) => (current === removed ? null : current));
-    setError(null);
     await refreshPrograms();
   };
 
   const load = () => {
+    setError(null);
     void sendCommand('program.load', { name }).catch(() => setError(de.program.loadError));
   };
 
   const edit = (next: ProgramDraft | null) => {
+    unanswered.current = [];
+    setError(null);
     setCheck(null);
     setShowsSearch(false);
     onDraft(next);
@@ -284,10 +297,13 @@ export function ProgramView({
     if (draft === null) return;
     setAsking(null);
     setOverwriting(null);
+    setError(null);
     setSaving(true);
     const { text: saved } = draft;
+    const next = { name: target, text: saved };
     try {
-      const version = await saveText(api, { name: target, text: saved }, seen);
+      const version = await saveDraft(api, next, seen, unanswered.current);
+      unanswered.current = [];
       const { current } = present;
       if (current.draft?.name === draft.name) setSource({ name: target, text: saved, version });
       if (current.draft?.name === draft.name || current.name === target) select(target);
@@ -299,9 +315,12 @@ export function ProgramView({
         const rest = { name: target, original: saved, text: latest.text, version };
         return latest.text === saved ? null : rest;
       });
-      await refreshPrograms();
+      void refreshPrograms();
     } catch (cause) {
-      if (tellElsewhere(target, cause)) return;
+      if (cause instanceof ProgramApiError && cause.status === 0) {
+        unanswered.current = [...unanswered.current, next];
+      }
+      if (tellElsewhere(de.program.notStored, de.program.takenThere, target, cause)) return;
       const version = unseenVersion(cause);
       if (version === null) {
         if (lineOf(cause) === null) fail(de.program.uploadError, cause);
@@ -326,9 +345,9 @@ export function ProgramView({
 
   return (
     <section aria-label={de.program.title} className="program-view">
-      {error === null ? null : (
+      {problem === null ? null : (
         <p className="note" data-tone="danger" role="alert">
-          {error}
+          {problem}
         </p>
       )}
       <Pane className="files" title={de.program.files}>
@@ -569,6 +588,9 @@ function ShowLine({ line, onShow }: { line: number; onShow: (jump: { line: numbe
   );
 }
 
+const failure = (template: string, cause: unknown) =>
+  interpolate(template, { message: errorMessage(cause) });
+
 /**
  * Speichert einen Text und nennt seine neue Fassung. Hat inzwischen jemand gelöscht, was er ersetzen
  * soll, legt er ihn neu an: Verloren geht dabei nichts.
@@ -585,6 +607,27 @@ async function saveText(
       cause instanceof ProgramApiError && cause.reason === isOutdated && cause.version === null;
     if (!isGone || seen === null) throw cause;
     return api.save(name, text, null);
+  }
+}
+
+/**
+ * Speichert den Entwurf. Steht dort, was er vorhin selbst geschickt hat, ging nur die Antwort verloren,
+ * und niemand anderes hat etwas geändert.
+ */
+async function saveDraft(
+  api: ProgramApi,
+  next: Upload,
+  seen: string | null,
+  unanswered: readonly Upload[],
+): Promise<string | null> {
+  try {
+    return await saveText(api, next, seen);
+  } catch (cause) {
+    const own = unanswered.filter(({ name }) => name === next.name);
+    if (unseenVersion(cause) === null || own.length === 0) throw cause;
+    const there = await api.read(next.name);
+    if (!own.some(({ text }) => text === there.text)) throw cause;
+    return api.save(next.name, next.text, there.version);
   }
 }
 

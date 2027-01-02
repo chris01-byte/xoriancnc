@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createProgramApi } from '../src/api/program-api';
+import { de } from '../src/i18n/de';
 import { preview } from './fixtures';
 
 function jsonResponse(document: unknown, status = 200): Response {
@@ -29,6 +30,54 @@ describe('ProgramApi', () => {
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       }),
     );
+  });
+
+  it('sagt, wenn der Service nicht antwortet', async () => {
+    // „Speichern“ blieb sonst grau, auch als die Verbindung wieder da war, und niemand erfuhr, warum.
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn<typeof fetch>().mockReturnValue(new Promise(() => undefined));
+      const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
+      const requests = [
+        api.list(),
+        api.save('nut.ngc', 'G21', null),
+        api.read('nut.ngc'),
+        api.remove('nut.ngc', '"a"'),
+        api.readLoaded(),
+      ];
+      const failures = requests.map((request) =>
+        expect(request).rejects.toMatchObject({ message: de.localErrors.unanswered, status: 0 }),
+      );
+      await vi.advanceTimersByTimeAsync(15_000);
+      await Promise.all(failures);
+      const signals = fetchFn.mock.calls.map(([, init]) => init?.signal?.aborted);
+      expect(signals).toEqual([true, true, true, true, true]);
+      // Wie lange der Interpreter für ein großes Programm braucht, weiß vorher niemand.
+      void api.checkDraft('nut.ngc', 'G21');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchFn.mock.lastCall?.[1]?.signal?.aborted ?? false).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bricht ab, wenn inzwischen etwas anderes gewählt ist', async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(
+      (_url, init) =>
+        new Promise((_done, reject) => {
+          const aborted = () => reject(new DOMException('', 'AbortError'));
+          if (init?.signal?.aborted === true) aborted();
+          init?.signal?.addEventListener('abort', aborted);
+        }),
+    );
+    const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
+    for (const isAlreadyOver of [false, true]) {
+      const controller = new AbortController();
+      if (isAlreadyOver) controller.abort();
+      const reading = api.read('nut.ngc', controller.signal);
+      controller.abort();
+      await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    }
   });
 
   it('SAFETY: nennt beim Ersetzen und Löschen die Fassung, die es gelesen hat', async () => {

@@ -1,4 +1,5 @@
 import { de } from '../i18n/de';
+import { answered as waitFor } from './answered';
 import { isCount, wcsValues, type Wcs } from './protocol';
 import { serviceHttpBaseUrl } from './program-api';
 import { onlyThisVersion, versionOf, type StoredText } from './stored-text';
@@ -157,9 +158,6 @@ export interface CreateProfileApiOptions {
   accessToken?: () => string | null;
 }
 
-/** So lange darf der Service für eine Antwort brauchen. Eine Karte zu fragen dauert Sekunden. */
-const answersWithinMs = 15_000;
-
 /** Erzeugt einen Client, der TOML ausschließlich als Text überträgt. */
 export function createProfileApi(options: CreateProfileApiOptions = {}): ProfileApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
@@ -258,24 +256,10 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
   };
 }
 
-/**
- * Wartet auf die ganze Antwort, aber nicht ewig. Klemmt die Platte des Service, kommt gar keine, und
- * niemand erführe, worauf die Seite wartet.
- */
-async function answered<Answer>(ask: (signal: AbortSignal) => Promise<Answer>): Promise<Answer> {
-  const patience = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const tooLate = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new ProfileApiError(de.localErrors.unanswered, 'internal_error', 0));
-      patience.abort();
-    }, answersWithinMs);
-  });
-  try {
-    return await Promise.race([ask(patience.signal), tooLate]);
-  } finally {
-    clearTimeout(timer);
-  }
+/** Wartet nicht ewig auf die Antwort. */
+function answered<Answer>(ask: (signal: AbortSignal) => Promise<Answer>): Promise<Answer> {
+  const tooLate = () => new ProfileApiError(de.localErrors.unanswered, 'internal_error', 0);
+  return waitFor(ask, tooLate);
 }
 
 function pathOf(name: string): string {

@@ -1,4 +1,4 @@
-import type { AxisRange, OtherPart, ProgramCheck } from '../api/program-check';
+import type { AxisRange, OtherPart, ProgramCheck, Range } from '../api/program-check';
 import { de, interpolate } from '../i18n/de';
 import { HoldButton } from './hold-button';
 
@@ -18,13 +18,14 @@ interface OtherPartsProps {
 export type Marks = ReadonlyMap<string, boolean>;
 
 /**
- * Frühere Teile, von denen der Service glaubt, dass sie noch auf dem Tisch stehen (ADR-0030).
+ * Bereiche auf dem Tisch, in denen der Service noch ein früheres Teil vermutet (ADR-0030).
  *
- * SAFETY: He cannot look for himself, and about a part that is still there he warns no more. So every
- * one is named, with its place, for many call each part „1001.nc“. The mark is the harmless side, and
- * it takes a second of holding. What may be the very part this program goes on with is marked from the
- * start. What somebody has marked stays marked: After the next check the same line stood there empty,
- * above a key that says „Keines davon“.
+ * SAFETY: He cannot look for himself, and where he has forgotten a part he warns no more. So he asks
+ * about the place and not about the program: It may have milled a whole row, and only the middle one
+ * is gone, or the part of another program stands right beside. The mark is the harmless side, and it
+ * takes a second of holding. Where this program mills as well, it is marked from the start. What
+ * somebody has marked stays marked: After the next check the same line stood there empty, above a key
+ * that says that nothing is there.
  */
 export function OtherParts({ axes, isDisabled, marks, onGone, onMark, parts }: OtherPartsProps) {
   const isStillThere = (part: OtherPart) => marks.get(nameOf(part)) ?? part.may_be_own;
@@ -43,9 +44,7 @@ export function OtherParts({ axes, isDisabled, marks, onGone, onMark, parts }: O
           />
           <span>
             {describe(part)}
-            {part.spots.map((spot) => (
-              <small key={`${spot.x_mm} ${spot.y_mm}`}>{describePlace(spot, axes)}</small>
-            ))}
+            <small>{describePlace(part, axes)}</small>
             {part.may_be_own ? <small>{de.start.mayBeOwn}</small> : null}
           </span>
         </label>
@@ -61,37 +60,40 @@ export function OtherParts({ axes, isDisabled, marks, onGone, onMark, parts }: O
   );
 }
 
-/** Woran dasselbe Teil auch nach der nächsten Prüfung zu erkennen ist. Seine Nummer ist dann neu. */
-function nameOf({ program, spots, wcs }: OtherPart): string {
-  return JSON.stringify([program, wcs, spots]);
+/** Woran derselbe Bereich auch nach der nächsten Prüfung zu erkennen ist. Seine Nummer ist dann neu. */
+function nameOf({ program, region, wcs }: OtherPart): string {
+  return JSON.stringify([program, wcs, region]);
 }
 
-function describe({ program, spots, wcs }: OtherPart): string {
-  const { milledPart, milledParts, touchedPart, touchedParts } = de.start;
-  const [one, several] = program === null ? [touchedPart, touchedParts] : [milledPart, milledParts];
-  const values = { program: program ?? '', wcs: wcs.toUpperCase() };
-  return interpolate(spots.length === 1 ? one : several, values);
+/** Nennt den Bereich in Zahlen, auf ganze Millimeter nach außen gerundet. */
+function describe({ region }: OtherPart): string {
+  const between = ({ max_mm, min_mm }: Range) =>
+    interpolate(de.start.between, { from: Math.floor(min_mm), to: Math.ceil(max_mm) });
+  return interpolate(de.start.stillThere, { x: between(region.x), y: between(region.y) });
 }
 
-/** Sagt, wo es steht: mit Worten, so wie jemand davor es sieht, und mit Zahlen. */
-function describePlace(
-  { x_mm: x, y_mm: y }: OtherPart['spots'][number],
-  axes: ProgramCheck['axes'],
-): string {
+/** Sagt mit Worten, wo das ist, so wie jemand davor es sieht, und was dort zuletzt geschah. */
+function describePlace({ program, region, wcs }: OtherPart, axes: ProgramCheck['axes']): string {
   const { back, front, left, right } = de.probing.sides;
-  const words = axes === null ? [] : [endOf(y, axes.y, front, back), endOf(x, axes.x, left, right)];
+  const words =
+    axes === null
+      ? []
+      : [along(region.y, axes.y, front, back), along(region.x, axes.x, left, right)];
   const side = words.filter((word) => word !== null).join(' ') || de.start.inTheMiddle;
-  return interpolate(de.start.partPlace, { side, x: Math.round(x), y: Math.round(y) });
+  const told = program === null ? de.start.lastZeroed : de.start.lastMilled;
+  return interpolate(told, { program: program ?? '', side, wcs: wcs.toUpperCase() });
 }
 
-/** Das Ende des Verfahrwegs, in dessen Drittel es steht. `null`: In keinem davon. */
-function endOf(
-  place: number,
-  { travel_max_mm: max, travel_min_mm: min }: AxisRange,
+/** In welchem Drittel des Verfahrwegs er liegt. `null`: Im mittleren. Ein langer reicht hinüber. */
+function along(
+  { max_mm, min_mm }: Range,
+  { travel_max_mm, travel_min_mm }: AxisRange,
   low: string,
   high: string,
 ): string | null {
-  const share = (place - min) / (max - min);
+  const travel = travel_max_mm - travel_min_mm;
+  if (max_mm - min_mm > travel / 2) return interpolate(de.start.across, { from: low, to: high });
+  const share = ((min_mm + max_mm) / 2 - travel_min_mm) / travel;
   if (share < 1 / 3) return low;
   return share > 2 / 3 ? high : null;
 }

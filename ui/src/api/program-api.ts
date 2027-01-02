@@ -1,4 +1,5 @@
 import { de } from '../i18n/de';
+import { answered as waitFor } from './answered';
 import { wcsValues, type Wcs } from './protocol';
 import { onlyThisVersion, versionOf, type StoredText } from './stored-text';
 
@@ -110,42 +111,47 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
   const loadedUrl = `${baseUrl}/api/v1/loaded-program`;
 
   return {
-    async list(signal) {
-      const response = await request(fetchFn, programsUrl, withAccess({ signal }, accessToken));
-      const document = await jsonDocument(response);
-      if (!isProgramList(document)) {
-        throw invalidResponse(response.status);
-      }
-      return document.programs;
-    },
-    async save(name, content, seen) {
-      const headers = { ...plainText, ...onlyThisVersion(seen) };
-      const response = await request(
-        fetchFn,
-        programUrl(programsUrl, name),
-        withAccess({ method: 'PUT', headers, body: content }, accessToken),
-      );
-      const document = await jsonDocument(response);
-      if (!isProgramUpload(document)) {
-        throw invalidResponse(response.status);
-      }
-      return versionOf(response);
-    },
-    async read(name, signal) {
-      const response = await request(
-        fetchFn,
-        programUrl(programsUrl, name),
-        withAccess({ signal }, accessToken),
-      );
-      return { text: await response.text(), version: versionOf(response) };
-    },
-    async remove(name, seen) {
-      await request(
-        fetchFn,
-        programUrl(programsUrl, name),
-        withAccess({ method: 'DELETE', headers: onlyThisVersion(seen) }, accessToken),
-      );
-    },
+    list: (given) =>
+      answered(async (signal) => {
+        const response = await request(fetchFn, programsUrl, withAccess({ signal }, accessToken));
+        const document = await jsonDocument(response);
+        if (!isProgramList(document)) {
+          throw invalidResponse(response.status);
+        }
+        return document.programs;
+      }, given),
+    save: (name, content, seen) =>
+      answered(async (signal) => {
+        const headers = { ...plainText, ...onlyThisVersion(seen) };
+        const response = await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ method: 'PUT', headers, body: content, signal }, accessToken),
+        );
+        const document = await jsonDocument(response);
+        if (!isProgramUpload(document)) {
+          throw invalidResponse(response.status);
+        }
+        return versionOf(response);
+      }),
+    read: (name, given) =>
+      answered(async (signal) => {
+        const response = await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ signal }, accessToken),
+        );
+        return { text: await response.text(), version: versionOf(response) };
+      }, given),
+    remove: (name, seen) =>
+      answered(async (signal) => {
+        await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ method: 'DELETE', headers: onlyThisVersion(seen), signal }, accessToken),
+        );
+      }),
+    // Wie lange der Interpreter für ein großes Programm braucht, weiß vorher niemand.
     async checkDraft(name, content) {
       const response = await request(
         fetchFn,
@@ -159,10 +165,11 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       }
       return document.first_cut;
     },
-    async readLoaded(signal) {
-      const response = await request(fetchFn, loadedUrl, withAccess({ signal }, accessToken));
-      return response.text();
-    },
+    readLoaded: (given) =>
+      answered(async (signal) => {
+        const response = await request(fetchFn, loadedUrl, withAccess({ signal }, accessToken));
+        return response.text();
+      }, given),
     async loadedPreview(signal) {
       const response = await request(
         fetchFn,
@@ -195,6 +202,15 @@ function withAccess(
   return token === null || token === undefined
     ? init
     : { ...init, headers: { ...init.headers, 'X-Xorian-Access': token } };
+}
+
+/** Wartet nicht ewig auf die Antwort. Sonst bliebe etwa „Speichern“ grau, und niemand erführe, warum. */
+function answered<Answer>(
+  ask: (signal: AbortSignal) => Promise<Answer>,
+  given?: AbortSignal,
+): Promise<Answer> {
+  const [message, reason] = [de.localErrors.unanswered, 'internal_error'];
+  return waitFor(ask, () => new ProgramApiError({ message, reason, status: 0 }), given);
 }
 
 async function request(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {

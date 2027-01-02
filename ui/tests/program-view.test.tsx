@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ProgramApiError } from '../src/api/program-api';
+import { ProgramApiError, type ProgramDescriptor } from '../src/api/program-api';
 import type { StatusData } from '../src/api/protocol';
 import type { ProgramDraft } from '../src/features/program/draft';
 import { mostEditableLines } from '../src/features/program/editable';
@@ -52,10 +52,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 let sendCommand: ReturnType<typeof vi.fn<CommandSender>>;
-let onNotStored: ReturnType<typeof vi.fn<(message: string) => void>>;
+let onFailure: ReturnType<typeof vi.fn<(message: string) => void>>;
 beforeEach(() => {
   sendCommand = vi.fn<CommandSender>().mockResolvedValue(acceptedResponse('command'));
-  onNotStored = vi.fn<(message: string) => void>();
+  onFailure = vi.fn<(message: string) => void>();
 });
 
 /** Die Ansicht mit ihrem Entwurf, den die App verwahrt. Mit `isShown` lässt sie sich verlassen. */
@@ -78,7 +78,7 @@ function View({
       draft={draft}
       mdi={mdi}
       onDraft={setDraft}
-      onNotStored={onNotStored}
+      onFailure={onFailure}
       sendCommand={sendCommand}
       status={status}
     />
@@ -101,6 +101,13 @@ async function edit(text: string) {
 }
 
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+/** Löschen geht erst, wenn die Liste da ist und zu sehen ist, was. */
+async function pressDelete(): Promise<void> {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: de.program.delete })).toBeEnabled(),
+  );
+  press(de.program.delete);
+}
 
 /** Text der hervorgehobenen Zeile. */
 function activeLine(): string | null {
@@ -353,7 +360,7 @@ describe('ProgramView', () => {
     // Erst wenn zu sehen ist, was gelöscht wird.
     expect(screen.getByRole('button', { name: de.program.delete })).toBeDisabled();
     await screen.findByText('X99');
-    press(de.program.delete);
+    await pressDelete();
     expect(api.remove).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toHaveTextContent('other.ngc');
     press(de.program.deleteConfirm);
@@ -462,7 +469,7 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await screen.findByText('G999');
     shelf.becomes('part.ngc', 'G0 X42\n(eine Stunde Arbeit)\nM2');
-    press(de.program.delete);
+    await pressDelete();
     await confirm(de.program.deleteConfirm);
     const question = interpolate(de.program.deleteChanged, { name: 'part.ngc' });
     expect(await screen.findByText(question)).toBeInTheDocument();
@@ -470,7 +477,7 @@ describe('ProgramView', () => {
     // Wer jetzt abbricht, sieht, was dort steht.
     press(de.common.cancel);
     expect(await screen.findByText('X42')).toBeInTheDocument();
-    press(de.program.delete);
+    await pressDelete();
     await confirm(de.program.deleteConfirm);
     await waitFor(() => expect(shelf.names).not.toContain('part.ngc'));
   });
@@ -528,7 +535,7 @@ describe('ProgramView', () => {
         rendered.rerender(<View isShown={false} status={withProgram()} />);
         await act(async () => refuse());
         const text = interpolate(de.program.notStored, { message, name });
-        expect(onNotStored).toHaveBeenCalledExactlyOnceWith(text);
+        expect(onFailure).toHaveBeenCalledExactlyOnceWith(text);
       };
       isRefusedLater();
       choose('1001.nc', 'G0 X42');
@@ -536,7 +543,7 @@ describe('ProgramView', () => {
 
       rendered.rerender(view(withProgram()));
       api.save.mockClear();
-      onNotStored.mockClear();
+      onFailure.mockClear();
       await edit('G21\nM2');
       isRefusedLater();
       press(de.program.save);
@@ -546,6 +553,85 @@ describe('ProgramView', () => {
       expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
     },
   );
+
+  it.each([
+    ['es inzwischen anders lautet', refusedProgram('"fremd"'), de.program.changedThere],
+    [
+      'der Service nicht antwortet',
+      new ProgramApiError({ message: 'Keine Antwort.', reason: 'internal_error', status: 0 }),
+      'Keine Antwort.',
+    ],
+  ])(
+    'sagt auch in einer anderen Ansicht, dass nichts gelöscht ist, weil %s',
+    async (_, cause, why) => {
+      let refuse: () => void = () => undefined;
+      api.remove.mockImplementationOnce(
+        () => new Promise((_done, reject) => (refuse = () => reject(cause))),
+      );
+      const rendered = render(view(withProgram()));
+      await screen.findByText('G999');
+      await pressDelete();
+      await confirm(de.program.deleteConfirm);
+      rendered.rerender(<View isShown={false} status={withProgram()} />);
+      await act(async () => refuse());
+      const text = interpolate(de.program.notDeleted, { message: why, name: 'part.ngc' });
+      expect(onFailure).toHaveBeenCalledExactlyOnceWith(text);
+    },
+  );
+
+  it('hält nicht für eine fremde Änderung, was es selbst geschickt hat', async () => {
+    // Nur die Antwort ging verloren. „Wurde geändert, seit das Bearbeiten begann“, stand dann da.
+    const noAnswer = new ProgramApiError({
+      message: 'Keine Antwort.',
+      reason: 'internal_error',
+      status: 0,
+    });
+    const losesTheAnswer = () =>
+      api.save.mockImplementationOnce(async (name, text, seen) => {
+        shelf.save(name, text, seen);
+        throw noAnswer;
+      });
+    losesTheAnswer();
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    press(de.program.save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Antwort.');
+    const type = (value: string) =>
+      fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
+        target: { value },
+      });
+    type('G21\nG0 X1\nM2');
+    press(de.program.save);
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nG0 X1\nM2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Hat danach doch noch jemand anderes etwas geändert, fragt es wie immer.
+    await edit('G21\nG0 X2\nM2');
+    losesTheAnswer();
+    press(de.program.save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Antwort.');
+    shelf.becomes('part.ngc', '(fremd)');
+    type('G21\nG0 X3\nM2');
+    press(de.program.save);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('part.ngc');
+    expect(shelf.text('part.ngc')).toBe('(fremd)');
+  });
+
+  it('wartet mit der Taste nicht auf die Liste', async () => {
+    // Blieb nur sie aus, ließ sich danach auch das nächste Programm nicht speichern.
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    api.list.mockReturnValue(new Promise(() => undefined));
+    press(de.program.save);
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
+    choose('neu.ngc', 'G0 X42');
+    await waitFor(() => expect(shelf.text('neu.ngc')).toBe('G0 X42'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: de.program.upload })).toBeEnabled(),
+    );
+    await edit('G21\nG0 X1\nM2');
+    expect(screen.getByRole('button', { name: de.program.save })).toBeEnabled();
+  });
 
   it('zeigt beim Speichern eine gesperrte Zeile und behält den Entwurf', async () => {
     const reason = 'Diese Zeile ist gesperrt. Ist es nur ein Kommentar, hilft ein Wort.';
@@ -609,7 +695,7 @@ describe('ProgramView', () => {
     choose('neu.ngc', 'G0 X42');
     await waitFor(() => expect(isChosen('neu.ngc')).toBe(true));
     await screen.findByText('X42');
-    press(de.program.delete);
+    await pressDelete();
     await confirm(de.program.deleteConfirm);
     press('other.ngc');
     await act(async () => answer());
@@ -635,7 +721,7 @@ describe('ProgramView', () => {
     api.remove.mockRejectedValueOnce(
       new ProgramApiError({ message: 'Fehlt.', reason: 'not_found', status: 404 }),
     );
-    press(de.program.delete);
+    await pressDelete();
     await confirm(de.program.deleteConfirm);
     await waitFor(() => expect(screen.queryByText('part.ngc')).not.toBeInTheDocument());
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -648,9 +734,57 @@ describe('ProgramView', () => {
     api.read.mockRejectedValue(new ProgramApiError(refusal));
     render(view(withProgram()));
     expect(await screen.findByRole('alert')).toHaveTextContent('Kein UTF-8.');
-    press(de.program.delete);
+    await pressDelete();
     await confirm(de.program.deleteConfirm);
     await waitFor(() => expect(shelf.names).toEqual(['other.ngc']));
+  });
+
+  it('sagt weiter, warum der Text fehlt, auch wenn danach die Liste kommt', async () => {
+    // Kam sie eine Spur später, war der Grund gleich wieder weg, und da stand nur eine leere Fläche.
+    let arrive: (programs: ProgramDescriptor[]) => void = () => undefined;
+    api.list.mockReturnValueOnce(new Promise((done) => (arrive = done)));
+    api.read.mockRejectedValue(
+      new ProgramApiError({ message: 'Kein UTF-8.', reason: 'invalid_params', status: 400 }),
+    );
+    render(view(withProgram()));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kein UTF-8.');
+    await waitFor(() => expect(api.list).toHaveBeenCalledOnce());
+    await act(async () => arrive([]));
+    expect(screen.getByRole('alert')).toHaveTextContent('Kein UTF-8.');
+  });
+
+  it('sagt weiter, dass nichts gespeichert ist, auch wenn danach noch ein Text kommt', async () => {
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    // Nach dem Speichern liest es den Text neu, und das dauert diesmal.
+    let arrive: () => void = () => undefined;
+    api.read.mockImplementationOnce(
+      (name) =>
+        new Promise((done) => (arrive = () => done({ text: shelf.text(name)!, version: null }))),
+    );
+    press(de.program.save);
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
+    api.save.mockRejectedValueOnce(
+      new ProgramApiError({ message: 'Keine Antwort.', reason: 'internal_error', status: 0 }),
+    );
+    choose('neu.ngc', 'G0 X42');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Antwort.');
+    await act(async () => arrive());
+    expect(screen.getByRole('alert')).toHaveTextContent('Keine Antwort.');
+    // Wer ein anderes wählt, hat es gelesen.
+    press('other.ngc');
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('sagt, warum die Liste fehlt, bis sie wieder kommt', async () => {
+    api.list.mockRejectedValueOnce(
+      new ProgramApiError({ message: 'Keine Antwort.', reason: 'internal_error', status: 0 }),
+    );
+    render(view(withProgram()));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Antwort.');
+    choose('neu.ngc', 'G0 X42');
+    await waitFor(() => expect(shelf.text('neu.ngc')).toBe('G0 X42'));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('zeigt keinen alten Text, wenn sich der neue nicht lesen lässt', async () => {
@@ -748,7 +882,8 @@ describe('ProgramView', () => {
     render(view(withProgram({ state: 'active', line: 2, source: 'deleted' })));
 
     expect(await screen.findByText(de.program.showsLoaded)).toBeInTheDocument();
-    expect(activeLine()).toBe('G0 X7');
+    // Der Hinweis steht schon da, bevor der Text kommt.
+    await waitFor(() => expect(activeLine()).toBe('G0 X7'));
     expect(api.read).not.toHaveBeenCalled();
   });
 });
