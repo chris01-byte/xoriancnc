@@ -1586,7 +1586,7 @@ export const de = {
     saveFirst: 'erst speichern',
     check: 'Prüfen',
     checkValid: 'Keine Interpreterfehler gefunden.',
-    firstCut: 'Zum ersten Mal schneidet es in Zeile {line}, bei X {x} und Y {y} ({wcs}).',
+    firstCut: 'Zum ersten Mal schneidet es in Zeile {line}, bei X {x} und Y {y} mm ({wcs}).',
     noCut: 'Mit den Nullpunkten, die jetzt gelten, schneidet es nirgends.',
     showLine: 'Zeile {line} zeigen',
     checkError: 'Prüfung fehlgeschlagen: {message}',

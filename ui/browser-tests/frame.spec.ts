@@ -637,7 +637,7 @@ for (const [name, size] of Object.entries(screens)) {
       await button(page, 'Bearbeiten').click();
       await button(page, 'Prüfen').click();
       const note = page.locator('.code .note');
-      await expect(note).toContainText('in Zeile 300, bei X -1234,567 und Y -1234,567 (G59.3).');
+      await expect(note).toContainText('in Zeile 300, bei X -1234,567 und Y -1234,567 mm (G59.3).');
       await expectToRead(note.locator('p'));
       await expectNothingSticksOut(page);
       await button(page, 'Zeile 300 zeigen').click();

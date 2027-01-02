@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import resource
 import signal
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from api.schemas import ApiSchemaValidator
 from core.preview.job import PreviewError
 from core.simulator import linuxcnc_available
 from tests.hal.rig import LONG_PROGRAM, Rig
@@ -176,6 +178,58 @@ def test_a_preview_never_writes_the_zero_points(workplace: Workplace) -> None:
 
     assert (file.stat().st_ino, file.stat().st_mtime_ns, file.read_bytes()) == before
     assert rig.machine["position"]["machine"]["x"] - rig.machine["position"]["work"]["x"] == 12.5  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "wcs", "place"),
+    [
+        # Im Unterprogramm steht der Satz, nicht im Aufruf.
+        (
+            "o7 sub\nG0 X#1 Y5\nG1 Z-2 F600\nG0 Z5\no7 endsub\nG0 X0 Z5\no7 call [30]",
+            3,
+            "g54",
+            (30, 5),
+        ),
+        # Beim ersten Durchgang der Schleife, und das System wählt das Programm selbst.
+        (
+            "G55\nG0 X0 Y0 Z5\no1 repeat [3]\nG91 G0 X10\nG90 G1 Z-2 F600\nG0 Z5\no1 endrepeat",
+            5,
+            "g55",
+            (10, 0),
+        ),
+        # In Zoll geschrieben, in Millimetern genannt.
+        ("G20\nG0 X1 Y2 Z1\nG1 Z-0.1 F20", 3, "g54", (25.4, 50.8)),
+        # Mit Werkzeug und Länge, und der Satz davor ist eine Zeile mit mehreren Befehlen.
+        (
+            "T1 M6\nG43 H1\n\n(tief)\nG0 X3 Y4 Z5 M3 S500\nG2 X13 Y4 I5 J0 Z-1 F300",
+            6,
+            "g54",
+            (3, 4),
+        ),
+        ("G0 X10 Y10 Z5\nG0 X20", None, None, None),
+    ],
+)
+def test_the_editor_learns_where_a_draft_first_cuts(
+    workplace: Workplace,
+    text: str,
+    line: int | None,
+    wcs: str | None,
+    place: tuple[float, float] | None,
+) -> None:
+    """Die Zeile zählt der Interpreter von LinuxCNC, auch in Unterprogrammen und Schleifen."""
+    workplace.rig.move("G10 L2 P1 X100 Y50 Z-60")
+    workplace.rig.move("G10 L2 P2 X150 Y60 Z-70 R90")
+    programs = workplace.service.programs
+    preview = workplace.run(programs.preview_draft("draft.ngc", f"{text}\nM2\n", 0.05))
+    document = json.loads(preview.head.read_text(encoding="ascii"))
+    ApiSchemaValidator().validate_preview(document)
+    assert document["paths"] == [] and document["stats"]["path_count"] > 0
+    found = document["first_cut"]
+    if place is None:
+        assert found is None
+        return
+    assert (found["line"], found["wcs"]) == (line, wcs)
+    assert (found["x_mm"], found["y_mm"]) == pytest.approx(place, abs=0.001)
 
 
 def _children() -> list[int]:

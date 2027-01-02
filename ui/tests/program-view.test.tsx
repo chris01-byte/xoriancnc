@@ -514,7 +514,7 @@ describe('ProgramView', () => {
     const code = screen.getByRole('textbox', { name: de.program.code });
     press(de.program.check);
     const note = await screen.findByRole('status');
-    expect(note).toHaveTextContent('in Zeile 40, bei X 12,5 und Y -3 (G55).');
+    expect(note).toHaveTextContent('in Zeile 40, bei X 12,5 und Y -3 mm (G55).');
     expect(document.querySelector('[data-marked]')).toHaveTextContent('40');
     // Von selbst springt es nicht dorthin: Wer prüft, schreibt meist gerade woanders.
     expect(code.scrollTop).toBe(0);
