@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from config import profile_text
 from config.profile import ProfileValidationError, load_profile
 from config.profile_text import EMPTY_PROFILE, ProfileTextError, changed, given
 
@@ -180,6 +181,16 @@ def test_unusual_spellings_are_changed_right_or_not_at_all(
         assert "Expertenmodus" in str(error)
     else:
         assert tomllib.loads(after) == target
+
+
+def test_nobody_gets_a_text_that_says_something_else(monkeypatch: pytest.MonkeyPatch) -> None:
+    """# SAFETY: Damit fährt die Maschine. Schreibt das fremde Werkzeug einmal etwas anderes als
+    verlangt, merkt es der Service beim Zurücklesen."""
+    text = SIMULATOR.read_text("utf-8")
+    monkeypatch.setattr(profile_text, "_adapt", lambda *_: None)
+
+    with pytest.raises(ProfileTextError, match="Im Expertenmodus geht es"):
+        changed(text, [("axes.x.max_velocity_mm_min", 1234.0)])
 
 
 def test_a_text_that_is_no_toml_says_so() -> None:

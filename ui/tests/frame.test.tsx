@@ -177,9 +177,7 @@ describe('Zustandsfeld', () => {
       'Achsen fahren, Spindel läuft noch aus',
     );
     // Auch die Spindelprobe ist ein Vorgang. Dabei fährt keine Achse.
-    expect(see({ activity: 'moving', spindle: on }).detail).toBe(
-      'Fahrt möglich, Spindel dreht',
-    );
+    expect(see({ activity: 'moving', spindle: on }).detail).toBe('Fahrt möglich, Spindel dreht');
     expect(see({ activity: 'program_paused', spindle: on }).detail).toBe(
       'Achsen stehen, Spindel dreht',
     );

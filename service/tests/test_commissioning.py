@@ -795,6 +795,8 @@ def test_a_wire_without_current_proves_nothing(mill: Mill) -> None:
 def test_probe_and_tool_setter_count_like_a_switch(tmp_path: Path) -> None:
     mill = Mill.with_card(tmp_path, probe=probe(closed(15)), toolsetter=toolsetter(opened(16)))
     mill.done_before("probes")
+    # Fräsen geht auch, ohne dass schon jemand den Taster geprüft hat.
+    assert mill.pages["probes"] == "open" and mill.commissioning.missing_for_programs == ()
     mill.begin("probes")
     for name in ("probe", "toolsetter"):
         assert (mill.running or {})["proof"] == f"switch.{name}"
@@ -826,6 +828,8 @@ def test_a_proof_belongs_to_the_values_it_was_shown_with(tmp_path: Path) -> None
     assert outdated(axes__x__max_accel_mm_s2=200, axes__x__travel_max_mm=350) == set()
     assert outdated(axes__x__homing__velocity_mm_min=300) == set()
     assert outdated(axes__x__max_velocity_mm_min=2000) == {"drive.x"}
+    for name in ("pulse_ns", "pause_ns", "dir_setup_ns", "dir_hold_ns"):
+        assert outdated(**{f"axes__x__drive__{name}": 4000}) == {"drive.x"}, name
     ends = {"stop.x.min", "stop.x.max", "stop.x.home"}
     assert outdated(axes__x__switches__min=closed(20)) == {"switch.x.min", "wire.20", "stop.x.min"}
     assert outdated(axes__x__switches__home=opened(3)) == {
@@ -892,6 +896,19 @@ def test_a_proof_can_be_shown_once_more(mill: Mill) -> None:
     mill.begin("switches")
     mill.press("y-home")
     assert mill.pages["switches"] == "done" and mill.running is None
+
+
+def test_an_answer_belongs_to_what_is_asked(mill: Mill) -> None:
+    """# SAFETY: Inzwischen ist vielleicht schon die nächste Achse dran."""
+    mill.done_before("direction")
+    mill.drive("x")
+    mill.begin("direction", "direction.x")
+    mill.drive("x", 1.0)
+
+    reason, message = _refusal(lambda: mill.answer("direction.y", "as_shown"))
+
+    assert (reason, message) == ("not_available", "Dieser Punkt ist gerade nicht dran.")
+    assert mill.state("direction.x") == mill.state("direction.y") == "open"
 
 
 def test_the_log_says_who_showed_what_and_with_which_values(

@@ -56,6 +56,8 @@ def _follow(bench: Bench) -> list[tuple[float, ...]]:
     begun = bench.clock.now
     while bench.activity != "off":
         assert bench.clock.now - begun < 120.0, "Es kommt nie an."
+        assert bench.activity != "idle", bench.events("sequence_failed")
+        assert bench.process.exit_code is None, "der Maschinenprozess hat sich beendet"
         bench.run_for(0.02)
         now = _places(bench)
         if now == before and corners[-1] != now:

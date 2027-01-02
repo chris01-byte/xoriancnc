@@ -31,7 +31,8 @@ export default tseslint.config(
           selector:
             'CallExpression[callee.name=/^use(Layout)?Effect$/] > ' +
             "ArrowFunctionExpression[body.type!='BlockStatement'][body.type!='ArrowFunctionExpression']",
-          message: 'Ein Effekt gibt nur zurück, womit er aufräumt. Bitte geschweifte Klammern setzen.',
+          message:
+            'Ein Effekt gibt nur zurück, womit er aufräumt. Bitte geschweifte Klammern setzen.',
         },
       ],
     },

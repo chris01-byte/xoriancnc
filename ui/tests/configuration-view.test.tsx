@@ -109,10 +109,14 @@ ip = "10.0.0.5"
 
   it('prüft jeden Text von selbst, aber nur einmal', async () => {
     const api = fakeProfiles();
-    api.validate.mockRejectedValue(new Error('Zeit abgelaufen.'));
+    // Wie im Betrieb braucht die Antwort einen Moment, und so lange fragt die Seite sichtbar.
+    api.validate.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      throw new Error('Zeit abgelaufen.');
+    });
     await opened(api, 'check');
     expect(await screen.findByRole('alert')).toHaveTextContent('Zeit abgelaufen.');
-    await settled();
+    for (let look = 0; look < 3; look += 1) await settled();
     expect(api.validate).toHaveBeenCalledTimes(1);
     expect(screen.getByText(texts.notChecked)).toBeInTheDocument();
     api.validate.mockImplementation(async (name) => valid(name));
@@ -618,6 +622,17 @@ describe('Die Liste der Profile', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('SAFETY: lässt von der alten Liste nichts stehen, wenn keine neue kommt', async () => {
+    // Inzwischen gilt vielleicht ein anderes Profil.
+    const api = fakeProfiles([active('sim'), former('fraese')]);
+    const { show } = await opened(api, 'list', { activation: activation('sim', 'ready') });
+    expect(await listed('fraese')).toBeInTheDocument();
+    api.list.mockRejectedValue(new Error('Keine Verbindung.'));
+    show({ activation: activation('fraese', 'ready') });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Keine Verbindung.');
+    expect(document.querySelectorAll('.profiles__name')).toHaveLength(0);
+  });
+
   it('löscht einen Entwurf erst nach einer Rückfrage, auch einen, der sich nicht öffnen lässt', async () => {
     // Er ließ sich weder öffnen noch ersetzen. Es blieb nur ein anderer Name.
     const api = fakeProfiles([active(), descriptor('kaputt')]);
@@ -675,6 +690,11 @@ describe('Die Liste der Profile', () => {
     expect(screen.getByText(/Seine Datei fehlt oder ist unlesbar/)).toBeInTheDocument();
     expect(screen.queryByText(/gilt noch kein Profil/)).not.toBeInTheDocument();
     expect(api.read).not.toHaveBeenCalled();
+
+    // Läuft die Steuerung nicht, ist zu entscheiden, was gelten soll. Auch dann ist es nicht mehr da.
+    cleanup();
+    await opened(api, 'list', { status: null });
+    expect(screen.queryByRole('button', { name: texts.reuse })).not.toBeInTheDocument();
 
     // Weiß auch das niemand mehr, behauptet die Seite nichts.
     cleanup();
@@ -1027,6 +1047,26 @@ describe('Prüfen und aktivieren', () => {
       expect(api.activate).toHaveBeenCalledWith('sim', profileToml, [], undefined),
     );
     expect(api.save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['genau so', profileToml, false],
+    ['anders', `${profileToml}# anders\n`, true],
+    ['niemand weiß, wie', null, true],
+  ])('SAFETY: weiß, ob der Text im Editor der ist, der gilt (%s)', async (_, inForce, canApply) => {
+    // Die Maschine arbeitet mit dem Text, mit dem jemand ihn an einem anderen Gerät aktiviert hat.
+    const api = fakeProfiles([active('sim'), descriptor('draft-sim')]);
+    const { show } = await opened(api, 'check', { activation: activation('sim', 'ready') });
+    await screen.findByText(texts.valid);
+    api.list.mockResolvedValue([active('draft-sim')]);
+    if (inForce === null) api.read.mockRejectedValue(new Error('Die Platte antwortet nicht.'));
+    else api.read.mockResolvedValue(inForce);
+    show({ activation: activation('draft-sim', 'ready') });
+    await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('draft-sim'));
+    await settled();
+
+    if (canApply) expect(apply()).toBeEnabled();
+    else expect(apply()).toBeDisabled();
   });
 
   it('öffnet das vorige Profil gleich bei der Prüfung', async () => {

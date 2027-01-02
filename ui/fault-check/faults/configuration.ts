@@ -184,7 +184,7 @@ export const configurationFaults: readonly FaultyFile[] = [
       [
         'Profil: ohne neue Liste gilt die alte weiter',
         '        setProfiles(descriptors);\n        setInUse(null);\n',
-        '',
+        '        setInUse(null);\n',
       ],
       [
         'Profil: lässt sich das aktive nicht lesen, fehlt die ganze Liste',
@@ -192,9 +192,9 @@ export const configurationFaults: readonly FaultyFile[] = [
         '        setProfiles(null);\n        setInUse(null);\n',
       ],
       [
-        'Profil: wer nach „aktivieren“ noch tippt und geht, erfährt nicht, dass nichts aktiviert ist',
-        '      throw new Error(de.configuration.changedMeanwhile);\n',
-        '      setNotice(de.configuration.changedMeanwhile);\n      return result;\n',
+        'Profil: wer nach „aktivieren“ noch tippt, erfährt nicht, warum nichts aktiviert ist',
+        'throw new Error(de.configuration.changedMeanwhile);',
+        "throw new Error('');",
       ],
       [
         'Profil: die Meldungszeile nennt den Grund nicht',
@@ -635,8 +635,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Formular: „Zurücknehmen“ nimmt nichts zurück',
-        'latest.current.onText(last, false);',
-        'latest.current.onText(latest.current.text, false);',
+        '    latest.current.text = last;\n    latest.current.onText(last, false);\n',
+        '',
       ],
       [
         'Formular: „Zurücknehmen“ gibt es nicht',
@@ -1639,8 +1639,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: eine halbe Antwort zum Ausfüllen zählt',
-        'if (!isEdit(document)) throw invalidResponse(200);',
-        'if (!isRecord(document)) throw invalidResponse(200);',
+        "    typeof value.content === 'string' &&\n    isRecord(value.values) &&\n",
+        '',
       ],
     ],
   },
