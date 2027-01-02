@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "service" / "src"))
 
-from api.network_access import (  # noqa: E402
+from api.network_access import (
     DEFAULT_CONFIGURATION,
     NetworkAccessError,
     make_password_hash,
@@ -40,9 +40,7 @@ from api.network_access import (  # noqa: E402
 VALID_DAYS = 825
 # Läuft es bald ab, entsteht mit dem nächsten Kennwort ein neues.
 RENEW_BEFORE_DAYS = 90
-_HOST_NAME = re.compile(
-    r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*"
-)
+_HOST_NAME = re.compile(r"(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -58,18 +56,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     suggested = suggested_names()
     print("Unter welchen Namen oder Adressen rufen andere Geräte diesen Rechner auf?")
-    answer = (
-        input(f"Mit Leerzeichen getrennt [{' '.join(suggested)}]: ").lower().split()
-    )
+    answer = input(f"Mit Leerzeichen getrennt [{' '.join(suggested)}]: ").lower().split()
     password = getpass.getpass("Kennwort zum Zusehen (mindestens 8 Zeichen): ")
     if password != getpass.getpass("Noch einmal: "):
         print("Die Eingaben stimmen nicht überein.", file=sys.stderr)
         return 2
     try:
         names = checked_names(answer or suggested)
-        is_new = write_release(
-            arguments.file, arguments.address, names, password, arguments.group
-        )
+        is_new = write_release(arguments.file, arguments.address, names, password, arguments.group)
     except (NetworkAccessError, OSError, subprocess.SubprocessError) as error:
         print(f"Nichts geändert: {error}", file=sys.stderr)
         return 2
@@ -79,9 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if is_new
         else "Das Zertifikat ist dasselbe wie bisher."
     )
-    print(
-        "Beim ersten Öffnen warnt der Browser. Dann diesen Fingerabdruck vergleichen (SHA-256):"
-    )
+    print("Beim ersten Öffnen warnt der Browser. Dann diesen Fingerabdruck vergleichen (SHA-256):")
     print(fingerprint(arguments.file.with_suffix(".pem")))
     return 0
 
@@ -89,9 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def suggested_names() -> list[str]:
     """Schlage den Namen im lokalen Netz und die jetzigen Adressen vor."""
     name = socket.gethostname().partition(".")[0].lower()
-    found = subprocess.run(
-        ["hostname", "-I"], check=False, capture_output=True, text=True
-    ).stdout
+    found = subprocess.run(["hostname", "-I"], check=False, capture_output=True, text=True).stdout
     addresses = [part for part in found.split() if ":" not in part]
     return [f"{name}.local", *addresses]
 
@@ -110,9 +100,7 @@ def _checked_address(address: str) -> None:
     try:
         ipaddress.IPv4Address(address)
     except ValueError as error:
-        raise NetworkAccessError(
-            f"„{address}“ ist keine IPv4-Adresse wie 192.168.1.20."
-        ) from error
+        raise NetworkAccessError(f"„{address}“ ist keine IPv4-Adresse wie 192.168.1.20.") from error
 
 
 def write_release(
@@ -189,9 +177,7 @@ def create_certificate(path: Path, names: Sequence[str]) -> None:
         "extendedKeyUsage = serverAuth\n",
         encoding="ascii",
     )
-    command = (
-        "openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes"
-    )
+    command = "openssl req -x509 -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes"
     subprocess.run(
         [
             *command.split(),

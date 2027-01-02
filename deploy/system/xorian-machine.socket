@@ -1,0 +1,16 @@
+[Unit]
+Description=XorianCNC starts LinuxCNC
+
+[Socket]
+ListenSequentialPacket=/run/xorian-machine.socket
+# SAFETY: Only the service may open it. Behind it somebody has the right to start the realtime part.
+SocketUser=xorian-machine
+SocketGroup=xorian
+SocketMode=0660
+# Je Verbindung ein Starter, und nie zwei zugleich: LinuxCNC gibt es je Rechner nur einmal.
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,4 @@
+# Hier erscheinen eingesteckte USB-Sticks.
+d /run/xoriancnc-usb 0755 root root -
+# Die Sicherung vor jedem Update.
+d /var/backups/xoriancnc 0700 root root -

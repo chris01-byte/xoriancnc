@@ -1,0 +1,6 @@
+# Je ein Konto für den Service, für LinuxCNC und für das Fenster am Rechner (ADR-0033). Keines davon
+# kann sich anmelden. Das vierte baut neue Versionen und besitzt nichts.
+u xorian - "XorianCNC service" /var/lib/xoriancnc
+u xorian-machine - "XorianCNC LinuxCNC" /var/lib/xorian-machine
+u xorian-screen - "XorianCNC screen" /var/lib/xorian-screen
+u xorian-build - "XorianCNC builds" /nonexistent
