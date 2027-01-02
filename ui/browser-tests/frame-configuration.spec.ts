@@ -95,6 +95,22 @@ for (const [name, size] of Object.entries(screens)) {
       }
     });
 
+    test('Der Expertenmodus passt auf den Bildschirm, auch mit der Suche', async ({ page }) => {
+      await openProfile(page);
+      await button(page, 'Expertenmodus').click();
+      const text = page.getByRole('textbox', { name: 'Expertenmodus' });
+      await text.fill('# Eine Zeile\n'.repeat(200));
+      await expectNothingSticksOut(page);
+      await button(page, 'Suchen und ersetzen').click();
+      await expect(page.getByLabel('Ersetzen durch')).toBeVisible();
+      await expectNothingSticksOut(page);
+      await text.scrollIntoViewIfNeeded();
+      expect((await text.boundingBox())!.height).toBeGreaterThan(100);
+      if (!isPanel(size)) return;
+      await expectInside(page, text);
+      await expectInside(page, button(page, 'Entwurf speichern'));
+    });
+
     test('Die Prüfung mit vielen Warnungen passt auf den Bildschirm', async ({ page }) => {
       await openProfile(page);
       await button(page, 'Prüfen und aktivieren').click();

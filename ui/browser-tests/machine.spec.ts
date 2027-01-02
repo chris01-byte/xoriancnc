@@ -1,6 +1,15 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 
-import { button, middle, openMachine, openView, pressStep, shownPlace, stopButton } from './pages';
+import {
+  button,
+  chooseFile,
+  middle,
+  openMachine,
+  openView,
+  pressStep,
+  shownPlace,
+  stopButton,
+} from './pages';
 
 /**
  * Die wichtigsten Handgriffe an einem echten LinuxCNC im Simulator, so wie ein Bediener sie macht. Jeder
@@ -98,14 +107,28 @@ async function tellWhatIsIn(page: Page, what: string): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-async function uploadAndLoad(page: Page, lines: readonly string[] = program): Promise<void> {
+/** Antwort auf die nächste Anfrage dieser Art an diesen Weg. */
+function answerTo(page: Page, method: string, path: string): Promise<Response> {
+  return page.waitForResponse(
+    (response) => response.request().method() === method && response.url().endsWith(path),
+  );
+}
+
+/** Lade dieses Programm hoch. Liegt vom vorigen Test noch eines unter dem Namen, ersetze es. */
+async function upload(page: Page, name: string, text: string): Promise<void> {
   await openView(page, 'Programm');
-  await page.getByLabel('Programm hochladen').setInputFiles({
-    name: 'browsertest.ngc',
-    mimeType: 'text/plain',
-    buffer: Buffer.from(lines.join('\n')),
-  });
-  await expect(button(page, 'browsertest.ngc')).toHaveAttribute('aria-pressed', 'true');
+  const first = answerTo(page, 'PUT', name);
+  await chooseFile(page, name, text);
+  if ((await first).status() === 428) {
+    const second = answerTo(page, 'PUT', name);
+    await button(page, 'Überschreiben').click();
+    await second;
+  }
+  await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true');
+}
+
+async function uploadAndLoad(page: Page, lines: readonly string[] = program): Promise<void> {
+  await upload(page, 'browsertest.ngc', lines.join('\n'));
   await button(page, 'In Maschine laden').click();
   // Derselbe Name kann noch vom vorigen Lauf dastehen, dann aber mit „Fertig“ oder „Abgebrochen“.
   await expect(page.locator('.program-bar')).toContainText('browsertest.ngc');
@@ -147,6 +170,8 @@ async function start(page: Page): Promise<void> {
 
 /** Drücke darauf und halte, bis die Seite zeigt, was es bewirken soll. */
 async function hold(page: Page, target: Locator, until: () => Promise<void>): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  await expect(target).toBeEnabled();
   const { x, y } = await middle(target);
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -193,6 +218,22 @@ async function goToOnPart(page: Page, x: number): Promise<number> {
   await openView(page, 'Einrichten');
   await page.getByRole('button', { name: /^Werkstück/ }).click();
   return read(page, 'X');
+}
+
+/** Nulle hier alle drei Achsen in diesem Nullpunktsystem. */
+async function zeroHere(page: Page, wcs: string): Promise<void> {
+  await openView(page, 'Einrichten');
+  await button(page, wcs).click();
+  await expect(button(page, `Werkstück ${wcs}`)).toBeVisible();
+  for (const axis of ['X', 'Y', 'Z']) {
+    await button(page, `${axis} auf 0 setzen`).click();
+    const dialog = page.getByRole('dialog', { name: 'Nullpunkt setzen' });
+    const systems = dialog.getByRole('group', { name: 'In welchem Koordinatensystem?' });
+    const isHere = systems.getByRole('button', { name: new RegExp(`^${wcs}`) });
+    if ((await systems.count()) > 0) await isHere.click();
+    await button(page, 'Nullpunkt setzen').click();
+    await expect(axisValue(page, axis)).toHaveText('0.000');
+  }
 }
 
 /** Sie stehen, wenn sich vier Zehntelsekunden lang nichts ändert. */
@@ -664,7 +705,7 @@ test('Im Simulator lässt sich die Inbetriebnahme üben', async ({ page }) => {
   await openView(page, 'Konfiguration');
   const toolbar = page.getByRole('toolbar');
   await toolbar.getByRole('button', { name: 'Inbetriebnahme' }).click();
-  await page.getByLabel('Wer prüft?').fill('CB');
+  await page.getByLabel('Wer prüft?').fill('AB');
   const order = page.locator('.task__order');
   const begin = page.getByRole('button', { name: /^(Seite beginnen|Weiter prüfen)$/ });
   const next = page.getByRole('button', { name: /^Weiter mit „/ });
@@ -722,6 +763,204 @@ test('Im Simulator lässt sich die Inbetriebnahme üben', async ({ page }) => {
     await expect(order).toHaveCount(0);
   }
   await expect(page.getByText('Alles ist nachgewiesen.')).toBeVisible();
+});
+
+test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand sagt', async ({
+  page,
+}) => {
+  const milling = (wcs: string) => [
+    `G21 G90 G17 ${wcs}`,
+    'T5 M6',
+    'G43 H5',
+    'S1000 M3',
+    'G0 Z5',
+    'G0 X0 Y0',
+    'G1 Z-3 F600',
+    'G1 X20',
+    'G53 G0 Z0',
+    'M2',
+  ];
+  const finish = async () => {
+    await confirmAndStart(page, 'Programm starten');
+    await expect(page.locator('.program-bar')).toContainText('Fertig', { timeout: 60_000 });
+    await expect(state(page)).toContainText('Bereit');
+  };
+  const openDialog = async () => {
+    // Genau dort, wo das hohe Teil steht, kommt das nächste Programm herunter.
+    await goTo(page, 110, 100, 0);
+    await openView(page, 'Ausführen');
+    await expect(button(page, 'Start')).toBeEnabled();
+    await button(page, 'Start').click();
+    await expectChecked(page);
+  };
+  await makeReady(page);
+  await ensureTool(page);
+  await tellWhatIsIn(page, 'T5');
+  await goTo(page, 100, 100, -40);
+  await zeroHere(page, 'G54');
+  await upload(page, 'hohes-teil.ngc', milling('G54').join('\n'));
+  await button(page, 'In Maschine laden').click();
+  await expect(page.locator('.program-bar')).toContainText('hohes-teil.ngc');
+  await openDialog();
+  await finish();
+
+  await goTo(page, 250, 100, -80);
+  await zeroHere(page, 'G55');
+  await upload(page, 'flaches-teil.ngc', milling('G55').join('\n'));
+  await button(page, 'In Maschine laden').click();
+  await expect(page.locator('.program-bar')).toContainText('flaches-teil.ngc');
+  await openDialog();
+  const dialog = page.getByRole('dialog');
+  const parts = dialog.getByRole('group', { name: 'Stehen diese Teile noch auf dem Tisch?' });
+  await expect(parts).toContainText('„hohes-teil.ngc“ in G54 steht noch da');
+  await hold(page, parts.getByRole('button', { name: /^Keines davon ist mehr da/ }), () =>
+    expect(parts).toHaveCount(0),
+  );
+  await expectChecked(page);
+  await expect(dialog).not.toContainText('hohes-teil.ngc');
+  await finish();
+
+  // Auch beim nächsten Mal nicht, und das eigene Teil kennt er weiter.
+  await openDialog();
+  await expect(dialog).not.toContainText('hohes-teil.ngc');
+  await expect(parts).toHaveCount(0);
+  await finish();
+});
+
+test.describe('SAFETY: Fallen aus dem Prüfbericht: Nichts ersetzt, was niemand gesehen hat', () => {
+  const beginning = 'G21 G90\nG0 X1\nM2\n';
+  const foreign = 'G21 G90\nG0 X99\nM2\n';
+  const work = 'G21 G90\nG0 X2 Y2\nG1 Z-1 F100\n(eine Stunde Arbeit)\nM2\n';
+
+  test('im Editor, beim Hochladen und beim Löschen von Programmen', async ({ context, page }) => {
+    // Jeder dieser Wege hatte eine Datei still ersetzt (B-40).
+    await openMachine(page);
+    await upload(page, 'falle-anderes.ngc', foreign);
+    await upload(page, 'falle-teil.ngc', beginning);
+    await button(page, 'In Maschine laden').click();
+    await expect(page.locator('.program-bar')).toContainText('falle-teil.ngc');
+    const other = await context.newPage();
+    await openMachine(other);
+    await openView(other, 'Programm');
+    /** Was wirklich gespeichert ist, an einem zweiten Gerät gelesen. */
+    const stored = async (name: string) => {
+      const answer = answerTo(other, 'GET', name);
+      await button(other, name).click();
+      return (await answer).text();
+    };
+
+    const text = page.getByRole('textbox', { name: 'G-Code' });
+    await button(page, 'Bearbeiten').click();
+    await text.fill(work);
+    await button(page, 'Prüfen').click();
+    await expect(page.locator('.code .note').last()).toContainText(
+      'Zum ersten Mal schneidet es in',
+    );
+    expect(await stored('falle-teil.ngc')).toBe(beginning);
+
+    // Weder der Wechsel der Ansicht noch ein Neuladen nimmt etwas mit.
+    await openView(page, 'Diagnose');
+    await openView(page, 'Programm');
+    await expect(text).toHaveValue(work);
+    await page.reload();
+    await openView(page, 'Programm');
+    await expect(text).toHaveValue(work);
+
+    await button(page, 'Speichern unter').click();
+    await page.getByLabel('Dateiname').fill('falle-anderes.ngc');
+    await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+    await expect(page.getByRole('dialog')).toContainText('„falle-anderes.ngc“ gibt es schon.');
+    await button(page, 'Abbrechen').click();
+    expect(await stored('falle-anderes.ngc')).toBe(foreign);
+
+    // Am zweiten Gerät ist jemand schneller.
+    await button(other, 'falle-teil.ngc').click();
+    await button(other, 'Bearbeiten').click();
+    await other.getByRole('textbox', { name: 'G-Code' }).fill(foreign);
+    await button(other, 'Speichern').click();
+    await expect(button(other, 'Bearbeiten')).toBeVisible();
+    await button(page, 'Speichern').click();
+    await expect(page.getByRole('dialog')).toContainText('wurde geändert, seit das Bearbeiten');
+    await button(page, 'Abbrechen').click();
+    await expect(text).toHaveValue(work);
+    expect(await stored('falle-teil.ngc')).toBe(foreign);
+    await button(page, 'Verwerfen').click();
+    await button(page, 'Änderungen verwerfen').click();
+
+    await chooseFile(page, 'falle-teil.ngc', work);
+    await expect(page.getByRole('dialog')).toContainText('„falle-teil.ngc“ gibt es schon.');
+    await button(page, 'Abbrechen').click();
+    expect(await stored('falle-teil.ngc')).toBe(foreign);
+
+    // Auf diesem Bildschirm steht noch der alte Text.
+    await button(page, 'falle-anderes.ngc').click();
+    await expect(page.locator('.code-listing')).toContainText('X99');
+    await button(other, 'falle-anderes.ngc').click();
+    await button(other, 'Bearbeiten').click();
+    await other.getByRole('textbox', { name: 'G-Code' }).fill(work);
+    await button(other, 'Speichern').click();
+    await expect(button(other, 'Bearbeiten')).toBeVisible();
+    await button(page, 'Löschen').click();
+    await button(page, 'Programm löschen').click();
+    await expect(page.getByRole('dialog')).toContainText('wurde geändert, seit es auf diesem');
+    await button(page, 'Abbrechen').click();
+    await expect(page.locator('.code-listing')).toContainText('eine Stunde Arbeit');
+    expect(await stored('falle-anderes.ngc')).toBe(work);
+
+    // Hat es jemand gesehen und will es, geht es.
+    await button(page, 'Löschen').click();
+    await button(page, 'Programm löschen').click();
+    await expect(button(page, 'falle-anderes.ngc')).toHaveCount(0);
+  });
+
+  test('im Expertenmodus für Profile', async ({ context, page }) => {
+    // Aus einem Profil für eine Karte wurde eines für den Simulator, samt „gültig“ (B-39).
+    await openMachine(page);
+    await openView(page, 'Konfiguration');
+    await button(page, 'Entwurf aus Profil erstellen').first().click();
+    await button(page, 'Expertenmodus').click();
+    const own = `# von Hand geschrieben
+[machine]
+name   =   "UHPC-Fräse"   # drei Leerzeichen, mit Absicht
+
+[ controller ]
+type = 'mesa'
+board = "7i95"
+ip = "192.168.111.122"
+`;
+    const text = page.getByRole('textbox', { name: 'Expertenmodus' });
+    await page.getByLabel('Profilname').fill('falle');
+    await text.fill(own);
+    await button(page, 'Entwurf speichern').click();
+    const other = await context.newPage();
+    await openMachine(other);
+    await openView(other, 'Konfiguration');
+    const draft = other.locator('.profiles > div').filter({ hasText: 'falle' });
+    const answer = answerTo(other, 'GET', '/profiles/falle');
+    await draft.getByRole('button', { name: 'Entwurf fortsetzen' }).click();
+    expect(await (await answer).text()).toBe(own);
+
+    // Der am zweiten Gerät ist schneller, und der erste ersetzt ihn nicht.
+    await button(other, 'Expertenmodus').click();
+    const changed = own.replace('7i95', '7i96s');
+    await other.getByRole('textbox', { name: 'Expertenmodus' }).fill(changed);
+    const saved = answerTo(other, 'PUT', '/profiles/falle');
+    await button(other, 'Entwurf speichern').click();
+    expect((await saved).status()).toBe(200);
+    await text.fill(own.replace('122', '123'));
+    await button(page, 'Entwurf speichern').click();
+    const refusal = page.getByRole('region', { name: 'Konfiguration' }).getByRole('alert');
+    await expect(refusal).toContainText('an anderer Stelle geändert');
+
+    await button(other, 'Profile').click();
+    const again = answerTo(other, 'GET', '/profiles/falle');
+    await draft.getByRole('button', { name: 'Entwurf fortsetzen' }).click();
+    expect(await (await again).text()).toBe(changed);
+    await button(other, 'Profile').click();
+    await draft.getByRole('button', { name: 'Löschen' }).click();
+    await button(other, 'Entwurf löschen').click();
+    await expect(draft).toHaveCount(0);
+  });
 });
 
 test('SAFETY: „Parken und ausschalten“ fährt nach oben, zur Seite, hinunter und geht erst dann aus', async ({

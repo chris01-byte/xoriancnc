@@ -10,6 +10,7 @@ import { mostEditableLines } from '../src/features/program/editable';
 import { FakeService } from './fake-service';
 import { Fingers } from './fingers';
 import { actions, button, expectOnly, middle, openView, stopButton, untilUnguarded } from './pages';
+import { openProfile } from './profiles';
 
 const running = withProgram(
   { name: 'halterung.ngc', state: 'active', line: 4 },
@@ -409,6 +410,35 @@ test('Ein Entwurf übersteht den Wechsel der Ansicht', async ({ page }) => {
   await openView(page, 'Diagnose');
   await openView(page, 'Programm');
   await expect(text).toHaveValue('G21\nG0 X5\nM2');
+});
+
+test('SAFETY: Ein Entwurf übersteht, dass sich die Seite neu lädt', async ({ page }) => {
+  // Zerbricht die Anzeige, lädt sie sich von selbst neu. Eine Stunde Arbeit war dann weg (B-39).
+  await FakeService.open(page, withProgram({ name: 'halterung.ngc' }));
+  await openView(page, 'Programm');
+  await button(page, 'Bearbeiten').click();
+  const text = page.getByRole('textbox', { name: 'G-Code' });
+  await text.fill('G21\n(eine Stunde Arbeit)\nM2');
+  await page.reload();
+  await openView(page, 'Programm');
+  await expect(text).toHaveValue('G21\n(eine Stunde Arbeit)\nM2');
+  await expect(page.getByText('nicht gespeichert')).toBeVisible();
+  // Gespeichert oder verworfen ist er danach auch weg.
+  await button(page, 'Verwerfen').click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Änderungen verwerfen' }).click();
+  await page.reload();
+  await openView(page, 'Programm');
+  await expect(button(page, 'Bearbeiten')).toBeEnabled();
+});
+
+test('SAFETY: Auch ein Profil im Editor übersteht das', async ({ page }) => {
+  await openProfile(page);
+  await button(page, 'Expertenmodus').click();
+  const text = page.getByRole('textbox', { name: 'Expertenmodus' });
+  await text.fill('# eine Stunde Arbeit');
+  await page.reload();
+  await openView(page, 'Konfiguration');
+  await expect(text).toHaveValue('# eine Stunde Arbeit');
 });
 
 test.describe('Große Programme', () => {

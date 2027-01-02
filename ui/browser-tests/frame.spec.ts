@@ -1,10 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import type { OtherPart } from '../src/api/program-check';
 import type { Activity, Axis, CommandAction, StatusFields } from '../src/api/protocol';
 import { activities, wcsValues } from '../src/api/protocol';
 import {
   acceptedResponse,
   baseStatus,
+  preview,
   probeStatus,
   programCheck,
   rejectedResponse,
@@ -15,7 +17,7 @@ import {
 } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
 import { expectNothingSticksOut, withItsFont } from './measure';
-import { button, openView, stopButton, views } from './pages';
+import { button, chooseFile, openView, stopButton, views } from './pages';
 import { openProfile, openTask } from './profiles';
 
 /** Maschine, kleiner und großer Bildschirm, Tablet und Telefon. */
@@ -57,6 +59,19 @@ const rehearsing = withProgram(
     z_lock: { machine_mm: -0.25, program_tool: 12 },
   },
 );
+
+const longName = 'grundplatte-oben-mit-allen-bohrungen-v3-neu.ngc';
+/** Alle neun Nullpunktsysteme, und an einem davon hat jemand nur genullt. */
+const formerParts: OtherPart[] = wcsValues.map((wcs, index) => ({
+  program: index === 1 ? null : longName,
+  wcs,
+}));
+const overSomething = {
+  code: 'low_start',
+  severity: 'confirm',
+  line: 12,
+  message: `Hier senkt es sich im Eilgang auf eine Stelle, an der „${longName}“ gefräst hat (G54).`,
+};
 
 const measures = { length_mm: 48.123, diameter_mm: 5.987, x_mm: 0.1, y_mm: 0 };
 const zero = { x: -212.345, y: 123.456, z: -61.254, rotation_deg: 12.5 };
@@ -159,6 +174,17 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await expect(page.getByText('Start gesperrt')).toBeVisible();
     return service;
   },
+  'Startdialog mit früheren Teilen': async (page) => {
+    const service = await FakeService.open(page, loaded);
+    service.answers['program.check'] = ({ id, params: { mode } }) => ({
+      ...acceptedResponse(id),
+      data: { ...programCheck, mode, findings: [overSomething], other_parts: formerParts },
+    });
+    await openView(page, 'Ausführen');
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
+    await expect(page.getByText('Stehen diese Teile noch auf dem Tisch?')).toBeAttached();
+    return service;
+  },
   Probelauf: async (page) => {
     const service = await FakeService.open(page, loaded);
     await openView(page, 'Ausführen');
@@ -177,6 +203,21 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
     await page.getByRole('button', { name: 'Start', exact: true }).click();
     await button(page, 'Sicher anfahren').click();
     await expect(button(page, 'Anfahren und starten')).toBeVisible();
+    return service;
+  },
+  'Hochladen, und das Programm gibt es schon': async (page) => {
+    const service = await FakeService.open(page);
+    service.programs[longName] = 'G21\n(eine Stunde Arbeit)\nM2';
+    await openView(page, 'Programm');
+    await chooseFile(page, longName, 'G21\nM2');
+    await expect(page.getByText('Beim Überschreiben geht es verloren.')).toBeVisible();
+    return service;
+  },
+  'Hochladen, und der Name geht hier nicht': async (page) => {
+    const service = await FakeService.open(page);
+    await openView(page, 'Programm');
+    await chooseFile(page, 'Grundplatte oben, mit allen Bohrungen (v3, neu).ngc', 'G21\nM2');
+    await expect(page.getByText('geht hier nicht')).toBeVisible();
     return service;
   },
   'Werkzeug anlegen': async (page) => {
@@ -561,6 +602,58 @@ for (const [name, size] of Object.entries(screens)) {
       expect(covering).toEqual([]);
     });
 
+    test('SAFETY: Welche Teile noch dastehen könnten, ist Zeile für Zeile zu lesen', async ({
+      page,
+    }) => {
+      const service = await covers['Startdialog mit früheren Teilen']!(page);
+      const group = page.getByRole('group', { name: 'Stehen diese Teile noch auf dem Tisch?' });
+      const parts = await group.getByRole('checkbox').all();
+      expect(parts).toHaveLength(formerParts.length);
+      for (const [index, part] of parts.entries()) {
+        const line = group.locator('label').nth(index);
+        await expectToRead(line);
+        await expect(line).toContainText(`G5${index < 6 ? 4 + index : `9.${index - 5}`}`);
+        await expect(part).not.toBeChecked();
+        expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(47.5);
+      }
+      const gone = group.getByRole('button');
+      await expectToRead(gone);
+      // Ein Druck genügt nicht, auch keiner mit der Tastatur.
+      await expect(gone).toBeEnabled();
+      await gone.click();
+      await gone.press('Enter');
+      expect(service.takeSent().map(({ action }) => action)).not.toContain('program.forget_parts');
+    });
+
+    test('Im Editor ist nach dem Prüfen der Hinweis zu lesen und der Text zu sehen', async ({
+      page,
+    }) => {
+      const service = await FakeService.open(page);
+      service.programs['teil.ngc'] = `${'(Kopf)\n'.repeat(299)}G1 Z-1 F100\nM2`;
+      const first_cut = { line: 300, wcs: 'g59.3', x_mm: -1234.567, y_mm: -1234.567 };
+      service.draftPreview = { ...preview, paths: [], first_cut };
+      await openView(page, 'Programm');
+      await button(page, 'teil.ngc').click();
+      await button(page, 'Bearbeiten').click();
+      await button(page, 'Prüfen').click();
+      const note = page.locator('.code .note');
+      await expect(note).toContainText('in Zeile 300, bei X -1234,567 und Y -1234,567 (G59.3).');
+      await expectToRead(note.locator('p'));
+      await expectNothingSticksOut(page);
+      await button(page, 'Zeile 300 zeigen').click();
+      const text = page.getByRole('textbox', { name: 'G-Code' });
+      const marked = page.locator('.editor__numbers [data-marked]');
+      await expect(marked).toHaveText('300');
+      // Die Nummer steht im Bild, und daneben genau ihre Zeile.
+      await text.scrollIntoViewIfNeeded();
+      const field = (await text.boundingBox())!;
+      const number = (await marked.boundingBox())!;
+      expect(field.height).toBeGreaterThan(100);
+      expect(number.y).toBeGreaterThanOrEqual(field.y);
+      expect(number.y + number.height).toBeLessThanOrEqual(field.y + field.height);
+      expect(await lineAt(text, number.y + number.height / 2)).toBe(300);
+    });
+
     test('Stopp ist in jedem Zustand ganz zu sehen und zu treffen', async ({ page }) => {
       const service = await FakeService.open(page, loaded);
       for (const activity of activities.filter((each) => each !== 'tool_change')) {
@@ -628,6 +721,16 @@ for (const [name, size] of Object.entries(screens)) {
       });
     }
   });
+}
+
+/** Welche Zeile des Textes auf dieser Höhe steht. */
+function lineAt(area: Locator, y: number): Promise<number> {
+  return area.evaluate((element: HTMLTextAreaElement, height) => {
+    const { borderTopWidth, lineHeight, paddingTop } = getComputedStyle(element);
+    const begins = element.getBoundingClientRect().top + parseFloat(borderTopWidth);
+    const into = height - begins - parseFloat(paddingTop) + element.scrollTop;
+    return Math.floor(into / parseFloat(lineHeight)) + 1;
+  }, y);
 }
 
 /** Die längsten Sätze des Zustandsfelds. */

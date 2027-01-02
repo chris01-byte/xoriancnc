@@ -1,4 +1,6 @@
-import type { Page, WebSocketRoute } from '@playwright/test';
+import { createHash } from 'node:crypto';
+
+import type { Page, Route, WebSocketRoute } from '@playwright/test';
 
 import type { AccessMethod, CommandAction, StatusFields, StatusPatch } from '../src/api/protocol';
 import {
@@ -23,6 +25,9 @@ type Answer = (command: SentCommand & { id: string }) => object | null;
 
 /** So oft schickt der echte Service seinen Status. */
 const statusEveryMs = 100;
+/** Die Fassung eines Textes, so wie der echte Service sie nennt. */
+export const versionOf = (text: string) => `"${createHash('sha256').update(text).digest('hex')}"`;
+
 const program = ['G21 G90 G17', 'T1 M6', 'S12000 M3', 'G0 X12 Y12', 'G1 X148 F1800', 'M2'];
 
 /**
@@ -42,6 +47,8 @@ export class FakeService {
   };
   /** Der Text jedes gespeicherten Programms. */
   public readonly programs: Record<string, string> = { 'halterung.ngc': program.join('\n') };
+  /** Was er zu einem Entwurf sagt, den jemand prüft. */
+  public draftPreview: object = preview;
   public loadedProgram = program.join('\n');
   public log: object[] = [
     {
@@ -149,8 +156,9 @@ export class FakeService {
           modified_at: '2026-12-25T12:00:00Z',
         }));
         await route.fulfill({ json: { v: 1, programs } });
-      } else if (this.programs[name] !== undefined) {
-        await route.fulfill({ body: this.programs[name], contentType: 'text/plain' });
+      } else if (pathname.includes('/programs/')) {
+        if (name === 'preview') await route.fulfill({ json: this.draftPreview });
+        else await this.keepProgram(route, name);
       } else if (pathname.endsWith('/log')) {
         await route.fulfill({
           json: { v: 1, months: ['2026-12'], month: '2026-12', entries: this.log },
@@ -165,6 +173,34 @@ export class FakeService {
     page.once('close', () => {
       if (this.timer !== null) clearInterval(this.timer);
     });
+  }
+
+  /** Liest, speichert und löscht wie der echte: nur, was der Absender gesehen hat (ADR-0044). */
+  private async keepProgram(route: Route, name: string): Promise<void> {
+    const request = route.request();
+    const method = request.method();
+    const seen = request.headers()['if-match'];
+    const present = this.programs[name];
+    const text = request.postData() ?? '';
+    const etag = (stored: string | undefined) =>
+      stored === undefined ? {} : { headers: { etag: versionOf(stored) } };
+    const isSeen = seen === (present === undefined ? undefined : versionOf(present));
+    if (method === 'PUT' ? present !== text && !isSeen : seen !== undefined && !isSeen) {
+      const message = 'Dort steht inzwischen etwas anderes.';
+      const json = { error: 'text_outdated', reason: 'text_outdated', message };
+      await route.fulfill({ status: seen === undefined ? 428 : 412, json, ...etag(present) });
+    } else if (method === 'PUT') {
+      this.programs[name] = text;
+      const saved = { name, size_bytes: text.length, modified_at: '2026-12-25T12:00:00Z' };
+      await route.fulfill({ status: 201, json: { v: 1, program: saved }, ...etag(text) });
+    } else if (present === undefined) {
+      await route.fulfill({ status: 404, json: { reason: 'not_found', message: 'Fehlt.' } });
+    } else if (method === 'DELETE') {
+      delete this.programs[name];
+      await route.fulfill({ status: 204 });
+    } else {
+      await route.fulfill({ body: present, contentType: 'text/plain', ...etag(present) });
+    }
   }
 
   private serve(socket: WebSocketRoute): void {

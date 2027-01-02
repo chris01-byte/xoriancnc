@@ -64,6 +64,12 @@ export async function openView(page: Page, view: View): Promise<void> {
   }
 }
 
+/** Wählt in „Programm“ eine Datei am Rechner. */
+export async function chooseFile(page: Page, name: string, text: string): Promise<void> {
+  const file = { name, mimeType: 'text/plain', buffer: Buffer.from(text) };
+  await page.getByLabel('Programm hochladen').setInputFiles(file);
+}
+
 /** Was für diese Achse als Istwert dasteht. */
 export const shownPlace = async (page: Page, axis: string) =>
   Number(await page.getByRole('status', { name: `Istwert ${axis}` }).textContent());

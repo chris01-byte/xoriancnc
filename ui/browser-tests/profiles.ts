@@ -74,8 +74,15 @@ const everything: ProfileEdit = {
       expected: 'einen freien Schrittkanal',
       found: '1',
       message: 'Kanal 1 gehört schon zu einer anderen Achse. Jeder Antrieb braucht einen eigenen.',
+      line: null,
     },
-    { path: 'toolsetter.overtravel_mm', expected: 'eine Zahl', found: 'nichts', message: 'Fehlt.' },
+    {
+      path: 'toolsetter.overtravel_mm',
+      expected: 'eine Zahl',
+      found: 'nichts',
+      message: 'Fehlt.',
+      line: null,
+    },
   ],
 };
 
@@ -132,7 +139,7 @@ const withoutPower: readonly CommissioningPage[] = ['card', 'estop', 'switches',
 const idle: RunningProof = {
   page: 'switches',
   proof: null,
-  by: 'CB',
+  by: 'AB',
   step: 'trip',
   tripped: null,
   other_terminal: null,

@@ -23,7 +23,7 @@ test('Vom leeren Profil bis zur nachgewiesenen Maschine', async ({ page }) => {
   await fillIn(page);
   await activate(page);
   await softkey(page, 'Inbetriebnahme').click();
-  await page.getByLabel('Wer prüft?').fill('CB');
+  await page.getByLabel('Wer prüft?').fill('AB');
 
   const person = new Person(page);
   const wasCorrected: string[] = [];
