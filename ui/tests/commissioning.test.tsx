@@ -174,7 +174,8 @@ describe('SAFETY: Der Auftrag', () => {
     // Ein Häkchen beweist nichts. Weiter geht es erst, wenn sich wirklich etwas meldet (ADR-0042).
     const waiting = ['unplug', 'trip', 'clear', 'pull_wire', 'reconnect', 'pull_wires'] as const;
     const moving = ['switch_on', 'drive', 'home'] as const;
-    for (const step of [...waiting, ...moving]) {
+    const between = ['release_estop', 'wait', 'already', 'done', 'abandoned'] as const;
+    for (const step of [...waiting, ...moving, ...between]) {
       proofs = [proof('switch.x.min', 'open')];
       await opened({
         next: 'switches',
@@ -194,10 +195,17 @@ describe('SAFETY: Der Auftrag', () => {
       task: 'Endschalter Y plus: jetzt betätigen',
       detail: 'Von Hand, an der Maschine. Erwartet wird Eingang 7, und nur er darf sich melden.',
     });
+    // Hängt er an einer anderen Klemme, sieht niemand, dass er schon gedrückt ist.
+    expect(instruction('estop', 'trip')).toEqual({
+      task: 'Not-Aus drücken',
+      detail: 'Ist er noch gedrückt, zuerst entriegeln und dann neu drücken.',
+    });
     expect(instruction(clear, 'clear').task).toBe('Not-Aus wieder entriegeln');
     // War er schon vorher ausgelöst, gibt es nichts loszulassen.
-    const already = running({ proof: 'switch.x.min', step: 'clear', hint: 'Steht sie darauf?' });
-    expect(instructionFor(already, undefined).task).toBe('Endschalter X minus meldet sich schon');
+    expect(instruction('switch.x.min', 'already').task).toBe(
+      'Endschalter X minus meldet sich schon',
+    );
+    expect(instruction('switch.x.min', 'clear').task).toBe('Endschalter X minus: wieder loslassen');
     expect(instruction('direction.z', 'answer')).toEqual({
       task: 'Wohin ist Z gerade gefahren?',
       detail: 'Gemeint ist nur der letzte Schritt.',
@@ -247,9 +255,64 @@ describe('SAFETY: Der Auftrag', () => {
       expect(drive.detail).toContain(what);
       const before = instructionFor(running({ proof: id, step: 'switch_on' }), item);
       expect(before.task).toContain(`kurz vor ${at} stellen`);
-      expect(before.detail).toContain('Bei gedrücktem Not-Aus von Hand');
+      // Auch wer sie von Hand hinschiebt, muss wissen, an welches Ende.
+      expect(before.detail).toMatch(/^Gemeint ist das Ende, .* Bei gedrücktem Not-Aus von Hand/);
     },
   );
+
+  it('SAFETY: sagt am Ende, dass die Hände herauskommen, und zeigt dann auf „Prüfen beenden“', async () => {
+    // Kaum war der letzte Schalter losgelassen, konnte an einem anderen Gerät jemand einschalten (B-435).
+    proofs = [{ ...proof('switch.x.min', 'proven'), can_skip: true }];
+    const at = { page: 'switches', proof: 'switch.x.min' } as const;
+    const { show } = await opened({ next: 'drives', running: running({ ...at, step: 'trip' }) });
+    expect(key(texts.pause)).not.toHaveClass('touch-button--primary');
+    expect(key(texts.skip)).toBeInTheDocument();
+    show({ running: running({ page: 'switches', proof: null, step: 'done' }) });
+    expect(task()).toHaveTextContent('Fertig: alle Hände aus der Maschine nehmen');
+    expect(task()).toHaveTextContent('Bis dahin lässt sich die Maschine nicht einschalten.');
+    fireEvent.click(key(texts.pause));
+    expect(sent()).toEqual([['commissioning.end', {}]]);
+    expect(key(texts.pause)).toHaveClass('touch-button--primary');
+    // Was sich dann noch meldet, steht dabei.
+    const hint = 'Es meldet sich aber noch: Taster.';
+    show({ running: running({ page: 'switches', proof: null, step: 'done', hint }) });
+    expect(task()).toHaveTextContent(hint);
+    expect(within(task()).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: lässt nachsehen, wenn das Gerät weg ist, an dem jemand geprüft hat', async () => {
+    proofs = [{ ...proof('switch.x.min', 'open'), can_skip: true }];
+    const at = { page: 'switches', proof: 'switch.x.min', step: 'abandoned' } as const;
+    await opened({ next: 'switches', running: running(at) });
+    expect(task()).toHaveTextContent('Nachsehen, ob noch jemand in die Maschine fasst');
+    expect(task()).toHaveTextContent('Das Gerät, an dem CB hier geprüft hat, ist nicht mehr');
+    expect(key(texts.pause)).toHaveClass('touch-button--primary');
+    expect(screen.queryByRole('button', { name: texts.skip })).not.toBeInTheDocument();
+  });
+
+  it('nennt nach dem Kabel, wie die Steuerung wieder anläuft, und danach nur noch das Ende', async () => {
+    proofs = [proof('cable', 'proven')];
+    const at = running({ page: 'card', proof: null, step: 'done' });
+    const { change } = await opened({ next: 'estop', running: at });
+    expect(task()).toHaveTextContent('Fertig');
+    change({ activity: 'failed', link: { ...cardStatus.link, linuxcnc: 'failed' } });
+    expect(task()).toHaveTextContent('Bemerkt: Kabel wieder anstecken');
+    expect(task()).toHaveTextContent('oben „Steuerung neu starten“');
+  });
+
+  it('verlangt zuerst den Not-Aus und dann Geduld, bevor ein Schalter zählt', async () => {
+    proofs = [proof('switch.x.min', 'open')];
+    const at = { page: 'switches', proof: 'switch.x.min' } as const;
+    const { show } = await opened({
+      next: 'switches',
+      running: running({ ...at, step: 'release_estop' }),
+    });
+    expect(task()).toHaveTextContent('Not-Aus entriegeln');
+    expect(task()).toHaveTextContent('der Draht seiner Rückmeldung ab');
+    expect(task()).not.toHaveTextContent('Endschalter');
+    show({ running: running({ ...at, step: 'wait' }) });
+    expect(task()).toHaveTextContent('Kurz warten, bis die Antriebe wieder laufen');
+  });
 
   it('verlangt von einer Achse ohne Referenzschalter keine Fahrt', async () => {
     proofs = [{ ...proof('reference.x', 'open'), page: 'homing' }];
@@ -333,17 +396,29 @@ describe('SAFETY: Der Auftrag', () => {
     },
   );
 
-  it('lässt bei einem Schalter, der sich schon meldet, von vorn beginnen oder ihn umkehren', async () => {
-    proofs = [proof('switch.x.min', 'open')];
-    const at = { page: 'switches', proof: 'switch.x.min', step: 'answer' } as const;
-    await opened({ next: 'switches', running: running({ ...at, tripped: true }) });
-    fireEvent.click(key(texts.beginAgain));
-    fireEvent.click(key(texts.isInverted));
-    expect(sent()).toEqual([
-      ['commissioning.begin', { page: 'switches', by, proof: 'switch.x.min' }],
-      ['commissioning.answer', { proof: 'switch.x.min', answer: 'inverted' }],
-    ]);
-  });
+  it.each([
+    ['switch.x.min', false, 'Endschalter X minus ist jetzt frei', /^Jemand betätigt ihn gerade:/],
+    ['switch.x.min', true, 'Endschalter X minus meldet sich wieder', /^Niemand betätigt ihn/],
+    ['fault.x', false, 'Störungsmeldung X ist jetzt weg', /hat gerade eine Störung:/],
+    ['fault.x', true, 'Störungsmeldung X liegt wieder an', /läuft gerade ohne Störung:/],
+  ] as const)(
+    'SAFETY: fragt bei %s (meldet sich: %s) nach dem, was gerade ist',
+    async (id, tripped, order, question) => {
+      // Wer zu früh gedrückt hat und wieder drückt, stimmte sonst zu, und aus dem Öffner wurde ein
+      // Schließer (B-439).
+      proofs = [proof(id, 'open')];
+      const at = { page: 'switches', proof: id, step: 'answer' } as const;
+      await opened({ next: 'switches', running: running({ ...at, tripped }) });
+      expect(task()).toHaveTextContent(order);
+      fireEvent.click(key(texts.beginAgain));
+      fireEvent.click(key(question));
+      expect(within(task()).getAllByRole('button')).toHaveLength(2);
+      expect(sent()).toEqual([
+        ['commissioning.begin', { page: 'switches', by, proof: id }],
+        ['commissioning.answer', { proof: id, answer: 'inverted' }],
+      ]);
+    },
+  );
 
   it('nimmt den Vergleich mit dem Datenblatt nur als Antwort eines Menschen', async () => {
     proofs = [{ ...proof('drive.x', 'open'), page: 'drives', about: '320 Schritte je mm' }];
@@ -762,6 +837,39 @@ describe('Was im Profil zu berichtigen ist', () => {
     ]);
     rerender({ isBusy: true });
     expect(key(texts.correct)).toBeDisabled();
+  });
+
+  it('lässt sich verwerfen, alles zu einem Punkt zusammen', async () => {
+    // Wer sich bei der Antwort vertan hatte, kam nur über einen falschen Entwurf davon weg.
+    const swapped = (kind: string, value: number) => ({
+      proof: 'stop.x.min',
+      path: `axes.x.switches.${kind}.input`,
+      value,
+      before: 3 - value,
+      text: `Endschalter X ${kind}: Eingang ${value}.`,
+    });
+    corrections = [swapped('min', 2), reversedY, swapped('max', 1)];
+    proofs = [proof('switch.x.min', 'open')];
+    await opened({ next: 'switches', pages: donePower });
+    const list = within(screen.getByRole('region', { name: texts.corrections }));
+    const [ends] = list.getAllByRole('listitem');
+    expect(list.getAllByRole('listitem')).toHaveLength(2);
+    expect(ends).toHaveTextContent(/Eingang 2\..*Eingang 1\./);
+    expect(ends).not.toHaveTextContent(reversedY.text);
+    fireEvent.click(list.getByRole('button', { name: 'Verwerfen: Fahrt auf Endschalter X minus' }));
+    expect(sent()).toEqual([['commissioning.discard', { proof: 'stop.x.min' }]]);
+  });
+
+  it('SAFETY: wird kein Entwurf, solange noch jemand prüft', async () => {
+    // Mit einem anderen Profil bedeuten die Ausgänge vielleicht etwas anderes (B-435).
+    corrections = [reversedY];
+    proofs = [proof('switch.x.min', 'open')];
+    const at = running({ page: 'switches', proof: 'switch.x.min', step: 'trip' });
+    await opened({ next: 'switches', pages: donePower, running: at });
+    expect(key(texts.correct)).toBeDisabled();
+    expect(key(new RegExp(`^${texts.discard}:`))).toBeDisabled();
+    expect(screen.getByText(texts.correctionsLater)).toBeInTheDocument();
+    expect(screen.queryByText(texts.correctionsText)).not.toBeInTheDocument();
   });
 });
 

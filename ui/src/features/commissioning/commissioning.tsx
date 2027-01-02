@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { isCommissioningDocument, type ProofEntry } from '../../api/commissioning';
-import type { CommissioningDocument } from '../../api/commissioning';
+import type { CommissioningDocument, Correction } from '../../api/commissioning';
 import type { ProfileChange } from '../../api/profile-api';
 import {
   commissioningPages,
@@ -113,6 +113,8 @@ function Pages({
   // double click began it, and nobody saw what the page says about safety.
   const isSettled = useSettled(running === null ? page : null);
   const isInside = isSomebodyInside(machine);
+  /** Jetzt fehlt nur noch, dass jemand sagt, dass keiner mehr in die Maschine fasst. */
+  const isOver = running?.step === 'done' || running?.step === 'abandoned';
   const home = ({ atMark, onSwitch, target, untouched }: HomingOrder) => {
     setHoming(false);
     send('axis.home', {
@@ -239,24 +241,13 @@ function Pages({
               />
             )}
             {document === null || document.corrections.length === 0 ? null : (
-              <section aria-label={texts.corrections} className="note" data-tone="caution">
-                <strong>{texts.corrections}</strong>
-                <ul>
-                  {document.corrections.map((correction) => (
-                    <li key={`${correction.proof} ${correction.path}`}>{correction.text}</li>
-                  ))}
-                </ul>
-                <p>{texts.correctionsText}</p>
-                <TouchButton
-                  disabled={isBusy}
-                  onClick={() =>
-                    onCorrect(document.corrections.map(({ path, value }) => ({ path, value })))
-                  }
-                  tone="primary"
-                >
-                  {texts.correct}
-                </TouchButton>
-              </section>
+              <Corrections
+                corrections={document.corrections}
+                isBusy={isBusy}
+                isChecking={running !== null}
+                onCorrect={onCorrect}
+                onDiscard={(proof) => send('commissioning.discard', { proof })}
+              />
             )}
             <Items
               canRepeat={running === null && blocker === null && by.trim() !== ''}
@@ -326,10 +317,13 @@ function Pages({
                 </>
               ) : (
                 <>
-                  <TouchButton onClick={() => send('commissioning.end', {})}>
+                  <TouchButton
+                    onClick={() => send('commissioning.end', {})}
+                    tone={isOver ? 'primary' : undefined}
+                  >
                     {texts.pause}
                   </TouchButton>
-                  {current?.can_skip ? (
+                  {current?.can_skip && !isOver ? (
                     <TouchButton onClick={() => setSkipping(current.id)}>{texts.skip}</TouchButton>
                   ) : null}
                 </>
@@ -407,6 +401,60 @@ function blockerOf(
   if (withoutPower.includes(page)) return isOn ? de.commissioning.mustBeOff : null;
   // Die Seite „Antriebe“ beginnt am Schreibtisch, und eingeschaltet wird erst auf Verlangen.
   return isOn || page === 'drives' || page === 'homing' ? null : de.commissioning.mustBeOn;
+}
+
+/** Was im Profil anders heißen muss. Erst jemand macht daraus einen Entwurf oder verwirft es. */
+function Corrections({
+  corrections,
+  isBusy,
+  isChecking,
+  onCorrect,
+  onDiscard,
+}: {
+  corrections: readonly Correction[];
+  isBusy: boolean;
+  /** SAFETY: Ein anderes Profil kommt erst, wenn niemand mehr in die Maschine fasst. */
+  isChecking: boolean;
+  onCorrect: (changes: readonly ProfileChange[]) => void;
+  onDiscard: (proof: string) => void;
+}) {
+  const texts = de.commissioning;
+  const proofs = [...new Set(corrections.map(({ proof }) => proof))];
+  return (
+    <section aria-label={texts.corrections} className="note corrections" data-tone="caution">
+      <strong>{texts.corrections}</strong>
+      <ul>
+        {proofs.map((proof) => (
+          <li key={proof}>
+            <span>
+              {corrections
+                .filter((correction) => correction.proof === proof)
+                .map(({ path, text }) => (
+                  <span key={path}>{text} </span>
+                ))}
+            </span>
+            {/* Wer sich bei seiner Antwort vertan hat, käme sonst nur über den Umweg eines falschen
+                Entwurfs davon weg. */}
+            <TouchButton
+              aria-label={`${texts.discard}: ${itemLabel(proof)}`}
+              disabled={isBusy || isChecking}
+              onClick={() => onDiscard(proof)}
+            >
+              {texts.discard}
+            </TouchButton>
+          </li>
+        ))}
+      </ul>
+      <p>{isChecking ? texts.correctionsLater : texts.correctionsText}</p>
+      <TouchButton
+        disabled={isBusy || isChecking}
+        onClick={() => onCorrect(corrections.map(({ path, value }) => ({ path, value })))}
+        tone="primary"
+      >
+        {texts.correct}
+      </TouchButton>
+    </section>
+  );
 }
 
 /** Jeder Punkt dieser Seite mit seinem Ergebnis. */

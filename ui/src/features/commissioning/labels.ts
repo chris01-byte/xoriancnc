@@ -46,19 +46,31 @@ export interface Instruction {
   detail: string | null;
 }
 
+/** Was sich der Auftrag sonst noch ansieht. */
+interface Circumstances {
+  /** Diese Achse sucht keinen Schalter, jemand stellt sie an ihre Marke. */
+  isSetByHand?: boolean;
+  /** Die Steuerung ist ausgefallen, weil gerade jemand das Kabel abgezogen hat. */
+  isControlDown?: boolean;
+}
+
 /**
  * Sagt, was der Bediener als Nächstes tun soll. Was der Service gerade erwartet, nennt `step`. Die
  * Worte hängen daran, worum es geht: Ein Endschalter wird gedrückt, ein Not-Aus auch entriegelt.
- * `byHand`: Diese Achse sucht keinen Schalter, jemand stellt sie an ihre Marke.
  */
 export function instructionFor(
   running: RunningProof,
   item: ProofEntry | undefined,
-  byHand = false,
+  { isControlDown = false, isSetByHand = false }: Circumstances = {},
 ): Instruction {
-  const { proof, step } = running;
+  const { proof } = running;
+  // Meldet er sich wieder, ist nach dem Gegenteil gefragt.
+  const isAnotherQuestion = running.step === 'answer' && running.tripped === true;
+  const step = isAnotherQuestion ? 'answer_tripped' : running.step;
   const texts = de.commissioning.tasks;
-  const [special, axis] = [textsFor(proof, byHand), proof === null ? null : axisOf(proof)];
+  const any: Readonly<Record<string, string>> = texts.any;
+  const axis = proof === null ? null : axisOf(proof);
+  const special = isControlDown && step === 'done' ? texts.cable : textsFor(proof, isSetByHand);
   const side = item?.side ?? null;
   const name = axis === null ? '' : de.axis[axis];
   const values = {
@@ -67,22 +79,19 @@ export function instructionFor(
     terminal: item?.terminals[0] ?? '',
     switch: proof === null ? '' : switchLabel(proof),
     key: side === null ? '' : interpolate(de.setup.jogShort[directionTo(side)], { axis: name }),
+    by: running.by,
   };
-  const fill = (text: string | undefined) =>
-    text === undefined ? null : interpolate(text, values);
-  // War etwas schon vorher ausgelöst, gibt es nichts loszulassen. Woran es liegt, sagt der Hinweis.
-  const isAlready = step === 'clear' && running.hint !== null;
+  const fill = (own: Readonly<Record<string, string>> | undefined, key: string) =>
+    own?.[key] === undefined ? null : interpolate(own[key], values);
   // SAFETY: „X minus“ alone tells nobody which of the two to press. Taken for the other one, he is
   // wired the wrong way round in the profile, and the way off it leads further onto it (B-405).
   const where = axis === null || side === null ? null : de.commissioning.ends[axis][side];
-  const detail = fill(special?.[`${step}_detail`]);
-  const names = step === 'trip' || step === 'drive';
+  const detail = fill(special, `${step}_detail`) ?? fill(any, `${step}_detail`);
+  // Auch wer die Achse erst davor stellt, muss wissen, vor welches.
+  const isBefore = step === 'switch_on' && proof !== null && isDriveOntoSwitch(proof);
+  const names = step === 'trip' || step === 'drive' || isBefore;
   return {
-    task:
-      (isAlready ? fill(special?.clear_already) : null) ??
-      fill(special?.[step]) ??
-      fill(texts.any[step]) ??
-      '',
+    task: fill(special, step) ?? fill(any, step) ?? fill(any, running.step) ?? '',
     detail: names && where !== null ? [where, detail].filter(Boolean).join(' ') : detail,
   };
 }
@@ -90,13 +99,13 @@ export function instructionFor(
 /** Findet die Worte für diesen Punkt. Wofür es keine eigenen gibt, das sagen die für alle. */
 function textsFor(
   proof: string | null,
-  byHand: boolean,
+  isSetByHand: boolean,
 ): Readonly<Record<string, string>> | undefined {
   const texts = de.commissioning.tasks as Readonly<
     Record<string, Readonly<Record<string, string>>>
   >;
   if (proof === null) return texts.wires;
   const kind = proof.split('.')[0] ?? '';
-  if (kind === 'reference' && byHand) return texts.mark;
+  if (kind === 'reference' && isSetByHand) return texts.mark;
   return proof.endsWith('.home') && kind === 'stop' ? texts.stopHome : texts[kind];
 }

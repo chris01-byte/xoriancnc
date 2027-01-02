@@ -47,8 +47,10 @@ interface TaskProps {
 export function Task(props: TaskProps) {
   const { item, running, status } = props;
   const axis = running.proof === null ? null : axisOf(running.proof);
-  const byHand = axis !== null && status?.axes?.[axis].homing.method === 'manual';
-  const { task, detail } = instructionFor(running, item, byHand);
+  const { task, detail } = instructionFor(running, item, {
+    isControlDown: status === null,
+    isSetByHand: axis !== null && status?.axes?.[axis].homing.method === 'manual',
+  });
   const texts = de.commissioning;
   // Auf einem schmalen Bildschirm stand er weit über der Taste, die ihn beginnt.
   const surface = useRef<HTMLElement>(null);
@@ -106,8 +108,8 @@ function Questions({
   speeds,
 }: TaskProps) {
   const texts = de.commissioning;
-  const { moved_mm: moved, other_terminal: other, proof, step } = running;
-  if (proof === null) return null;
+  const { moved_mm: moved, other_terminal: other, proof, step, tripped } = running;
+  if (proof === null || step === 'abandoned') return null;
   const answer = (given: Answer, text: string, tone?: 'primary') => (
     <TouchButton key={given} onClick={() => onAnswer(proof, given)} tone={tone}>
       {text}
@@ -138,10 +140,12 @@ function Questions({
     </TouchButton>
   );
   if (step === 'answer' && (kind === 'switch' || kind === 'fault')) {
+    // SAFETY: What the key says has to be wrong for somebody who just pressed too early. So it names
+    // what is right now, and not what was a moment ago (B-439).
     return (
       <div className="task__answers">
         {fromTheStart}
-        {answer('inverted', texts.isInverted)}
+        {answer('inverted', texts.isInverted[kind][tripped ? 'tripped' : 'free'])}
       </div>
     );
   }

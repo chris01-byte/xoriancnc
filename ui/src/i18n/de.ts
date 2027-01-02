@@ -55,6 +55,7 @@ export const de = {
   /** Zweite Zeile, solange deshalb niemand einschalten kann. */
   onLimit: 'Endschalter ausgelöst: {axes}',
   needsProofs: 'Zuerst die Inbetriebnahme',
+  someoneInside: 'Jemand fasst in die Maschine',
   /** Zweite Zeile für den, der nur zusieht. */
   machineFromAfar: {
     estop: 'Entriegeln nur an der Maschine',
@@ -1042,13 +1043,15 @@ export const de = {
     corrections: 'Im Profil zu berichtigen',
     correctionsText:
       'Daraus wird ein neuer Entwurf. Das Profil, das gilt, bleibt, wie es ist, bis jemand den Entwurf aktiviert. Danach ist das Berichtigte noch einmal zu prüfen.',
+    correctionsLater: 'Ein Entwurf wird daraus erst nach „Prüfen beenden“.',
     correct: 'Entwurf mit diesen Werten',
+    discard: 'Verwerfen',
     intro: {
       card: 'Die Steuerung hat die Karte selbst erkannt. Zu prüfen ist noch, was geschieht, wenn ihr Kabel abgeht.',
       estop:
         'Die Maschine bleibt dabei aus. Der Not-Aus schaltet sie über die Hardware ab. Hier zeigt sich, ob die Steuerung ihn auch sieht und einen abgerissenen Draht bemerkt. Ob er den Antrieben wirklich den Strom nimmt, zeigt nur ein Messgerät.',
       switches:
-        'Die Maschine bleibt dabei aus. Die Antriebe brauchen aber Strom, sonst melden sie eine Störung. Vorher bei gedrücktem Not-Aus jede Achse von ihren Schaltern wegschieben. Jeder Schalter ist einmal von Hand zu betätigen, genau der, der verlangt ist. Danach kommen die Drähte.',
+        'Die Maschine bleibt dabei aus. Die Antriebe brauchen aber Strom, sonst melden sie eine Störung. Vorher bei gedrücktem Not-Aus jede Achse von ihren Schaltern wegschieben und ihn dann entriegeln. Jeder Schalter ist einmal von Hand zu betätigen, genau der, der verlangt ist. Danach kommen die Drähte.',
       drives:
         'Die Zahlen neben jedem Antrieb hat der Service ausgerechnet. Ob sie zu diesem Antrieb passen, steht nur in seinem Datenblatt. Danach fließt zum ersten Mal Strom durch die Motoren: Spätestens jetzt mit einem Messgerät prüfen, dass der Not-Aus ihn den Antrieben nimmt.',
       direction:
@@ -1089,6 +1092,7 @@ export const de = {
       any: {
         unplug: 'Netzwerkkabel der Karte abziehen',
         trip: '{item}: jetzt betätigen',
+        already: '{item} meldet sich schon',
         clear: '{item}: wieder loslassen',
         pull_wire: '{item}: einen Draht abziehen',
         reconnect: 'Den Draht wieder anklemmen',
@@ -1100,13 +1104,28 @@ export const de = {
         run: '{item}: kurz laufen lassen',
         answer: '{item}: Was ist zu sehen?',
         measure: '{item}: jetzt ablesen',
+        release_estop: 'Not-Aus entriegeln',
+        release_estop_detail:
+          'Solange er gedrückt ist, fehlt auch den Antrieben der Strom, und dann zählt hier nichts. Gibt es ein Sicherheitsrelais, danach zurücksetzen. Ist längst alles entriegelt, ist der Draht seiner Rückmeldung ab.',
+        wait: 'Kurz warten, bis die Antriebe wieder laufen',
+        wait_detail: 'So lange nichts betätigen. Es geht von selbst weiter.',
+        done: 'Fertig: alle Hände aus der Maschine nehmen',
+        done_detail:
+          'Dann „Prüfen beenden“ drücken. Bis dahin lässt sich die Maschine nicht einschalten.',
+        abandoned: 'Nachsehen, ob noch jemand in die Maschine fasst',
+        abandoned_detail:
+          'Das Gerät, an dem {by} hier geprüft hat, ist nicht mehr verbunden. Erst wenn niemand mehr hineinfasst, „Prüfen beenden“ drücken. Bis dahin lässt sich die Maschine nicht einschalten.',
       },
       cable: {
         unplug_detail:
           'Am Rechner oder an der Karte. Die Steuerung fällt dabei aus, genau das soll sie. Danach das Kabel wieder anstecken und oben „Steuerung neu starten“ drücken.',
+        done: 'Bemerkt: Kabel wieder anstecken',
+        done_detail:
+          'Danach oben „Steuerung neu starten“ und hier „Prüfen beenden“ drücken, sobald niemand mehr in den Schrank fasst.',
       },
       estop: {
         trip: 'Not-Aus drücken',
+        trip_detail: 'Ist er noch gedrückt, zuerst entriegeln und dann neu drücken.',
         clear: 'Not-Aus wieder entriegeln',
         clear_detail: 'Gibt es ein Sicherheitsrelais, danach zurücksetzen.',
         pull_wire: 'Am Not-Aus einen Draht der Rückmeldung abziehen',
@@ -1115,8 +1134,8 @@ export const de = {
         reconnect: 'Den Draht wieder anklemmen',
       },
       switch: {
-        clear_already: '{item} meldet sich schon',
         answer: '{item} ist jetzt frei',
+        answer_tripped: '{item} meldet sich wieder',
         trip_detail:
           'Von Hand, an der Maschine. Erwartet wird Eingang {terminal}, und nur er darf sich melden.',
       },
@@ -1125,8 +1144,9 @@ export const de = {
         trip_detail:
           'Oft genügt es, seinen Strom abzuschalten. Geht es an diesem Antrieb nicht, übergehen. Erwartet wird Eingang {terminal}.',
         clear: '{item}: die Störung wieder beheben',
-        clear_already: '{item} liegt schon an',
+        already: '{item} liegt schon an',
         answer: '{item} ist jetzt weg',
+        answer_tripped: '{item} liegt wieder an',
       },
       wires: {
         pull_wires_detail:
@@ -1171,7 +1191,7 @@ export const de = {
       stopHome: {
         switch_on: '{axis} kurz vor {switch} stellen und einschalten',
         switch_on_detail:
-          'Bei gedrücktem Not-Aus von Hand bis etwa 5 mm davor, dann entriegeln und einschalten. Steht sie noch auf einem Endschalter, zuerst „Vom Endschalter wegfahren“. Lässt sie sich nicht bewegen, fährt sie nachher in Schritten hin.',
+          'Bei gedrücktem Not-Aus von Hand bis etwa 5 mm davor, von der Mitte her, denn von hinten meldet er sich auch. Dann entriegeln und einschalten. Steht sie noch auf einem Endschalter, zuerst „Vom Endschalter wegfahren“. Lässt sie sich nicht bewegen, fährt sie nachher in Schritten hin.',
         drive: 'Mit {key} in Schritten auf {switch} fahren',
         drive_detail:
           'In dieser Richtung sucht ihn die Achse nachher von selbst. Er muss sich melden, bevor sie einen Endschalter oder den Anschlag erreicht. Die Maschine bleibt dabei an.',
@@ -1214,7 +1234,17 @@ export const de = {
     otherTerminal: 'Gemeldet hat sich stattdessen Eingang {number}.',
     isThisSwitch: 'Das war {item}: Eingang {number} ins Profil',
     isThisWire: 'Das war der Draht am Not-Aus: Eingang {number} ins Profil',
-    isInverted: 'Jemand drückt ihn gerade: umgekehrt ins Profil',
+    /** SAFETY: Genau das, was gerade ist. Wer nur zu früh gedrückt hat, darf ihm nicht zustimmen. */
+    isInverted: {
+      switch: {
+        free: 'Jemand betätigt ihn gerade: umgekehrt ins Profil',
+        tripped: 'Niemand betätigt ihn gerade: umgekehrt ins Profil',
+      },
+      fault: {
+        free: 'Der Antrieb hat gerade eine Störung: umgekehrt ins Profil',
+        tripped: 'Der Antrieb läuft gerade ohne Störung: umgekehrt ins Profil',
+      },
+    },
     beginAgain: 'Noch einmal beginnen',
     compared: 'Stimmt mit dem Datenblatt überein',
     yesAsShown: 'Ja, wie der Pfeil',

@@ -38,8 +38,8 @@ const tasks: Record<string, Parameters<typeof openTask>[1]> = {
     page: 'switches',
     proof: 'switch.x.home',
     step: 'answer',
-    tripped: true,
-    hint: 'Jetzt meldet er sich nicht mehr. Stand vorher die Achse darauf oder war der Draht ab, noch einmal beginnen. Drückt ihn gerade jemand, meldet er sich umgekehrt.',
+    tripped: false,
+    hint: 'Jetzt meldet er sich nicht mehr. Stand vorher die Achse darauf, war der Draht ab oder hat ihn schon jemand betätigt, noch einmal beginnen. Betätigt ihn gerade jemand, meldet er sich umgekehrt.',
   },
   'mit dem Datenblatt vergleichen': { page: 'drives', proof: 'drive.x', step: 'compare' },
   'wohin ist sie gefahren': {
@@ -64,6 +64,13 @@ const tasks: Record<string, Parameters<typeof openTask>[1]> = {
     moved_mm: 0.6,
     hint: 'Gemeldet hat sich Endschalter X minus, und der sollte am anderen Ende sitzen.',
   },
+  'den Not-Aus entriegeln': { page: 'switches', proof: 'switch.x.min', step: 'release_estop' },
+  'am Ende der Seite meldet sich noch etwas': {
+    page: 'switches',
+    step: 'done',
+    hint: 'Jetzt sollte sich nichts mehr melden. Es meldet sich aber noch: Endschalter X minus und Taster. Ist dort nichts betätigt, abgezogen oder ausgesteckt, stimmt die Kontaktart nicht. Wer so beendet, prüft es danach noch einmal.',
+  },
+  'das andere Gerät ist weg': { page: 'switches', proof: 'switch.x.min', step: 'abandoned' },
   'die Messuhr ablesen': { page: 'scale', proof: 'scale.x', step: 'measure', moved_mm: 10 },
   'die Spindel laufen lassen': { page: 'spindle', proof: 'spindle.ccw', step: 'answer' },
 };

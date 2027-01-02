@@ -967,6 +967,46 @@ export const configurationFaults: readonly FaultyFile[] = [
     tests: ['commissioning'],
     faults: [
       [
+        'Inbetriebnahme: ist alles fertig, zeigt nichts auf „Prüfen beenden“',
+        "tone={isOver ? 'primary' : undefined}",
+        'tone={undefined}',
+      ],
+      [
+        'Inbetriebnahme: „Prüfen beenden“ sticht hervor, bevor etwas fertig ist',
+        "tone={isOver ? 'primary' : undefined}",
+        'tone="primary"',
+      ],
+      [
+        'Inbetriebnahme: ist das andere Gerät weg, lässt sich hier noch etwas übergehen',
+        'current?.can_skip && !isOver ? (',
+        'current?.can_skip ? (',
+      ],
+      [
+        'Inbetriebnahme: mitten im Prüfen wird schon ein Entwurf daraus',
+        '        disabled={isBusy || isChecking}\n        onClick={() => onCorrect(',
+        '        disabled={isBusy}\n        onClick={() => onCorrect(',
+      ],
+      [
+        'Inbetriebnahme: warum noch kein Entwurf daraus wird, steht nirgends',
+        '{isChecking ? texts.correctionsLater : texts.correctionsText}',
+        '{texts.correctionsText}',
+      ],
+      [
+        'Inbetriebnahme: verworfen wird etwas anderes',
+        'onClick={() => onDiscard(proof)}',
+        'onClick={() => onDiscard(proofs[proofs.length - 1]!)}',
+      ],
+      [
+        'Inbetriebnahme: was zusammengehört, steht einzeln da',
+        'const proofs = [...new Set(corrections.map(({ proof }) => proof))];',
+        'const proofs = corrections.map(({ proof }) => proof);',
+      ],
+      [
+        'Inbetriebnahme: zu jedem Punkt stehen alle Berichtigungen da',
+        '                .filter((correction) => correction.proof === proof)\n',
+        '',
+      ],
+      [
         'Inbetriebnahme: beginnt, ohne dass dasteht, wer prüft',
         "                        by.trim() === '' ||\n                        blocker !== null ||\n",
         '                        blocker !== null ||\n',
@@ -1053,8 +1093,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: dieselbe Berichtigung lässt sich zweimal verlangen',
-        '                  disabled={isBusy}\n',
-        '',
+        '        disabled={isBusy || isChecking}\n        onClick={() => onCorrect(',
+        '        disabled={isChecking}\n        onClick={() => onCorrect(',
       ],
       [
         'Inbetriebnahme: auch die Karte lässt sich angeblich noch einmal prüfen',
@@ -1289,8 +1329,28 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: eine Achse ohne Referenzschalter soll ihren Schalter suchen',
-        "const byHand = axis !== null && status?.axes?.[axis].homing.method === 'manual';",
-        'const byHand = false;',
+        "isSetByHand: axis !== null && status?.axes?.[axis].homing.method === 'manual',",
+        'isSetByHand: false,',
+      ],
+      [
+        'Inbetriebnahme: fällt die Steuerung am Kabel aus, sagt niemand, wie es weitergeht',
+        'isControlDown: status === null,',
+        'isControlDown: false,',
+      ],
+      [
+        'Inbetriebnahme: gefragt ist nach dem, was eben war, und nicht nach dem, was ist',
+        "texts.isInverted[kind][tripped ? 'tripped' : 'free']",
+        'texts.isInverted[kind].free',
+      ],
+      [
+        'Inbetriebnahme: auch zu einem Antrieb fragt der Bildschirm nach einem Finger',
+        "texts.isInverted[kind][tripped ? 'tripped' : 'free']",
+        "texts.isInverted.switch[tripped ? 'tripped' : 'free']",
+      ],
+      [
+        'Inbetriebnahme: ist das andere Gerät weg, lässt sich hier trotzdem antworten',
+        "if (proof === null || step === 'abandoned') return null;",
+        'if (proof === null) return null;',
       ],
     ],
   },
@@ -1357,8 +1417,23 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: welches Ende gemeint ist, steht nicht da',
-        "const names = step === 'trip' || step === 'drive';",
+        "const names = step === 'trip' || step === 'drive' || isBefore;",
         'const names = false;',
+      ],
+      [
+        'Inbetriebnahme: vor welchem Ende sie stehen soll, steht nicht da',
+        "const names = step === 'trip' || step === 'drive' || isBefore;",
+        "const names = step === 'trip' || step === 'drive';",
+      ],
+      [
+        'Inbetriebnahme: auch zum bloßen Einschalten gehört ein Ende',
+        "const isBefore = step === 'switch_on' && proof !== null && isDriveOntoSwitch(proof);",
+        "const isBefore = step !== 'trip';",
+      ],
+      [
+        'Inbetriebnahme: er meldet sich wieder, und da steht, er sei frei',
+        "const isAnotherQuestion = running.step === 'answer' && running.tripped === true;",
+        'const isAnotherQuestion = false;',
       ],
       [
         'Inbetriebnahme: das Ende steht verkehrt herum da',
@@ -1580,6 +1655,16 @@ export const configurationFaults: readonly FaultyFile[] = [
     file: 'state/machine-view.ts',
     tests: ['frame'],
     faults: [
+      [
+        'Zustandsfeld: dass jemand in die Maschine fasst, steht nur an seinem Gerät',
+        'isSomebodyInside(status) ? de.someoneInside : null',
+        'null',
+      ],
+      [
+        'Zustandsfeld: drückt jemand einen Endschalter, heißt es nur „Endschalter ausgelöst“',
+        "const obstacle = inside ?? (kind === 'off' ? onLimitText(status) : null);",
+        "const obstacle = (kind === 'off' ? onLimitText(status) : null) ?? inside;",
+      ],
       [
         'Zustandsfeld: vor den Nachweisen heißt es „Maschine einschalten“',
         'missingBeforePower(status).length > 0',

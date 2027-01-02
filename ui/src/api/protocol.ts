@@ -88,7 +88,10 @@ export type CommissioningPage = (typeof commissioningPages)[number];
 /** Worauf der Service bei einem Nachweis gerade wartet. */
 export const commissioningSteps = [
   'unplug',
+  'release_estop',
+  'wait',
   'trip',
+  'already',
   'clear',
   'pull_wire',
   'reconnect',
@@ -100,13 +103,15 @@ export const commissioningSteps = [
   'run',
   'answer',
   'measure',
+  'done',
+  'abandoned',
 ] as const;
 export type CommissioningStep = (typeof commissioningSteps)[number];
 
 /** Was der Service gerade beobachtet. */
 export interface RunningProof {
   page: CommissioningPage;
-  /** `null`, wenn er auf alle Drähte zugleich achtet. */
+  /** `null`, wenn er auf alle Drähte zugleich achtet oder hier nichts mehr geht (`done`). */
   proof: string | null;
   by: string;
   step: CommissioningStep;

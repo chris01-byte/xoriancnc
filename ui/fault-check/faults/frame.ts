@@ -273,8 +273,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Niemand sagt, dass die Maschine wegen eines Endschalters nicht angeht',
-        "const onLimit = kind === 'off' ? onLimitText(status) : null;",
-        'const onLimit = null as string | null;',
+        "inside ?? (kind === 'off' ? onLimitText(status) : null);",
+        'inside;',
       ],
       [
         'Zustandsfeld: unlesbare Referenz gilt als referenziert',

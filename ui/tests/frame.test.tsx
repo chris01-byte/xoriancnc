@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activities,
   type CommandResponse,
+  type CommissioningPage,
+  type RunningProof,
   type StatusData,
   type StatusFields,
 } from '../src/api/protocol';
@@ -72,6 +74,38 @@ describe('Zustandsfeld', () => {
     expect(see({ activity: 'off', commissioning: missing }).detail).toBe(de.needsProofs);
     expect(see({ activity: 'off', commissioning }).detail).toBe(de.machine.off.detail);
     expect(see({ activity: 'idle', commissioning: missing }).detail).not.toBe(de.needsProofs);
+  });
+
+  it('SAFETY: sagt auf jedem Bildschirm, wenn gerade jemand in die Maschine fasst', () => {
+    // Am anderen Gerät stand „Unter „Einrichten“ einschalten“, und niemand sah die Hand darin.
+    const inside = (page: CommissioningPage) => {
+      const running: RunningProof = {
+        page,
+        proof: null,
+        by: 'CB',
+        step: 'done',
+        tripped: null,
+        other_terminal: null,
+        moved_mm: null,
+        hint: null,
+      };
+      return { ...baseStatus.commissioning, running };
+    };
+    const limits = { ...baseStatus.io.limits, x: { min: true, max: false, home: false } };
+    for (const activity of ['off', 'estop'] as const) {
+      // Auch wenn er dabei einen Endschalter drückt.
+      const io = { ...baseStatus.io, limits };
+      const status = { activity, commissioning: inside('switches'), io };
+      expect(see(status).detail, activity).toBe(de.someoneInside);
+    }
+    const spindle = { ...baseStatus.spindle, at_rest: null };
+    expect(see({ activity: 'off', commissioning: inside('estop'), spindle }).detail).toBe(
+      `${de.someoneInside}. ${de.spindleState.off.unmeasured}`,
+    );
+    // Wo die Achsen fahren, fasst niemand hinein.
+    expect(see({ activity: 'off', commissioning: inside('homing') }).detail).toBe(
+      de.machine.off.detail,
+    );
   });
 
   it('SAFETY: „Bereit“ heißt es erst, wenn alle Achsen referenziert sind', () => {

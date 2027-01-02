@@ -138,7 +138,7 @@ describe('Vertrag', () => {
     ['vollständig', {}, true],
     ['für alle Drähte zugleich', { proof: null, step: 'pull_wires', tripped: null }, true],
     ['ohne Schritt', { step: undefined }, false],
-    ['mit einem Schritt, den es nicht gibt', { step: 'done' }, false],
+    ['mit einem Schritt, den es nicht gibt', { step: 'finished' }, false],
     ['ohne das Signal', { tripped: undefined }, false],
     ['mit einem Eingang, der keiner ist', { other_terminal: 'zwei' }, false],
     ['mit einem Weg, der keiner ist', { moved_mm: '5' }, false],

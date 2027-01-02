@@ -1,7 +1,7 @@
 import { axes, type StatusData } from '../api/protocol';
 import { de, interpolate } from '../i18n/de';
 import { unreadableFields, visibleStatus } from './action-availability';
-import { missingBeforePower } from './commissioning';
+import { isSomebodyInside, missingBeforePower } from './commissioning';
 import { axesOnLimit } from './limits';
 import type { MachineStoreState } from './machine-store';
 
@@ -164,8 +164,10 @@ function detailOf(kind: MachineKind, status: StatusData | null): string | null {
     case 'not_homed': {
       // SAFETY: Without power she runs down for seconds. If nobody measures it, say so.
       const unmeasured = status?.spindle?.at_rest === null ? de.spindleState.off.unmeasured : null;
-      const onLimit = kind === 'off' ? onLimitText(status) : null;
-      if (onLimit !== null) return unmeasured === null ? onLimit : `${onLimit}. ${unmeasured}`;
+      // SAFETY: Whoever stands in front of another screen does not see him (B-435).
+      const inside = isSomebodyInside(status) ? de.someoneInside : null;
+      const obstacle = inside ?? (kind === 'off' ? onLimitText(status) : null);
+      if (obstacle !== null) return unmeasured === null ? obstacle : `${obstacle}. ${unmeasured}`;
       // Solange etwas fehlt, hülfe der Hinweis auf „Maschine einschalten“ niemandem.
       if (kind === 'off' && unmeasured === null && missingBeforePower(status).length > 0) {
         return de.needsProofs;
