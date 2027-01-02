@@ -753,6 +753,17 @@ describe('ProgramView', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Kein UTF-8.');
   });
 
+  it('sagt das nicht auch noch über dem nächsten Programm', async () => {
+    api.read.mockRejectedValueOnce(
+      new ProgramApiError({ message: 'Kein UTF-8.', reason: 'invalid_params', status: 400 }),
+    );
+    render(view(withProgram()));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kein UTF-8.');
+    fireEvent.click(await screen.findByRole('button', { name: 'other.ngc' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(api.read).toHaveBeenLastCalledWith('other.ngc', expect.anything());
+  });
+
   it('sagt weiter, dass nichts gespeichert ist, auch wenn danach noch ein Text kommt', async () => {
     render(view(withProgram()));
     await edit('G21\nM2');
