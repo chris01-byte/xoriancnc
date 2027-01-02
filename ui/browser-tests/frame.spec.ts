@@ -14,7 +14,7 @@ import {
   withResult,
 } from '../tests/status-fixtures';
 import { FakeService } from './fake-service';
-import { expectNothingSticksOut } from './measure';
+import { expectNothingSticksOut, withItsFont } from './measure';
 import { button, openView, stopButton, views } from './pages';
 import { openProfile, openTask } from './profiles';
 
@@ -123,10 +123,7 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
   'Maße in LinuxCNC': async (page) => {
     const service = await FakeService.open(page);
     const deviations = toolTable.tools.map(({ tool }) => ({ ...measures, tool }));
-    service.answers['tool.table.get'] = ({ id }) => ({
-      ...acceptedResponse(id),
-      data: { ...toolTable, deviations },
-    });
+    service.useTable({ ...toolTable, deviations });
     await openView(page, 'Werkzeuge');
     await button(page, 'Vergleichen').click();
     return service;
@@ -247,10 +244,7 @@ const covers: Record<string, (page: Page) => Promise<FakeService>> = {
   'Länge eines breiten Werkzeugs': async (page) => {
     const service = await FakeService.open(page);
     const wide = { ...toolTable.tools[0]!, diameter_mm: 50 };
-    service.answers['tool.table.get'] = ({ id }) => ({
-      ...acceptedResponse(id),
-      data: { ...toolTable, tools: [wide] },
-    });
+    service.useTable({ ...toolTable, tools: [wide] });
     await openView(page, 'Werkzeuge');
     await button(page, 'Werkzeug messen').click();
     await button(page, 'Werkzeuglänge').click();
@@ -353,10 +347,7 @@ const additions: Record<string, (page: Page) => Promise<string>> = {
     const service = await FakeService.open(page);
     const tools = [1, 2, 3, 4, 5].map((tool) => ({ ...toolTable.tools[0]!, tool, pocket: tool }));
     const deviations = tools.map(({ tool }) => ({ ...measures, tool }));
-    service.answers['tool.table.get'] = ({ id }) => ({
-      ...acceptedResponse(id),
-      data: { ...toolTable, tools, deviations },
-    });
+    service.useTable({ ...toolTable, tools, deviations });
     refuse(service, 'tool.table.update');
     await openView(page, 'Werkzeuge');
     await button(page, 'Vergleichen').click();
@@ -419,6 +410,7 @@ for (const [name, { height, width }] of Object.entries(readingScreens)) {
 /** Ein kurzer Text ist da, nichts verdeckt ihn, und er ist nicht abgeschnitten. */
 async function expectToRead(told: Locator): Promise<void> {
   await expect(told).toBeVisible();
+  await withItsFont(told.page());
   await told.scrollIntoViewIfNeeded();
   const text = await told.innerText();
   expect(await hiddenPartsOf(told), text).toEqual([]);

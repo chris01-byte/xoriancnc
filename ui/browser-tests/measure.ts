@@ -1,7 +1,16 @@
 import { expect, type Page } from '@playwright/test';
 
+/**
+ * Wartet auf die Schrift. Bis sie da ist, ordnet der Browser alles mit einer anderen an. Die ist breiter,
+ * und „Konfiguration“ passt damit nicht auf seine Taste.
+ */
+export async function withItsFont(page: Page): Promise<void> {
+  await page.evaluate(() => Promise.all([...document.fonts].map((font) => font.load())));
+}
+
 /** Nichts ist breiter als der Bildschirm, kein Text ist abgeschnitten, und jede Taste trifft ein Finger. */
 export async function expectNothingSticksOut(page: Page): Promise<void> {
+  await withItsFont(page);
   const problems = await page.evaluate(() => {
     const found: string[] = [];
     const root = document.scrollingElement!;

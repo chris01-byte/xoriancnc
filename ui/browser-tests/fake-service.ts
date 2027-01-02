@@ -87,6 +87,12 @@ export class FakeService {
     this.push(change);
   }
 
+  /** Gib der Seite diese Werkzeugtabelle. Hat sie schon eine andere gelesen, liest sie neu. */
+  public useTable(data: object): void {
+    this.answers['tool.table.get'] = ({ id }) => ({ ...acceptedResponse(id), data });
+    this.show({ tool_table_checksum: 'f'.repeat(64) });
+  }
+
   /** Sage, dass sich dieses Feld nicht mehr lesen lässt. */
   public hide(field: keyof StatusFields): void {
     this.push({ invalid: [field] });
