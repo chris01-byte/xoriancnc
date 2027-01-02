@@ -43,17 +43,17 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 |----------------|--------|-------|
 | `GET /health` | `200 application/json`, `health.schema.json` | Kompakte Bereitschaft von Service und LinuxCNC; bei nicht bereitem LinuxCNC `503` mit demselben Vertragskörper |
 | `GET /programs` | `200 application/json`, `program_list` | Nach Name aufsteigende Programmliste (Name, Byte-Größe, Änderungszeitpunkt) |
-| `PUT /programs/{name}` | `201 application/json`, `program_upload` | Programm hochladen/ersetzen; Body ist `text/plain; charset=utf-8`, höchstens 1 MiB |
-| `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms |
-| `DELETE /programs/{name}` | `204` | Programm löschen; keine Antwortnutzlast |
+| `PUT /programs/{name}` | `201 application/json`, `program_upload` | Programm anlegen oder die genannte [Fassung](#fassung) ersetzen; Body ist `text/plain; charset=utf-8`, höchstens 1 MiB |
+| `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms, seine Fassung steht im Kopf `ETag` |
+| `DELETE /programs/{name}` | `204` | Programm löschen, mit `If-Match` nur die genannte Fassung; keine Antwortnutzlast |
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
-| `POST /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau eines Entwurfs, etwa um ihn zu prüfen. Body wie bei `PUT`, gespeichert wird nichts |
+| `POST /programs/{name}/preview?max_deviation_mm=0.05&paths=false` | `200 application/json`, `preview.schema.json` | Vorschau eines Entwurfs, etwa um ihn zu prüfen. Body wie bei `PUT`, gespeichert wird nichts. Mit `paths=false` ist `paths` leer, denn die Bahn kann viele Megabyte groß sein |
 | `GET /loaded-program` | `200 text/plain; charset=utf-8` | Text der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat |
 | `GET /loaded-program/preview` | `200 application/json`, `preview.schema.json` | Vorschau der Laufkopie. Im Lauf ist es die vom Start |
 | `GET /profiles` | `200 application/json`, `profile_list` | Profile mit Entwurfs- und Aktivstatus |
-| `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils |
+| `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils, seine Fassung steht im Kopf `ETag` |
 | `GET /profiles/{name}/activated` | `200 text/plain; charset=utf-8` | Wortlaut, mit dem das aktive Profil aktiviert ist, auch wenn in der Datei inzwischen etwas anderes steht oder es sie nicht mehr gibt. Sonst `404` |
-| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder dem eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
+| `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder über die genannte [Fassung](#fassung) eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
 | `DELETE /profiles/{name}` | `200 application/json`, `profile_delete` | Einen Entwurf löschen, auch einen, der sich nicht mehr lesen lässt. Ein Profil, das gilt oder schon einmal galt, ist geschützt (`400`, `invalid_params`) |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
 | `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
@@ -90,6 +90,24 @@ Jede Vorschau rechnet in einem eigenen Prozess, mit höchstens 15 s Rechenzeit, 
 Speicher und zwei Millionen Punkten (ADR-0026). Der Service merkt sich die letzten
 Ergebnisse, solange sich Programm, Nullpunkte, Werkzeuge und Startlage nicht ändern. Zum
 geladenen Programm rechnet er immer nur die neueste, eine überholte bricht er ab.
+
+### Fassung
+
+Grundlage ist ADR-0044. Jede Antwort mit dem Text eines Programms oder Profils nennt im Kopf `ETag` seine
+Fassung, jede Antwort auf ein `PUT` die neue. Wer einen Text ersetzt, nennt im Kopf `If-Match` die Fassung, die er
+gesehen hat:
+
+- **Ohne `If-Match` legt `PUT` nur an.** Steht unter dem Namen schon ein anderer Text, antwortet der Service mit `428`.
+- **Mit `If-Match` ersetzt es genau diese Fassung.** Steht dort inzwischen etwas anderes oder nichts mehr, antwortet er mit
+  `412`. `*` nimmt er nicht an.
+- In beiden Fällen ist `reason` `text_outdated`, gespeichert ist nichts, und `ETag` nennt die Fassung, die jetzt dort
+  steht. Fehlt der Kopf, steht dort nichts. Der Client fragt den Bediener und schickt die Anfrage dann mit dieser Fassung
+  noch einmal.
+- Steht dort schon genau der neue Text, ist die Anfrage erfüllt. So lässt sie sich wiederholen, wenn nur die Antwort
+  verloren ging.
+
+`DELETE /programs/{name}` mit `If-Match` löscht nur diese Fassung (`412`), ohne löscht es, was dort steht. Vergleichen und
+Speichern sind ein Schritt: Von zwei Anfragen mit derselben Fassung gelingt höchstens eine.
 
 ## Status, Meldungen und Alter der Werte
 
@@ -265,6 +283,16 @@ zu 25 s dauern und trägt in `data` das Dokument
 dort fräste und bis zu seinem Ende lief, und nur in den Achsen, die es dabei fährt. Nach einem „Stopp“ kommt jede dieser
 Fragen noch einmal, ebenso, solange ein Programm in einem Nullpunktsystem nur fährt und nicht fräst. Mit `preview_failed`
 ist nichts davon bestätigt.
+
+**Frühere Teile.** Handelt ein `low_start` von einem Teil, das der Service außer dem dieses Programms noch auf dem Tisch
+vermutet, nennt `other_parts` alle, die er noch kennt: welches Programm dort zuletzt gefräst hat, `null` nach einem
+Nullen, und in welchem Nullpunktsystem. Welche davon nicht mehr dastehen, sagt ihm `program.forget_parts` mit dieser
+`check_id`. Er vergisst genau die, und die nächste Prüfung fragt nicht mehr danach. Das Teil dieses Programms bleibt, und
+was er von einem freien Weg weiß, auch. Hat an einem davon seither jemand gefräst oder genullt, bleibt es ebenfalls.
+Erlaubt ist es, wann `program.check` erlaubt ist (ADR-0030).
+
+SAFETY: Der Service kann nicht nachsehen. Die UI nennt die Teile deshalb beim Namen und verlangt, dass jemand den Knopf eine
+Sekunde lang hält. Vor einem Teil, das trotzdem noch dasteht, warnt der Startdialog danach nicht mehr.
 
 Ob ein Nullpunkt „woandershin führt“, vergleicht der Service: Er liest das Programm auch von dem
 Stand aus, den der Bediener kennt. `line` ist die erste Zeile, ab der sich beide Wege trennen.
@@ -775,7 +803,8 @@ eines Monats 100 MiB groß, nimmt nur noch das Systemjournal Neues auf.
    `warning` und `info` zu `message` zusammengelegt und `tool_change_request` und
    `tool_table_changed` durch Felder des Status ersetzt. LP-6 hat `event.ack` durch
    `tool_change.confirm` ersetzt. LP-12 hat `unavailable_functions` entfernt, denn keine Funktion ist mehr
-   gesperrt, und `program.check` verlangt seither `mode`. `v` bleibt 1.
+   gesperrt, und `program.check` verlangt seither `mode`. Seit LP-14 legt `PUT` ohne `If-Match` nur noch an, vorher
+   ersetzte es still (ADR-0044). `v` bleibt 1.
 
 ## Meilenstein 2: Kommandofehler
 

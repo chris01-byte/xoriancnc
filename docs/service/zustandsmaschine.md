@@ -66,6 +66,7 @@ in jeder Tätigkeit außer `starting`, `failed`, `estop` und `off`.
 | `program.load` | `idle`, `off`, `estop` | nein | nein |
 | `program.set_single_block` | `idle`, `program_paused` | nein | nein |
 | `program.check` | `idle` | ja | ja |
+| `program.forget_parts` | `idle` | ja | ja |
 | `program.start` | `idle` | ja | ja |
 | `program.pause` | `program` | nein | nein |
 | `program.resume` | `program_paused` | nein | nein |
@@ -157,6 +158,7 @@ Vor all dem steht eine Prüfung: War die Anzeige, vor der jemand das Kommando ga
 | `override.set` | Vorschub, Eilgang oder Spindeldrehzahl in Prozent ändern, auch mitten in der Fahrt | LinuxCNC hat den Wert |
 | `program.load` | Laufkopie anlegen und öffnen, keine Bewegung | LinuxCNC hat die Laufkopie |
 | `program.check` | Laufkopie von dort aus prüfen, wo sie in der genannten Laufart beginnt, keine Bewegung | Das Ergebnis steht in `data`, auch wenn es den Start sperrt |
+| `program.forget_parts` | Die genannten Teile aus `other_parts` dieser Prüfung vergessen, keine Bewegung | Der Service kann nicht nachsehen, ob sie wirklich weg sind. Das Teil dieses Programms bleibt (ADR-0030) |
 | `program.start` | Grundzustand herstellen, Nullpunkt und Werkzeuglängen mit der Prüfung vergleichen, je nach Laufart zum Anfang fahren, dann das Programm von vorn, im Einzelsatz zuerst angehalten. Solange Taster oder Messtaster ausgelöst ist, lehnt er mit `not_available` ab (ADR-0031) | Es läuft, oder die Fahrt zu seinem Anfang beginnt |
 | `program.pause` | Das Programm hält an, die Spindel dreht weiter. Fährt die Maschine erst dorthin, wo es beginnt, hält sie dort an, und es beginnt nicht | LinuxCNC hat das Kommando |
 | `program.resume` | Das Programm fährt weiter, im Einzelsatz nur einen Satz. Auf dem Weg zu seinem Anfang geht dieser weiter | LinuxCNC hat das Kommando |

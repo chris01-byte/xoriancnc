@@ -290,7 +290,17 @@ Was sie nicht sieht:
 - dass eine Werkzeuglänge falsch war, als er die Höhe eines Teils damit lernte, und einen Fräser ohne Länge in der
   Tabelle, den jemand zwischen zwei Teilen wechselt, die er gleich nacheinander nullt.
 
-Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Er vergisst es erst, wenn dort wieder jemand arbeitet.
+Umgekehrt fragt er manchmal nach einem Teil, das längst weg ist. Von selbst vergisst er es erst, wenn dort wieder jemand
+arbeitet.
+
+**„Keines davon ist mehr da“** (LP-14, 02.01.2027). Der Startdialog nennt dann alle Teile, die der Service außer dem
+eigenen noch auf dem Tisch vermutet, mit Programm und Nullpunktsystem. Ein Knopf, den man eine Sekunde hält, nimmt ihm die
+Erinnerung an genau diese. Was davon noch dasteht, kreuzt man vorher an, und das behält er. Vorgemerkt war der Knopf als
+„Tisch ist leer“. Im Startdialog ist das aber nie wahr, denn dort steht ja das neue Teil. Und wer ein Teil mit zwei
+Programmen von zwei Nullpunkten aus fräst, hätte damit guten Gewissens die Frage nach genau diesem Teil weggewischt. In der
+Liste liest er den Namen des ersten Programms. Was der Knopf nie tut: Er behauptet nicht, dass irgendwo Luft ist, er
+vergisst das Teil dieses Programms nicht, und weiß der Service nach einem Update nicht, was sonst noch dasteht, fragt er
+danach weiter.
 
 **Wie gut die Regel ist,** sagen drei nachgebildete Werkstätten, in denen allein Klötze entscheiden, ob etwas getroffen
 wird:
@@ -311,8 +321,13 @@ Rand des Teils daneben.
 Wie oft er umsonst fragt, hängt am Arbeiten. Bei Einzelstücken im selben Schraubstock war das bei 7 von 540 Starts der
 Fall. Auf einem großen Tisch, auf dem jedes Stück woanders liegt, waren es bei Programmen, die ganz oben beginnen, 15
 von 100 Starts. Beginnen sie mit `G0 Z5`, waren es im Mittel 39 und im ungünstigsten Fall 71, nämlich mit Z auf dem
-Tisch und dem Start aus der Referenzlage. Ein Knopf „Tisch ist leer“ nähme diese Fragen weg (vorgemerkt für LP-13 oder
-LP-14). Wer auf einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob es noch daliegt, weiß niemand.
+Tisch und dem Start aus der Referenzlage. Wer auf einem Endmaß nullt, wird beim ersten Programm meist gefragt, denn ob
+es noch daliegt, weiß niemand.
+
+Der Knopf „Keines davon ist mehr da“ senkt das. In einer anderen Nachrechnung stand auf dem großen Tisch immer nur ein
+Teil, jedes an einer anderen Stelle, und gezählt sind alle Starts, auch die wiederholten. Umsonst gefragt hat er dort bei
+85 von 960, mit dem Knopf bei 53. Im ungünstigsten Fall waren es 99 von 640 und mit dem Knopf 44. Die übrigen sind jeweils
+die erste Frage nach einem Teil, und die muss sein: Erst danach weiß er, dass es weg ist.
 
 **Die Frage ist also eine Hilfe und kein Schutz.** Sicher ist der Weg zum Teil nur, wie das Wiki ihn rät: Jedes Programm
 fährt zuerst Z ganz nach oben, dann über das Teil, dann hinab. Ob daneben genug Platz für einen breiten Fräser ist, muss

@@ -61,9 +61,10 @@
         "path": { "type": "string", "minLength": 1 },
         "expected": { "type": "string", "minLength": 1 },
         "found": { "type": "string", "minLength": 1 },
-        "message": { "type": "string", "minLength": 1 }
+        "message": { "type": "string", "minLength": 1 },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "Zeile im Text des Profils, die der Expertenmodus zeigt; null, wenn es keine einzelne ist, etwa weil die Angabe fehlt." }
       },
-      "required": ["path", "expected", "found", "message"],
+      "required": ["path", "expected", "found", "message", "line"],
       "additionalProperties": false
     },
     "profile_warning": {

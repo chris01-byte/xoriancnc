@@ -59,13 +59,30 @@
         "additionalProperties": false
       }
     },
+    "first_cut": {
+      "description": "Hier schneidet das Programm zum ersten Mal, in X und Y des Nullpunktsystems, das dann gilt. null, wenn es nirgends schneidet.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "line": { "type": "integer", "minimum": 1, "description": "In dieser Zeile des Programms." },
+            "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+            "x_mm": { "type": "number", "description": "Lage in X." },
+            "y_mm": { "type": "number", "description": "Lage in Y." }
+          },
+          "required": ["line", "wcs", "x_mm", "y_mm"],
+          "additionalProperties": false
+        },
+        { "type": "null" }
+      ]
+    },
     "paths": {
       "type": "array",
       "description": "Renderfertige Polylinien in Programmreihenfolge. Aufeinanderfolgende Bewegungen gleicher Art und Quellzeile werden zu einem Pfad zusammengefasst. Fortschrittsdarstellung: program.path_index aus dem Status-Stream nennt den aktiven Pfad, alle davor sind gefahren. Die Zeile allein genuegt nicht, eine Schleife faehrt sie mehrmals.",
       "items": { "$ref": "#/$defs/path" }
     }
   },
-  "required": ["v", "program", "units", "generated_at", "max_deviation_mm", "bounds", "stats", "tools", "paths"],
+  "required": ["v", "program", "units", "generated_at", "max_deviation_mm", "bounds", "stats", "tools", "first_cut", "paths"],
   "additionalProperties": false,
   "$defs": {
     "vec3": {

@@ -33,6 +33,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Entwurf                  | `draft`             | Noch nicht übernommener Stand: ein gespeichertes, nicht aktiviertes Profil oder ein geändertes, noch nicht gespeichertes Programm. |
 | Eigene HAL-Zeilen        | `custom_hal`        | Zusätzliche Verdrahtung aus `/etc/xoriancnc/custom.hal`. Nur root kann sie ändern (ADR-0028). |
 | Erster Schnitt           | `first_cut`         | Die Stelle, an der ein Programm zum ersten Mal schneidet, soweit man es seiner Bahn ansieht (ADR-0032). |
+| Fassung                  | `version`           | Was einen gespeicherten Text ausmacht, als Prüfsumme. Wer ihn ersetzt, nennt die Fassung, die er gesehen hat (ADR-0044). |
 | Eilgang                  | `rapid`             | Positionierbewegung ohne Zerspanung (G0). |
 | Fahrbereich              | `axis_range`        | Wie weit ein Programm jede Achse bewegt, in Maschinenkoordinaten. Er muss im Verfahrweg liegen. |
 | Einzelsatz               | `single_block`      | Programm satzweise abarbeiten. |

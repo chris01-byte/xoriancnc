@@ -39,8 +39,8 @@
       "additionalProperties": false
     },
     "http_error_reason": {
-      "enum": ["invalid_params", "not_found", "forbidden", "program_invalid", "preview_limit", "internal_error"],
-      "description": "program_invalid = LinuxCNC kann das Programm nicht lesen, oder es enthält gesperrte Befehle; preview_limit = die Vorschau wurde an einer Grenze für Zeit, Speicher oder Punkte abgebrochen, das Programm ist endlos oder sehr groß."
+      "enum": ["invalid_params", "not_found", "forbidden", "text_outdated", "program_invalid", "preview_limit", "internal_error"],
+      "description": "text_outdated = unter diesem Namen steht ein anderer Text als der, den die Anfrage ersetzen oder löschen will (ADR-0044); program_invalid = LinuxCNC kann das Programm nicht lesen, oder es enthält gesperrte Befehle; preview_limit = die Vorschau wurde an einer Grenze für Zeit, Speicher oder Punkte abgebrochen, das Programm ist endlos oder sehr groß."
     },
     "http_error": {
       "type": "object",
@@ -77,6 +77,19 @@
         "line": { "type": ["integer", "null"], "minimum": 1, "description": "Zeile, die den Befund auslöst; null, wenn es keine einzelne ist." }
       },
       "required": ["code", "severity", "message", "line"],
+      "additionalProperties": false
+    },
+    "other_part": {
+      "type": "object",
+      "description": "Ein früheres Teil, so wie ein Bediener es kennt. Hat dasselbe Programm in diesem Nullpunktsystem an mehreren Stellen gefräst, sind alle gemeint.",
+      "properties": {
+        "program": {
+          "anyOf": [{ "$ref": "#/$defs/program_name" }, { "type": "null" }],
+          "description": "Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat."
+        },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+      },
+      "required": ["program", "wcs"],
       "additionalProperties": false
     },
     "axis_range": {
@@ -120,6 +133,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/finding" },
           "description": "Sperrende zuerst. Leer, wenn nichts auffiel."
+        },
+        "other_parts": {
+          "type": "array",
+          "description": "Was der Service außer dem Teil dieses Programms noch auf dem Tisch vermutet, das Neueste zuerst. Leer, solange kein Befund von einem davon handelt. Was davon nicht mehr dasteht, vergisst er mit program.forget_parts.",
+          "items": { "$ref": "#/$defs/other_part" }
         },
         "axes": {
           "description": "Bereich je Achse; null, wenn die Vorschau nicht möglich war.",
@@ -184,7 +202,7 @@
           "description": "Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau."
         }
       },
-      "required": ["check_id", "program", "mode", "first_cut", "findings", "axes", "tools", "origin", "tool_changes", "estimated_seconds"],
+      "required": ["check_id", "program", "mode", "first_cut", "findings", "other_parts", "axes", "tools", "origin", "tool_changes", "estimated_seconds"],
       "additionalProperties": false
     },
     "program_ended_data": {

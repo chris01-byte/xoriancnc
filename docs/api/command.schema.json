@@ -43,6 +43,7 @@
             "override.set",
             "program.load",
             "program.check",
+            "program.forget_parts",
             "program.start",
             "program.pause",
             "program.resume",
@@ -158,6 +159,10 @@
         {
           "if": { "properties": { "action": { "const": "program.check" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.program.check" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.forget_parts" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.forget_parts" } } }
         },
         {
           "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
@@ -505,6 +510,25 @@
         }
       },
       "required": ["mode"],
+      "additionalProperties": false
+    },
+    "params.program.forget_parts": {
+      "type": "object",
+      "description": "Diese Teile aus other_parts stehen nicht mehr auf dem Tisch. Der Service vergisst sie, und danach fragt die nächste Prüfung nicht mehr nach ihnen (ADR-0030). Was er sonst vom Tisch weiß, bleibt, auch das Teil dieses Programms. Dass irgendwo Luft sei, folgt daraus nie.",
+      "properties": {
+        "check_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung der Prüfung, die sie nennt. Ist sie überholt, folgt check_outdated."
+        },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "program.schema.json#/$defs/other_part" },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Die Teile, die weg sind, so wie other_parts sie nennt. Steht eines dort nicht, folgt invalid_params."
+        }
+      },
+      "required": ["check_id", "parts"],
       "additionalProperties": false
     },
     "params.program.start": {
