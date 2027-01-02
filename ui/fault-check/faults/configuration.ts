@@ -293,8 +293,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein Entwurf aus einem Profil ohne Datei lässt sich nicht öffnen',
-        'await (file_missing ? api.readActivated(name) : api.read(name))',
-        'await api.read(name)',
+        'file_missing ? await api.readActivated(name) : (await api.read(name)).text',
+        '(await api.read(name)).text',
       ],
       [
         'Profil: ohne seine Datei lässt sich ein Profil angeblich wieder verwenden',
@@ -363,13 +363,13 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: ein geändertes früheres Profil gilt als unverändert',
-        'if (present === text) return name;',
+        'if (present?.text === text) return name;',
         'return name;',
       ],
       [
         'Profil: der alte Text kommt zurück, obwohl der Entwurf inzwischen berichtigt ist',
-        'if (present !== null && present !== text && !own.some((one) => one.text === present)) {',
-        'if (false) {',
+        'if (!isOwn && present.text !== text) throw refuse();',
+        '',
       ],
       [
         'Profil: zurück zu einem früheren führt kein Knopf',
@@ -594,8 +594,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Profil: die Meldung führt immer auf die erste Seite',
-        'onClick={() => onPage(page)}',
-        "onClick={() => onPage('machine')}",
+        'onOpen={() => onPage(page)}',
+        "onOpen={() => onPage('machine')}",
       ],
       [
         'Profil: während der Prüfung steht da, es sei noch nichts geprüft und nichts unterwegs',

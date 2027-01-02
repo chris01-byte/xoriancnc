@@ -183,8 +183,8 @@ export const viewFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Überschreibt, was ein anderes Gerät inzwischen gespeichert hat',
-        'stored !== null && stored !== expected && stored !== draft.text',
-        'stored === undefined',
+        'setOverwriting({ name: target, version });',
+        'void save(target, version);',
       ],
       [
         'Verwirft Änderungen ohne Rückfrage',
@@ -193,8 +193,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Löscht ein Programm ohne Rückfrage',
-        "onPress={() => setAsking('delete')}",
-        'onPress={() => void remove(name!)}',
+        'setDoomed({ name, version: shown?.version ?? null });',
+        'void remove({ name, version: shown?.version ?? null });',
       ],
       [
         'Hebt in einem geänderten Original die falsche Zeile hervor',
@@ -223,8 +223,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Von einem gelöschten Original fehlt der geladene Text',
-        'showsLoaded ? api.readLoaded(signal) : api.read(name, signal)',
-        'api.read(name, signal)',
+        'const reading = showsLoaded\n',
+        'const reading = false\n',
       ],
       [
         'Ein altes Prüfergebnis steht über geändertem Text',
@@ -238,13 +238,18 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Der eigene gespeicherte Stand gilt als fremde Änderung',
+        'text: latest.text, version }',
+        'text: latest.text, version: latest.version }',
+      ],
+      [
+        'Nach dem Speichern verwirft er ohne Frage, was nirgends mehr steht',
         'original: saved, text: latest.text',
         'original: latest.original, text: latest.text',
       ],
       [
         'Ein spätes Hochladen tauscht das gewählte Programm aus',
-        'if (isSame || current.name === descriptor.name) select(descriptor.name);',
-        'select(descriptor.name);',
+        'if (isSame || current.name === file.name) select(file.name);',
+        'select(file.name);',
       ],
       [
         'Ein spätes Hochladen tauscht das Programm aus, das jemand bearbeitet',
@@ -258,8 +263,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein spätes Speichern fragt, ob ein anderes Programm zu überschreiben ist',
-        'if (present.current.draft?.name === draft.name) setOverwriting(target);',
-        'setOverwriting(target);',
+        '} else if (present.current.draft?.name === draft.name) {',
+        '} else {',
       ],
       [
         'Ein spätes Speichern verwirft, was jemand nach dem Wechsel der Ansicht tippt',

@@ -2,6 +2,7 @@ import type { Damage } from './damage.ts';
 import { configurationFaults } from './faults/configuration.ts';
 import { connectionFaults } from './faults/connection.ts';
 import { dialogFaults } from './faults/dialogs.ts';
+import { draftFaults } from './faults/drafts.ts';
 import { dryRunFaults } from './faults/dry-run.ts';
 import { frameFaults } from './faults/frame.ts';
 import { holdFaults } from './faults/holding.ts';
@@ -31,6 +32,7 @@ export const faults: readonly Fault[] = [
   ...frameFaults,
   ...dryRunFaults,
   ...viewFaults,
+  ...draftFaults,
   ...configurationFaults,
 ].flatMap(({ faults: entries, file, tests }) =>
   entries.map(([name, before, after]) => ({ name, file, tests, before, after })),

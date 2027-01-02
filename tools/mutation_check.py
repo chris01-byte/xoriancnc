@@ -152,6 +152,7 @@ AFTER_ESTOP = "core/commissioning/after_estop.py"
 PROOFS = "core/commissioning/proof.py"
 INPUTS = "config/inputs.py"
 PROFILE_TEXT = "config/profile_text.py"
+STORED_TEXT = "core/stored_text.py"
 
 # Womit ein Durchlauf beginnt, wenn die passende Testdatei nicht heißt wie das Modul.
 FIRST_TESTS = {
@@ -191,6 +192,7 @@ FIRST_TESTS = {
         "test_access.py",
         "test_network_access.py",
         "test_command_stream.py",
+        "test_unseen_text.py",
         "test_program_http.py",
         "test_log_http.py",
         "test_health_and_static_hosting.py",
@@ -201,7 +203,8 @@ FIRST_TESTS = {
     NETWORK_ACCESS: ("test_network_access.py", "test_status_stream.py"),
     CUSTOM_HAL: ("test_custom_hal.py",),
     SUPERVISION: ("test_control.py", "test_machine_channel.py"),
-    PROGRAM_STORE: ("test_program_store.py",),
+    PROGRAM_STORE: ("test_program_store.py", "test_unseen_text.py"),
+    STORED_TEXT: ("test_unseen_text.py",),
     APP: ("test_app.py", "test_runtime_supervisor.py"),
     PROFILE: ("test_profile.py",),
     PROFILE_CHECK: ("test_profile.py", "test_commissioning_corrections.py"),
@@ -241,12 +244,27 @@ FIRST_TESTS = {
         "test_tool_table.py",
     ),
     WHEREABOUTS: ("test_work_place.py", "test_first_cut.py"),
-    WORK_PLACE: ("test_work_place.py", "test_first_cut.py", "test_program_runner.py"),
+    WORK_PLACE: (
+        "test_other_parts.py",
+        "test_work_place.py",
+        "test_first_cut.py",
+        "test_program_runner.py",
+    ),
     TYPED_LINE: ("test_typed_line.py", "test_commands.py", "test_probe_commands.py"),
     PROBE_CYCLES: ("test_probe_commands.py",),
     CONTACT_WATCH: ("test_probing.py",),
-    PROGRAM_CHECK: ("test_program_check.py", "test_run_mode.py", "test_program_runner.py"),
-    PROGRAM_RUNNER: ("test_program_runner.py", "test_run_mode.py", "test_probe_commands.py"),
+    PROGRAM_CHECK: (
+        "test_program_check.py",
+        "test_other_parts.py",
+        "test_run_mode.py",
+        "test_program_runner.py",
+    ),
+    PROGRAM_RUNNER: (
+        "test_other_parts.py",
+        "test_program_runner.py",
+        "test_run_mode.py",
+        "test_probe_commands.py",
+    ),
     ZERO_POINTS: ("test_zero_points.py", "test_program_runner.py", "test_parameter_file.py"),
     ZEROED_WITH: ("test_zeroed_with.py", "test_tool_table.py"),
     MACHINE_NOTES: (
@@ -9594,8 +9612,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Das Speichern eines Programms hält jeden Stopp auf",
         STATUS_STREAM,
-        'await asyncio.to_thread(store.put, request.match_info["name"], text)',
-        'store.put(request.match_info["name"], text)',
+        'await asyncio.to_thread(store.put, request.match_info["name"], text, seen)',
+        'store.put(request.match_info["name"], text, seen)',
     ),
     Mutation(
         "Viele offene Kommandos halten den eigenen Stopp auf",
@@ -9703,8 +9721,9 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein alter Befund sperrt den Start weiter",
         PROGRAM_RUNNER,
-        "        if checked is None or checked.check.revision != self._machine.revision:\n",
-        "        if checked is None:\n",
+        "        if checked is None or checked.check.revision != self._machine.revision:\n"
+        "            # Verbindlich vergleicht",
+        "        if checked is None:\n            # Verbindlich vergleicht",
     ),
     Mutation(
         "Verlassene Entwürfe halten die Vorschau besetzt",
@@ -13904,8 +13923,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Ein früheres Profil lässt sich überschreiben",
         PROFILE_MANAGER,
-        "            if name in self._names():\n",
-        "            if False:\n",
+        "        if is_new and name in self._names():\n",
+        "        if False:\n",
     ),
     Mutation(
         "Ein neuer Entwurf gilt nach einem Stromausfall als altes Profil",
@@ -18302,6 +18321,192 @@ FAULTS: tuple[Mutation, ...] = (
         PROOF_RECORD,
         '        known = (f"direction.{axis}", f"stop.{axis}.min", f"stop.{axis}.max")\n',
         '        known = (f"direction.{axis}",)\n',
+    ),
+    Mutation(
+        "Wer keine Fassung nennt, überschreibt still, was dort steht",
+        STORED_TEXT,
+        "    if current != seen:\n",
+        "    if seen is not None and current != seen:\n",
+    ),
+    Mutation(
+        "Wer eine alte Fassung nennt, überschreibt die neue",
+        STORED_TEXT,
+        "    if current != seen:\n",
+        "    if seen is None and current is not None:\n",
+    ),
+    Mutation(
+        "Der zweite Versuch mit demselben Text gilt als fremde Änderung",
+        STORED_TEXT,
+        "    if current == version_of(text):\n        return False\n",
+        "",
+    ),
+    Mutation(
+        "Zeilenenden aus Windows machen jeden Text zu einem fremden",
+        STORED_TEXT,
+        "return cls(text, hashlib.sha256(content).hexdigest())",
+        "return cls(text, version_of(text))",
+    ),
+    Mutation(
+        "Zwei Geräte vergleichen zugleich, und das langsamere überschreibt das Programm",
+        PROGRAM_STORE,
+        "        with self._writing:\n            if is_to_write(",
+        "        if self._writing:\n            if is_to_write(",
+    ),
+    Mutation(
+        "Zwei Geräte vergleichen zugleich, und das langsamere überschreibt den Entwurf",
+        PROFILE_MANAGER,
+        "        with self._writing:\n            if name == self._activator.activating:\n"
+        "                # SAFETY: The machine",
+        "        if self._writing:\n            if name == self._activator.activating:\n"
+        "                # SAFETY: The machine",
+    ),
+    Mutation(
+        "Gelöscht wird auch, was auf dem Bildschirm gar nicht stand",
+        PROGRAM_STORE,
+        "                if seen is not None:\n                    require_seen(",
+        "                if False:\n                    require_seen(",
+    ),
+    Mutation(
+        "Mit „*“ ersetzt jemand, was er nie gesehen hat",
+        STATUS_STREAM,
+        "    if named is None:\n        return None\n    version = _ONE_VERSION",
+        '    if named in (None, "*"):\n        return None\n    version = _ONE_VERSION',
+    ),
+    Mutation(
+        "Die Ablehnung verrät nicht, welche Fassung jetzt dort steht",
+        STATUS_STREAM,
+        "    if error.version is not None:\n        response.headers",
+        "    if False:\n        response.headers",
+    ),
+    Mutation(
+        "Zu einem gelesenen Text fehlt die Fassung",
+        STATUS_STREAM,
+        "    response.headers.extend(_version_header(stored.version))\n",
+        "",
+    ),
+    Mutation(
+        "Nach dem Speichern eines Programms kennt niemand die neue Fassung",
+        STATUS_STREAM,
+        "status=201, headers=_version_header(version_of(text))",
+        "status=201",
+    ),
+    Mutation(
+        "Nach dem Speichern eines Entwurfs kennt niemand die neue Fassung",
+        STATUS_STREAM,
+        "web.json_response(document, headers=_version_header(version_of(text)))",
+        "web.json_response(document)",
+    ),
+    Mutation(
+        "Ändert sich die Datei vom Start zweimal, bleibt ihr Entwurf beim ersten Mal",
+        PROFILE_MANAGER,
+        "        self.put(name, text, version_at(self._path_for(name)))\n",
+        "        self.put(name, text)\n",
+    ),
+    Mutation(
+        "Wer frühere Teile vergessen lässt, löscht das ganze Gedächtnis",
+        WORK_PLACE,
+        "known=tuple(place for place in self.known if place not in gone)",
+        "known=()",
+    ),
+    Mutation(
+        "Sind die bekannten Teile weg, gilt der ganze Tisch als leer",
+        WORK_PLACE,
+        "known=tuple(place for place in self.known if place not in gone))",
+        "known=tuple(place for place in self.known if place not in gone), is_complete=True)",
+    ),
+    Mutation(
+        "Das eigene Teil steht unter den früheren",
+        WORK_PLACE,
+        "for place in reversed(self.known) if not place.is_at_one_of(zeros)",
+        "for place in reversed(self.known)",
+    ),
+    Mutation(
+        "Der Dialog bietet das Vergessen bei jedem Start an",
+        PROGRAM_CHECK,
+        "    if all(place is None or place.is_at_one_of(own) for place in asked):\n",
+        "    if False:\n",
+    ),
+    Mutation(
+        "Ein Probelauf nennt Teile, über die er hinwegfährt",
+        PROGRAM_CHECK,
+        'if mode != "z_locked" or meeting.is_at_the_top',
+        "if True",
+    ),
+    Mutation(
+        "Nullt ein Programm selbst, gilt sein eigenes Teil als früheres",
+        PROGRAM_CHECK,
+        "    own = {*zeros, *((place.system, place.zero) for place in "
+        "preview.whereabouts.places)}\n",
+        "    own = {*zeros}\n",
+    ),
+    Mutation(
+        "Was jemand an seinem Teil nur berührt hat, gilt als früheres",
+        PROGRAM_CHECK,
+        "    own = {*zeros, *((place.system, place.zero) for place in "
+        "preview.whereabouts.places)}\n",
+        "    own = {(place.system, place.zero) for place in preview.whereabouts.places}\n",
+    ),
+    Mutation(
+        "Vergessen lässt sich auch nach einer überholten Prüfung",
+        PROGRAM_RUNNER,
+        "        if checked is None or checked.check.revision != self._machine.revision:\n"
+        '            raise CommandRejectedError("check_outdated")\n        named',
+        "        if checked is None:\n"
+        '            raise CommandRejectedError("check_outdated")\n        named',
+    ),
+    Mutation(
+        "Was die Prüfung nicht nennt, überhört der Service still",
+        PROGRAM_RUNNER,
+        "        if not {name_of(part) for part in named}.issuperset(names):\n",
+        "        if False:\n",
+    ),
+    Mutation(
+        "Vergessen sind auch die Teile, die noch dastehen",
+        PROGRAM_RUNNER,
+        "gone = [part for part in named if name_of(part) in names]",
+        "gone = [*named]",
+    ),
+    Mutation(
+        "Der Editor nennt den ersten Schnitt in Maschinenkoordinaten",
+        RECORDER,
+        "*in_the_program(zero, x, y)",
+        "x, y",
+    ),
+    Mutation(
+        "Der Editor zeigt als ersten Schnitt die erste Bewegung",
+        RECORDER,
+        "return self._path_at(since).line, system",
+        "return self._path_at(0).line, system",
+    ),
+    Mutation(
+        "Der Editor bekommt die ganze Bahn, auch wenn er sie nicht will",
+        WORKER,
+        "zip(paths, ends, strict=True) if has_paths else ()",
+        "zip(paths, ends, strict=True)",
+    ),
+    Mutation(
+        "Ohne Bahn verlangt, kommt sie trotzdem",
+        STATUS_STREAM,
+        '{"true": True, "false": False}',
+        '{"true": True, "false": True}',
+    ),
+    Mutation(
+        "Zu einem Fehler im Text eines Profils fehlt die Zeile",
+        PROFILE,
+        "None if line is None else int(line[1])",
+        "None",
+    ),
+    Mutation(
+        "Zu einem TODO im Text eines Profils fehlt die Zeile",
+        PROFILE,
+        "        lines[0],\n",
+        "        None,\n",
+    ),
+    Mutation(
+        "Die Zeile eines Fehlers im Profil kommt beim Editor nicht an",
+        PROFILE_MANAGER,
+        '                    "line": issue.line,\n',
+        '                    "line": None,\n',
     ),
 )
 
