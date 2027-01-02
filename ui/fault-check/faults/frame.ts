@@ -927,6 +927,7 @@ export const frameFaults: readonly FaultyFile[] = [
     file: 'i18n/de.ts',
     tests: [
       'messages',
+      'protocol',
       'hold-button',
       'setup-view',
       'diagnostics-view',

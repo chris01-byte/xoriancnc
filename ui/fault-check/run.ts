@@ -22,8 +22,8 @@ import { faults, type Fault } from './faults.ts';
 const root = resolve(import.meta.dirname, '..');
 const vitest = resolve(root, 'node_modules/vitest/vitest.mjs');
 const objectionTo = createCompiler(root);
-/** Alle Tests nacheinander brauchen auf einem Kern etwas über eine Minute. */
-const patienceMs = 240_000;
+/** Alle Tests nacheinander brauchen auf einem langsamen Kern der CI rund fünf Minuten. */
+const patienceMs = 900_000;
 
 /** Daran ist zu erkennen, dass ein Test nichts bemerkt hat, sondern nur die Seite zerbrach. */
 const proveNothing = /ReferenceError|SyntaxError|TypeError|Test timed out/;
@@ -58,14 +58,21 @@ async function firstRedTest(
     cwd: root,
     env: { ...process.env, XORIAN_FAULT: JSON.stringify(damage) },
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: patienceMs,
   });
+  let isLate = false;
+  const clock = setTimeout(() => {
+    isLate = true;
+    child.kill();
+  }, patienceMs);
   const output: Buffer[] = [];
   const complaints: Buffer[] = [];
   child.stdout.on('data', (part: Buffer) => output.push(part));
   child.stderr.on('data', (part: Buffer) => complaints.push(part));
   const code = await new Promise<number | null>((done) => child.on('close', done));
-  if (code === null) throw new Error(`Tests finden in ${patienceMs / 1000} s kein Ende`);
+  clearTimeout(clock);
+  // Am Exit-Code ist es nicht zu sehen: Auch wer abgebrochen wird, nennt einen.
+  if (isLate) throw new Error(`Tests finden in ${patienceMs / 1000} s kein Ende`);
+  if (code === null) throw new Error('Die Tests hat jemand abgebrochen');
   if (code === 0) return null;
   const text = Buffer.concat(output).toString();
   const report = JSON.parse(text.slice(text.indexOf('{'))) as Report;
