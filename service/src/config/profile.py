@@ -401,8 +401,10 @@ def _read(path: Path) -> dict[str, Any]:
         document: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         line = re.search(r"\(at line (\d+), column \d+\)$", str(error))
+        # Sonst fehlt am Ende etwas, und genannt ist dann keine Zeile: Dort endet der Text.
+        last = text.rstrip().count("\n") + 1
         raise refuse(
-            f"Sie ist kein gültiges TOML: {error}", None if line is None else int(line[1])
+            f"Sie ist kein gültiges TOML: {error}", last if line is None else int(line[1])
         ) from error
     return document
 

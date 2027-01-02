@@ -189,6 +189,9 @@ def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:
         ("[machine]\nname = 'a'\nname = 'b'\n", 3),
         ("[machine]\nname = \n", 2),
         ("[machine]\nname = 'a' # TODO\n\n# TODO\n", 2),
+        # „At end of document“ steht dann da. Ein Anführungszeichen oder eine Klammer fehlt.
+        ("[machine]\nname = 'a", 2),
+        ("[machine]\nname = [\n  1,\n\n\n", 3),
     ],
 )
 def test_the_editor_learns_the_line_of_a_mistake(tmp_path: Path, text: str, line: int) -> None:
