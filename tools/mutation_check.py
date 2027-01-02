@@ -287,7 +287,12 @@ FIRST_TESTS = {
     ZERO_HEIGHT: ("test_zero_height.py", "test_preview.py"),
     WORKER: ("test_preview.py", "test_preview_service.py"),
     PREVIEWS: ("test_preview_service.py",),
-    PROFILE_MANAGER: ("test_profile_management.py", "test_profile_edit.py", "test_app.py"),
+    PROFILE_MANAGER: (
+        "test_profile_management.py",
+        "test_unseen_text.py",
+        "test_profile_edit.py",
+        "test_app.py",
+    ),
     ERRORS: ("test_app.py", "test_tool_table.py", "test_operation_log.py"),
     ZERO_HISTORY: ("test_zero_history.py", "test_commands.py"),
     MACHINE_DATA: (
@@ -3637,8 +3642,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Eine Verschiebung zählt nicht zum Nullpunkt",
         WORK_PLACE,
-        "(one + other for one, other in zip(offsets.origin, offsets.g92, strict=True))",
-        "(one for one, _ in zip(offsets.origin, offsets.g92, strict=True))",
+        "return *offsets.zero_point, offsets.rotation_deg",
+        "return *offsets.origin, offsets.rotation_deg",
     ),
     Mutation(
         "Wer dort beginnt, wo er eben genullt hat, wird ohne Grund gefragt",
@@ -5151,8 +5156,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Die Liste verschweigt, dass jemand das aktive Profil geändert hat",
         PROFILE_MANAGER,
-        "is_active, is_changed, is_missing)",
-        "is_active, False, is_missing)",
+        "is_active, is_changed, is_missing, version)",
+        "is_active, False, is_missing, version)",
     ),
     Mutation(
         "Jedes Profil der Liste heißt von Hand geändert",
@@ -5170,8 +5175,8 @@ FAULTS: tuple[Mutation, ...] = (
         "Ein Entwurf ist weg, während die Steuerung mit ihm startet",
         PROFILE_MANAGER,
         'raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")\n'
-        "            self._store.delete(name)\n",
-        "pass\n            self._store.delete(name)\n",
+        "            self._store.delete(name, seen)\n",
+        "pass\n            self._store.delete(name, seen)\n",
     ),
     Mutation(
         "Ein neues Profil startet mit der alten Werkzeugtabelle",
@@ -18363,8 +18368,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Gelöscht wird auch, was auf dem Bildschirm gar nicht stand",
         PROGRAM_STORE,
-        "                if seen is not None:\n                    require_seen(",
-        "                if False:\n                    require_seen(",
+        "                require_seen(name, target, seen)\n",
+        "",
     ),
     Mutation(
         "Mit „*“ ersetzt jemand, was er nie gesehen hat",
@@ -18416,21 +18421,95 @@ FAULTS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "Das eigene Teil steht unter den früheren",
-        WORK_PLACE,
-        "for place in reversed(self.known) if not place.is_at_one_of(zeros)",
-        "for place in reversed(self.known)",
+        PROGRAM_CHECK,
+        "        for part in reversed(known.known)\n        if not part.is_at_one_of(own)\n",
+        "        for part in reversed(known.known)\n",
     ),
     Mutation(
         "Jedes Teil steht angeblich an seinem Nullpunkt",
         WORK_PLACE,
-        "        if not own:\n            return self.zero[0], self.zero[1]\n",
-        "        if True:\n            return self.zero[0], self.zero[1]\n",
+        "return sorted(middles) or [(self.zero[0], self.zero[1])]",
+        "return [(self.zero[0], self.zero[1])]",
+    ),
+    Mutation(
+        "Zwei Teile von einem Nullpunkt aus stehen angeblich in der Mitte zwischen beiden",
+        WORK_PLACE,
+        "            for ground in grounds_of(own)\n        ]\n        return sorted(",
+        "            for ground in [Area.around_all(own)]\n        ]\n        return sorted(",
+    ),
+    Mutation(
+        "Beim zweiten Programm am selben Teil gilt es als ein fremdes",
+        PROGRAM_CHECK,
+        "OtherPart(part, any(part.may_be(place) for place in places))",
+        "OtherPart(part, False)",
+    ),
+    Mutation(
+        "Jedes frühere Teil gilt als vielleicht das eigene, und der Knopf vergisst keines",
+        PROGRAM_CHECK,
+        "OtherPart(part, any(part.may_be(place) for place in places))",
+        "OtherPart(part, True)",
+    ),
+    Mutation(
+        "Was dort steht, wo auch dieses Programm fräst, fehlt in der Liste",
+        PROGRAM_CHECK,
+        "        for part in reversed(known.known)\n        if not part.is_at_one_of(own)\n",
+        "        for part in reversed(known.known)\n"
+        "        if not part.is_at_one_of(own) and not any(part.may_be(one) for one in places)\n",
+    ),
+    Mutation(
+        "Dass es vielleicht das eigene Teil ist, sagt der Service nicht",
+        PROGRAM_CHECK,
+        '"may_be_own": part.may_be_own,',
+        '"may_be_own": False,',
+    ),
+    Mutation(
+        "Nur was sich überdeckt, gilt als dasselbe Teil",
+        WORK_PLACE,
+        "here.apart_from(there) <= BEYOND_MM for here in self.places",
+        "here.apart_from(there) <= 0.0 for here in self.places",
+    ),
+    Mutation(
+        "In einem gedrehten System liegt der Nullpunkt nach G52 falsch",
+        RECORDER,
+        "self._zero = (*self._machine_position((0.0, 0.0, 0.0)), self._rotation_deg)",
+        "x, y, z = (a + b for a, b in zip(self._wcs, self._g92, strict=True))\n"
+        "            self._zero = (x, y, z, self._rotation_deg)",
+    ),
+    Mutation(
+        "Ein Entwurf eines Profils verschwindet, auch wenn ihn inzwischen jemand geändert hat",
+        PROFILE_MANAGER,
+        "        require_seen(name, path, seen)\n",
+        "",
+    ),
+    Mutation(
+        "Wer beim Löschen keine Fassung nennt, löscht, was er nie gesehen hat",
+        STORED_TEXT,
+        "    if current is not None and current != seen:\n",
+        "    if seen is not None and current is not None and current != seen:\n",
+    ),
+    Mutation(
+        "Was die Platte nicht hergibt, lässt sich nie mehr löschen",
+        STORED_TEXT,
+        "    except OSError:\n        return None\n\n\ndef require_seen",
+        "    except FileNotFoundError:\n        return None\n\n\ndef require_seen",
+    ),
+    Mutation(
+        "Was kein Text ist, lässt sich nie mehr löschen",
+        STATUS_STREAM,
+        "        if isinstance(version, str):\n            response.headers",
+        "        if False:\n            response.headers",
+    ),
+    Mutation(
+        "In der Liste der Profile fehlt die Fassung",
+        PROFILE_MANAGER,
+        "version = readable_version_at(self._path_for(name))",
+        "version = None",
     ),
     Mutation(
         "Ein Teil steht angeblich mitten zwischen dem, was andere Programme gefräst haben",
         WORK_PLACE,
         "own = [area for area in self.areas if not area.is_edge] or self.areas",
-        "own = self.areas",
+        "own = [*self.areas]",
     ),
     Mutation(
         "Die Nummern der Teile sind beim Nennen und beim Vergessen verschieden",
@@ -18453,16 +18532,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Nullt ein Programm selbst, gilt sein eigenes Teil als früheres",
         PROGRAM_CHECK,
-        "    own = {*zeros, *((place.system, place.zero) for place in "
-        "preview.whereabouts.places)}\n",
+        "    own = {*zeros, *((place.system, place.zero) for place in places)}\n",
         "    own = {*zeros}\n",
     ),
     Mutation(
         "Was jemand an seinem Teil nur berührt hat, gilt als früheres",
         PROGRAM_CHECK,
-        "    own = {*zeros, *((place.system, place.zero) for place in "
-        "preview.whereabouts.places)}\n",
-        "    own = {(place.system, place.zero) for place in preview.whereabouts.places}\n",
+        "    own = {*zeros, *((place.system, place.zero) for place in places)}\n",
+        "    own = {(place.system, place.zero) for place in places}\n",
     ),
     Mutation(
         "Vergessen lässt sich auch nach einer überholten Prüfung",
@@ -18481,8 +18558,8 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Vergessen sind auch die Teile, die noch dastehen",
         PROGRAM_RUNNER,
-        "gone = [named[number] for number in numbers]",
-        "gone = [*named.values()]",
+        "gone = [named[number].place for number in numbers]",
+        "gone = [part.place for part in named.values()]",
     ),
     Mutation(
         "Der Editor nennt den ersten Schnitt in Maschinenkoordinaten",
@@ -18511,7 +18588,7 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Zu einem Fehler im Text eines Profils fehlt die Zeile",
         PROFILE,
-        "None if line is None else int(line[1])",
+        "last if line is None else int(line[1])",
         "None",
     ),
     Mutation(

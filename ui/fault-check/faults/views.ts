@@ -193,8 +193,8 @@ export const viewFaults: readonly FaultyFile[] = [
       ],
       [
         'Löscht ein Programm ohne Rückfrage',
-        'setDoomed({ name, version: shown?.version ?? null });',
-        'void remove({ name, version: shown?.version ?? null });',
+        'setDoomed({ name, version: (shown ?? unreadable)?.version ?? null });',
+        'void remove({ name, version: (shown ?? unreadable)?.version ?? null });',
       ],
       [
         'Hebt in einem geänderten Original die falsche Zeile hervor',

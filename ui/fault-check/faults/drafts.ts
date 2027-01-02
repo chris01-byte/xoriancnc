@@ -43,9 +43,41 @@ export const draftFaults: readonly FaultyFile[] = [
       ],
       [
         'Gelöscht wird auch, was inzwischen jemand anderes gespeichert hat',
-        'setDoomed({ name, version: shown?.version ?? null });',
-        'setDoomed({ name, version: null });',
+        '        setDoomed({ name: removed, version: present, isNew: true });\n        return;\n',
+        '        await api.remove(removed, present);\n',
       ],
+      [
+        'Zu einem Text, den niemand lesen kann, fehlt beim Löschen die Fassung',
+        '(shown ?? unreadable)?.version ?? null',
+        'shown?.version ?? null',
+      ],
+      [
+        'Ohne Verbindung gelesen gilt als unlesbar, und gelöscht wird, was niemand kennt',
+        'cause instanceof ProgramApiError && cause.status > 0',
+        'cause instanceof ProgramApiError',
+      ],
+      [
+        'Was schon jemand gelöscht hat, steht weiter da',
+        '      if (!isMissing(cause)) {\n        fail(',
+        '      if (cause !== null) {\n        fail(',
+      ],
+      [
+        'In einer anderen Ansicht erfährt niemand, dass nichts gespeichert ist',
+        '    onNotStored(interpolate(de.program.notStored, { message, name: stored }));\n',
+        '',
+      ],
+      [
+        'Auch wer davor steht, bekommt die Meldung, die für woanders gedacht ist',
+        'if (isShown.current) return false;',
+        'if (isShown.current && stored === null) return false;',
+      ],
+      [
+        'In einer anderen Ansicht steht nicht da, was zu tun ist',
+        'unseenVersion(cause) === null ? errorMessage(cause) : de.program.takenThere',
+        'errorMessage(cause)',
+      ],
+      ['Wer zweimal speichert, ist sich selbst ein Fremder', '    setSaving(true);\n', ''],
+      ['Nach dem Speichern geht „Speichern“ nicht mehr', '      setSaving(false);\n', ''],
       [
         'Dass es inzwischen anders lautet, steht beim Löschen nicht da',
         'doomed.isNew === true ? de.program.deleteChanged : de.program.deleteText',
@@ -53,13 +85,17 @@ export const draftFaults: readonly FaultyFile[] = [
       ],
       [
         'Wer das Löschen abbricht, sieht weiter den alten Text',
-        '      setReadings((count) => count + 1);\n      setDoomed(',
-        '      setDoomed(',
+        '        setReadings((count) => count + 1);\n        setDoomed(',
+        '        setDoomed(',
       ],
-      ['Löschen geht, bevor zu sehen ist, was', '(shown === null && unreadable !== name)', 'false'],
+      [
+        'Löschen geht, bevor zu sehen ist, was',
+        '(shown === null && unreadable?.name !== name)',
+        'false',
+      ],
       [
         'Was sich nicht lesen lässt, lässt sich auch nicht löschen',
-        '(shown === null && unreadable !== name)',
+        '(shown === null && unreadable?.name !== name)',
         'shown === null',
       ],
       [
@@ -113,6 +149,16 @@ export const draftFaults: readonly FaultyFile[] = [
         '    if (jump !== null && field.current !== null) showLine(field.current, jump.line);\n',
         '',
       ],
+      [
+        'Auf einem Telefon geht die Suche auf, und niemand sieht sie',
+        '    field.current?.focus();\n',
+        '',
+      ],
+      [
+        'Was die Suche findet, liegt außerhalb des Bildschirms',
+        "  area.scrollIntoView({ block: 'nearest' });\n",
+        '',
+      ],
       ['Der Knopf zum ersten Schnitt geht nur einmal', '  }, [jump]);\n', '  }, [jump?.line]);\n'],
       [
         'In einem flachen Feld liegt die Zeile, zu der es springt, unter dem Rand',
@@ -133,9 +179,27 @@ export const draftFaults: readonly FaultyFile[] = [
       ['Umlaute verlieren ihr e', "ä: 'ae', ö: 'oe', ü: 'ue'", "ä: 'a', ö: 'o', ü: 'u'"],
       ['Große Umlaute verschwinden', '.replace(/[ÄÖÜ]/g,', '.replace(/[äöü]/g,'],
       ['Ein Akzent trennt das Wort', "    .normalize('NFD')\n", ''],
+      [
+        'Ein Name, den der Service nimmt, heißt nach dem Hochladen anders',
+        '  if (accepted.test(fileName)) return fileName;\n',
+        '',
+      ],
+      ['Ein Leerzeichen am Ende hängt an der Endung', '(?=\\.|$)', '(?=\\.)'],
       ['Ein Name beginnt mit einem Punkt', "    .replace(/^[._-]+/, '')\n", ''],
       ['Ein langer Name verliert seine Endung', 'longest - ending.length', 'longest'],
       ['Aus lauter Zeichen, die nicht gehen, wird kein Name', " || 'programm'", ''],
+    ],
+  },
+  {
+    file: 'features/program/save-as-dialog.tsx',
+    tests: ['program-view'],
+    faults: [
+      ['Gespeichert wird unter dem Namen, der nicht geht', 'onSave(stored);', 'onSave(name);'],
+      [
+        'Wie das Programm dann heißt, steht nicht da',
+        "{name === '' || stored === name ? null : (",
+        "{name === '' || stored !== name ? null : (",
+      ],
     ],
   },
   {
@@ -203,6 +267,22 @@ export const draftFaults: readonly FaultyFile[] = [
   },
   {
     file: 'api/stored-text.ts',
+    tests: ['program-view', 'configuration-view'],
+    faults: [
+      [
+        'Dass sich inzwischen etwas geändert hat, gilt als gewöhnlicher Fehler',
+        "reason === isOutdated && typeof version === 'string' ? version : null",
+        "reason === isOutdated && typeof version === 'number' ? String(version) : null",
+      ],
+      [
+        'Dass es etwas nicht mehr gibt, gilt als gewöhnlicher Fehler',
+        "cause.reason === 'not_found'",
+        "cause.reason === 'gone'",
+      ],
+    ],
+  },
+  {
+    file: 'api/stored-text.ts',
     tests: ['program-api', 'profile-api'],
     faults: [
       [
@@ -244,12 +324,37 @@ export const draftFaults: readonly FaultyFile[] = [
         ', ...onlyThisVersion(seen) }',
         ' }',
       ],
+      [
+        'Ein Entwurf eines Profils wird gelöscht, ohne zu sagen, welche Fassung',
+        "{ method: 'DELETE', headers: onlyThisVersion(seen), signal }",
+        "{ method: 'DELETE', signal }",
+      ],
+      [
+        'Zu einem abgelehnten Profil fehlt die Fassung, die jetzt dort steht',
+        'response.status, versionOf(response))',
+        'response.status)',
+      ],
     ],
   },
   {
     file: 'views/configuration-view.tsx',
     tests: ['configuration-view'],
     faults: [
+      [
+        'Profil: gelöscht wird auch, was inzwischen jemand geändert hat',
+        'if (present !== null) setDoomed({ name, version: present, isNew: true });',
+        'if (present !== null) await api.remove(name, present);',
+      ],
+      [
+        'Profil: dass es inzwischen anders lautet, steht beim Löschen nicht da',
+        'doomed.isNew === true ? de.configuration.deleteChanged : de.configuration.deleteText',
+        'de.configuration.deleteText',
+      ],
+      [
+        'Profil: was schon jemand gelöscht hat, steht weiter da',
+        'else if (!isMissing(cause)) throw cause;',
+        'else throw cause;',
+      ],
       [
         'Profil: was jemand in diesem Augenblick speichert, meldet niemand verständlich',
         'throw isUnseen ? refuse() : cause;',
@@ -288,21 +393,55 @@ export const draftFaults: readonly FaultyFile[] = [
     file: 'components/other-parts.tsx',
     tests: ['other-parts'],
     faults: [
-      ['Vergessen ist auch, was noch dasteht', '.filter((number) => !stillThere.has(number))', ''],
+      [
+        'Vergessen ist auch, was noch dasteht',
+        'parts.filter((part) => !isStillThere(part))',
+        'parts.filter((part) => part.number > 0 || !isStillThere(part))',
+      ],
       [
         'Zum Vergessen genügt ein Antippen',
-        '      <HoldButton\n        className="other-parts__gone"\n        disabled={isDisabled || gone.length === 0}\n        onHeld={() => onGone(gone)}\n      >\n        {stillThere.size === 0 ? de.start.allGone : de.start.othersGone}\n      </HoldButton>\n',
-        '      <button\n        disabled={isDisabled || gone.length === 0}\n        onClick={() => onGone(gone)}\n        type="button"\n      >\n        {stillThere.size === 0 ? de.start.allGone : de.start.othersGone}\n      </button>\n',
+        '      <HoldButton\n        className="other-parts__gone"\n        disabled={isDisabled || gone.length === 0}\n        onHeld={() => onGone(gone.map(({ number }) => number))}\n      >\n        {isMarked ? de.start.othersGone : de.start.allGone}\n      </HoldButton>\n',
+        '      <button\n        disabled={isDisabled || gone.length === 0}\n        onClick={() => onGone(gone.map(({ number }) => number))}\n        type="button"\n      >\n        {isMarked ? de.start.othersGone : de.start.allGone}\n      </button>\n',
       ],
       [
         'Wer sich vertippt, kann den Haken nicht wegnehmen',
-        'if (!next.delete(part.number)) next.add(part.number);',
-        'next.add(part.number);',
+        '[nameOf(part), !isStillThere(part)]',
+        '[nameOf(part), true]',
+      ],
+      [
+        'Was vielleicht sein eigenes Teil ist, gilt als weg',
+        'marks.get(nameOf(part)) ?? part.may_be_own',
+        'marks.get(nameOf(part)) ?? false',
+      ],
+      [
+        'Warum es schon angekreuzt ist, steht nicht da',
+        '{part.may_be_own ? <small>',
+        '{part.may_be_own && part.number === 0 ? <small>',
       ],
       [
         'Der Knopf sagt „keines“, obwohl eines noch dasteht',
-        'stillThere.size === 0 ? de.start.allGone : de.start.othersGone',
-        'de.start.allGone',
+        'isMarked ? de.start.othersGone : de.start.allGone',
+        'isMarked ? de.start.allGone : de.start.allGone',
+      ],
+      [
+        'Nach der nächsten Prüfung gehört der Haken zu einem anderen Teil',
+        'return JSON.stringify([program, wcs, spots]);',
+        'return String(spots.length);',
+      ],
+      [
+        'Zwei Teile desselben Namens sind im Dialog eines',
+        'JSON.stringify([program, wcs, spots])',
+        'JSON.stringify([program, wcs])',
+      ],
+      [
+        'Von zwei Teilen an einem Nullpunkt steht nur der Ort des einen da',
+        'part.spots.map((spot) =>',
+        'part.spots.slice(0, 1).map((spot) =>',
+      ],
+      [
+        'Dass an einem Nullpunkt zwei Teile stehen können, steht nicht da',
+        'spots.length === 1 ? one : several',
+        'spots.length === 0 ? several : one',
       ],
       [
         'Stehen alle noch da, lässt sich der Knopf trotzdem halten',
@@ -311,8 +450,8 @@ export const draftFaults: readonly FaultyFile[] = [
       ],
       [
         'Ein nur genulltes Teil heißt „“',
-        'part.program === null ? de.start.touchedPart : de.start.milledPart',
-        'de.start.milledPart',
+        'program === null ? [touchedPart, touchedParts] : [milledPart, milledParts]',
+        'program === touchedPart ? [touchedPart, touchedParts] : [milledPart, milledParts]',
       ],
       [
         'Links und rechts sind vertauscht, und er vergisst das falsche Teil',
@@ -346,6 +485,11 @@ export const draftFaults: readonly FaultyFile[] = [
         "      if (response.status === 'accepted') {\n",
       ],
       [
+        'Nach jeder Prüfung sind die Haken weg, und der Knopf sagt wieder „keines“',
+        '    setConfirmed(new Set());\n    setAttempt(',
+        '    setConfirmed(new Set());\n    setMarks(new Map());\n    setAttempt(',
+      ],
+      [
         'Vergessen lässt sich, bevor jemand gelesen hat, was',
         'isDisabled={starting || !isSettled}',
         'isDisabled={starting}',
@@ -361,6 +505,12 @@ export const draftFaults: readonly FaultyFile[] = [
         '    !Array.isArray(value.other_parts) ||\n    !value.other_parts.every(isOtherPart) ||\n',
         '',
       ],
+      [
+        'Ohne Angabe, ob es sein eigenes sein kann, gilt ein Teil als fremd',
+        "    typeof value.may_be_own === 'boolean'\n",
+        '    true\n',
+      ],
+      ['Ein Teil ohne Ort steht ohne Ort in der Liste', '    value.spots.length > 0 &&\n', ''],
     ],
   },
 ];

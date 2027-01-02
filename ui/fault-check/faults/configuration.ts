@@ -8,8 +8,8 @@ export const configurationFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Ein Entwurf ist weg, ohne dass jemand gefragt hat',
-        'onClick={() => setDoomed(profile.name)}',
-        'onClick={() => void ask(() => remove(profile.name))}',
+        'onClick={() => setDoomed(profile)}',
+        'onClick={() => void ask(() => remove(profile))}',
       ],
       [
         'Dass jemand das aktive Profil von Hand geändert hat, steht nirgends',
