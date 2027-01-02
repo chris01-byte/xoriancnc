@@ -63,6 +63,21 @@ describe('Was im Profil steht', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
+  it('SAFETY: zeigt kein Feld, bevor der Text gelesen ist', async () => {
+    // Es wäre leer, als fehle alles.
+    let arrives: () => void = () => undefined;
+    const isRead = new Promise<void>((resolve) => {
+      arrives = resolve;
+    });
+    const opening = opened({ isRead, values: { machine: { name: 'Fräse' } } });
+    expect(await screen.findByText(de.profile.reading)).toBeInTheDocument();
+    await settled();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    arrives();
+    await opening;
+    expect(input(field['machine.name'])).toHaveValue('Fräse');
+  });
+
   it('zeigt Zeiten in Mikrosekunden und trägt sie in Nanosekunden ein', async () => {
     const { edits } = await opened({ page: 'drives', values: withDrive({ pulse_ns: 2500 }) });
     const pulse = input('X, Puls mindestens');
@@ -557,6 +572,8 @@ interface Opening {
   detected?: { fits: boolean | null; message: string };
   errors?: ProfileValidationError[];
   here?: Position;
+  /** So lange kennt der Service den Text noch nicht. */
+  isRead?: Promise<void>;
   page?: FormPageId;
   unreadable?: string;
   values?: ProfileValues;
@@ -572,12 +589,14 @@ async function opened({
   detected,
   errors,
   here,
+  isRead,
   page: first = 'machine',
   unreadable,
   values = {},
 }: Opening) {
   const edit = vi.fn<ProfileApi['edit']>().mockImplementation(async (content, changes) => {
     const next = changes.reduce(changed, JSON.parse(content ?? '{}') as ProfileValues);
+    await isRead;
     return {
       content: changes.length === 0 ? (content ?? '{}') : JSON.stringify(next),
       values: unreadable === undefined ? next : {},
@@ -620,7 +639,10 @@ async function opened({
     );
   }
   render(<Form />);
-  await waitFor(() => expect(screen.queryByText(de.profile.reading)).not.toBeInTheDocument());
+  await waitFor(() => expect(edit).toHaveBeenCalled());
+  await act(async () => {
+    await edit.mock.results[0]!.value;
+  });
   return {
     api: { edit },
     checks,
