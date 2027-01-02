@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from core.profile_manager import ProfileManager, ProfileStore
-from core.program_store import ProgramStore
+from core.program_store import ProgramNotFoundError, ProgramStore
 from core.stored_text import version_at
 
 
 def replace_program(store: ProgramStore, name: str, text: str) -> None:
-    """Ersetze ein gespeichertes Programm."""
-    store.put(name, text, version_at(store.path_for(name)))
+    """Ersetze ein gespeichertes Programm, oder lege es an, wenn es noch keines gibt."""
+    try:
+        seen = version_at(store.path_for(name))
+    except ProgramNotFoundError:
+        seen = None
+    store.put(name, text, seen)
 
 
 def replace_profile(store: ProfileStore | ProfileManager, name: str, text: str) -> None:
