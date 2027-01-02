@@ -93,13 +93,26 @@
           "description": "Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat."
         },
         "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
-        "x_mm": {
-          "type": "number",
-          "description": "Seine Mitte in X, in Maschinenkoordinaten, soweit der Service sie kennt: die Mitte dessen, was dort gefräst oder beim Nullen berührt ist."
+        "spots": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Wo es auf dem Tisch steht: die Mitte von allem, was dort gefräst oder beim Nullen berührt ist, soweit es nah beieinander liegt. Mehrere heißen: Dazwischen ist Platz, und von einem Nullpunkt aus sind vielleicht mehrere Teile gefräst. Solange an einem dieser Plätze noch etwas steht, darf der Service keines davon vergessen.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "x_mm": { "type": "number", "description": "In Maschinenkoordinaten." },
+              "y_mm": { "type": "number", "description": "In Maschinenkoordinaten." }
+            },
+            "required": ["x_mm", "y_mm"],
+            "additionalProperties": false
+          }
         },
-        "y_mm": { "type": "number", "description": "Und seine Mitte in Y." }
+        "may_be_own": {
+          "type": "boolean",
+          "description": "SAFETY: Dort fräst auch dieses Programm, höchstens 50 mm daneben. Vielleicht ist es dasselbe Teil, von einem anderen Nullpunkt aus. Es trägt dann den Namen des Programms davor. Die UI kreuzt es deshalb von sich aus als vorhanden an, und weg ist es erst, wenn jemand den Haken wegnimmt."
+        }
       },
-      "required": ["number", "program", "wcs", "x_mm", "y_mm"],
+      "required": ["number", "program", "wcs", "spots", "may_be_own"],
       "additionalProperties": false
     },
     "axis_range": {

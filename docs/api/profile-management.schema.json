@@ -19,12 +19,17 @@
           "type": "boolean",
           "description": "Nur beim aktiven Profil true: Die Datei in der Ablage lautet anders als das, womit die Maschine arbeitet. Erst nach dem Aktivieren gilt, was jetzt darin steht."
         },
+        "version": {
+          "type": ["string", "null"],
+          "pattern": "^\"[0-9a-f]{64}\"$",
+          "description": "Fassung seiner Datei, so wie ETag sie nennt, samt Anführungszeichen. Wer löscht, was er in dieser Liste sah, nennt sie in If-Match. null, wenn die Datei fehlt oder sich nicht lesen lässt."
+        },
         "file_missing": {
           "type": "boolean",
           "description": "Nur beim aktiven Profil true: Seine Datei ist nicht mehr da, leer oder nicht zu lesen. Die Maschine arbeitet weiter damit, bis die Steuerung neu startet. Den Wortlaut nennt noch GET /profiles/{name}/activated."
         }
       },
-      "required": ["name", "draft", "active", "changed_by_hand", "file_missing"],
+      "required": ["name", "draft", "active", "changed_by_hand", "version", "file_missing"],
       "additionalProperties": false
     },
     "profile_delete": {

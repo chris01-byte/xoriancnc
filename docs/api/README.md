@@ -45,7 +45,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /programs` | `200 application/json`, `program_list` | Nach Name aufsteigende Programmliste (Name, Byte-Größe, Änderungszeitpunkt) |
 | `PUT /programs/{name}` | `201 application/json`, `program_upload` | Programm anlegen oder die genannte [Fassung](#fassung) ersetzen; Body ist `text/plain; charset=utf-8`, höchstens 1 MiB |
 | `GET /programs/{name}` | `200 text/plain; charset=utf-8` | Unveränderter G-Code-Text eines Programms, seine Fassung steht im Kopf `ETag` |
-| `DELETE /programs/{name}` | `204` | Programm löschen, mit `If-Match` nur die genannte Fassung; keine Antwortnutzlast |
+| `DELETE /programs/{name}` | `204` | Programm löschen, und zwar die [Fassung](#fassung) in `If-Match`; keine Antwortnutzlast |
 | `GET /programs/{name}/preview?max_deviation_mm=0.05` | `200 application/json`, `preview.schema.json` | Vorschau-Geometrie eines gespeicherten Programms |
 | `POST /programs/{name}/preview?max_deviation_mm=0.05&paths=false` | `200 application/json`, `preview.schema.json` | Vorschau eines Entwurfs, etwa um ihn zu prüfen. Body wie bei `PUT`, gespeichert wird nichts. Mit `paths=false` ist `paths` leer, denn die Bahn kann viele Megabyte groß sein |
 | `GET /loaded-program` | `200 text/plain; charset=utf-8` | Text der Laufkopie, also der Fassung, die LinuxCNC geöffnet hat |
@@ -54,7 +54,7 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `GET /profiles/{name}` | `200 text/plain; charset=utf-8` | Unveränderter TOML-Text eines Profils, seine Fassung steht im Kopf `ETag` |
 | `GET /profiles/{name}/activated` | `200 text/plain; charset=utf-8` | Wortlaut, mit dem das aktive Profil aktiviert ist, auch wenn in der Datei inzwischen etwas anderes steht oder es sie nicht mehr gibt. Sonst `404` |
 | `PUT /profiles/{name}` | `200 application/json`, `profile_put` | TOML als Entwurf speichern, auch unvollständig. Nur unter einem neuen Namen oder über die genannte [Fassung](#fassung) eines Entwurfs: Ein Profil, das gilt oder schon einmal galt, ist schreibgeschützt (`400`, `invalid_params`) |
-| `DELETE /profiles/{name}` | `200 application/json`, `profile_delete` | Einen Entwurf löschen, auch einen, der sich nicht mehr lesen lässt. Ein Profil, das gilt oder schon einmal galt, ist geschützt (`400`, `invalid_params`) |
+| `DELETE /profiles/{name}` | `200 application/json`, `profile_delete` | Einen Entwurf löschen, und zwar die [Fassung](#fassung) in `If-Match`, auch einen, der sich nicht mehr lesen lässt. Ein Profil, das gilt oder schon einmal galt, ist geschützt (`400`, `invalid_params`) |
 | `POST /profiles/{name}/validate` | `200 application/json`, `profile_validation` | Vollständige Prüfung mit strukturierten Fehlern und Warnungen |
 | `POST /profiles/{name}/activate` | `202`, `profile_activation` | Anfrage: `profile_activation_request`. Wechsel auf ein vollständiges Profil beginnen; bei Sicherheitsablehnung `409`. Verlauf und Ergebnis stehen im Statusfeld `profile_activation` |
 | `POST /profiles/{name}/detect` | `200 application/json`, `controller_detection` | Aktion `controller.detect`: Welche Karte meldet sich? |
@@ -106,8 +106,12 @@ gesehen hat:
 - Steht dort schon genau der neue Text, ist die Anfrage erfüllt. So lässt sie sich wiederholen, wenn nur die Antwort
   verloren ging.
 
-`DELETE /programs/{name}` mit `If-Match` löscht nur diese Fassung (`412`), ohne löscht es, was dort steht. Vergleichen und
-Speichern sind ein Schritt: Von zwei Anfragen mit derselben Fassung gelingt höchstens eine.
+**Auch `DELETE` verlangt sie,** für Programme und für Entwürfe: ohne `If-Match` antwortet der Service mit `428`, mit einer
+anderen Fassung mit `412`. Lässt sich ein Text nicht lesen, etwa weil er kein UTF-8 ist, nennt die Ablehnung von `GET` seine
+Fassung, und die Liste der Profile nennt sie je Profil (`version`). So lässt sich auch das löschen. Kennt selbst der Service
+keine, weil die Platte nicht antwortet, geht es ohne.
+
+Vergleichen und Ändern sind ein Schritt: Von zwei Anfragen mit derselben Fassung gelingt höchstens eine.
 
 ## Status, Meldungen und Alter der Werte
 
@@ -287,13 +291,17 @@ ist nichts davon bestätigt.
 **Frühere Teile.** Handelt ein `low_start` von einem Teil, das der Service außer dem dieses Programms noch auf dem Tisch
 vermutet, nennt `other_parts` alle, die er noch kennt: welches Programm dort zuletzt gefräst hat, `null` nach einem
 Nullen, in welchem Nullpunktsystem und wo auf dem Tisch. Der Name allein genügt nicht, denn mancher nennt jedes Teil
-`1001.nc` und nimmt immer G54. Welche davon nicht mehr dastehen, sagt ihm `program.forget_parts` mit ihren Nummern und dieser
-`check_id`. Er vergisst genau die, und die nächste Prüfung fragt nicht mehr danach. Das Teil dieses Programms bleibt, und
-was er von einem freien Weg weiß, auch. Hat an einem davon seither jemand gefräst oder genullt, bleibt es ebenfalls.
-Erlaubt ist es, wann `program.check` erlaubt ist (ADR-0030).
+`1001.nc` und nimmt immer G54. Hat ein Programm von einem Nullpunkt aus an mehreren Stellen gefräst, steht in `spots` jede.
+Welche Teile nicht mehr dastehen, sagt ihm `program.forget_parts` mit ihren Nummern und dieser `check_id`. Er vergisst genau
+die, und die nächste Prüfung fragt nicht mehr danach. Das Teil am Nullpunkt dieses Programms steht nie darin, und was er von
+einem freien Weg weiß, bleibt. Hat an einem davon seither jemand gefräst oder genullt, bleibt es ebenfalls. Erlaubt ist es,
+wann `program.check` erlaubt ist (ADR-0030).
 
 SAFETY: Der Service kann nicht nachsehen. Die UI nennt die Teile deshalb beim Namen, sagt, wo sie stehen, und verlangt, dass
 jemand den Knopf eine Sekunde lang hält. Vor einem Teil, das trotzdem noch dasteht, warnt der Startdialog danach nicht mehr.
+Mit `may_be_own` gekennzeichnet ist, was dort steht, wo auch dieses Programm fräst: Nach dem ersten Programm kommt oft ein
+zweites am selben Teil, mit einem eigenen Nullpunkt. Das Teil steht noch da und heißt hier wie das erste. Die UI kreuzt es
+deshalb von sich aus als vorhanden an.
 
 Ob ein Nullpunkt „woandershin führt“, vergleicht der Service: Er liest das Programm auch von dem
 Stand aus, den der Bediener kennt. `line` ist die erste Zeile, ab der sich beide Wege trennen.
