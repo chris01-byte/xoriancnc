@@ -194,7 +194,11 @@ function SpindleRun({
       <HoldButton disabled={!canRun || !(wanted > 0)} onHeld={() => onRun(wanted)}>
         {de.commissioning.runNow}
       </HoldButton>
-      {canRun ? null : <p>{de.commissioning.cannotRun}</p>}
+      {!canRun ? (
+        <p>{de.commissioning.cannotRun}</p>
+      ) : wanted > 0 ? null : (
+        <p>{de.commissioning.needsSpeed}</p>
+      )}
     </div>
   );
 }

@@ -1172,6 +1172,7 @@ export const de = {
     speed: 'Drehzahl (U/min)',
     runNow: 'Laufen lassen',
     cannotRun: 'Geht erst, wenn alle Achsen referenziert sind und die Spindel steht.',
+    needsSpeed: 'Zuerst eine Drehzahl eingeben, für den Anfang eine kleine.',
   },
   execute: {
     title: 'Ausführen',

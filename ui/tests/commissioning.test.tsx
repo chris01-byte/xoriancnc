@@ -338,7 +338,11 @@ describe('SAFETY: Der Auftrag', () => {
     const at = { page: 'spindle', proof: 'spindle.ccw', step: 'run' } as const;
     const { show } = await opened({ next: 'spindle', running: running(at) }, { isOn: true });
     const run = () => key(new RegExp(`^${texts.runNow}`));
+    fireEvent.change(screen.getByLabelText(texts.speed), { target: { value: '' } });
+    expect(run()).toBeDisabled();
+    expect(screen.getByText(texts.needsSpeed)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(texts.speed), { target: { value: '6000' } });
+    expect(screen.queryByText(texts.needsSpeed)).not.toBeInTheDocument();
     fireEvent.click(run());
     hold(run(), 300);
     expect(sent()).toEqual([]);
