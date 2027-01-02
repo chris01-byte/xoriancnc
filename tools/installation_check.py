@@ -29,7 +29,9 @@ from typing import IO, Any, Final, Protocol
 
 REPOSITORY: Final = Path(__file__).resolve().parents[1]
 _SSH_PORT: Final = 2222
-_PROGRAM: Final = "/var/lib/xoriancnc/.xoriancnc/programs/werkstueck.ngc"
+_PROGRAMS: Final = "/var/lib/xoriancnc/.xoriancnc/programs"
+_PROGRAM: Final = f"{_PROGRAMS}/werkstueck.ngc"
+_CARD_PORT: Final = "192.168.1.1/24"
 _CLONE: Final = "xoriancnc"
 _SOURCE: Final = "/srv/xoriancnc"
 _TOOL: Final = "sudo xoriancnc"
@@ -53,6 +55,9 @@ class Machine(Protocol):
 
     def picture(self) -> bytes | None:
         """Fotografiere den Bildschirm (PPM), ``None``, wenn es keinen gibt."""
+
+    def keep_picture(self, name: str) -> None:
+        """Hebe ein Foto für Menschen auf."""
 
     def plug_in(self, stick: Path) -> None:
         """Steck einen USB-Stick hinein."""
@@ -98,6 +103,8 @@ class VirtualMachine:
                     *("-drive", f"file={self._disk},if=virtio,cache=writeback"),
                     *("-drive", f"file={self._seed},if=virtio,media=cdrom,readonly=on"),
                     *("-nic", f"user,model=virtio,hostfwd=tcp:127.0.0.1:{_SSH_PORT}-:22"),
+                    # Der zweite Anschluss ist für die Karte. Es hängt keine daran.
+                    *("-nic", "user,model=virtio,restrict=on"),
                     *("-vga", "none", "-device", "virtio-vga,xres=1280,yres=800"),
                     *("-device", "qemu-xhci", "-display", "none", "-serial", "stdio"),
                     *("-monitor", f"unix:{self._monitor},server,nowait"),
@@ -168,6 +175,9 @@ class VirtualMachine:
         place.unlink(missing_ok=True)
         self._tell_monitor(f"screendump {place}")
         return place.read_bytes()
+
+    def keep_picture(self, name: str) -> None:
+        self._tell_monitor(f"screendump {self._folder / name}.png -f png")
 
     def plug_in(self, stick: Path) -> None:
         self._tell_monitor(
@@ -308,12 +318,15 @@ class Check:
         self.look_at_the_screen()
         self.lose_the_window()
         self.try_the_window()
+        if self.is_computer:
+            self.set_up_the_card_port()
         second = self.update(first)
         self.meet_bad_versions(second)
         self.lose_power_in_the_trial(second)
         self.go_back(first, second)
         self.save_and_restore()
         if self.is_computer:
+            self.expect(_CARD_PORT in self._addresses(), "Der Anschluss der Karte ist noch da")
             self.use_a_stick()
             self.update_ubuntu()
         self._say("Alles hat geklappt.")
@@ -334,8 +347,8 @@ class Check:
             _until("der Rechner antwortet wieder", 300.0, self._is_up)
         self.until_it_runs(name)
         self._look_behind_the_scenes()
-        text = "G21\\nG0 X1\\nM2\\n"
-        self._sudo(f"printf '{text}' > {_PROGRAM}; chown xorian: {_PROGRAM}; chmod 600 {_PROGRAM}")
+        self._sudo(f"install -d -o xorian -g xorian -m 700 {_PROGRAMS}")
+        self._sudo(f"printf 'G21\\nG0 X1\\nM2\\n' > {_PROGRAM}; chown xorian: {_PROGRAM}")
         return name
 
     def _is_up(self) -> bool:
@@ -369,6 +382,7 @@ class Check:
             return
         took = _until("Auf dem Bildschirm steht „Stopp“", 60.0, self._shows_stop)
         self._say(f"Auf dem Bildschirm steht „Stopp“, nach {took:.0f} s")
+        self.machine.keep_picture("bildschirm")
 
     def _shows_stop(self) -> bool:
         picture = self.machine.picture()
@@ -401,6 +415,21 @@ class Check:
 
     def _has_window(self) -> bool:
         return bool((self.health() or {}).get("has_screen"))
+
+    def set_up_the_card_port(self) -> None:
+        """Gib dem zweiten Netzwerkanschluss die Adresse neben der Karte."""
+        ask = f"script -qec '{_TOOL} card-port' /dev/null"
+        offered = self.machine.run(f"echo | {ask}", fails=True)
+        free = re.search(r"^ +(\d+)  \S+ \([^)]*\), (?:Kabel steckt|kein Kabel)\s*$", offered, re.M)
+        if free is None:
+            raise CheckError(f"Kein freier Anschluss steht zur Wahl:\n{offered}")
+        said = self.machine.run(f"echo {free[1]} | {ask}")
+        self.expect("ist eingerichtet" in said, f"Der Anschluss ist eingerichtet:\n{said}")
+        self.expect(_CARD_PORT in self._addresses(), f"Er hat {_CARD_PORT}")
+        self._say("Der Anschluss für die Karte ist eingerichtet")
+
+    def _addresses(self) -> str:
+        return self.machine.run("ip -4 address")
 
     def update(self, first: str) -> str:
         """Aktualisiere, aber nur mit ausgeschalteter Maschine."""
@@ -551,7 +580,7 @@ def main() -> int:
     except CheckError as error:
         print(f"\n{error}", file=sys.stderr)
         with contextlib.suppress(Exception):
-            machine.picture()
+            machine.keep_picture("fehler")
         return 1
     finally:
         with contextlib.suppress(Exception):
@@ -561,7 +590,10 @@ def main() -> int:
 
 def bring_the_source(machine: VirtualMachine, folder: Path) -> None:
     """Lege den heutigen Stand als Repository in den Rechner, so als läge es auf GitHub."""
-    machine.run("sudo apt-get update -q && sudo apt-get install -qy git", within_seconds=900.0)
+    machine.run(
+        "command -v git || (sudo apt-get update -q && sudo apt-get install -qy git)",
+        within_seconds=900.0,
+    )
     archive = folder / "quelle.tar"
     _call("git", "-C", str(REPOSITORY), "archive", "--output", str(archive), "HEAD")
     with archive.open("rb") as file:

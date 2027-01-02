@@ -372,5 +372,5 @@ jobs:
         with:
           name: bildschirm
           path: |
-            rechner/*.ppm
+            rechner/*.png
             rechner/seriell.txt

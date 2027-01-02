@@ -232,7 +232,8 @@ export class FakeService {
         return;
       }
       const access_token = 'x'.repeat(43);
-      socket.send(JSON.stringify({ ...answer, status: 'accepted', role, access_token }));
+      const release = '0.15.0';
+      socket.send(JSON.stringify({ ...answer, status: 'accepted', role, access_token, release }));
       this.serve(socket);
       return;
     }

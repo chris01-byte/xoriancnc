@@ -164,7 +164,9 @@ def test_a_closed_terminal_does_not_stop_a_trial() -> None:
 
     assert result.returncode == -15
     assert result.stdout.count("nicht mehr abbrechen") == 3
-    assert result.stdout.rstrip().endswith("weiter")
+    # Wann Python ein Signal behandelt, entscheidet es selbst, das letzte auch erst danach.
+    assert "weiter" in result.stdout.splitlines()
+    assert "danach nicht mehr" not in result.stdout
 
 
 def test_it_goes_on_if_nobody_listens_any_more() -> None:

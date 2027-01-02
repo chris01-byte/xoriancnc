@@ -1,8 +1,8 @@
 """Prüfstände mit nachgebildeter Mesa-Karte am echten LinuxCNC (P13).
 
 ``MesaRig`` ersetzt den Treiber der Karte durch ``card_model``. Die erzeugte HAL-Datei bleibt sonst,
-wie sie ist. ``DriverRig`` hängt an sie nur eine Zeile an: Dort läuft der echte Treiber, und
-nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels (``card_server.c``).
+wie sie ist (``card_start``). ``DriverRig`` hängt an sie nur eine Zeile an: Dort läuft der echte
+Treiber, und nachgebildet ist nur die Karte am anderen Ende des Netzwerkkabels (``card_server.c``).
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ import ctypes
 import json
 import mmap
 import os
-import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,40 +22,11 @@ from core.simulator import SimulatorRuntime
 from core.tool_table import ToolTableStore
 from tests import mesa_profiles
 from tests.hal import card_model
+from tests.hal.card_start import write_start_script
 from tests.hal.rig import Rig, halcmd
 
 ESTOP, AT_SPEED = 0, 13
 """Eingänge der Profile für die großen Karten."""
-
-
-def without_following_error(ini_path: Path) -> None:
-    """Nimm die Schleppfehlergrenze heraus.
-
-    Ohne Echtzeitkern hinkt die Karte auf einem vollen Rechner nach. Eine echte zählt jeden Schritt
-    im selben Takt.
-    """
-    ini = ini_path.read_text(encoding="utf-8")
-    ini, limits = re.subn(r"(?m)^((?:MIN_)?FERROR) = .*$", r"\1 = 1000", ini)
-    assert limits == 6
-    ini_path.write_text(ini, encoding="utf-8")
-
-
-def replace_driver(hal_path: Path, board: str, wiring: Path) -> None:
-    """Setz in der erzeugten HAL-Datei ``card_model`` an die Stelle des Treibers."""
-    card = card_model.CARDS[board]
-    model = f"{sys.executable} {card_model.__file__} {board} {wiring}"
-    replaced = 0
-    lines = []
-    for line in hal_path.read_text(encoding="utf-8").splitlines():
-        if line.startswith(("loadrt hostmot2", f"addf {card.component}.")):
-            replaced += 1
-        elif line.startswith("loadrt hm2_eth"):
-            replaced += 1
-            lines.append(f"loadusr -Wn {card.component} {model}")
-        else:
-            lines.append(line)
-    assert replaced == 4
-    hal_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -101,8 +70,20 @@ class _CardRig(Rig):
         return SimulatorRuntime(
             self.profile,
             runtime_directory=self.directory / "runtime",
+            executable=write_start_script(self.directory, self.board, self._wiring),
             tool_table_store=self.tool_table,
+            custom_hal=self._added_hal,
         )
+
+    @property
+    def _wiring(self) -> Path | None:
+        """Nenne die Datei mit der Verdrahtung, falls ``card_model`` statt des Treibers läuft."""
+        return None
+
+    @property
+    def _added_hal(self) -> Sequence[str]:
+        """Nenne, was zu den erzeugten HAL-Zeilen dazukommt."""
+        return ()
 
     def switches(self) -> list[_Switch]:
         """Setze die Endschalter 4 mm hinter den Verfahrweg, den Referenzschalter 1 mm."""
@@ -134,12 +115,6 @@ class _CardRig(Rig):
         """
         uses = uses_by_input(self.profile).get(number)
         return uses is not None and uses[0].signal.is_normally_closed
-
-    def generate(self) -> Path:
-        """Erzeuge die Konfiguration, die gleich startet, und liefere ihre HAL-Datei."""
-        generated = self.runtime.generate()
-        without_following_error(generated.ini_path)
-        return generated.hal_path
 
     def until(self, activity: str, seconds: float = 10.0) -> None:
         """Wie beim Simulator, aber ein Scheitern nennt, was gemeldet wurde."""
@@ -189,15 +164,18 @@ class _CardRig(Rig):
 class MesaRig(_CardRig):
     """Ohne den Treiber: ``card_model`` rechnet in Python und bietet dieselben Pins an."""
 
+    @property
+    def _wiring(self) -> Path:
+        return self.directory / "wiring.json"
+
     def __enter__(self) -> MesaRig:
-        self._replace_driver()
+        self._wire_up()
         self.runtime.start()
         for number in range(card_model.CARDS[self.board].inputs):
             self.current(number, self.flows_at_rest(number))
         return self
 
-    def _replace_driver(self) -> None:
-        wiring = self.directory / "wiring.json"
+    def _wire_up(self) -> None:
         # Teilen sich zwei einen Eingang, zählt im Modell der letzte, also der Referenzschalter.
         switches = {
             str(switch.input): {
@@ -208,10 +186,9 @@ class MesaRig(_CardRig):
             }
             for switch in self.switches()
         }
-        wiring.write_text(
+        self._wiring.write_text(
             json.dumps({"start_mm": self.start_mm, "switches": switches}), encoding="utf-8"
         )
-        replace_driver(self.generate(), self.board, wiring)
 
     def current(self, number: int, flows: bool) -> None:
         """Lass an einem Eingang ohne Schalter Strom fließen oder nicht."""
@@ -288,7 +265,6 @@ class DriverRig(_CardRig):
 
     def __enter__(self) -> DriverRig:
         self.switch_card_on()
-        self.generate()
         self.start()
         return self
 
@@ -317,22 +293,19 @@ class DriverRig(_CardRig):
         world.switched_on += 1
         self.wait(lambda: world.running == world.switched_on, "Karte eingeschaltet", 2.0)
 
-    def generate(self) -> Path:
-        """Wie sonst, aber mehr Pakete dürfen zu spät kommen, bis der Treiber aufgibt.
+    @property
+    def _added_hal(self) -> Sequence[str]:
+        """Mehr Pakete dürfen zu spät kommen, bis der Treiber aufgibt.
 
         Von sich aus gibt er nach fünf hintereinander auf, also nach 5 ms. So lange lässt ein voller
         Rechner ohne Echtzeitkern die Karte manchmal warten, auch schon beim Start.
         """
-        path = super().generate()
-        with path.open("a", encoding="utf-8") as file:
-            file.write(f"setp {CARD_PINS[self.board].prefix}.packet-error-limit 300\n")
-        return path
+        return [f"setp {CARD_PINS[self.board].prefix}.packet-error-limit 300"]
 
     def restart(self) -> None:
         """Starte die Steuerung nach einem Ausfall neu, wie der Knopf in der Oberfläche."""
         self.runtime.stop()
         self.runtime = self._new_runtime()
-        self.generate()
         self.start()
 
     def start(self) -> None:

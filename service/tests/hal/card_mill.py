@@ -22,12 +22,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
-from core.configuration import GeneratedConfiguration
+from config.profile import MachineProfile
 from core.simulator import SimulatorRuntime
 from tests.hal.card_model import CARDS
-from tests.hal.mesa_rig import replace_driver, without_following_error
+from tests.hal.card_start import write_start_script
 from tests.hal.rig import halcmd
 from xoriand import app
 
@@ -74,9 +74,16 @@ class Mill:
 
     # ---- Wie sie an der Steuerung hängt ------------------------------------------------------
 
-    def connect(self, generated: GeneratedConfiguration) -> None:
-        """Setz die Karte mit allem, was daran hängt, in die erzeugte Konfiguration."""
-        wiring = self._folder / "wiring.json"
+    def start_script(self) -> str:
+        """Nenne das Programm, das LinuxCNC an dieser Karte startet."""
+        return write_start_script(self._folder, _BOARD, self._wiring)
+
+    @property
+    def _wiring(self) -> Path:
+        return self._folder / "wiring.json"
+
+    def connect(self) -> None:
+        """Häng vor einem Start alles an die Karte, die Achsen dort, wo sie gerade stehen."""
         switches = {
             str(_TERMINALS[name]): {
                 "axis": axis,
@@ -86,7 +93,7 @@ class Mill:
             }
             for name, (axis, position, direction) in _SWITCHES.items()
         }
-        wiring.write_text(
+        self._wiring.write_text(
             json.dumps(
                 {
                     "start_mm": self._place_mm,
@@ -96,8 +103,6 @@ class Mill:
             ),
             encoding="utf-8",
         )
-        without_following_error(generated.ini_path)
-        replace_driver(generated.hal_path, _BOARD, wiring)
 
     def power_up(self) -> None:
         """Lass Strom fließen, wo etwas angeschlossen ist und es keiner betätigt."""
@@ -222,13 +227,13 @@ MILL: Final = Mill()
 class CardRuntime(SimulatorRuntime):
     """Wie im Betrieb, nur hängt an einer Mesa-Karte diese Fräse."""
 
-    def generate(self) -> GeneratedConfiguration:
-        generated = super().generate()
-        if self._profile.has_card:
-            MILL.connect(generated)
-        return generated
+    def __init__(self, profile: MachineProfile, *more: Any, **named: Any) -> None:
+        if profile.has_card:
+            named["executable"] = MILL.start_script()
+        super().__init__(profile, *more, **named)
 
     def start(self) -> None:
+        MILL.connect()
         super().start()
         if self._profile.has_card:
             MILL.power_up()
