@@ -68,7 +68,7 @@ EXAMPLES: Mapping[str, Mapping[str, object]] = {
     "program.check": {"mode": "normal"},
     "program.forget_parts": {
         "check_id": "<aus program.check>",
-        "parts": [{"program": "halter.ngc", "wcs": "g54"}],
+        "parts": [1],
     },
     "program.start": {"check_id": "<aus program.check>", "mode": "normal", "confirmed": []},
     "tool.table.update": {

@@ -466,9 +466,21 @@ class ProgramCheck:
         }
 
     def _other_parts(self) -> list[dict[str, object]]:
-        """Nenne jedes einmal. Dasselbe Programm hat vielleicht an mehreren Stellen gefräst."""
-        names = dict.fromkeys(map(name_of, self.other_parts))
-        return [{"program": program, "wcs": wcs} for program, wcs in names]
+        """Nenne jedes mit allem, woran ein Bediener es wiederfindet.
+
+        SAFETY: Many call every part „1001.nc“ and always take G54. By the name alone nobody could
+        tell which of them is gone. So its place on the table stands there as well.
+        """
+        return [
+            {
+                "number": number,
+                "program": None if part.program is None else part.program.name,
+                "wcs": COORDINATE_SYSTEMS[part.system - 1],
+                "x_mm": round(part.middle[0], 1),
+                "y_mm": round(part.middle[1], 1),
+            }
+            for number, part in enumerate(self.other_parts, start=1)
+        ]
 
     def _ranges(self) -> dict[str, object] | None:
         if self.extents is None:
@@ -1005,13 +1017,6 @@ def _at_the_very_top(situation: Situation) -> Iterator[Finding]:
         f"{is_there}, fährt es vielleicht hinein.{also} Dann abbrechen und {what}.",
         line,
     )
-
-
-def name_of(part: WorkPlace) -> tuple[str | None, str]:
-    """So kennt ein Bediener dieses Teil: das Programm, das dort zuletzt gefräst hat, und das
-    Nullpunktsystem. ``None``: Dort hat zuletzt jemand genullt."""
-    program = None if part.program is None else part.program.name
-    return program, COORDINATE_SYSTEMS[part.system - 1]
 
 
 def other_parts(

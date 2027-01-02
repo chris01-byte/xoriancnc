@@ -41,11 +41,16 @@ export interface Finding {
   line: number | null;
 }
 
-/** Ein früheres Teil, so wie ein Bediener es kennt. */
+/** Ein früheres Teil und alles, woran ein Bediener es wiederfindet. */
 export interface OtherPart {
+  /** So nennt es `program.forget_parts`, zusammen mit der `check_id`. */
+  number: number;
   /** Dieses Programm hat dort zuletzt gefräst. `null`: Dort hat zuletzt jemand genullt. */
   program: string | null;
   wcs: Wcs;
+  /** Seine Mitte, in Maschinenkoordinaten. */
+  x_mm: number;
+  y_mm: number;
 }
 
 export interface AxisRange {
@@ -115,8 +120,11 @@ function isFinding(value: unknown): value is Finding {
 function isOtherPart(value: unknown): value is OtherPart {
   return (
     isRecord(value) &&
+    isCount(value.number) &&
     (value.program === null || typeof value.program === 'string') &&
-    wcsValues.includes(value.wcs as Wcs)
+    wcsValues.includes(value.wcs as Wcs) &&
+    isNumber(value.x_mm) &&
+    isNumber(value.y_mm)
   );
 }
 

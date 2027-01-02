@@ -43,7 +43,6 @@ from core.program_check import (
     asks_about_the_height,
     find_problems,
     has_asked_about_the_table,
-    name_of,
     other_parts,
     seconds_of,
     timestamp,
@@ -594,19 +593,20 @@ class ProgramRunner:
                 return checked.route
         return await asyncio.to_thread(Route.load, preview.route)
 
-    def forget_parts(self, check_id: str, names: Collection[tuple[str | None, str]]) -> None:
-        """Vergiss die Teile aus dieser Prüfung, die so heißen. Sie stehen nicht mehr auf dem Tisch.
+    def forget_parts(self, check_id: str, numbers: Collection[int]) -> None:
+        """Vergiss die Teile aus dieser Prüfung mit diesen Nummern. Sie stehen nicht mehr auf dem
+        Tisch.
 
-        SAFETY: Nobody can look whether that is true. So it takes exactly those whose names somebody
-        has read, and never the part of this program.
+        SAFETY: Nobody can look whether that is true. So it takes exactly those somebody has read,
+        and never the part of this program.
         """
         checked = self._checks.get(check_id)
         if checked is None or checked.check.revision != self._machine.revision:
             raise CommandRejectedError("check_outdated")
-        named = checked.check.other_parts
-        if not {name_of(part) for part in named}.issuperset(names):
+        named = dict(enumerate(checked.check.other_parts, start=1))
+        if not named.keys() >= set(numbers):
             raise CommandRejectedError("invalid_params", "Diese Teile nennt die Prüfung nicht.")
-        gone = [part for part in named if name_of(part) in names]
+        gone = [named[number] for number in numbers]
         notes = self._machine.notes
         notes.change(places=notes.now.places.without(gone))
 

@@ -429,6 +429,17 @@ class WorkPlace:
     """``False``: Bis zu seinem Nullpunkt kam hier nie eine Spitze hinauf, selbst ganz oben nicht.
     Dann liegt er auf keinem Teil. Meist ist Z noch nie genullt."""
 
+    @property
+    def middle(self) -> tuple[float, float]:
+        """Die Mitte dessen, was davon bekannt ist, in X und Y der Maschine. Daran findet ein
+        Bediener es auf dem Tisch wieder."""
+        own = [area for area in self.areas if not area.is_edge] or self.areas
+        if not own:
+            return self.zero[0], self.zero[1]
+        x = [end for area in own for end in area.x]
+        y = [end for area in own for end in area.y]
+        return (min(x) + max(x)) / 2.0, (min(y) + max(y)) / 2.0
+
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> WorkPlace:
         """Lies es aus JSON."""

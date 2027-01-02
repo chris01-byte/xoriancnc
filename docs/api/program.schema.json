@@ -81,15 +81,25 @@
     },
     "other_part": {
       "type": "object",
-      "description": "Ein früheres Teil, so wie ein Bediener es kennt. Hat dasselbe Programm in diesem Nullpunktsystem an mehreren Stellen gefräst, sind alle gemeint.",
+      "description": "Ein früheres Teil und alles, woran ein Bediener es wiederfindet. Der Name allein genügt nicht: Mancher nennt jedes Programm gleich und nimmt immer G54.",
       "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "So nennt es program.forget_parts. Gilt nur zusammen mit dieser check_id."
+        },
         "program": {
           "anyOf": [{ "$ref": "#/$defs/program_name" }, { "type": "null" }],
           "description": "Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat."
         },
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "x_mm": {
+          "type": "number",
+          "description": "Seine Mitte in X, in Maschinenkoordinaten, soweit der Service sie kennt: die Mitte dessen, was dort gefräst oder beim Nullen berührt ist."
+        },
+        "y_mm": { "type": "number", "description": "Und seine Mitte in Y." }
       },
-      "required": ["program", "wcs"],
+      "required": ["number", "program", "wcs", "x_mm", "y_mm"],
       "additionalProperties": false
     },
     "axis_range": {

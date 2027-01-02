@@ -168,6 +168,11 @@
   border-top: 2px solid var(--color-caution);
 }
 
+.other-parts small {
+  display: block;
+  font-size: var(--text-small);
+}
+
 /* Groß und grün ist nur, was etwas in Gang setzt. Hier fährt nichts. */
 .other-parts__gone.hold-button.touch-button {
   min-height: 60px;

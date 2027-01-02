@@ -18421,6 +18421,24 @@ FAULTS: tuple[Mutation, ...] = (
         "for place in reversed(self.known)",
     ),
     Mutation(
+        "Jedes Teil steht angeblich an seinem Nullpunkt",
+        WORK_PLACE,
+        "        if not own:\n            return self.zero[0], self.zero[1]\n",
+        "        if True:\n            return self.zero[0], self.zero[1]\n",
+    ),
+    Mutation(
+        "Ein Teil steht angeblich mitten zwischen dem, was andere Programme gefräst haben",
+        WORK_PLACE,
+        "own = [area for area in self.areas if not area.is_edge] or self.areas",
+        "own = self.areas",
+    ),
+    Mutation(
+        "Die Nummern der Teile sind beim Nennen und beim Vergessen verschieden",
+        PROGRAM_CHECK,
+        "for number, part in enumerate(self.other_parts, start=1)",
+        "for number, part in enumerate(reversed(self.other_parts), start=1)",
+    ),
+    Mutation(
         "Der Dialog bietet das Vergessen bei jedem Start an",
         PROGRAM_CHECK,
         "    if all(place is None or place.is_at_one_of(own) for place in asked):\n",
@@ -18457,14 +18475,14 @@ FAULTS: tuple[Mutation, ...] = (
     Mutation(
         "Was die Prüfung nicht nennt, überhört der Service still",
         PROGRAM_RUNNER,
-        "        if not {name_of(part) for part in named}.issuperset(names):\n",
+        "        if not named.keys() >= set(numbers):\n",
         "        if False:\n",
     ),
     Mutation(
         "Vergessen sind auch die Teile, die noch dastehen",
         PROGRAM_RUNNER,
-        "gone = [part for part in named if name_of(part) in names]",
-        "gone = [*named]",
+        "gone = [named[number] for number in numbers]",
+        "gone = [*named.values()]",
     ),
     Mutation(
         "Der Editor nennt den ersten Schnitt in Maschinenkoordinaten",

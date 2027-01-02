@@ -1350,6 +1350,8 @@ export const de = {
       'Der Service kann nicht nachsehen. Ankreuzen, was noch dasteht. Was weg ist, vergisst er, und danach warnt er nicht mehr davor.',
     milledPart: '„{program}“ in {wcs} steht noch da',
     touchedPart: 'In {wcs} genullt, steht noch da',
+    partPlace: 'auf dem Tisch {side}, bei Maschine X {x}, Y {y}',
+    inTheMiddle: 'in der Mitte',
     allGone: 'Keines davon ist mehr da',
     othersGone: 'Die anderen sind weg',
     toConfirm: 'Vor dem Start bestätigen',

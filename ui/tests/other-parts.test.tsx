@@ -7,8 +7,15 @@ import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de } from '../src/i18n/de';
 import { acceptedResponse, programCheck, rejectedResponse, withProgram } from './fixtures';
 
-const halter: OtherPart = { program: 'halter.ngc', wcs: 'g54' };
-const touched: OtherPart = { program: null, wcs: 'g56' };
+const halter: OtherPart = { number: 1, program: 'halter.ngc', wcs: 'g54', x_mm: 60.4, y_mm: 250 };
+const touched: OtherPart = { number: 2, program: null, wcs: 'g56', x_mm: 200, y_mm: 150 };
+const range = { min_mm: 0, max_mm: 1, travel_min_mm: 0 };
+/** Ein Tisch von 400 × 300 mm. */
+const axes: ProgramCheck['axes'] = {
+  x: { ...range, travel_max_mm: 400 },
+  y: { ...range, travel_max_mm: 300 },
+  z: { ...range, travel_max_mm: 120 },
+};
 const low = {
   code: 'low_start',
   severity: 'confirm',
@@ -31,14 +38,14 @@ beforeEach(() => {
     if (action === 'program.check') {
       checks += 1;
       const findings = known.length === 0 ? [] : [low];
-      const answer = { check_id: `check-${checks}`, findings, other_parts: known };
+      const answer = { axes, check_id: `check-${checks}`, findings, other_parts: known };
       return { ...acceptedResponse('check'), data: { ...programCheck, ...answer } };
     }
     if (action !== 'program.forget_parts') return acceptedResponse('start');
     if (refusal === '') throw new Error();
     if (refusal !== null) return rejectedResponse('forget', 'check_outdated', refusal);
-    const gone = (params as { parts: OtherPart[] }).parts.map((part) => JSON.stringify(part));
-    known = known.filter((part) => !gone.includes(JSON.stringify(part)));
+    const gone = (params as { parts: number[] }).parts;
+    known = known.filter(({ number }) => !gone.includes(number));
     return acceptedResponse('forget');
   });
 });
@@ -83,12 +90,14 @@ describe('Frühere Teile im Startdialog', () => {
     open();
     await waitFor(() => expect(group()).toBeInTheDocument());
     expect(group()).toHaveTextContent('„halter.ngc“ in G54 steht noch da');
+    expect(group()).toHaveTextContent('auf dem Tisch hinten links, bei Maschine X 60, Y 250');
     expect(group()).toHaveTextContent('In G56 genullt, steht noch da');
+    expect(group()).toHaveTextContent('auf dem Tisch in der Mitte, bei Maschine X 200, Y 150');
     expect(screen.getByRole('button', { name: de.start.confirm.normal })).toBeDisabled();
     // Erst wenn es zu lesen war.
     expect(key(de.start.allGone)).toBeDisabled();
     await hold(de.start.allGone);
-    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [halter, touched] }]);
+    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [1, 2] }]);
     // Danach prüft der Service noch einmal, und niemand fragt mehr danach.
     await waitFor(() => expect(checks).toBe(2));
     await waitFor(() => expect(group()).not.toBeInTheDocument());
@@ -104,11 +113,32 @@ describe('Frühere Teile im Startdialog', () => {
     fireEvent.click(mark(/halter/));
     expect(within(group()!).queryByText(de.start.allGone)).not.toBeInTheDocument();
     await hold(de.start.othersGone);
-    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [touched] }]);
+    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [2] }]);
     await waitFor(() => expect(checks).toBe(2));
     await waitFor(() => expect(group()).not.toHaveTextContent('G56'));
     // Die neue Liste beginnt von vorn.
     expect(mark(/halter/)).not.toBeChecked();
+  });
+
+  it('SAFETY: sagt bei Teilen, die gleich heißen, welches welches ist', async () => {
+    // Mancher nennt jedes „1001.nc“ und nimmt immer G54.
+    known = (
+      [
+        [40, 20],
+        [350, 20],
+        [200, 20],
+        [350, 150],
+      ] as const
+    ).map(([x_mm, y_mm], index) => ({ ...halter, number: index + 1, x_mm, y_mm }));
+    open();
+    await waitFor(() => expect(group()).toBeInTheDocument());
+    const places = within(group()!)
+      .getAllByText(/^auf dem Tisch/)
+      .map((place) => /Tisch (.+),.*,/.exec(place.textContent)?.[1]);
+    expect(places).toEqual(['vorn links', 'vorn rechts', 'vorn', 'rechts']);
+    fireEvent.click(mark(/vorn rechts/));
+    await hold(de.start.othersGone);
+    expect(forgotten()).toEqual([{ check_id: 'check-1', parts: [1, 3, 4] }]);
   });
 
   it('bietet nichts an, wenn alle noch dastehen', async () => {
@@ -148,14 +178,14 @@ describe('Frühere Teile im Startdialog', () => {
 
   it('SAFETY: kommt ohne sie nicht durch, wenn die Antwort sie nicht nennt', () => {
     const check: ProgramCheck = { ...programCheck, other_parts: [halter] };
+    const wrong = [
+      {},
+      { ...halter, wcs: 'g60' },
+      { ...halter, number: null },
+      { ...halter, x_mm: '1' },
+    ];
     expect(parseProgramCheck(check)).toEqual(check);
-    for (const other_parts of [
-      undefined,
-      null,
-      [{}],
-      [{ ...halter, wcs: 'g60' }],
-      [{ wcs: 'g54' }],
-    ])
+    for (const other_parts of [undefined, null, ...wrong.map((part) => [part])])
       expect(parseProgramCheck({ ...check, other_parts })).toBeNull();
   });
 });

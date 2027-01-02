@@ -522,10 +522,10 @@
         },
         "parts": {
           "type": "array",
-          "items": { "$ref": "program.schema.json#/$defs/other_part" },
+          "items": { "type": "integer", "minimum": 1 },
           "minItems": 1,
           "uniqueItems": true,
-          "description": "Die Teile, die weg sind, so wie other_parts sie nennt. Steht eines dort nicht, folgt invalid_params."
+          "description": "Die Nummern der Teile, die weg sind, aus other_parts. Steht eine dort nicht, folgt invalid_params."
         }
       },
       "required": ["check_id", "parts"],

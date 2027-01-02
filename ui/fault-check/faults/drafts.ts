@@ -288,11 +288,7 @@ export const draftFaults: readonly FaultyFile[] = [
     file: 'components/other-parts.tsx',
     tests: ['other-parts'],
     faults: [
-      [
-        'Vergessen ist auch, was noch dasteht',
-        'parts.filter((part) => !stillThere.has(part))',
-        'parts.filter(() => true)',
-      ],
+      ['Vergessen ist auch, was noch dasteht', '.filter((number) => !stillThere.has(number))', ''],
       [
         'Zum Vergessen genügt ein Antippen',
         '      <HoldButton\n        className="other-parts__gone"\n        disabled={isDisabled || gone.length === 0}\n        onHeld={() => onGone(gone)}\n      >\n        {stillThere.size === 0 ? de.start.allGone : de.start.othersGone}\n      </HoldButton>\n',
@@ -300,8 +296,8 @@ export const draftFaults: readonly FaultyFile[] = [
       ],
       [
         'Wer sich vertippt, kann den Haken nicht wegnehmen',
-        'if (!next.delete(part)) next.add(part);',
-        'next.add(part);',
+        'if (!next.delete(part.number)) next.add(part.number);',
+        'next.add(part.number);',
       ],
       [
         'Der Knopf sagt „keines“, obwohl eines noch dasteht',
@@ -317,6 +313,21 @@ export const draftFaults: readonly FaultyFile[] = [
         'Ein nur genulltes Teil heißt „“',
         'part.program === null ? de.start.touchedPart : de.start.milledPart',
         'de.start.milledPart',
+      ],
+      [
+        'Links und rechts sind vertauscht, und er vergisst das falsche Teil',
+        'endOf(x, axes.x, left, right)',
+        'endOf(x, axes.x, right, left)',
+      ],
+      [
+        'Vorn und hinten sind vertauscht, und er vergisst das falsche Teil',
+        'endOf(y, axes.y, front, back)',
+        'endOf(y, axes.y, back, front)',
+      ],
+      [
+        'In der Mitte des Tisches steht kein Ort da',
+        "join(' ') || de.start.inTheMiddle",
+        "join(' ')",
       ],
     ],
   },

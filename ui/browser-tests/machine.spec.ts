@@ -813,6 +813,7 @@ test('SAFETY: Nach einem Teil, das weg ist, fragt der Service, bis es ihm jemand
   const dialog = page.getByRole('dialog');
   const parts = dialog.getByRole('group', { name: 'Stehen diese Teile noch auf dem Tisch?' });
   await expect(parts).toContainText('„hohes-teil.ngc“ in G54 steht noch da');
+  await expect(parts).toContainText('bei Maschine X 110, Y 100');
   await hold(page, parts.getByRole('button', { name: /^Keines davon ist mehr da/ }), () =>
     expect(parts).toHaveCount(0),
   );

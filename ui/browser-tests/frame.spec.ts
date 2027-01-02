@@ -63,8 +63,11 @@ const rehearsing = withProgram(
 const longName = 'grundplatte-oben-mit-allen-bohrungen-v3-neu.ngc';
 /** Alle neun Nullpunktsysteme, und an einem davon hat jemand nur genullt. */
 const formerParts: OtherPart[] = wcsValues.map((wcs, index) => ({
+  number: index + 1,
   program: index === 1 ? null : longName,
   wcs,
+  x_mm: 1234.5,
+  y_mm: 1234.5,
 }));
 const overSomething = {
   code: 'low_start',

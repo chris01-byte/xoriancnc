@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import {
   parseProgramCheck,
   type Finding,
-  type OtherPart,
   type ProgramCheck,
   type ProgramOrigin,
 } from '../api/program-check';
@@ -84,7 +83,7 @@ export function StartDialog({
   };
 
   /** Der Service vergisst sie, und danach prüft er noch einmal, ohne sie. */
-  const forget = async ({ check_id }: ProgramCheck, parts: readonly OtherPart[]) => {
+  const forget = async ({ check_id }: ProgramCheck, parts: readonly number[]) => {
     setStarting(true);
     try {
       const response = await sendCommand('program.forget_parts', { check_id, parts });
@@ -184,6 +183,7 @@ export function StartDialog({
           <Findings confirmed={confirmed} findings={check.findings} onToggle={toggle} />
           {check.other_parts.length === 0 ? null : (
             <OtherParts
+              axes={check.axes}
               isDisabled={starting || !isSettled}
               onGone={(parts) => void forget(check, parts)}
               parts={check.other_parts}

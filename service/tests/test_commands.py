@@ -322,7 +322,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
     "override.set": {"target": "feed", "value": 90.0},
     "program.load": {"name": "part.ngc"},
     "program.set_single_block": {"enabled": True},
-    "program.forget_parts": {"check_id": "x", "parts": [{"program": None, "wcs": "g54"}]},
+    "program.forget_parts": {"check_id": "x", "parts": [1]},
     "program.start": {"check_id": "x", "mode": "normal", "confirmed": []},
     "tool_change.confirm": {"event_id": "x", "tool": 1},
     "tool.table.update": {"tools": []},

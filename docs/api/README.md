@@ -286,13 +286,14 @@ ist nichts davon bestätigt.
 
 **Frühere Teile.** Handelt ein `low_start` von einem Teil, das der Service außer dem dieses Programms noch auf dem Tisch
 vermutet, nennt `other_parts` alle, die er noch kennt: welches Programm dort zuletzt gefräst hat, `null` nach einem
-Nullen, und in welchem Nullpunktsystem. Welche davon nicht mehr dastehen, sagt ihm `program.forget_parts` mit dieser
+Nullen, in welchem Nullpunktsystem und wo auf dem Tisch. Der Name allein genügt nicht, denn mancher nennt jedes Teil
+`1001.nc` und nimmt immer G54. Welche davon nicht mehr dastehen, sagt ihm `program.forget_parts` mit ihren Nummern und dieser
 `check_id`. Er vergisst genau die, und die nächste Prüfung fragt nicht mehr danach. Das Teil dieses Programms bleibt, und
 was er von einem freien Weg weiß, auch. Hat an einem davon seither jemand gefräst oder genullt, bleibt es ebenfalls.
 Erlaubt ist es, wann `program.check` erlaubt ist (ADR-0030).
 
-SAFETY: Der Service kann nicht nachsehen. Die UI nennt die Teile deshalb beim Namen und verlangt, dass jemand den Knopf eine
-Sekunde lang hält. Vor einem Teil, das trotzdem noch dasteht, warnt der Startdialog danach nicht mehr.
+SAFETY: Der Service kann nicht nachsehen. Die UI nennt die Teile deshalb beim Namen, sagt, wo sie stehen, und verlangt, dass
+jemand den Knopf eine Sekunde lang hält. Vor einem Teil, das trotzdem noch dasteht, warnt der Startdialog danach nicht mehr.
 
 Ob ein Nullpunkt „woandershin führt“, vergleicht der Service: Er liest das Programm auch von dem
 Stand aus, den der Bediener kennt. `line` ist die erste Zeile, ab der sich beide Wege trennen.

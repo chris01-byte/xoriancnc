@@ -10,13 +10,14 @@ import random
 from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from core.machine.offsets import Offsets
-from core.program_check import name_of, other_parts
-from core.state_machine import RunMode
-from core.work_place import WorkPlace, WorkPlaces, zero_in
+from core.program_check import other_parts
+from core.state_machine import COORDINATE_SYSTEMS, RunMode
+from core.work_place import Area, WorkPlace, WorkPlaces, zero_in
 from tests.bench import TOOLS, Bench, Block, Look
 from tests.test_program_runner import FLAT as FLAT_ZERO
 from tests.test_program_runner import HIGH as HIGH_ZERO
@@ -48,7 +49,10 @@ def shop(tmp_path: Path) -> Shop:
 
 
 def _named(look: Look) -> list[tuple[str | None, str]]:
-    return [name_of(part) for part in look.other_parts]
+    return [
+        (None if part.program is None else part.program.name, COORDINATE_SYSTEMS[part.system - 1])
+        for part in look.other_parts
+    ]
 
 
 def test_the_dialog_names_what_it_believes_to_be_there(bench: Bench) -> None:
@@ -201,8 +205,11 @@ def _is_gone(place: WorkPlace, blocks: Collection[Block]) -> bool:
 
 
 def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
-    """Sage, wie oft er den Knopf hielt, und wie oft danach noch eines im Weg stand."""
-    dice = random.Random(seed)
+    """Sage, wie oft er den Knopf hielt, und wie oft danach noch eines im Weg stand.
+
+    In jeder zweiten Woche nimmt er immer G54 und nennt jedes Programm „1001“.
+    """
+    dice, has_one_name = random.Random(seed), seed % 2 == 1
     spots = {1: (60.0, 60.0), 2: (200.0, 60.0), 3: (340.0, 60.0), 4: (130.0, 200.0)}
     bench, known = Bench(directory, {}), set[str]()
     zeros: dict[str, Offsets] = {}
@@ -214,7 +221,7 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
             top_mm = dice.choice(TOPS)
             bench.blocks[part] = Block((x, x + 60.0), (y, y + 50.0), top_mm)
             bench.touch(x + 3.0, y + 3.0, top_mm)
-            zeros[part] = bench.zero(Offsets(system, origin=(x, y, top_mm)))
+            zeros[part] = bench.zero(Offsets(1 if has_one_name else system, origin=(x, y, top_mm)))
             known.add(part)
         elif dice.random() < 0.35:
             del bench.blocks[part]
@@ -237,7 +244,7 @@ def _a_week_at_the_bench(directory: Path, seed: int) -> tuple[int, int]:
             seen = known.intersection(look.hits)
             assert look.asks or not seen, (seed, part, look.hits, text)
             if not look.hits:
-                bench.drive(look, f"{part}{dice.choice('ab')}")
+                bench.drive(look, "1001" if has_one_name else f"{part}{dice.choice('ab')}")
                 break
             warned += bool(seen)
             bench.go_over(zeros[part])
@@ -256,14 +263,21 @@ def test_who_tells_the_truth_is_warned_as_before(tmp_path: Path, seeds: range) -
 # ---- Über das Kommando ---------------------------------------------------------------------------
 
 
-HIGH_PART = {"program": "part.ngc", "wcs": "g54"}
-
-
-def _forget(shop: Shop, check: dict[str, object], *parts: object) -> dict[str, object]:
+def _forget(shop: Shop, check: dict[str, object], *numbers: int) -> dict[str, object]:
     data = check["data"]
     assert isinstance(data, dict)
-    params = {"check_id": data["check_id"], "parts": list(parts or [HIGH_PART])}
+    params = {"check_id": data["check_id"], "parts": list(numbers or [1])}
     return shop.run("program.forget_parts", params)
+
+
+def _parts(check: dict[str, object]) -> list[dict[str, Any]]:
+    data = check["data"]
+    assert isinstance(data, dict)
+    return list(data["other_parts"])
+
+
+def _told(check: dict[str, object]) -> list[tuple[int, str | None, str]]:
+    return [(part["number"], part["program"], part["wcs"]) for part in _parts(check)]
 
 
 def test_one_press_ends_the_questions(shop: Shop) -> None:
@@ -271,9 +285,7 @@ def test_one_press_ends_the_questions(shop: Shop) -> None:
     _runs(shop, HIGH_ZERO)
     assert _asks_for(shop, FLAT_ZERO)
     check = shop.check()
-    data = check["data"]
-    assert isinstance(data, dict)
-    assert data["other_parts"] == [HIGH_PART]
+    assert _told(check) == [(1, "part.ngc", "g54")]
     before = shop.control.names.copy()
     assert _forget(shop, check)["status"] == "accepted"
     assert shop.control.names == before, "An der Maschine ändert das nichts."
@@ -294,12 +306,43 @@ def test_what_is_still_there_is_not_forgotten(shop: Shop) -> None:
     notes.change(places=replace(notes.now.places, known=(high, touched)))
     _asks_for(shop, FLAT_ZERO)
     check = shop.check()
-    data = check["data"]
-    assert isinstance(data, dict)
-    assert data["other_parts"] == [{"program": None, "wcs": "g56"}, HIGH_PART]
-    assert _forget(shop, check, {"program": None, "wcs": "g56"})["status"] == "accepted"
+    assert _told(check) == [(1, None, "g56"), (2, "part.ngc", "g54")]
+    assert _forget(shop, check, 1)["status"] == "accepted"
     assert notes.now.places.known == (high,)
     assert _asks_for(shop, FLAT_ZERO)
+
+
+def test_parts_of_the_same_name_are_told_apart_by_their_place(shop: Shop) -> None:
+    """# SAFETY: Mancher nennt jedes Teil „1001.nc“ und nimmt immer G54. Las er nur den Namen,
+    dachte er an eines, und vergessen waren beide."""
+    shop.load()
+    _runs(shop, HIGH_ZERO)
+    notes = shop.control.notes
+    (high,) = notes.now.places.known
+    aside = replace(
+        high,
+        zero=(high.zero[0] + 150.0, *high.zero[1:]),
+        areas=tuple(replace(area, x=(area.x[0] + 150.0, area.x[1] + 150.0)) for area in high.areas),
+    )
+    notes.change(places=replace(notes.now.places, known=(aside, high)))
+    _asks_for(shop, FLAT_ZERO)
+    check = shop.check()
+    assert _told(check) == [(1, "part.ngc", "g54"), (2, "part.ngc", "g54")]
+    here, there = (part["x_mm"] for part in _parts(check))
+    assert there - here == pytest.approx(150.0)
+    assert here == pytest.approx(sum(high.middle[:1]), abs=0.1)
+    assert _forget(shop, check, 2)["status"] == "accepted"
+    assert notes.now.places.known == (high,)
+
+
+def test_a_part_is_where_it_was_milled_and_not_where_its_zero_is() -> None:
+    """Der Nullpunkt liegt oft auf einer Ecke oder gleich daneben."""
+    inside, aside = Area((100.0, 140.0), (50.0, 60.0)), Area((120.0, 180.0), (40.0, 55.0))
+    only_an_edge = Area((-300.0, 500.0), (0.0, 400.0), is_edge=True)
+    part = WorkPlace(1, (90.0, 30.0, 0.0, 0.0), (inside, aside, only_an_edge))
+    assert part.middle == (140.0, 50.0)
+    assert replace(part, areas=(only_an_edge,)).middle == (100.0, 200.0)
+    assert replace(part, areas=()).middle == (90.0, 30.0)
 
 
 def test_only_what_the_last_look_at_the_machine_has_named(shop: Shop) -> None:
@@ -315,21 +358,16 @@ def test_only_what_the_last_look_at_the_machine_has_named(shop: Shop) -> None:
     assert _systems(shop) == [1]
 
 
-@pytest.mark.parametrize(
-    "stranger", [{"program": None, "wcs": "g54"}, {"program": "part.ngc", "wcs": "g55"}]
-)
-def test_nobody_forgets_what_the_check_has_not_named(
-    shop: Shop, stranger: dict[str, object]
-) -> None:
-    """# SAFETY: Das zweite ist das Teil dieses Programms."""
+def test_nobody_forgets_what_the_check_has_not_named(shop: Shop) -> None:
+    """# SAFETY: Genannt ist nur das erste. Das Teil dieses Programms hat hier keine Nummer."""
     shop.load()
     _runs(shop, HIGH_ZERO)
     _runs(shop, FLAT_ZERO, "low_start")
     shop.control.notes.change(places=replace(shop.control.notes.now.places, free_ways=()))
     _asks_for(shop, FLAT_ZERO)
     check = shop.check()
-    for parts in ([stranger], [HIGH_PART, stranger]):
-        assert _forget(shop, check, *parts)["reason"] == "invalid_params"
+    for numbers in ([2], [1, 2], [1, 7]):
+        assert _forget(shop, check, *numbers)["reason"] == "invalid_params"
         assert _systems(shop) == [1, 2]
     assert _forget(shop, check)["status"] == "accepted"
     assert _systems(shop) == [2]
