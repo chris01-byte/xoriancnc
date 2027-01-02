@@ -24,6 +24,7 @@ from typing import Final, Literal, get_args
 
 from core.preview.job import (
     DOCUMENT_FILE,
+    HEAD_FILE,
     INI_FILE,
     JOB_FILE,
     MINIMUM_DEVIATION_MM,
@@ -63,6 +64,8 @@ class Preview:
     key: str
     document: Path
     """Dokument nach ``preview.schema.json``."""
+    head: Path
+    """Dasselbe ohne Pfade."""
     route: Path
     """Länge und Dauer je Pfad, siehe ``core.route``."""
     summary: Summary
@@ -252,6 +255,7 @@ class PreviewService:
         return Preview(
             key=key,
             document=directory / DOCUMENT_FILE,
+            head=directory / HEAD_FILE,
             route=directory / ROUTE_FILE,
             summary=Summary.from_document(outcome["summary"]),
         )

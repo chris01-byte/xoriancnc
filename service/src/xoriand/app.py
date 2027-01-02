@@ -747,10 +747,13 @@ class RuntimeSupervisor:
         """Rechne die Vorschau der Laufkopie."""
         return (await self._session.commands.programs.preview()).document
 
-    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+    async def draft_preview(
+        self, name: str, text: str, max_deviation_mm: float, *, has_paths: bool = True
+    ) -> Path:
         """Rechne die Vorschau eines noch nicht gespeicherten Textes."""
         programs = self._session.commands.programs
-        return (await programs.preview_draft(name, text, max_deviation_mm)).document
+        preview = await programs.preview_draft(name, text, max_deviation_mm)
+        return preview.document if has_paths else preview.head
 
     async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
         """Rechne die Vorschau eines gespeicherten Programms vom jetzigen Stand der Maschine aus."""

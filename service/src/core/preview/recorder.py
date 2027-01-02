@@ -42,7 +42,7 @@ from core.preview.whereabouts import Trace
 from core.preview.zero_height import ZeroHeight
 from core.state_machine import SKIPS_OPTIONAL_BLOCKS
 from core.tool_data import ToolData
-from core.work_place import Point, WorkPlaces, Zero
+from core.work_place import Point, Whereabouts, WorkPlaces, Zero, in_the_program
 from core.zero_points import LastingShift, SystemUse
 
 _MM: Final = 25.4
@@ -1067,12 +1067,28 @@ class Recorder:
             at=len(self.points) // 3,
         )
 
+    def first_cut(self, where: Whereabouts) -> tuple[int, int, float, float] | None:
+        """Nenne Zeile, Nullpunktsystem und Stelle des ersten Schnitts, so wie sie im Programm
+        stünde."""
+        since, origin = self._trace.first_cut_at, self._trace.first_cut_from
+        if since is None or origin is None or where.first_cut is None:
+            return None
+        (system, zero), (x, y, _) = origin, where.first_cut
+        return self._path_at(since).line, system, *in_the_program(zero, x, y)
+
+    def _path_at(self, point: int) -> Path:
+        """Nenne den Pfad, zu dem diese Stelle der Bahn gehört."""
+        return self.paths[self._index_at(point)]
+
+    def _index_at(self, point: int) -> int:
+        return max(0, bisect_right(self.paths, point, key=lambda path: path.first_point) - 1)
+
     def _cuts(self) -> Cuts | None:
         """Fasse zusammen, wohin es ab dem ersten Schnitt im Vorschub fährt und wonach es tastet."""
         since, paths, points = self._trace.first_cut_at, self.paths, self.points
         if since is None:
             return None
-        first = max(0, bisect_right(paths, since, key=lambda path: path.first_point) - 1)
+        first = self._index_at(since)
         ends = [path.first_point for path in paths[first + 1 :]] + [len(points) // 3]
         feeds, before = [], "feed"  # Wo der erste Schnitt beginnt, darf verschieden sein.
         for path, end in zip(paths[first:], ends, strict=True):

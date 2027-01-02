@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from api.schemas import ApiSchemaValidator
 from core.machine.offsets import Offsets
 from core.preview.job import Summary
 from core.run_beginning import _is_same
@@ -75,6 +76,32 @@ def test_it_is_where_the_tool_goes_down_first(
 @pytest.mark.parametrize("text", ["", "G0 Z5\nG0 X5 Y5\n", "G53 G0 Z0\n"])
 def test_without_a_cut_there_is_none(bench: Bench, text: str) -> None:
     assert bench.look(text, FLAT).work.first_cut is None
+    document = bench.document(text, FLAT)
+    ApiSchemaValidator().validate_preview(document)
+    assert document["first_cut"] is None
+
+
+@pytest.mark.parametrize("rotation_deg", [0.0, 90.0, 30.0])
+@pytest.mark.parametrize(
+    ("text", "line", "place"),
+    [
+        ("G0 X50 Y40 Z5\nG0 X7 Y8\nG1 Z-2 F600\nG1 X40\nG0 Z5\n", 4, (7.0, 8.0)),
+        # Eine Zeile mit mehreren Fahrten, und der erste Schnitt liegt mitten in der Datei.
+        ("G53 G0 Z0\nG0 X3 Y4\nG0 Z5\n(hier)\nG1 X30 Z-3 F600\nG0 Z5\n", 6, (3.0, 4.0)),
+        # Auch wenn das Programm seinen Nullpunkt verschiebt: So steht die Stelle in seiner Zeile.
+        ("G52 X100\nG0 X7 Y8 Z5\nG1 Z-2 F600\nG0 Z5\n", 4, (7.0, 8.0)),
+    ],
+)
+def test_the_editor_shows_it_as_it_stands_in_the_program(
+    bench: Bench, text: str, line: int, place: tuple[float, float], rotation_deg: float
+) -> None:
+    """Die Vorschau rechnet in Maschinenkoordinaten. Damit fände es im Text niemand."""
+    offsets = replace(FLAT, rotation_deg=rotation_deg)
+    document = bench.document(f"G43\n{text}", offsets)
+    ApiSchemaValidator().validate_preview(document)
+    found = document["first_cut"]
+    assert (found["line"], found["wcs"]) == (line, "g55")
+    assert (found["x_mm"], found["y_mm"]) == pytest.approx(place, abs=0.001)
 
 
 def test_what_grows_together_keeps_its_first_place(bench: Bench) -> None:

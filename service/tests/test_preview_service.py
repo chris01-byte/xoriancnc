@@ -77,6 +77,9 @@ def test_a_preview_arrives_as_a_valid_document() -> None:
             document = json.loads(preview.document.read_text(encoding="utf-8"))
             ApiSchemaValidator().validate_preview(document)
             assert document["program"] == "part.ngc"
+            head = json.loads(preview.head.read_text(encoding="utf-8"))
+            ApiSchemaValidator().validate_preview(head)
+            assert head == {**document, "paths": []}
             assert len(Route.load(preview.route)) == len(document["paths"]) == 2
             assert preview.summary.extents[0].max_mm == pytest.approx(20.0)
 

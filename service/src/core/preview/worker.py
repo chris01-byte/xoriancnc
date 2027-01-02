@@ -21,6 +21,7 @@ from typing import IO, Final
 from core.preview.interpreter import interpret
 from core.preview.job import (
     DOCUMENT_FILE,
+    HEAD_FILE,
     JOB_FILE,
     PROGRAM_FILE,
     ROUTE_FILE,
@@ -32,6 +33,7 @@ from core.preview.job import (
     job_from_options,
 )
 from core.preview.recorder import Limits, Recorder
+from core.state_machine import COORDINATE_SYSTEMS
 
 _MEMORY_BYTES: Final = 600 * 1024 * 1024
 _FILE_BYTES: Final = 256 * 1024 * 1024
@@ -54,8 +56,10 @@ def main(arguments: Sequence[str]) -> int:
             _, summary = interpret(job, directory, limits=Limits(_COMPARING_SECONDS))
         else:
             recorder, summary = interpret(job, directory)
-            with (directory / DOCUMENT_FILE).open("w", encoding="ascii") as document:
-                write_document(document, job, recorder, summary, datetime.now(UTC))
+            now = datetime.now(UTC)
+            for name, has_paths in ((DOCUMENT_FILE, True), (HEAD_FILE, False)):
+                with (directory / name).open("w", encoding="ascii") as document:
+                    write_document(document, job, recorder, summary, now, has_paths=has_paths)
             write_route(directory / ROUTE_FILE, recorder)
         outcome = {"summary": json.loads(summary.as_json())}
     except PreviewError as error:
@@ -95,7 +99,13 @@ def _limit(what: int, amount: int) -> None:
 
 
 def write_document(
-    file: IO[str], job: PreviewJob, recorder: Recorder, summary: Summary, now: datetime
+    file: IO[str],
+    job: PreviewJob,
+    recorder: Recorder,
+    summary: Summary,
+    now: datetime,
+    *,
+    has_paths: bool = True,
 ) -> None:
     """Schreibe das Dokument nach ``preview.schema.json``, Pfad für Pfad, um Speicher zu sparen."""
     points, paths = recorder.points, recorder.paths
@@ -119,10 +129,11 @@ def write_document(
             "path_count": len(paths),
         },
         "tools": [{"tool": tool.number, "first_line": tool.line} for tool in summary.tools],
+        "first_cut": _first_cut(recorder, summary),
     }
     file.write(json.dumps(head, separators=(",", ":"))[:-1])
     file.write(',"paths":[')
-    for index, (path, end) in enumerate(zip(paths, ends, strict=True)):
+    for index, (path, end) in enumerate(zip(paths, ends, strict=True) if has_paths else ()):
         coordinates = [round(value, 4) for value in points[3 * path.first_point : 3 * end]]
         document = {
             "motion": path.motion,
@@ -133,6 +144,15 @@ def write_document(
         file.write("," if index else "")
         file.write(json.dumps(document, separators=(",", ":")))
     file.write("]}")
+
+
+def _first_cut(recorder: Recorder, summary: Summary) -> dict[str, object] | None:
+    found = recorder.first_cut(summary.whereabouts)
+    if found is None:
+        return None
+    line, system, x_mm, y_mm = found
+    wcs = COORDINATE_SYSTEMS[system - 1]
+    return {"line": line, "wcs": wcs, "x_mm": round(x_mm, 4), "y_mm": round(y_mm, 4)}
 
 
 def _bounds(points: array[float]) -> dict[str, list[float]]:

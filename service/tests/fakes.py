@@ -23,6 +23,7 @@ from core.machine_notes import MachineNotes
 from core.modbus import SpindleTelemetry
 from core.preview.job import (
     DOCUMENT_FILE,
+    HEAD_FILE,
     ROUTE_FILE,
     Extent,
     PreviewError,
@@ -569,7 +570,8 @@ class FakePreviews:
             array("f", [value for row in self.route for value in row]).tofile(file)
         (directory / DOCUMENT_FILE).write_text(f'{{"program": "{job.name}"}}', encoding="ascii")
         summary = replace(self.summary, whereabouts=self.whereabouts(job))
-        return Preview(job.key, directory / DOCUMENT_FILE, directory / ROUTE_FILE, summary)
+        files = (directory / name for name in (DOCUMENT_FILE, HEAD_FILE, ROUTE_FILE))
+        return Preview(job.key, *files, summary)
 
     def _compared(self, job: PreviewJob) -> Preview:
         """Antworte wie der Vorschauprozess: Fährt es von den entscheidenden Ständen aus genauso,
@@ -584,7 +586,7 @@ class FakePreviews:
         is_same = all(same[: job.decisive_starts])
         differences = tuple(None if is_same or equal else 1 for equal in same)
         summary = replace(self.summary, differences=differences)
-        return Preview(job.key, Path(), Path(), summary)
+        return Preview(job.key, Path(), Path(), Path(), summary)
 
     async def close(self) -> None:
         """Der echte Dienst beendet hier seine Prozesse."""
@@ -621,7 +623,7 @@ def _rounded(values: Iterable[float]) -> tuple[float, ...]:
 def all_proofs(profile: MachineProfile) -> dict[str, Proof]:
     """An dieser Maschine ist alles nachgewiesen."""
     return {
-        item.id: Proof("2027-01-01T08:00:00.000Z", "CB", "gesehen", item.basis)
+        item.id: Proof("2027-01-01T08:00:00.000Z", "AB", "gesehen", item.basis)
         for item in items_of(profile)
     }
 

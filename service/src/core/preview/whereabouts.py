@@ -121,6 +121,8 @@ class Trace:
         danach gleich."""
         self.first_cut_at: int | None = None
         """So viele Stellen der Bahn liegen vor dem ersten Schnitt. Fest steht das am Ende."""
+        self.first_cut_from: tuple[int, Zero] | None = None
+        """Und von diesem Nullpunkt aus zählt es dort, samt seinem System."""
 
     # ---- Beobachten --------------------------------------------------------------------------
 
@@ -502,9 +504,9 @@ class Trace:
         ]
         found.sort(key=lambda one: one[0])
         places = tuple(site.as_place(level_mm) for site in sites)
-        self.first_cut_at = min(
-            ((patch.since, patch.at) for _, patch in own_cuts), default=(0, None)
-        )[1]
+        if own_cuts:
+            site, first = min(own_cuts, key=lambda one: one[1].since)
+            self.first_cut_at, self.first_cut_from = first.at, (site.system, site.zero)
         return Whereabouts(places, tuple(meeting for _, meeting in found), _first_of(own_cuts))
 
     def _meets_others(self, own: Sequence[tuple[_Site, _Patch]]) -> Iterator[tuple[int, Meeting]]:
