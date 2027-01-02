@@ -1,0 +1,19 @@
+== Service-Schritte des CI-Entwurfs in frischem Klon (Ubuntu 26.04)
+All checks passed!
+44 files already formatted
+........................................................................ [ 83%]
+.............................                                            [100%]
+173 passed, 4 deselected in 2.01s
+
+== Integrationstests und Wächter (Original ohne Testkorrektur)
+src/core/simulator.py:968: SimulatorStartupError
+-------- generated xml file: /home/pruefer/ci-klon/service/linuxcnc.xml --------
+=========================== short test summary info ============================
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_2_command_sequence
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_4_program_lifecycle
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_5_two_tool_program
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_9_profile_activation_restarts_the_stream
+4 failed, 173 deselected in 62.22s (0:01:02)
+Exit pytest: 1
+4 Integrationstests ausgeführt, keiner übersprungen
+Exit Wächter: 0

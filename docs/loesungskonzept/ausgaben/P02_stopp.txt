@@ -1,0 +1,7 @@
+[  3.82] bereit, referenziert
+[  4.04] start  -> ok (0.2 ms)
+[  6.25] läuft: programm Spindelausgang True X 38.9
+[  6.27] stopp  -> ok (0.2 ms)
+[  6.48] Stopp-Kommando: Stillstand nach 0.11 s, 1.5 mm | motion-ok True | Achsen frei True | Spindelbefehl False -> Spindelausgang False
+[  6.78] bereit {'zustand': 'abgebrochen', 'name': 'lang.ngc'}
+[  7.45] beendet nach 0.7 s, Exit 0

@@ -1,0 +1,9 @@
+vor dem Absturz: X = 100.0 on
+alles getötet (wie systemd nach Absturz): Prozesse [] Sperrdatei True Speichersegmente 8
+Dienst neu gestartet: Prozesse [1 linuxcnc] Sperrdatei True Speichersegmente 8
+Health: (200, b'{"v": 1, "service": "ready", "linuxcnc": "connected", "link": {"service": "connected", "linuxcnc": "connected", "hostmot2": "sim", "modbus": "sim"}, "program_state": "none"}')
+Anzeige: on X = 100.0 homed {'x': True, 'y': True, 'z': True} {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'sim', 'modbus': 'sim'}
+Schritt X+1: rejected internal_error nach 5.5 s
+Anzeige danach X = 100.0
+Ausschalten: accepted nach 15.0 s
+Anzeige: on

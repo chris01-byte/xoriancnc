@@ -1,0 +1,4 @@
+nach G59.1: Verbunden | Maschine Maschine ein | DRO 0.000 / 0.000 / 0.000
+6 s später Anzeige: Verbunden | Maschine Maschine ein | DRO 0.000 / 0.000 / 0.000 | tatsächlich X = 80
+Hinweis auf veraltete Daten: false
+nach Neuladen der Seite: Verbindung unterbrochen | Maschine — | DRO — / — / —

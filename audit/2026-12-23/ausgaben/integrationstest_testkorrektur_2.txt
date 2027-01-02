@@ -1,0 +1,123 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /home/pruefer/xoriancnc/service
+configfile: pyproject.toml
+testpaths: tests
+collected 177 items / 176 deselected / 1 selected
+
+tests/test_linuxcnc_integration.py F                                     [100%]
+
+=================================== FAILURES ===================================
+__________________ test_linuxcnc_milestone_2_command_sequence __________________
+
+repository_root = PosixPath('/home/pruefer/xoriancnc')
+tmp_path = PosixPath('/tmp/pytest-of-pruefer/pytest-0/test_linuxcnc_milestone_2_comm0')
+
+    @pytest.mark.linuxcnc
+    @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+    def test_linuxcnc_milestone_2_command_sequence(repository_root: Path, tmp_path: Path) -> None:
+        """Simulator: einschalten, referenzieren, joggen und MDI erreicht X10."""
+>       asyncio.run(_run_command_sequence(repository_root, tmp_path))
+
+tests/test_linuxcnc_integration.py:30: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/asyncio/runners.py:204: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/runners.py:127: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/base_events.py:719: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests/test_linuxcnc_integration.py:72: in _run_command_sequence
+    state = await _receive_status(websocket, {})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_linuxcnc_integration.py:373: in _receive_status
+    message = await _receive_json(websocket)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_linuxcnc_integration.py:383: in _receive_json
+    payload = await asyncio.wait_for(websocket.recv(), timeout=timeout_seconds)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/tasks.py:488: in wait_for
+    return await fut
+           ^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <websockets.asyncio.client.ClientConnection object at 0x7f047a22b230>
+decode = None
+
+    async def recv(self, decode: bool | None = None) -> Data:
+        """
+        Receive the next message.
+    
+        When the connection is closed, :meth:`recv` raises
+        :exc:`~websockets.exceptions.ConnectionClosed`. Specifically, it raises
+        :exc:`~websockets.exceptions.ConnectionClosedOK` after a normal closure
+        and :exc:`~websockets.exceptions.ConnectionClosedError` after a protocol
+        error or a network failure. This is how you detect the end of the
+        message stream.
+    
+        Canceling :meth:`recv` is safe. There's no risk of losing data. The next
+        invocation of :meth:`recv` will return the next message.
+    
+        This makes it possible to enforce a timeout by wrapping :meth:`recv` in
+        :func:`~asyncio.timeout` or :func:`~asyncio.wait_for`.
+    
+        When the message is fragmented, :meth:`recv` waits until all fragments
+        are received, reassembles them, and returns the whole message.
+    
+        Args:
+            decode: Set this flag to override the default behavior of returning
+                :class:`str` or :class:`bytes`. See below for details.
+    
+        Returns:
+            A string (:class:`str`) for a Text_ frame or a bytestring
+            (:class:`bytes`) for a Binary_ frame.
+    
+            .. _Text: https://datatracker.ietf.org/doc/html/rfc6455#section-5.6
+            .. _Binary: https://datatracker.ietf.org/doc/html/rfc6455#section-5.6
+    
+            You may override this behavior with the ``decode`` argument:
+    
+            * Set ``decode=False`` to disable UTF-8 decoding of Text_ frames and
+              return a bytestring (:class:`bytes`). This improves performance
+              when decoding isn't needed, for example if the message contains
+              JSON and you're using a JSON library that expects a bytestring.
+            * Set ``decode=True`` to force UTF-8 decoding of Binary_ frames
+              and return a string (:class:`str`). This may be useful for
+              servers that send binary frames instead of text frames.
+    
+        Raises:
+            ConnectionClosed: When the connection is closed.
+            ConcurrencyError: If two coroutines call :meth:`recv` or
+                :meth:`recv_streaming` concurrently.
+    
+        """
+        try:
+            return await self.recv_messages.get(decode)
+        except EOFError:
+            pass
+            # fallthrough
+        except ConcurrencyError:
+            raise ConcurrencyError(
+                "cannot call recv while another coroutine "
+                "is already running recv or recv_streaming"
+            ) from None
+        except UnicodeDecodeError as exc:
+            async with self.send_context():
+                self.protocol.fail(
+                    CloseCode.INVALID_DATA,
+                    f"{exc.reason} at position {exc.start}",
+                )
+            # fallthrough
+    
+        # Wait for the protocol state to be CLOSED before accessing close_exc.
+        await asyncio.shield(self.connection_lost_waiter)
+>       raise self.protocol.close_exc from self.recv_exc
+E       websockets.exceptions.ConnectionClosedError: received 1011 (internal error) Service produced an invalid message; then sent 1011 (internal error) Service produced an invalid message
+
+../.venv/lib/python3.14/site-packages/websockets/asyncio/connection.py:322: ConnectionClosedError
+=========================== short test summary info ============================
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_2_command_sequence
+====================== 1 failed, 176 deselected in 2.22s =======================

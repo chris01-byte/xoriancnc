@@ -1,0 +1,25 @@
+/* Barlow Semi Condensed, SIL Open Font License 1.1, siehe fonts/OFL.txt. Hier im Repository, weil die
+   Maschine kein Internet hat (ADR-0036). */
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 400;
+  src: url('./fonts/barlow-semi-condensed-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 500;
+  src: url('./fonts/barlow-semi-condensed-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 600;
+  src: url('./fonts/barlow-semi-condensed-latin-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Barlow Semi Condensed';
+  font-weight: 700;
+  src: url('./fonts/barlow-semi-condensed-latin-700-normal.woff2') format('woff2');
+}

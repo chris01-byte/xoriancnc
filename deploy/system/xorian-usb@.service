@@ -1,0 +1,10 @@
+[Unit]
+Description=XorianCNC USB stick %i
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/xoriancnc/current/deploy/system/usb-stick.sh add %i
+ExecStop=/opt/xoriancnc/current/deploy/system/usb-stick.sh remove %i

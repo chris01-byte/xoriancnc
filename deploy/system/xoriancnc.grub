@@ -1,0 +1,3 @@
+# Der Echtzeitkernel startet von selbst, sobald es ihn gibt. Der gewöhnliche bleibt im Menü unter
+# „Advanced options“, falls er einmal nicht startet.
+GRUB_TOP_LEVEL="$(ls -v /boot/vmlinuz-*-realtime 2>/dev/null | tail -n 1)"

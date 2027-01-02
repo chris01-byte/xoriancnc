@@ -1,0 +1,10 @@
+Start 1: bereit nach 0.97 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 2: bereit nach 0.95 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 3: bereit nach 0.94 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 4: bereit nach 0.94 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 5: bereit nach 0.93 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 6: bereit nach 0.93 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 7: bereit nach 0.94 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 8: bereit nach 0.93 s, Zustand not_aus, Ende 0.6 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 9: bereit nach 0.95 s, Zustand not_aus, Ende 0.7 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0
+Start 10: bereit nach 0.94 s, Zustand not_aus, Ende 0.4 s, Exit 0, Prozesse [] Sperrdatei False Speicher 0

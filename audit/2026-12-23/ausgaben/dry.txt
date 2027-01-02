@@ -1,0 +1,4 @@
+[  0.00] bereit (referenziert)
+[  0.48] program.start {'dry_run': True} -> accepted  (143 ms)
+[  0.58]    LinuxCNC Two g codes used from same modal group
+[  0.59]    Anzeige: paused keine Probelauf-Kennzeichnung | Spindel: cw 1000.0 | spindle.0.on = TRUE | Z=-5.9

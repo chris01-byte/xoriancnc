@@ -2,25 +2,47 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "health.schema.json",
   "title": "XorianCNC health (v1)",
-  "description": "Kompakter HTTP-Schnappschuss für Dienstbereitschaft, Kiosk-Start und sichere Update-Prüfung. 200 bedeutet bereit; 503 bedeutet, dass LinuxCNC oder ein notwendiger Link nicht bereit ist.",
+  "description": "Kompakter HTTP-Schnappschuss für Bereitschaft und Update. 200 bedeutet bereit; 503 bedeutet, dass die Steuerung startet oder ausgefallen ist. Jede Antwort zeigt, dass der Service selbst läuft.",
   "type": "object",
   "properties": {
     "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
     "service": { "enum": ["ready", "degraded"] },
-    "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+    "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
+    "cause": {
+      "type": ["string", "null"],
+      "description": "Ursache auf Deutsch, wenn linuxcnc failed ist, sonst null."
+    },
     "link": {
       "type": "object",
       "properties": {
         "service": { "enum": ["connected", "disconnected"] },
-        "linuxcnc": { "enum": ["connected", "disconnected", "error"] },
+        "linuxcnc": { "$ref": "common.schema.json#/$defs/control_state" },
         "hostmot2": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] },
         "modbus": { "enum": ["sim", "connected", "disconnected", "error", "not_configured"] }
       },
       "required": ["service", "linuxcnc", "hostmot2", "modbus"],
       "additionalProperties": false
     },
-    "program_state": { "$ref": "common.schema.json#/$defs/program_state" }
+    "activity": { "$ref": "common.schema.json#/$defs/activity" },
+    "spindle_turns": {
+      "type": "boolean",
+      "description": "Ob die Spindel eingeschaltet ist oder laut Messung noch ausläuft. Auch in Ruhe (activity idle) kann sie laufen, etwa nach M3 in MDI. Lässt es sich nicht lesen, steht hier true: Ein Update wartet dann."
+    },
+    "operators": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "So viele Fenster am Rechner der Maschine sind angemeldet und haben sich in den letzten 10 s gemeldet, könnten sie also anhalten."
+    },
+    "has_screen": {
+      "type": "boolean",
+      "description": "Ob eines davon das Fenster am Bildschirm der Maschine ist (deploy/screen). Daran erkennt ein Update, ob der Bildschirm mit der neuen Version arbeitet. Ein zweites Fenster am selben Rechner zählt nicht."
+    },
+    "release": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Name der laufenden Version, etwa 0.15.0-a1b2c3d4 (ADR-0033). Ein Update erkennt daran, dass wirklich die neue antwortet."
+    }
   },
-  "required": ["v", "service", "linuxcnc", "link", "program_state"],
+  "required": ["v", "service", "linuxcnc", "cause", "link", "activity", "spindle_turns", "operators", "has_screen", "release"],
   "additionalProperties": false
 }

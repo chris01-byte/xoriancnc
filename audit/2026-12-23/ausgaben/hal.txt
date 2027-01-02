@@ -1,0 +1,4 @@
+[  1.96] Aktivieren: 200 {'v': 1, 'name': 'boese', 'status': 'accepted', 'active': True, 'restarted': True, 'rollback': False, 'message': 'Profil wurde aktiviert; LinuxCNC startet mit der neuen Konfiguration neu.'} 1.4 s
+[  1.96] Fremdprogramm ausgeführt: ja, Datei von uid 1000 geschrieben
+[  2.47] Beenden 0.5163347640000211
+übrig: milltask 0

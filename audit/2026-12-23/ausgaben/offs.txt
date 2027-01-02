@@ -1,0 +1,10 @@
+[  9.49] eingerichtet: G54-Versatz [50.0, 40.0, -30.0] Werkzeuge [(1, 85.0)]
+[  0.51] nach sauberem Neustart: G54-Versatz [50.0, 40.0, -30.0] Werkzeuge [(1, 85.0)]
+[  0.51] PUT aktives Profil: (400, b'{"v": 1, "reason": "invalid_params", "message": "Das aktive Profil ist schreibgesch\\u00fctzt; bitte als Entwurf speichern."}')
+[  0.51] PUT Kopie: 200
+[  1.95] Aktivieren: b'{"v": 1, "name": "draft-sim", "status": "accepted", "active": true, "restarted": true, "rollback": false, "message": "Profil wurde aktiviert; LinuxCNC startet m' 1.4 s
+[  2.75] nach Profilwechsel: G54-Versatz [0.0, 0.0, 0.0] Werkzeuge []
+[  7.76] G43 H1 mit T1: accepted
+[  9.45] wirksame Längenkorrektur {'number': 0, 'length_offset_active': False, 'length_offset_mm': 0.0} ['Requested tool 1 not found in the tool table', 'Requested tool 1 not found in the tool table']
+[  9.44] neu eingerichtet: G54-Versatz [70.0, 60.0, -20.0] Werkzeuge []
+[  0.51] nach Absturz/Stromausfall: G54-Versatz [70.0, 60.0, 0.0] Werkzeuge []

@@ -1,6 +1,8 @@
 # ADR-0003: TOML-Maschinenprofile statt direkter INI/HAL-Pflege
 
-- Status: angenommen
+- Status: angenommen, geändert durch
+  [ADR-0028](ADR-0028-rechte-ueber-schluessel-im-netz-nur-beobachten.md): `[custom_hal]` gibt es im
+  Profil nicht mehr
 - Datum: 2026-07-10
 
 ## Kontext

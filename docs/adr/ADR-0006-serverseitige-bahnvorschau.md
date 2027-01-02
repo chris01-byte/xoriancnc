@@ -1,6 +1,6 @@
 # ADR-0006: Serverseitige Bahnvorschau über den LinuxCNC-Interpreter
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR-0026 (eigener Prozess, Startlage, Startprüfung)
 - Datum: 2026-07-10
 
 ## Kontext
@@ -26,8 +26,8 @@ Anzeige" (AGENTS.md §2.7).
 
 - Die Vorschau zeigt garantiert die Interpretation, die auch die Maschine
   ausführt; Offsets und Werkzeugkompensation sind automatisch korrekt.
-- Fortschrittsanzeige („gefahrener Weg") entsteht durch Verknüpfung von
-  Geometriesegmenten mit Programmzeilen aus dem Status-Stream.
+- Fortschrittsanzeige („gefahrener Weg") entsteht durch Verknüpfung der Bahnpfade mit
+  Zeile und gefahrenem Weg der Maschine (ADR-0026).
 - Kosten: Vorschau erfordert einen Service-Roundtrip beim Laden eines
   Programms; bei großen Programmen wird die Geometrie ggf. ausgedünnt
   (Detailstufen) — Optimierung, kein Architekturthema.

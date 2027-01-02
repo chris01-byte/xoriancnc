@@ -1,0 +1,8 @@
+[  6.44] Anzeige während der Fahrt: paused | PUT: 409
+[  6.46] Bediener drückt 'Fortsetzen': accepted
+[  7.27] Anzeige: loaded busy False Modus auto | fährt wirklich: True | Health program_state: loaded
+[  7.30] tool.table.update im Lauf: accepted
+[  7.34] PUT der laufenden Datei: (201, b'{"v": 1, "program": {"name": "p.ngc", "size_bytes": 77, "modified_at": "2026-12-23T10:25:14.240Z"}, "reloaded": true}')
+[  8.65] fährt noch: True X 57.70335
+[  8.66] DELETE der laufenden Datei: 204
+[ 19.79] Ende: X 200.0 Y 50.0 Z -5.0 ['Programm „p.ngc“ wurde beendet.', 'Die Werkzeugtabelle wurde aktualisiert.']

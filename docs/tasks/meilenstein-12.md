@@ -1,5 +1,9 @@
 # Meilenstein 12: Feinschliff, abgesicherter LAN-Zugriff, Projektabschluss
 
+> **Überholt, kein Auftrag mehr.** Dieser Text ist vom Juli 2026 und bleibt nur als Zeitdokument stehen. Was heute
+> gilt, steht im [Wiki](../wiki/README.md) und in den [Entscheidungen](../wiki/referenz/entscheidungen.md), was noch
+> kommt, im [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
+
 Aufgabe für einen KI-Agenten (Claude Code). Vorher verbindlich lesen:
 `AGENTS.md`, ADR-0004/0017, `docs/api/`, `docs/ui/bildschirmstruktur.md`.
 Letzter Software-Meilenstein vor der Hardware-Phase — danach wird nur

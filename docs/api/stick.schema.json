@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "stick.schema.json",
+  "title": "XorianCNC USB sticks (v1)",
+  "description": "USB-Sticks am Rechner der Maschine (ADR-0033). Die Dateiauswahl eines Browsers läge dort über „Stopp“. Deshalb liest und schreibt der Service, und die Oberfläche zeigt ihre eigene Liste.",
+  "$defs": {
+    "file": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "Weg auf dem Stick, mit / getrennt und ohne / am Anfang."
+        },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "modified_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["path", "size_bytes", "modified_at"],
+      "additionalProperties": false
+    },
+    "stick": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]{1,32}$" },
+        "label": { "type": "string", "minLength": 1, "description": "Name des Sticks, ohne einen seine id." },
+        "free_bytes": { "type": "integer", "minimum": 0 },
+        "is_writable": { "type": "boolean" },
+        "files": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": { "$ref": "#/$defs/file" },
+          "description": "Programme und Sicherungen, auch in Unterordnern. Alles andere fehlt."
+        },
+        "is_complete": { "type": "boolean", "description": "false: Es sind zu viele, der Rest fehlt." }
+      },
+      "required": ["id", "label", "free_bytes", "is_writable", "files", "is_complete"],
+      "additionalProperties": false
+    },
+    "stick_list": {
+      "type": "object",
+      "description": "Antwort auf GET /sticks.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "sticks": { "type": "array", "items": { "$ref": "#/$defs/stick" } }
+      },
+      "required": ["v", "sticks"],
+      "additionalProperties": false
+    },
+    "written": {
+      "type": "object",
+      "description": "Antwort auf PUT /sticks/{stick}/files/{name}. Erst wenn alles auf dem Stick steht und gelesen dasselbe ergibt. Danach darf er heraus.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "file": { "$ref": "#/$defs/file" }
+      },
+      "required": ["v", "file"],
+      "additionalProperties": false
+    }
+  }
+}

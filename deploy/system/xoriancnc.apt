@@ -1,0 +1,4 @@
+// SAFETY: Ubuntu spielt Sicherheitsupdates sonst von selbst ein und startet danach Dienste neu, auch
+// mitten im Programm. Auf einer Maschine geschieht das nur, wenn jemand es sagt (ADR-0033):
+// sudo apt update && sudo apt upgrade, bei ausgeschalteter Maschine.
+APT::Periodic::Unattended-Upgrade "0";

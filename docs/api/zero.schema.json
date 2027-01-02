@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zero.schema.json",
+  "title": "XorianCNC zero points (v1, draft)",
+  "description": "Nullpunkte der Maschine und ihr Verlauf (ADR-0030). Alle Werte sind Maschinenkoordinaten in mm, Drehungen in Grad. Eine Verschiebung durch G52 oder G92 ist nie dabei.",
+  "$defs": {
+    "zero_values": {
+      "type": "object",
+      "description": "Lage einer Stelle. Eine feste Stelle (G28, G30) hat keine Drehung.",
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "rotation_deg": { "type": "number", "description": "Drehung des Nullpunktsystems um Z." }
+      },
+      "required": ["x", "y", "z"],
+      "additionalProperties": false
+    },
+    "zero_cause": {
+      "type": "object",
+      "description": "Wodurch sich ein Nullpunkt geändert hat.",
+      "properties": {
+        "kind": {
+          "enum": ["button", "probe", "mdi", "program", "taken_back", "unknown"],
+          "description": "button: an der Oberfläche gesetzt. probe: angetastet. mdi: von einer getippten Zeile. program: von einem Programmlauf, alles zusammen eine Änderung. taken_back: eine andere Änderung ist zurückgenommen. unknown: Beim Start der Steuerung stand schon etwas anderes da, als der Service zuletzt gesehen hat."
+        },
+        "detail": {
+          "type": ["string", "null"],
+          "description": "Die Zeile in MDI oder der Name des Programms, sonst null."
+        }
+      },
+      "required": ["kind", "detail"],
+      "additionalProperties": false
+    },
+    "zero_change": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "description": "Damit nimmt wcs.take_back sie zurück." },
+        "at": { "type": "string", "format": "date-time" },
+        "cause": { "$ref": "#/$defs/zero_cause" },
+        "place": {
+          "enum": ["g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3", "g28", "g30"],
+          "description": "Das Nullpunktsystem oder die feste Stelle."
+        },
+        "before": { "$ref": "#/$defs/zero_values" },
+        "after": { "$ref": "#/$defs/zero_values" },
+        "can_be_taken_back": {
+          "type": "boolean",
+          "description": "true, solange noch gilt, was sie gesetzt hat, und die Achsen im Profil dieselben sind."
+        }
+      },
+      "required": ["id", "at", "cause", "place", "before", "after", "can_be_taken_back"],
+      "additionalProperties": false
+    },
+    "zero_history": {
+      "type": "object",
+      "description": "Antwort auf wcs.history.get.",
+      "properties": {
+        "changes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/zero_change" },
+          "maxItems": 50,
+          "description": "Die letzten Änderungen, die neueste zuerst."
+        },
+        "problem": {
+          "type": ["string", "null"],
+          "description": "Warum sich Nullpunkte gerade nicht festhalten oder nicht auf die Platte bringen lassen, etwa weil sie voll ist. Dann fehlt hier vielleicht etwas, oder es fehlt nach dem nächsten Ausschalten."
+        }
+      },
+      "required": ["changes", "problem"],
+      "additionalProperties": false
+    },
+    "origins": {
+      "type": "object",
+      "description": "Alle Nullpunktsysteme, die jemand benutzt.",
+      "properties": {
+        "history_checksum": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 des Verlaufs. Ändert sie sich, ist er neu zu holen (wcs.history.get), auch nach einem Profilwechsel; null, solange es keinen gibt." },
+        "systems": {
+          "type": "array",
+          "description": "Das geltende und jedes, in dem etwas anderes als 0 steht, in ihrer Reihenfolge. Sind es mehrere, muss vor dem Nullen jemand sagen, welches er meint.",
+          "maxItems": 9,
+          "items": {
+            "type": "object",
+            "properties": {
+              "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+              "zero": { "$ref": "#/$defs/zero_values" },
+              "program": {
+                "type": ["string", "null"],
+                "description": "Dieses Programm hat hier zuletzt gefräst, soweit bekannt."
+              }
+            },
+            "required": ["wcs", "zero", "program"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["history_checksum", "systems"],
+      "additionalProperties": false
+    }
+  }
+}

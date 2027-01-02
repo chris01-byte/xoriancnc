@@ -1,0 +1,11 @@
+[  2.90] Not-Aus                set_optional_stop max 21 ms; set_block_delete max 21 ms; feedrate max 30 ms; debug max 102 ms | Meldungen [] | Zustand danach not_aus
+[  5.67] bereit, referenziert
+[  7.31] bereit                 set_optional_stop max 21 ms; set_block_delete max 20 ms; feedrate max 21 ms; debug max 103 ms | Meldungen [] | Zustand danach bereit
+[ 10.11] Programm fährt         set_optional_stop max 21 ms; set_block_delete max 21 ms; feedrate max 21 ms; debug max 102 ms | Meldungen [] | Zustand danach programm
+[ 19.32] M0 wartet              set_optional_stop max 21 ms; set_block_delete max 21 ms; feedrate max 21 ms; debug max 102 ms | Meldungen [] | Zustand danach programm_pausiert
+[ 24.55] M6 wartet              set_optional_stop max 21 ms; set_block_delete max 21 ms; feedrate max 21 ms | Meldungen [] | Zustand danach werkzeugwechsel
+[ 25.36] nach dem Wechsel       set_optional_stop max 21 ms | Meldungen [] | Zustand danach programm
+[ 30.02] Schritt fährt          set_optional_stop max 21 ms; set_block_delete max 21 ms | Meldungen [] | Zustand danach faehrt
+[ 33.08] Referenzfahrt          set_optional_stop max 21 ms; set_block_delete max 21 ms | Meldungen [] | Zustand danach referenzfahrt
+[ 37.66] Programm: {'zustand': 'beendet', 'name': 'a.ngc'}
+[ 38.43] beendet nach 0.8 s, Exit 0

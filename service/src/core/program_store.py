@@ -11,12 +11,18 @@ import os
 import re
 import stat
 import tempfile
+import threading
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-ProgramStoreReason = Literal["invalid_params", "not_found", "internal_error"]
+from core.durable import sync_directory
+from core.stored_text import is_to_write, readable_version_at, require_seen
+from core.unsafe_code import first_unsafe_line
+
+ProgramStoreReason = Literal["invalid_params", "not_found", "program_invalid", "internal_error"]
 
 DEFAULT_PROGRAM_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "programs"
 DEFAULT_MAX_PROGRAM_SIZE_BYTES: Final[int] = 1024 * 1024
@@ -41,8 +47,21 @@ class InvalidProgramNameError(ProgramStoreError):
 class InvalidProgramContentError(ProgramStoreError):
     """Der Programmtext ist nicht UTF-8-kodiert oder zu gross."""
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, version: str | None = None) -> None:
         super().__init__(message, reason="invalid_params")
+        self.version = version
+        """Die Fassung, falls er schon so in der Ablage liegt. Ohne sie ließe er sich nicht einmal
+        löschen."""
+
+
+class UnsafeProgramError(ProgramStoreError):
+    """Der Programmtext schreibt Dateien oder führt Befehle des Rechners aus."""
+
+    def __init__(self, line: int, reason: str) -> None:
+        super().__init__(
+            f"Diese Zeile ist gesperrt. {reason} Gespeichert ist nichts.", reason="program_invalid"
+        )
+        self.line = line
 
 
 class ProgramNotFoundError(ProgramStoreError):
@@ -89,6 +108,7 @@ class ProgramStore:
         configured_root = (root or DEFAULT_PROGRAM_DIRECTORY).expanduser()
         self._root = configured_root.resolve()
         self._max_size_bytes = max_size_bytes
+        self._writing = threading.Lock()
 
     @property
     def root(self) -> Path:
@@ -118,15 +138,29 @@ class ProgramStore:
                 descriptors.append(_descriptor_from_stat(entry.name, entry_stat))
         return sorted(descriptors, key=lambda descriptor: descriptor.name)
 
-    def put(self, name: str, text: str | bytes) -> ProgramDescriptor:
-        """Speichere ``text`` nach UTF-8- und Groessenpruefung atomisch ab."""
+    def put(self, name: str, text: str | bytes, seen: str | None = None) -> ProgramDescriptor:
+        """Speichere ``text`` nach allen Prüfungen atomisch ab. Darf im Thread laufen.
+
+        ``seen`` ist die Fassung, die er ersetzen soll. Ohne sie legt er nur an (ADR-0044).
+        """
         data = self._validated_content(text)
+        # SAFETY: Preview, start and MDI refuse such lines, too. What is never stored cannot find a
+        # way around them one day.
+        unsafe = first_unsafe_line(data.decode("utf-8"))
+        if unsafe is not None:
+            raise UnsafeProgramError(*unsafe)
         root = self._ensure_root()
         target = self._target_for_name(name)
         self._reject_unsafe_existing_target(target)
+        with self._writing:
+            if is_to_write(name, target, data.decode("utf-8"), seen):
+                self._write(root, target, data)
+        return self._describe(target)
 
+    @staticmethod
+    def _write(root: Path, target: Path, data: bytes) -> None:
         file_descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{name}.",
+            prefix=f".{target.name}.",
             suffix=".tmp",
             dir=root,
             text=False,
@@ -139,13 +173,16 @@ class ProgramStore:
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             os.replace(temporary_path, target)
-            _sync_directory(root)
+            with suppress(OSError):
+                sync_directory(root)
         except OSError as error:
             message = "Das Programm konnte nicht sicher gespeichert werden."
             raise ProgramStoreError(message, reason="internal_error") from error
         finally:
             temporary_path.unlink(missing_ok=True)
 
+    @staticmethod
+    def _describe(target: Path) -> ProgramDescriptor:
         try:
             target_stat = target.stat(follow_symlinks=False)
         except FileNotFoundError as error:
@@ -154,7 +191,7 @@ class ProgramStore:
         if not stat.S_ISREG(target_stat.st_mode):
             message = "Das gespeicherte Programm ist keine reguläre Datei."
             raise ProgramStoreError(message, reason="internal_error")
-        return _descriptor_from_stat(name, target_stat)
+        return _descriptor_from_stat(target.name, target_stat)
 
     def read(self, name: str) -> str:
         """Lies einen gespeicherten Programmtext als strikt dekodiertes UTF-8."""
@@ -175,15 +212,15 @@ class ProgramStore:
             raise ProgramStoreError(message, reason="internal_error") from error
         if len(data) > self._max_size_bytes:
             message = "Das gespeicherte Programm überschreitet die erlaubte Größe."
-            raise InvalidProgramContentError(message)
+            raise InvalidProgramContentError(message, readable_version_at(target))
         try:
             decoded = data.decode("utf-8", errors="strict")
         except UnicodeDecodeError as error:
             message = "Das gespeicherte Programm ist nicht gültig als UTF-8 kodiert."
-            raise InvalidProgramContentError(message) from error
+            raise InvalidProgramContentError(message, readable_version_at(target)) from error
         if "\x00" in decoded:
             message = "Das gespeicherte Programm enthält ein Null-Byte."
-            raise InvalidProgramContentError(message)
+            raise InvalidProgramContentError(message, readable_version_at(target))
         return decoded
 
     def path_for(self, name: str) -> Path:
@@ -200,12 +237,17 @@ class ProgramStore:
         self._assert_within_root(target)
         return target
 
-    def delete(self, name: str) -> None:
-        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel."""
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel, und nur in der
+        Fassung, die jemand gesehen hat (ADR-0044).
+        """
         target = self.path_for(name)
         try:
-            target.unlink()
-            _sync_directory(self._root)
+            with self._writing:
+                require_seen(name, target, seen)
+                target.unlink()
+            with suppress(OSError):
+                sync_directory(self._root)
         except FileNotFoundError as error:
             raise ProgramNotFoundError(name) from error
         except OSError as error:
@@ -223,9 +265,14 @@ class ProgramStore:
             raise ProgramStoreError(message, reason="internal_error")
         return self._root
 
-    def _target_for_name(self, name: str) -> Path:
+    @staticmethod
+    def check_name(name: str) -> None:
+        """Lehne einen unzulässigen Programmnamen ab, ob es das Programm gibt oder nicht."""
         if not isinstance(name, str) or not _PROGRAM_NAME_PATTERN.fullmatch(name):
             raise InvalidProgramNameError()
+
+    def _target_for_name(self, name: str) -> Path:
+        self.check_name(name)
         target = self._root / name
         self._assert_within_root(target)
         return target
@@ -303,19 +350,3 @@ def _open_regular_readonly(path: Path) -> int:
     os.close(file_descriptor)
     message = "Der Programmname verweist nicht auf eine reguläre Datei."
     raise InvalidProgramNameError(message)
-
-
-def _sync_directory(directory: Path) -> None:
-    """Bitte den Metadaten-Flush an, ohne nicht portable Dateisysteme zu brechen."""
-    directory_flag = getattr(os, "O_DIRECTORY", 0)
-    try:
-        descriptor = os.open(directory, os.O_RDONLY | directory_flag)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        # Manche Entwicklungs-Dateisysteme erlauben kein fsync auf Verzeichnissen.
-        pass
-    finally:
-        os.close(descriptor)

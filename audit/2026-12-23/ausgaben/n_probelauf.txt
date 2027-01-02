@@ -1,0 +1,7 @@
+machine.enable {}: accepted 
+axis.home {'axis': 'all'}: accepted 
+mdi.execute {'line': 'G0 Z-5'}: accepted 
+program.load {'name': 'test.ngc'}: accepted 
+program.start {'dry_run': True}: accepted 
+  LinuxCNC: Two g codes used from same modal group
+Tiefster Punkt Z=-20.00, programmiert -20.00, Anhebung laut Profil 10.0

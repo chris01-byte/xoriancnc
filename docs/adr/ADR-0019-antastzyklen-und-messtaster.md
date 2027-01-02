@@ -1,6 +1,6 @@
 # ADR-0019: Service-geführte Antastzyklen und getrennte Ergebnisübernahme
 
-**Status:** angenommen
+**Status:** abgelöst durch [ADR-0031](ADR-0031-antasten-mit-absoluten-zielen.md) (2026-12-31)
 
 **Datum:** 2026-07-11
 

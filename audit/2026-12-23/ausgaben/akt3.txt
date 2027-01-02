@@ -1,0 +1,7 @@
+[  1.75] eins 200 {'v': 1, 'name': 'eins', 'status': 'accepted', 'active': True, 'restarted': True, 'rollback': False, 'message': 'Profil wurde aktiviert; LinuxCNC startet mit der neuen Konfiguration neu.'} 1.2 s
+[  3.18] zwei 200 {'v': 1, 'name': 'zwei', 'status': 'accepted', 'active': True, 'restarted': True, 'rollback': False, 'message': 'Profil wurde aktiviert; LinuxCNC startet mit der neuen Konfiguration neu.'} 2.7 s
+[  4.19] milltask-Prozesse: 1 Health 200 aktiv laut Liste: ['zwei']
+[  5.40] einschalten: accepted
+[  6.40] on
+[  6.97] Beenden 0.5660087510000267
+übrig: milltask 0

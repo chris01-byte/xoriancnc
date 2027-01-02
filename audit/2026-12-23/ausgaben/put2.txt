@@ -1,0 +1,17 @@
+[  7.04] läuft: ('running', 'busy', 'Zeile', 4)
+[  7.07] Pause: accepted
+[  8.07] pausiert: ('paused', 'busy', 'Zeile', 4)
+[  8.09] Fortsetzen: accepted
+[  9.09] Anzeige: ('running', 'busy', 'Zeile', 5)
+[  9.36] fährt wirklich: True
+[  9.36] PUT der laufenden Datei: 409 b'{"error": "busy", "reason": "busy", "message": "Das laufende Programm darf nicht gespeichert werden."}'
+[ 10.36]   X 13.5 Y 0.19 Z -5.0 ('running', 'busy', 'Zeile', 6)
+[ 11.36]   X 27.8 Y 0.24 Z -5.0 ('running', 'busy', 'Zeile', 7)
+[ 12.37]   X 10.1 Y 0.3 Z -5.0 ('running', 'busy', 'Zeile', 9)
+[ 13.37]   X 26.2 Y 0.36 Z -5.0 ('running', 'busy', 'Zeile', 10)
+[ 14.37]   X 15.0 Y 0.41 Z -5.0 ('running', 'busy', 'Zeile', 11)
+[ 15.37]   X 21.0 Y 0.47 Z -5.0 ('running', 'busy', 'Zeile', 12)
+[ 16.37]   X 20.2 Y 0.53 Z -5.0 ('running', 'busy', 'Zeile', 13)
+[ 17.37]   X 16.0 Y 0.59 Z -5.0 ('running', 'busy', 'Zeile', 14)
+[ 17.37] []
+[ 17.43] Stopp: accepted

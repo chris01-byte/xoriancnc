@@ -1,0 +1,7 @@
+[  4.91] Kiosk (localhost): {'role': 'operator', 'lan_enabled': True}
+[ 15.67] 120 Versuche in 10.8 s = 11.1/s -> alle 10000 vierstelligen PINs in höchstens 15 min; Treffer: ('7319', 'operator', 9.114132107999922)
+[ 15.67] Reaktionszeit des Kiosks währenddessen: Mittel 130 ms, Maximum 1017 ms
+[ 15.72] Rolle observer mit derselben PIN: accepted observer
+[ 15.72] Beobachter sendet program.stop: rejected forbidden
+[ 15.76] Beobachter meldet sich mit derselben PIN als operator an: accepted operator
+[ 15.77] HTTP aus dem LAN ohne Token: programs 403 profiles 403 health 200 | mit Beobachter-Token (jetzt operator): programs 200

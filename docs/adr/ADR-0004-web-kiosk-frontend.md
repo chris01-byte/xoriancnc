@@ -1,6 +1,6 @@
 # ADR-0004: Web-Frontend im Kiosk-Modus, Hybrid-Bedienung
 
-- Status: angenommen
+- Status: angenommen, die Regel zu den Tastenkürzeln geändert durch ADR-0035
 - Datum: 2026-07-10
 
 ## Kontext
@@ -23,7 +23,9 @@ vorhandene Three.js-Erfahrung. QML böte hier keinen relevanten Vorteil.
 
 - Interaktive Elemente mindestens fingertauglich (~12 mm / 48 px).
 - Keine Funktion nur per Hover erreichbar.
-- Jede Aktion zusätzlich per Tastenkürzel; Kürzel zentral dokumentiert.
+- Tastenkürzel gibt es für „Stopp" und die Ansichten, nicht für Bewegungen und Bestätigungen; sie
+  sind zentral dokumentiert (ADR-0035). Tasten, die etwas bewegen, wirken nur, wenn jemand sie
+  eigens eingeschaltet hat (ADR-0034). Ursprünglich verlangte diese Regel ein Kürzel je Aktion.
 - Handrad/Pendant läuft über HAL am UI vorbei; die UI spiegelt nur den
   Zustand. Not-Aus ist Hardware, wird nur angezeigt, nie ausgelöst.
 - UI-Texte deutsch, zentral in `ui/src/i18n/de.ts` (AGENTS.md §4).

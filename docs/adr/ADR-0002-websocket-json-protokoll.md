@@ -1,6 +1,6 @@
 # ADR-0002: WebSocket/JSON als Protokoll zwischen UI und Service
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR-0034 (lesbare Felder, Warteschlangen, Alter der Werte)
 - Datum: 2026-07-10
 
 ## Kontext
@@ -24,8 +24,8 @@ Vier Nachrichtenkategorien, jede Nachricht trägt `v` (Protokollversion):
 2. **Kommandos** (UI→Service, Request/Response): jede Anfrage trägt eine
    `id`; Antwort ist `accepted` oder `rejected` mit maschinenlesbarem
    Grund. Validierung gegen die Zustandsmaschine erfolgt im Service.
-3. **Ereignisse** (Service→UI, asynchron, quittierbar): Fehler,
-   Werkzeugwechsel-Aufforderung, Antast-Ergebnis, Programmende.
+3. **Ereignisse** (Service→UI, asynchron): Fehler, Antast-Ergebnis, Programmende.
+   Worauf die Maschine wartet, steht seit ADR-0034 im Status.
 4. **Dateien/Geometrie** (HTTP): Programm-Upload/-Download,
    Vorschau-Geometrie.
 

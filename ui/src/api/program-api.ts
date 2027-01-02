@@ -1,4 +1,7 @@
 import { de } from '../i18n/de';
+import { answered as waitFor } from './answered';
+import { wcsValues, type Wcs } from './protocol';
+import { onlyThisVersion, versionOf, type StoredText } from './stored-text';
 
 /**
  * HTTP-Client für die Programmablage und die serverseitig berechnete
@@ -36,36 +39,58 @@ export interface ProgramPreview {
     path_count: number;
   };
   tools: Array<{ tool: number; first_line: number }>;
+  first_cut: FirstCut | null;
   paths: PreviewPath[];
+}
+
+/** Hier schneidet ein Programm zum ersten Mal, so wie die Stelle in ihm steht. */
+export interface FirstCut {
+  line: number;
+  wcs: Wcs;
+  x_mm: number;
+  y_mm: number;
 }
 
 export interface ProgramApi {
   list(signal?: AbortSignal): Promise<ProgramDescriptor[]>;
-  upload(name: string, content: string, signal?: AbortSignal): Promise<ProgramDescriptor>;
-  read(name: string, signal?: AbortSignal): Promise<string>;
-  remove(name: string, signal?: AbortSignal): Promise<void>;
-  preview(
-    name: string,
-    options?: { dryRun?: boolean; maxDeviationMm?: number; signal?: AbortSignal },
-  ): Promise<ProgramPreview>;
+  /**
+   * Speichert einen Text und nennt seine neue Fassung. `seen` ist die, die er ersetzen soll. Mit
+   * `null` legt er nur an.
+   */
+  save(name: string, content: string, seen: string | null): Promise<string | null>;
+  read(name: string, signal?: AbortSignal): Promise<StoredText>;
+  /** Löscht genau die Fassung `seen`, mit `null` das, was auch immer dort steht. */
+  remove(name: string, seen: string | null): Promise<void>;
+  /**
+   * Lässt einen Entwurf vom Interpreter lesen, ohne ihn zu speichern, und nennt seinen ersten
+   * Schnitt. Fehler nennen die Zeile.
+   */
+  checkDraft(name: string, content: string): Promise<FirstCut | null>;
+  /** Text der Laufkopie, auch wenn das Original inzwischen anders aussieht oder fehlt. */
+  readLoaded(signal?: AbortSignal): Promise<string>;
+  loadedPreview(signal?: AbortSignal): Promise<ProgramPreview>;
 }
 
 export class ProgramApiError extends Error {
   public readonly reason: string;
   public readonly line: number | null;
   public readonly status: number;
+  /** Die Fassung, die jetzt dort steht, falls der Service sie nennt. */
+  public readonly version: string | null;
 
   public constructor(options: {
     message: string;
     reason: string;
     line?: number | null;
     status: number;
+    version?: string | null;
   }) {
     super(options.message);
     this.name = 'ProgramApiError';
     this.reason = options.reason;
     this.line = options.line ?? null;
     this.status = options.status;
+    this.version = options.version ?? null;
   }
 }
 
@@ -75,74 +100,81 @@ export interface CreateProgramApiOptions {
   accessToken?: () => string | null;
 }
 
+const plainText = { 'content-type': 'text/plain; charset=utf-8' };
+
 /** Erzeugt einen Client für `/api/v1` auf dem Machine-Service. */
 export function createProgramApi(options: CreateProgramApiOptions = {}): ProgramApi {
   const baseUrl = (options.baseUrl ?? serviceHttpBaseUrl()).replace(/\/$/, '');
   const fetchFn = options.fetchFn ?? fetch;
   const accessToken = options.accessToken;
   const programsUrl = `${baseUrl}/api/v1/programs`;
+  const loadedUrl = `${baseUrl}/api/v1/loaded-program`;
 
   return {
-    async list(signal) {
-      const response = await request(fetchFn, programsUrl, withAccess({ signal }, accessToken));
-      const document = await jsonDocument(response);
-      if (!isProgramList(document)) {
-        throw invalidResponse(response.status);
-      }
-      return document.programs;
-    },
-    async upload(name, content, signal) {
+    list: (given) =>
+      answered(async (signal) => {
+        const response = await request(fetchFn, programsUrl, withAccess({ signal }, accessToken));
+        const document = await jsonDocument(response);
+        if (!isProgramList(document)) {
+          throw invalidResponse(response.status);
+        }
+        return document.programs;
+      }, given),
+    save: (name, content, seen) =>
+      answered(async (signal) => {
+        const headers = { ...plainText, ...onlyThisVersion(seen) };
+        const response = await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ method: 'PUT', headers, body: content, signal }, accessToken),
+        );
+        const document = await jsonDocument(response);
+        if (!isProgramUpload(document)) {
+          throw invalidResponse(response.status);
+        }
+        return versionOf(response);
+      }),
+    read: (name, given) =>
+      answered(async (signal) => {
+        const response = await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ signal }, accessToken),
+        );
+        return { text: await response.text(), version: versionOf(response) };
+      }, given),
+    remove: (name, seen) =>
+      answered(async (signal) => {
+        await request(
+          fetchFn,
+          programUrl(programsUrl, name),
+          withAccess({ method: 'DELETE', headers: onlyThisVersion(seen), signal }, accessToken),
+        );
+      }),
+    // Wie lange der Interpreter für ein großes Programm braucht, weiß vorher niemand.
+    async checkDraft(name, content) {
       const response = await request(
         fetchFn,
-        programUrl(programsUrl, name),
-        withAccess(
-          {
-            method: 'PUT',
-            headers: { 'content-type': 'text/plain; charset=utf-8' },
-            body: content,
-            signal,
-          },
-          accessToken,
-        ),
+        // Die Bahn selbst braucht der Editor nicht, und sie kann sehr groß sein.
+        `${programUrl(programsUrl, name)}/preview?paths=false`,
+        withAccess({ method: 'POST', headers: plainText, body: content }, accessToken),
       );
       const document = await jsonDocument(response);
-      if (!isProgramUpload(document)) {
+      if (!isProgramPreview(document)) {
         throw invalidResponse(response.status);
       }
-      return document.program;
+      return document.first_cut;
     },
-    async read(name, signal) {
+    readLoaded: (given) =>
+      answered(async (signal) => {
+        const response = await request(fetchFn, loadedUrl, withAccess({ signal }, accessToken));
+        return response.text();
+      }, given),
+    async loadedPreview(signal) {
       const response = await request(
         fetchFn,
-        programUrl(programsUrl, name),
+        `${loadedUrl}/preview`,
         withAccess({ signal }, accessToken),
-      );
-      return response.text();
-    },
-    async remove(name, signal) {
-      await request(
-        fetchFn,
-        programUrl(programsUrl, name),
-        withAccess({ method: 'DELETE', signal }, accessToken),
-      );
-    },
-    async preview(name, previewOptions = {}) {
-      const url = new URL(`${programUrl(programsUrl, name)}/preview`, window.location.origin);
-      if (previewOptions.maxDeviationMm !== undefined) {
-        url.searchParams.set('max_deviation_mm', String(previewOptions.maxDeviationMm));
-      }
-      if (previewOptions.dryRun === true) {
-        url.searchParams.set('dry_run', 'true');
-      }
-      const response = await request(
-        fetchFn,
-        relativeOrAbsoluteUrl(url, programsUrl),
-        withAccess(
-          {
-            signal: previewOptions.signal,
-          },
-          accessToken,
-        ),
       );
       const document = await jsonDocument(response);
       if (!isProgramPreview(document)) {
@@ -155,19 +187,11 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
 
 /** Ermittelt die Basisadresse, ohne die Serviceadresse in Komponenten zu verteilen. */
 export function serviceHttpBaseUrl(): string {
-  const configuredUrl = import.meta.env.VITE_SERVICE_HTTP_URL;
-  if (typeof configuredUrl === 'string' && configuredUrl.length > 0) {
-    return configuredUrl;
-  }
   return window.location.origin;
 }
 
 function programUrl(programsUrl: string, name: string): string {
   return `${programsUrl}/${encodeURIComponent(name)}`;
-}
-
-function relativeOrAbsoluteUrl(url: URL, programsUrl: string): string {
-  return programsUrl.startsWith('/') ? `${url.pathname}${url.search}` : url.toString();
 }
 
 function withAccess(
@@ -178,6 +202,15 @@ function withAccess(
   return token === null || token === undefined
     ? init
     : { ...init, headers: { ...init.headers, 'X-Xorian-Access': token } };
+}
+
+/** Wartet nicht ewig auf die Antwort. Sonst bliebe etwa „Speichern“ grau, und niemand erführe, warum. */
+function answered<Answer>(
+  ask: (signal: AbortSignal) => Promise<Answer>,
+  given?: AbortSignal,
+): Promise<Answer> {
+  const [message, reason] = [de.localErrors.unanswered, 'internal_error'];
+  return waitFor(ask, () => new ProgramApiError({ message, reason, status: 0 }), given);
 }
 
 async function request(fetchFn: typeof fetch, url: string, init: RequestInit): Promise<Response> {
@@ -209,6 +242,7 @@ async function responseError(response: Response): Promise<ProgramApiError> {
         reason: document.reason,
         line: document.line,
         status: response.status,
+        version: versionOf(response),
       });
     }
   } catch {
@@ -258,6 +292,7 @@ function isProgramPreview(value: unknown): value is ProgramPreview {
     !isPreviewStats(value.stats) ||
     !Array.isArray(value.tools) ||
     !value.tools.every(isPreviewTool) ||
+    !(value.first_cut === null || isFirstCut(value.first_cut)) ||
     !Array.isArray(value.paths) ||
     !value.paths.every(isPreviewPath)
   ) {
@@ -289,6 +324,17 @@ function isPreviewStats(value: unknown): value is ProgramPreview['stats'] {
     (value.estimated_seconds === undefined ||
       value.estimated_seconds === null ||
       isFiniteNumber(value.estimated_seconds))
+  );
+}
+
+function isFirstCut(value: unknown): value is FirstCut {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.line) &&
+    (value.line as number) >= 1 &&
+    wcsValues.includes(value.wcs as Wcs) &&
+    isFiniteNumber(value.x_mm) &&
+    isFiniteNumber(value.y_mm)
   );
 }
 

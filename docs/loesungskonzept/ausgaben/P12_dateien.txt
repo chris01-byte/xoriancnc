@@ -1,0 +1,12 @@
+[  3.65] bereit, referenziert
+[  4.15] LOGOPEN                Datei geschrieben: True
+[  4.61] LOGAPPEND              Datei geschrieben: True
+[  4.95] PROBEOPEN              Datei geschrieben: True
+[  5.46] klein geschrieben      Datei geschrieben: True
+[  5.97] mit Leerzeichen        Datei geschrieben: False
+[  6.50] gesperrt geschrieben   Datei geschrieben: False
+[  6.98] Semikolon              Datei geschrieben: False
+[  7.23] PYRUN/py               Datei geschrieben: False
+[  7.35] DEBUG                  Datei geschrieben: False
+[  9.07] LOGOPEN im Programm   Datei geschrieben: True
+[  9.74] beendet nach 0.7 s, Exit 0

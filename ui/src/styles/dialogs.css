@@ -1,0 +1,595 @@
+/* Dialoge. Sie liegen unter der Kopfzeile, Zustand und „Stopp“ bleiben zu sehen, daneben auch die
+   Istwerte. */
+.dialog-layer {
+  /* SAFETY: Eine Ebene je Dialog. Sonst scheinen die Tasten des unteren durch den oberen, und wer auf
+     eine davon drückt, trifft nichts. */
+  isolation: isolate;
+  display: grid;
+  /* So hoch wie der Platz, nicht wie der Inhalt. Sonst lägen die Knöpfe unter dem Rand. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  min-height: 0;
+  padding: 16px 16px 16px calc(var(--side-width) + 16px);
+  background: var(--color-shade);
+}
+
+.dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(680px, 100%);
+  max-height: 100%;
+  border: 3px solid var(--color-title);
+  background: var(--color-pane);
+}
+
+.dialog__title {
+  overflow: hidden;
+  padding: 7px 16px;
+  background: var(--color-title);
+  color: var(--color-title-text);
+  font-size: var(--text-key);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dialog[data-tone='action'] {
+  border-color: var(--color-action);
+}
+
+.dialog[data-tone='action'] .dialog__title {
+  background: var(--color-action);
+  color: var(--color-state-text);
+}
+
+.dialog__body {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 16px 18px 0;
+  overflow: auto;
+  /* So hoch sind die Knöpfe unten mit dem gelben Pfeil darüber. Sonst liegt darunter, was die
+     Tabulatortaste erreicht oder was gerade dazukam. */
+  scroll-padding-bottom: 114px;
+  overscroll-behavior: contain;
+  container-type: scroll-state;
+  outline: none;
+}
+
+/* Die Knöpfe bleiben zu sehen, auch wenn der Text darüber rollt. */
+.dialog__actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  padding: 4px 0 18px;
+  background: var(--color-pane);
+}
+
+.dialog__actions .touch-button {
+  min-height: 64px;
+}
+
+/* Mit einem Satz darüber, der immer zu lesen ist. */
+.dialog__actions--told {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dialog__actions--told > .note {
+  grid-column: 1 / -1;
+}
+
+/* SAFETY: Two directions of one axis never touch each other. Whoever slips takes the wrong one. */
+.leave-limit__ways {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 24px;
+  margin-top: 10px;
+}
+
+/* SAFETY: A yellow bar with an arrow, as long as there is more to read below. Otherwise somebody
+   starts a program without having seen half of the check. */
+.dialog__actions::before,
+.dialog__actions::after {
+  position: absolute;
+  bottom: 100%;
+  opacity: 0;
+  pointer-events: none;
+  content: '';
+}
+
+.dialog__actions::before {
+  inset-inline: 0;
+  height: 22px;
+  background: var(--color-caution);
+}
+
+.dialog__actions::after {
+  left: calc(50% - 12px);
+  width: 24px;
+  height: 12px;
+  margin-bottom: 5px;
+  background: var(--color-caution-text);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+@container scroll-state(scrollable: bottom) {
+  .dialog__actions::before,
+  .dialog__actions::after {
+    opacity: 1;
+  }
+}
+
+.dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+.homing-steps {
+  display: grid;
+  gap: 4px;
+  counter-reset: step;
+  font-size: var(--text-key);
+}
+
+.homing-steps li {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  min-height: 40px;
+  background: var(--color-field);
+  counter-increment: step;
+}
+
+.homing-steps li::before {
+  font-weight: 700;
+  text-align: center;
+  content: counter(step) '.';
+}
+
+/* Startprüfung */
+.start-dialog {
+  width: min(820px, 100%);
+}
+
+.start-dialog .note label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 8px 0;
+}
+
+/* Jede Frage ist einzeln zu lesen und zu beantworten. */
+.start-dialog .note label + label {
+  border-top: 2px solid var(--color-caution);
+}
+
+.other-parts small {
+  display: block;
+  font-size: var(--text-small);
+}
+
+/* Groß und grün ist nur, was etwas in Gang setzt. Hier fährt nichts. */
+.other-parts__gone.hold-button.touch-button {
+  min-height: 60px;
+  margin-top: 8px;
+  border: 1px solid var(--color-line);
+  background: var(--color-key);
+  color: var(--color-key-text);
+  font-size: var(--text-key);
+  font-weight: 600;
+}
+
+.other-parts__gone.hold-button.touch-button:disabled {
+  background: var(--color-key-off);
+  color: var(--color-key-off-text);
+}
+
+.other-parts__gone .hold-button__fill {
+  background: var(--color-running-soft);
+}
+
+.approach p {
+  margin-top: 8px;
+}
+
+.ranges {
+  width: 100%;
+  background: var(--color-field);
+}
+
+.ranges caption {
+  padding-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-align: left;
+}
+
+.ranges small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.ranges :is(th, td) {
+  padding: 5px 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+/* Verlauf der Nullpunkte: links, was geschah, rechts die Taste dazu. */
+.origins__history {
+  background: var(--color-field);
+}
+
+.origins__history li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--touch);
+  padding: 6px 6px 6px 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+.origins__history small {
+  display: block;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.origins__history .touch-button {
+  flex: none;
+}
+
+.facts {
+  display: grid;
+  gap: 1px;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--color-field);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+/* Antasten. Links die Skizze, rechts, was zu tun ist. Wo jemand wählt, wohin es geht, liegen die
+   Skizzen auf den Tasten. */
+.dialog.probing {
+  width: min(760px, 100%);
+}
+
+/* Ein Schritt eines Dialogs. Gesperrt ist er nur, bis ein Druck ihm gelten kann. */
+.step {
+  display: contents;
+}
+
+.probing__kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 6px;
+}
+
+.probing__description {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+/* Ohne Tasten darunter, solange die Achsen fahren. */
+.probing__description:last-child {
+  padding-bottom: 18px;
+}
+
+.probing__text {
+  display: grid;
+  gap: 12px;
+}
+
+.sketch-key {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  width: 100%;
+  padding: 4px 0;
+}
+
+.sketch-key .sketch {
+  width: min(104px, 100%);
+}
+
+/* SAFETY: What somebody has to answer belongs above the lower edge. On a low screen the distance to
+   the corner and the tick for the tooth were hidden below it. */
+@media (max-height: 860px) and (min-width: 700px) {
+  .sketch-key .sketch {
+    width: min(80px, 100%);
+  }
+}
+
+@media (max-height: 700px) and (min-width: 700px) {
+  .sketch-key {
+    gap: 2px;
+    padding: 0;
+  }
+
+  .sketch-key .sketch {
+    width: min(68px, 100%);
+  }
+
+  .probing .dialog__body {
+    gap: 8px;
+  }
+}
+
+.sketch {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--color-line);
+  background: var(--color-field);
+}
+
+.sketch :is(path, circle) {
+  vector-effect: non-scaling-stroke;
+}
+
+.sketch :is(.sketch__part, .sketch__table, .sketch__spindle, .sketch__plate) {
+  fill: var(--color-key-edge);
+  stroke: var(--color-text);
+  stroke-width: 1.5;
+}
+
+.sketch .sketch__table {
+  fill: var(--color-key);
+}
+
+.sketch :is(.sketch__tool, .sketch__body) {
+  fill: var(--color-key-off-text);
+  stroke: var(--color-text);
+  stroke-width: 1.5;
+}
+
+.sketch .sketch__stylus {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 2;
+}
+
+.sketch :is(.sketch__probe, .sketch__chosen) {
+  fill: var(--color-preview-active);
+  stroke: var(--color-text);
+  stroke-width: 1;
+}
+
+.sketch .sketch__contact {
+  fill: none;
+  stroke: var(--color-preview-active);
+  stroke-dasharray: 3 2;
+  stroke-width: 1.5;
+}
+
+.sketch :is(.sketch__way, .sketch__around) {
+  fill: none;
+  stroke: var(--color-action);
+  stroke-width: 3;
+}
+
+.sketch .sketch__around {
+  stroke-dasharray: 5 3;
+  stroke-width: 2;
+}
+
+.sketch .sketch__tip {
+  fill: var(--color-action);
+}
+
+/* Werkzeugwechsel. Der Knopf liegt immer an derselben Stelle, wie lang der Text auch ist: Der
+   nächste Wechsel kann sofort folgen. */
+.dialog.tool-change {
+  height: min(540px, 100%);
+}
+
+.tool-change .dialog__body {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  align-content: stretch;
+}
+
+.tool-change .dialog__body:has(> .note:first-child) {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.tool-change__task {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  font-size: var(--text-large);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.tool-change__task strong {
+  font-size: 84px;
+  font-weight: 700;
+  line-height: 0.9;
+}
+
+.tool-change__task small {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-key);
+}
+
+.tool-change .note {
+  font-size: var(--text-key);
+  font-weight: 600;
+}
+
+.tool-change__confirm {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-rows: auto 96px auto;
+  gap: 8px;
+  align-self: end;
+  padding-bottom: 14px;
+  background: var(--color-pane);
+}
+
+.tool-change__confirmed {
+  display: grid;
+  place-content: center;
+  background: var(--color-danger);
+  color: var(--color-state-text);
+  font-size: var(--text-large);
+  font-weight: 700;
+}
+
+/* Meldungsliste */
+.message-list {
+  width: min(980px, 100%);
+}
+
+.message-list__items {
+  display: grid;
+  gap: 1px;
+}
+
+.message-list__items li {
+  display: grid;
+  grid-template-columns: 150px 170px minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 8px 12px;
+  border-left: 6px solid var(--color-line);
+  background: var(--color-field);
+}
+
+.message-list__items time {
+  color: var(--color-text-muted);
+}
+
+.message-list__items strong {
+  font-weight: 600;
+}
+
+.message-list__items small {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.message-list__items em {
+  grid-column: 1 / -1;
+  color: var(--color-text-muted);
+  font-style: normal;
+}
+
+:is(.message-list__items, .log__entries) li[data-severity='warning'] {
+  border-color: var(--color-caution);
+}
+
+:is(.message-list__items, .log__entries) li[data-severity='error'] {
+  border-color: var(--color-danger);
+}
+
+/* Anmeldung */
+.login {
+  display: grid;
+  gap: 14px;
+  /* Ist sie höher als der Platz, rollt sie, und nichts davon liegt über dem Rand. */
+  align-content: safe center;
+  justify-content: center;
+  grid-template-columns: min(480px, 100%);
+  padding: 16px;
+}
+
+/* Hier rollt die ganze Anmeldung. Rollte er für sich, schöbe das Raster ihn zusammen. */
+.login > .stop-notice {
+  grid-area: auto;
+  min-height: auto;
+  max-height: none;
+  margin: 0;
+  overflow: visible;
+}
+
+@media (max-height: 700px) {
+  .login {
+    grid-template-columns: min(760px, 100%);
+    gap: 10px;
+  }
+}
+
+.login__secret {
+  -webkit-text-security: disc;
+}
+
+.login h1 {
+  font-size: var(--text-large);
+  font-weight: 700;
+}
+
+/* Was auf einem USB-Stick liegt, als Liste zum Antippen. */
+.stick-dialog h3 {
+  margin-bottom: 4px;
+  font-size: var(--text-key);
+}
+
+.stick-dialog__files {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.stick-dialog__files .touch-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+}
+
+.stick-dialog__files span {
+  overflow-wrap: anywhere;
+}
+
+.stick-dialog__files small {
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+/* Was sich beim Zurückspielen ändert. */
+.backup-plan {
+  display: grid;
+  gap: 10px;
+}
+
+.backup-plan dl {
+  display: grid;
+  gap: 8px;
+}
+
+.backup-plan dt {
+  font-weight: 700;
+}
+
+.backup-plan dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-plan dd[data-kind='gone'] {
+  font-weight: 600;
+}

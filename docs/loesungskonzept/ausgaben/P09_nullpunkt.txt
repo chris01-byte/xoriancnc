@@ -1,0 +1,9 @@
+[  4.30] bereit, referenziert
+[  4.47] G54-Z laut Datei direkt nach dem Setzen (und Rückkehr auf Manuell): -20.0 (wirklich -20)
+[  4.67] G10 L20 P1 X0 + G4 P0: 205 ms, Datei: G54-Z -20.0, G55-Z 0.0, G59.3 [0.0, 0.0, 0.0]
+[  4.89] G10 L20 P2 Z0 + G4 P0: 215 ms, Datei: G54-Z -20.0, G55-Z -20.0, G59.3 [0.0, 0.0, 0.0]
+[  5.09] G10 L2 P9 X7 Y8 Z9 + G4 P0: 203 ms, Datei: G54-Z -20.0, G55-Z -20.0, G59.3 [7.0, 8.0, 9.0]
+[  0.96] nach kill -9 und Neustart, Datei: G54-Z -20.0 G55-Z -20.0 G59.3-Z 9.0
+[  3.06] bereit, referenziert
+[  3.06] LinuxCNC benutzt G54: [0.0, 0.0, -20.0]
+[  3.68] beendet nach 0.6 s, Exit 0

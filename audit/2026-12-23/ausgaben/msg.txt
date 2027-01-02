@@ -1,0 +1,12 @@
+[  0.00] bereit (referenziert)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  0.51]    Anzeige: paused kein Probelauf X=0.7
+[  1.62]    LinuxCNC Bitte Spannung pruefen
+[  3.74]    Anzeige: loaded kein Probelauf X=60.0
+[  5.90] program.start {'dry_run': True} -> rejected wrong_mode (0 ms)
+[  6.00]    Anzeige: loaded kein Probelauf X=60.0
+[ 11.04] --- M0 (programmierter Halt)
+[ 11.38] program.start {'dry_run': False} -> rejected wrong_mode (0 ms)
+[ 13.88] bei M0 Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X60.000 Y0.000 Z-5.000
+[ 13.89] program.resume {} -> rejected wrong_program_state (0 ms)
+[ 16.39] nach Fortsetzen Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X60.000 Y0.000 Z-5.000

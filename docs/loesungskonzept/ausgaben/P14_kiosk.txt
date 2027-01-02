@@ -1,0 +1,8 @@
+Ubuntu 26.04, cage 0.2.1 (ohne Grafikkarte), Kioskfenster kiosk.py, heutige Oberfläche vom laufenden Dienst.
+Der Test ruft nach dem Laden absichtlich http://example.com/ auf und versucht, ein neues Fenster zu öffnen.
+
+geladen
+abgewiesen: http://example.com/
+
+Früherer Versuch mit showFullScreen():
+cage: types/xdg_shell/wlr_xdg_surface.c:168: wlr_xdg_surface_schedule_configure: Assertion `surface->initialized' failed.

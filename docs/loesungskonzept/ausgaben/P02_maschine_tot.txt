@@ -1,0 +1,5 @@
+[  3.77] bereit, referenziert
+[  3.99] start  -> ok (0.1 ms)
+[  6.20] läuft: programm Spindelausgang True X 38.4
+[  6.30] Maschinenprozess mit kill -9 beendet: LinuxCNC hat nach 0.10 s den Echtzeitteil entladen, bis dahin 1.1 mm (an der Karte schaltet dann deren eigener Watchdog ab)
+[  6.62] LinuxCNC räumt selbst auf: Exit 137 übrig []

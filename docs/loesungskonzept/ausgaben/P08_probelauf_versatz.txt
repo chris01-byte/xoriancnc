@@ -1,0 +1,5 @@
+[  4.72] bereit, referenziert
+[  7.52] Versatz 9.999999999762236
+[ 14.96] Versatz +10 mm, einfach: tiefster Punkt -30.0 (Programm: -40), Ende beendet, Zustand bereit []
+[ 29.10] Versatz +10 mm, G53 Z0: tiefster Punkt -50.0 (Programm: -60), Ende beendet, Zustand bereit []
+[ 29.87] beendet nach 0.8 s, Exit 0

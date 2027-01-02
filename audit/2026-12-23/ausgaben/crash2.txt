@@ -1,0 +1,11 @@
+[  0.00] bereit (referenziert)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  2.42] milltask getötet bei X = 39.48335
+[  3.43] Anzeige: X=39.4, on, linuxcnc=connected | tatsächlich (HAL): X=59.6
+[  5.44] Anzeige: X=39.4, on, linuxcnc=connected | tatsächlich (HAL): X=99.7
+[ 10.44] program.stop {} -> accepted  (5009 ms)
+[ 10.65] tatsächlich nach Stopp: X = 204.0034
+[ 12.66] tatsächlich 2 s später: X = 244.1234 amp-enable: TRUE
+[ 27.68] machine.disable {} -> accepted  (15022 ms)
+[ 28.19] nach Ausschalten: X = 47.29335 amp-enable: TRUE
+[ 30.19] 2 s später: X = 7.11335

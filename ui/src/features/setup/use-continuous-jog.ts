@@ -10,20 +10,16 @@ export type CommandSender = (
   params: CommandParams,
 ) => Promise<CommandResponse>;
 
-interface ActiveJog {
-  timer: ReturnType<typeof setInterval> | null;
-}
-
 export interface JogPointerHandlers {
   onLostPointerCapture: PointerEventHandler<HTMLButtonElement>;
-  onPointerCancel: PointerEventHandler<HTMLButtonElement>;
   onPointerDown: PointerEventHandler<HTMLButtonElement>;
   onPointerLeave: PointerEventHandler<HTMLButtonElement>;
-  onPointerUp: PointerEventHandler<HTMLButtonElement>;
 }
 
 export interface ContinuousJogController {
   isActive: (axis: Axis) => boolean;
+  /** Ob gerade irgendeine Achse so fährt. */
+  isAnyActive: boolean;
   pointerHandlers: (
     axis: Axis,
     direction: JogDirection,
@@ -33,37 +29,47 @@ export interface ContinuousJogController {
   stop: (axis: Axis) => void;
 }
 
+// Die Frist im Maschinenprozess beträgt 0,5 s. Zwei Erneuerungen dürfen also ausbleiben.
+const renewalIntervalMs = 150;
+const primaryButton = 1;
+
 /**
- * Ergänzt die Service-Totmann-Sicherung um einen lokalen Halte- und Stop-Pfad.
- * Ein aktiver Jog wird in kurzen Abständen erneuert, aber nie nach einem
- * Verbindungswechsel automatisch wieder aufgenommen.
+ * Bedienseite des Totmanns: Solange der Knopf gehalten wird, erneuert die Oberfläche den Jog.
+ * Schweigt sie, hält der Maschinenprozess die Achse an. Danach fährt nichts weiter, bis jemand
+ * neu drückt.
  */
-export function useContinuousJog(
-  sendCommand: CommandSender,
-  renewalIntervalMs = 250,
-): ContinuousJogController {
-  const activeJogs = useRef(new Map<Axis, ActiveJog>());
+export function useContinuousJog(sendCommand: CommandSender): ContinuousJogController {
+  const activeJogs = useRef(new Map<Axis, ReturnType<typeof setInterval>>());
+  const heldPointers = useRef(new Map<number, Axis>());
   const [activeAxes, setActiveAxes] = useState<ReadonlySet<Axis>>(() => new Set());
 
   const publishActiveAxes = useCallback(() => {
     setActiveAxes(new Set(activeJogs.current.keys()));
   }, []);
 
-  const stop = useCallback(
-    (axis: Axis) => {
-      const activeJog = activeJogs.current.get(axis);
-      if (activeJog === undefined) {
-        return;
+  /** Beende die Erneuerung. Meldet, ob die Achse bis eben gejoggt hat. */
+  const release = useCallback(
+    (axis: Axis): boolean => {
+      const timer = activeJogs.current.get(axis);
+      if (timer === undefined) {
+        return false;
       }
       activeJogs.current.delete(axis);
-      if (activeJog.timer !== null) {
-        clearInterval(activeJog.timer);
-      }
+      clearInterval(timer);
       publishActiveAxes();
-      // SAFETY: Clear renewal before the stop command so no later tick can prolong this jog.
-      void sendCommand('jog.stop', { axis }).catch(() => undefined);
+      return true;
     },
-    [publishActiveAxes, sendCommand],
+    [publishActiveAxes],
+  );
+
+  const stop = useCallback(
+    (axis: Axis) => {
+      // SAFETY: Clear renewal before the stop command so no later tick can prolong this jog.
+      if (release(axis)) {
+        void sendCommand('jog.stop', { axis }).catch(() => undefined);
+      }
+    },
+    [release, sendCommand],
   );
 
   const start = useCallback(
@@ -72,26 +78,27 @@ export function useContinuousJog(
         return;
       }
 
-      const params = { axis, direction, velocity_mm_min: velocityMmMin };
-      activeJogs.current.set(axis, { timer: null });
-      publishActiveAxes();
-
-      const renew = () => {
-        void sendCommand('jog.start', params)
+      const send = (action: 'jog.start' | 'jog.renew', params: CommandParams) => {
+        void sendCommand(action, params)
           .then((response) => {
-            if (response.status === 'rejected') {
+            if (response.status !== 'rejected') {
+              return;
+            }
+            if (response.reason === 'jog_ended') {
+              // Die Achse steht schon. SAFETY: Only a new press may start her again.
+              release(axis);
+            } else {
               stop(axis);
             }
           })
           .catch(() => stop(axis));
       };
-      renew();
-      const activeJog = activeJogs.current.get(axis);
-      if (activeJog !== undefined) {
-        activeJog.timer = setInterval(renew, renewalIntervalMs);
-      }
+      const timer = setInterval(() => send('jog.renew', { axis }), renewalIntervalMs);
+      activeJogs.current.set(axis, timer);
+      publishActiveAxes();
+      send('jog.start', { axis, direction, velocity_mm_min: velocityMmMin });
     },
-    [publishActiveAxes, renewalIntervalMs, sendCommand, stop],
+    [publishActiveAxes, release, sendCommand, stop],
   );
 
   const stopAll = useCallback(() => {
@@ -107,51 +114,67 @@ export function useContinuousJog(
       }
     };
 
+    // SAFETY: An open context menu swallows the release of the button or key. The axis would go on
+    // to the end of its travel with nothing pressed.
+    const stopBeforeMenu = (event: MouseEvent) => {
+      if (activeJogs.current.size === 0) {
+        return;
+      }
+      event.preventDefault();
+      // Langes Halten auf dem Touchscreen meldet dasselbe Ereignis, und dort ist es gewollt.
+      if ((event as Partial<PointerEvent>).pointerType !== 'touch') {
+        stopAll();
+      }
+    };
+
+    // SAFETY: Letting go stops the axis, whatever has become of the key under the finger by now. In
+    // the trial it had turned into „1 mm“ and no longer knew of any release.
+    const letGo = ({ buttons, pointerId, type }: PointerEvent) => {
+      const axis = heldPointers.current.get(pointerId);
+      // SAFETY: While another mouse button is held, letting go of this one reports only a move.
+      if (axis === undefined || (type === 'pointermove' && (buttons & primaryButton) !== 0)) return;
+      heldPointers.current.delete(pointerId);
+      stop(axis);
+    };
+    const endings = ['pointerup', 'pointercancel', 'pointermove'] as const;
+
+    for (const name of endings) window.addEventListener(name, letGo, true);
     window.addEventListener('blur', stopAll);
     window.addEventListener('pagehide', stopAll);
+    window.addEventListener('contextmenu', stopBeforeMenu, true);
     document.addEventListener('visibilitychange', stopWhenHidden);
     return () => {
+      for (const name of endings) window.removeEventListener(name, letGo, true);
+      window.removeEventListener('contextmenu', stopBeforeMenu, true);
       window.removeEventListener('blur', stopAll);
       window.removeEventListener('pagehide', stopAll);
       document.removeEventListener('visibilitychange', stopWhenHidden);
       // SAFETY: Component teardown must not leave a browser-owned jog renewal alive.
       stopAll();
     };
-  }, [stopAll]);
+  }, [stop, stopAll]);
 
   const pointerHandlers = useCallback(
-    (axis: Axis, direction: JogDirection, velocityMmMin: number): JogPointerHandlers => {
-      const stopFromPointer: PointerEventHandler<HTMLButtonElement> = (event) => {
-        if (
-          typeof event.currentTarget.hasPointerCapture === 'function' &&
-          event.currentTarget.hasPointerCapture(event.pointerId)
-        ) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
+    (axis: Axis, direction: JogDirection, velocityMmMin: number): JogPointerHandlers => ({
+      onPointerDown: (event) => {
+        if (event.button !== 0) {
+          return;
         }
-        stop(axis);
-      };
-
-      return {
-        onPointerDown: (event) => {
-          if (event.button !== 0) {
-            return;
-          }
-          if (typeof event.currentTarget.setPointerCapture === 'function') {
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }
-          start(axis, direction, velocityMmMin);
-        },
-        onPointerUp: stopFromPointer,
-        onPointerCancel: stopFromPointer,
-        onPointerLeave: stopFromPointer,
-        onLostPointerCapture: () => stop(axis),
-      };
-    },
+        if (typeof event.currentTarget.setPointerCapture === 'function') {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        heldPointers.current.set(event.pointerId, axis);
+        start(axis, direction, velocityMmMin);
+      },
+      onPointerLeave: () => stop(axis),
+      onLostPointerCapture: () => stop(axis),
+    }),
     [start, stop],
   );
 
   return {
     isActive: (axis) => activeAxes.has(axis),
+    isAnyActive: activeAxes.size > 0,
     pointerHandlers,
     start,
     stop,

@@ -1,0 +1,1 @@
+[ 11.12] G54 X=0 g28     Start accepted: Vorschau [0.0, 0.0, -20.0] .. [50.0, 50.0, 0.0] | gefahren [0.0, 0.0, -20.0] .. [50.0, 50.0, 0.0] | größte Abweichung 0.004 mm  []

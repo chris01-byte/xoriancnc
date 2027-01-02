@@ -1,0 +1,3 @@
+Start mit --profile sim.toml (X-Grenze 400.0): LinuxCNC-Grenze 400, aktives Profil ['sim'], Hinweis in der Ausgabe: False
+Start mit --profile sim.toml (X-Grenze 360.0): LinuxCNC-Grenze 400, aktives Profil ['sim'], Hinweis in der Ausgabe: False
+Start mit --profile uhpc.toml (X-Grenze 380.0): LinuxCNC-Grenze 400, aktives Profil ['sim'], Hinweis in der Ausgabe: False

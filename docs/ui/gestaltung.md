@@ -1,28 +1,43 @@
-# Gestaltungsleitfaden XorianCNC
+# Gestaltung
 
-Dieser Leitfaden konkretisiert ADR-0004 für die sechs Hauptansichten. Die
-verbindlichen Tokens liegen zentral in `ui/src/styles/global.css`; Komponenten
-verwenden keine eigenen Farbwerte.
+Die Oberfläche soll als Steuerung einer Maschine zu erkennen sein. Was dahintersteht, sagt
+[ADR-0036](../adr/ADR-0036-gestaltung-nach-cnc-steuerungen.md).
 
-## Tokens
+## Wo was steht
 
-| Bereich | Token | Zweck |
-|---|---|---|
-| Fläche | `--color-bg`, `--color-surface`, `--color-surface-raised` | Dunkles, blendarmes Industriethema. |
-| Text | `--color-text`, `--color-text-muted` | Mindestkontrast für Werkstattlicht. |
-| Bewegung | `--color-rapid`, `--color-feed` | Eilgang bzw. Vorschub, identisch mit 3D-Vorschau. |
-| Zustand | `--color-info`, `--color-warning`, `--color-danger`, `--color-dry-run` | Hinweis, Warnung, Fehler und Probelauf. |
-| Geometrie | `--space-1` bis `--space-6`, `--radius-sm`, `--radius-md` | Einheitliche Abstände und Radien. |
-| Schrift | `--font-size-base`, `--font-size-lg`, `--font-size-xl` | Mindestens 16 px Grundschrift und gut lesbare Überschriften. |
+| Datei unter `ui/src/styles/` | Inhalt |
+|---|---|
+| `tokens.css` | alle Farben für hell und dunkel, Schriftgrößen und Maße |
+| `base.css` | Grundregeln, Tasten, Eingabefelder |
+| `frame.css` | der feste Rahmen, Zustandsfeld, „Stopp", Tastenreihen, Schutz nach dem Drücken |
+| `components.css` | Fenster, Istwerte, Regler, Hinweise und andere Bausteine |
+| `dialogs.css`, `views.css` | Dialoge, die einzelnen Ansichten |
+| `small-screens.css` | alles unter 1280 × 800 |
+| `fonts/` | die Schrift Barlow Semi Condensed mit ihrer Lizenz |
+
+## Farben
+
+| Farbe | Bedeutung |
+|---|---|
+| Rot | Gefahr, Störung und „Stopp" |
+| Gelb | ungewöhnlich, erst lesen |
+| Grün | in Betrieb, etwas bewegt sich |
+| Blau | der Bediener muss etwas tun |
+| Akzent (Petrol) | was gewählt ist, als Balken an der Taste |
+| Grau | alles andere |
+
+Keine Farbe steht allein: Zeichen oder Wort sagen immer dasselbe.
 
 ## Regeln
 
-- Interaktive Flächen haben mindestens 48 px Höhe und einen sichtbaren
-  Tastaturfokus. Hover ergänzt, ersetzt aber nie eine Bedienmöglichkeit.
-- Jede Ansicht reserviert für Laden, Leerstand und Fehler eine Fläche; sie
-  darf nicht zu einer weißen oder layout-springenden Leerstelle werden.
-- Warnung, Fehler und Probelauf verwenden immer die Zustands-Tokens, auch in
-  Dialogen und der 3D-Vorschau.
-- Komponenten enthalten keine Inline-Farben oder ad-hoc-Abstände. Ein Test
-  prüft dies außerhalb des zentralen Themes.
-- Teil A verändert keine Maschinen- oder Zustandslogik.
+- Fenster haben eine Titelleiste und stoßen mit 2 Pixeln Abstand aneinander. Keine runden Ecken, keine Schatten,
+  keine Verläufe, kein Fenster in einem Fenster.
+- Was man drückt, ist mindestens 48 Pixel hoch und hat einen sichtbaren Fokus. Ein Test im Browser misst nach.
+- Gedrückt wird „Stopp" dunkler, nie grau. Grau heißt „gesperrt".
+- Farben und Maße kommen aus `tokens.css`, auch für die 3D-Vorschau. Neue Token heißen nach ihrer Aufgabe, nicht
+  nach ihrer Farbe.
+- Laden, Leerstand und Fehler haben einen Platz und schieben keine Taste weg.
+- Zeichen sind Vektorgrafiken in `symbols.tsx`, keine Schriftzeichen.
+
+`ui/tests/theme.test.ts` prüft den Kontrast jeder Kombination aus Schrift und Grund in beiden Schemata und lehnt
+Farben, Rundungen und Schatten außerhalb der Token ab.

@@ -1,0 +1,11 @@
+[  0.00] bereit (referenziert)
+[  0.42] program.start {'dry_run': False} -> accepted  (72 ms)
+[  0.92] fährt Zustand on Modus auto busy True Programm paused dry_run False interp 4 X8.767 Y0.000 Z-5.000
+[  0.95] program.resume {} -> accepted  (20 ms)
+[  1.25] nach Fortsetzen in der Fahrt Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X15.047 Y0.000 Z-5.000
+[  3.25] bei M0 Zustand on Modus auto busy True Programm paused dry_run False interp 3 X20.000 Y0.000 Z-5.000
+[  3.27] program.resume {} -> accepted  (21 ms)
+[  3.87] weiter Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X31.423 Y0.000 Z-5.000
+[  3.87] program.pause {} -> rejected wrong_program_state (0 ms)
+[  6.70] Ende Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X80.000 Y0.000 Z-5.000
+[  6.70]    Ereignis program_finished info Programm „b.ngc“ wurde beendet.

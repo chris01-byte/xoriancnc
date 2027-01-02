@@ -1,0 +1,3 @@
+# Gleiche Regeln wie im Service, damit die CI auch die Werkzeuge prüft.
+extend = "../service/pyproject.toml"
+src = ["../service/src"]

@@ -1,406 +1,336 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRef, useState } from 'react';
 
-import type { ApiEvent, StatusData, ToolEntry, ToolTable, ToolType } from '../api/protocol';
-import { toolTypes } from '../api/protocol';
+import type { ProbingKind, StatusData, ToolEntry, ToolTable } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
-import { ProbeDialog } from '../components/probe-dialog';
+import { LockedDialog } from '../components/locked-dialog';
+import { Pane } from '../components/pane';
+import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
+import { ProbingDialog } from '../features/probing/probing-dialog';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
-import { commandReasonText, de, interpolate } from '../i18n/de';
+import { DeviationsDialog } from '../features/tools/deviations-dialog';
+import { InSpindleDialog } from '../features/tools/in-spindle-dialog';
+import { LengthReferenceDialog } from '../features/tools/length-reference-dialog';
+import { ToolEditor } from '../features/tools/tool-editor';
+import { de, interpolate } from '../i18n/de';
+import { formatMillimetres } from '../i18n/format';
+import { isAllowed } from '../state/action-availability';
+import type { ToolTableState } from '../state/use-tool-table';
 
 interface ToolsViewProps {
-  events: readonly ApiEvent[];
   sendCommand: CommandSender;
   status: StatusData | null;
+  toolTable: ToolTableState;
 }
 
-/** Bearbeitet ausschließlich die revisionsnummerierte, service-geführte Werkzeugtabelle. */
-export function ToolsView({ events, sendCommand, status }: ToolsViewProps) {
-  const [table, setTable] = useState<ToolTable | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<ToolEntry | null | undefined>(undefined);
-  const [deleting, setDeleting] = useState<ToolEntry | null>(null);
-  const [touchOff, setTouchOff] = useState<((value: number) => void) | null>(null);
-  const [measuringLength, setMeasuringLength] = useState(false);
-  const tableChangedEventId = useMemo(
-    () => events.find((event) => event.name === 'tool_table_changed')?.event_id ?? null,
-    [events],
-  );
+type Kind = 'create' | 'edit' | 'delete' | 'measure' | 'deviations' | 'spindle' | 'height';
 
-  const refresh = useCallback(async () => {
-    try {
-      const response = await sendCommand('tool.table.get', {});
-      if (response.status === 'rejected' || !isToolTable(response.data)) {
-        setError(
-          response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.loadError,
-        );
-        return;
-      }
-      setTable(response.data);
-      setError(null);
-    } catch {
-      setError(de.tools.loadError);
+/**
+ * Ein offener Dialog, mit dem, was der Bediener beim Öffnen vor sich hatte.
+ *
+ * SAFETY: Each change replaces the whole table, and is based on what the operator had seen. If it has
+ * changed since, the service refuses it (B-95). Only what they had chosen is changed, even if another
+ * window has deleted it by now.
+ */
+interface Open {
+  /** Das ausgewählte Werkzeug, `null` für ein neues und wenn keines ausgewählt war. */
+  entry: ToolEntry | null;
+  id: number;
+  kind: Kind;
+  table: ToolTable | null;
+}
+
+/** Die Werkzeugtabelle, so wie der Service sie führt. */
+export function ToolsView({ sendCommand, status, toolTable }: ToolsViewProps) {
+  const { error, replace, table } = toolTable;
+  const [selectedNumber, setSelectedNumber] = useState<number | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  /** Warum die letzte Änderung nicht ging. Ein neuer Dialog weiß davon nichts. */
+  const [problem, setProblem] = useState<string | null>(null);
+  /** Zählt die Dialoge. Was erst nach einer Weile fertig wird, gilt nur für seinen eigenen. */
+  const dialogs = useRef(0);
+  /** Von diesem Dialog ist eine Tabelle unterwegs. */
+  const [saving, setSaving] = useState<number | null>(null);
+  // Fällt die Steuerung aus, ist beides hinfällig. Von selbst kommt der Dialog danach nicht wieder.
+  if (status?.tool === undefined && (open?.kind === 'spindle' || open?.kind === 'height')) {
+    setOpen(null);
+  }
+  const tools = table?.tools ?? [];
+  const selected = tools.find(({ tool }) => tool === selectedNumber) ?? null;
+  const show = (kind: Kind) => {
+    dialogs.current += 1;
+    setProblem(null);
+    const entry = kind === 'create' ? null : selected;
+    setOpen({ entry, id: dialogs.current, kind, table });
+  };
+  /**
+   * SAFETY: Only this one. „So ist es“ had been answered late, and closed the editor that somebody
+   * had opened in the meantime.
+   */
+  const close = ({ id }: Open) => {
+    setOpen((now) => (now?.id === id ? null : now));
+    setProblem((why) => (dialogs.current === id ? null : why));
+  };
+  const deviating = table?.deviations ?? [];
+  /**
+   * SAFETY: First of all somebody decides about the measured ones. With another tool the old length
+   * was sent along as well, and the next program went too deep. The service refuses that (B-296).
+   */
+  const change = (kind: Kind) => show(deviating.length === 0 ? kind : 'deviations');
+  // SAFETY: Without the present one a change would delete all the others.
+  const canChange = table !== null && isAllowed(status, 'tool.table.update');
+  const measurable = whatToMeasure(status);
+
+  /**
+   * Speichere die ganze Tabelle. Zurück kommt, ob dieser Dialog damit fertig ist.
+   *
+   * SAFETY: Only once at a time. On a slow line the second press was refused, because the first had
+   * changed the table, and that stood there in red although everything was saved (B-317).
+   */
+  const saveAll = async (dialog: Open, next: readonly ToolEntry[]): Promise<boolean> => {
+    setSaving(dialog.id);
+    const why = dialog.table === null ? de.tools.updateError : await replace(next, dialog.table);
+    setSaving((now) => (now === dialog.id ? null : now));
+    // SAFETY: On a slow line somebody was typing the length of T2 when T1 was saved, and lost it.
+    if (dialog.id !== dialogs.current) return false;
+    setProblem(why);
+    if (why === null) close(dialog);
+    return why === null;
+  };
+  const save = async (dialog: Open, entry: ToolEntry) => {
+    if (await saveAll(dialog, [...othersThan(dialog.entry, dialog), entry])) {
+      setSelectedNumber(entry.tool);
     }
-  }, [sendCommand]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0);
-    return () => window.clearTimeout(timer);
-  }, [refresh, tableChangedEventId]);
-
-  const save = useCallback(
-    async (nextEntry: ToolEntry) => {
-      try {
-        const currentTools = table?.tools ?? [];
-        const withoutEdited = currentTools.filter((entry) => entry.tool !== editing?.tool);
-        const response = await sendCommand('tool.table.update', {
-          tools: [...withoutEdited, nextEntry],
-        });
-        if (response.status === 'accepted' && isToolTable(response.data)) {
-          setTable(response.data);
-          setEditing(undefined);
-          setError(null);
-          return;
-        }
-        setError(
-          response.status === 'rejected'
-            ? commandReasonText(response.reason)
-            : de.tools.updateError,
-        );
-      } catch {
-        setError(de.tools.updateError);
-      }
-    },
-    [editing, sendCommand, table],
-  );
-
-  const remove = useCallback(async () => {
-    if (deleting === null) return;
-    try {
-      const response = await sendCommand('tool.table.update', {
-        tools: (table?.tools ?? []).filter((entry) => entry.tool !== deleting.tool),
-      });
-      if (response.status === 'accepted' && isToolTable(response.data)) {
-        setTable(response.data);
-        setDeleting(null);
-        setError(null);
-        return;
-      }
-      setError(
-        response.status === 'rejected' ? commandReasonText(response.reason) : de.tools.updateError,
-      );
-    } catch {
-      setError(de.tools.updateError);
+  };
+  /** Trage ein gemessenes Maß ein. Zurück kommt, warum es nicht ging. */
+  const saveMeasured = async (dialog: Open, entry: ToolEntry): Promise<string | null> => {
+    if (dialog.table === null) return de.tools.updateError;
+    const why = await replace([...othersThan(entry, dialog), entry], dialog.table);
+    if (why === null) {
+      setSelectedNumber(entry.tool);
+      close(dialog);
     }
-  }, [deleting, sendCommand, table]);
+    return why;
+  };
+  const remove = async (dialog: Open) => {
+    setOpen(null);
+    await saveAll(dialog, othersThan(dialog.entry, dialog));
+  };
 
-  const activeTool = status?.tool.number ?? 0;
-  const updateAllowed = status !== null && !status.busy;
-  const toolsetterAvailable = status?.io.toolsetter_configured === true;
   return (
-    <section aria-label={de.tools.title} className="tools-view">
-      <div className="section-heading">
-        <div>
-          <h1>{de.tools.title}</h1>
-          <p className="tools-view__active">
-            {interpolate(de.tools.active, { tool: activeTool || de.common.unknown })}
+    <section aria-label={de.navigation.tools} className="tools-view">
+      <Pane aside={<span>{de.tools.unit}</span>} className="tool-table" title={de.tools.title}>
+        {open !== null || (problem ?? error) === null ? null : (
+          <p className="note" data-tone="danger" role="alert">
+            {problem ?? error}
           </p>
-        </div>
-        <div className="power-controls">
-          {toolsetterAvailable ? (
-            <TouchButton
-              disabled={!updateAllowed || (table?.tools.length ?? 0) === 0}
-              onClick={() => setMeasuringLength(true)}
-              tone="primary"
-            >
-              {de.tools.measureLength}
+        )}
+        {deviating.length === 0 ? null : (
+          <div className="note tool-table__deviates" data-tone="caution">
+            <p>
+              {interpolate(de.tools.deviates, {
+                tools: deviating.map(({ tool }) => `T${tool}`).join(', '),
+              })}
+            </p>
+            <TouchButton disabled={!canChange} onClick={() => show('deviations')}>
+              {de.tools.compare}
             </TouchButton>
-          ) : null}
-          <TouchButton disabled={!updateAllowed} onClick={() => setEditing(null)} tone="primary">
-            {de.tools.create}
-          </TouchButton>
-        </div>
-      </div>
-      {error !== null ? <p className="view-error">{error}</p> : null}
-      {status !== null && !toolsetterAvailable ? (
-        <p className="view-status">
-          {status.io.probe_configured ? de.tools.toolsetterMissing : de.probe.noInput}
-        </p>
-      ) : null}
-      <div className="tools-table-wrapper">
-        <table className="tools-table">
-          <thead>
-            <tr>
-              <th scope="col">{de.tools.number}</th>
-              <th scope="col">{de.tools.pocket}</th>
-              <th scope="col">{de.tools.type}</th>
-              <th scope="col">{de.tools.length}</th>
-              <th scope="col">{de.tools.diameter}</th>
-              <th scope="col">{de.tools.comment}</th>
-              <th scope="col" />
-            </tr>
-          </thead>
-          <tbody>
-            {table?.tools.map((entry) => (
-              <tr
-                className={entry.tool === activeTool ? 'tools-table__active' : undefined}
-                key={entry.tool}
-              >
-                <td>T{entry.tool}</td>
-                <td>{entry.pocket}</td>
-                <td>{de.tools.types[entry.type]}</td>
-                <td>{formatMillimeters(entry.length_mm)}</td>
-                <td>{formatMillimeters(entry.diameter_mm)}</td>
-                <td>{entry.comment || de.common.unknown}</td>
-                <td className="tools-table__actions">
-                  <TouchButton disabled={!updateAllowed} onClick={() => setEditing(entry)}>
-                    {de.tools.edit}
-                  </TouchButton>
-                  <TouchButton
-                    disabled={!updateAllowed}
-                    onClick={() => setDeleting(entry)}
-                    tone="danger"
-                  >
-                    {de.tools.delete}
-                  </TouchButton>
-                </td>
+          </div>
+        )}
+        <div className="table-frame">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{de.tools.number}</th>
+                <th scope="col">{de.tools.type}</th>
+                <th scope="col">{de.tools.columns.diameter}</th>
+                <th scope="col">{de.tools.columns.length}</th>
+                <th scope="col">{de.tools.pocket}</th>
+                <th scope="col">{de.tools.comment}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {table !== null && table.tools.length === 0 ? (
-          <p className="view-status">{de.tools.empty}</p>
-        ) : null}
-      </div>
-      {editing !== undefined ? (
+            </thead>
+            <tbody>
+              {tools.map((entry) => (
+                <tr
+                  aria-selected={entry === selected}
+                  key={entry.tool}
+                  onClick={() => setSelectedNumber(entry.tool)}
+                >
+                  <td>
+                    <TouchButton aria-pressed={entry === selected}>T{entry.tool}</TouchButton>
+                    <SpindleTag number={entry.tool} tool={status?.tool} />
+                  </td>
+                  <td>{de.tools.types[entry.type]}</td>
+                  <Measure
+                    inForce={deviating.find(({ tool }) => tool === entry.tool)?.diameter_mm}
+                    value={entry.diameter_mm}
+                  />
+                  <Measure
+                    inForce={deviating.find(({ tool }) => tool === entry.tool)?.length_mm}
+                    value={entry.length_mm}
+                  />
+                  <td>{entry.pocket}</td>
+                  <td>{entry.comment}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {table !== null && tools.length === 0 ? <p className="hint">{de.tools.empty}</p> : null}
+        </div>
+      </Pane>
+
+      <Softkeys>
+        <Softkey disabled={!canChange} onPress={() => change('create')} slot={2}>
+          {de.tools.create}
+        </Softkey>
+        <Softkey disabled={!canChange || selected === null} onPress={() => change('edit')} slot={3}>
+          {de.tools.edit}
+        </Softkey>
+        <Softkey
+          disabled={!canChange || selected === null}
+          onPress={() => change('delete')}
+          slot={4}
+        >
+          {de.tools.delete}
+        </Softkey>
+        <Softkey disabled={status?.tool === undefined} onPress={() => show('spindle')} slot={5}>
+          {de.tools.whatIsInKey}
+        </Softkey>
+        <Softkey
+          disabled={status?.tool === undefined || status.length_reference === undefined}
+          onPress={() => show('height')}
+          slot={6}
+        >
+          {de.tools.heightKey}
+        </Softkey>
+        <Softkey
+          detail={measurable?.length === 0 ? de.probing.missing : undefined}
+          disabled={!canChange || measurable === null}
+          onPress={() => change('measure')}
+          slot={7}
+        >
+          {de.tools.measure}
+        </Softkey>
+      </Softkeys>
+
+      {open?.kind === 'create' || open?.kind === 'edit' ? (
         <ToolEditor
-          entry={editing}
-          onCancel={() => setEditing(undefined)}
-          onRequestTouchOff={(apply) => setTouchOff(() => apply)}
-          onSave={(entry) => void save(entry)}
+          at={status?.position?.machine.z}
+          entry={open.entry}
+          isSaving={saving === open.id}
+          key={open.id}
+          onCancel={() => close(open)}
+          onSave={(entry) => void save(open, entry)}
+          problem={problem}
+          sendCommand={sendCommand}
+          taken={othersThan(open.entry, open)}
+          touchOffProblem={touchOffProblem(status)}
         />
       ) : null}
-      {deleting !== null ? (
+      {open?.kind === 'deviations' && open.table !== null ? (
+        <DeviationsDialog
+          isSaving={saving === open.id}
+          onCancel={() => close(open)}
+          onSave={(next) => void saveAll(open, next)}
+          problem={problem}
+          table={open.table}
+        />
+      ) : null}
+      {open?.kind === 'spindle' && status?.tool !== undefined ? (
+        <InSpindleDialog
+          canTell={isAllowed(status, 'tool.set_in_spindle')}
+          key={open.id}
+          onClose={() => close(open)}
+          selected={open.entry?.tool ?? null}
+          sendCommand={sendCommand}
+          tool={status.tool}
+        />
+      ) : null}
+      {open?.kind === 'height' &&
+      status?.tool !== undefined &&
+      status.length_reference !== undefined ? (
+        <LengthReferenceDialog
+          at={status.position?.machine.z}
+          canSet={isAllowed(status, 'tool.length_reference.set')}
+          key={open.id}
+          onClose={() => close(open)}
+          reference={status.length_reference}
+          sendCommand={sendCommand}
+          tool={status.tool}
+        />
+      ) : null}
+      {open?.kind === 'delete' && open.entry !== null ? (
         <ConfirmDialog
           confirmLabel={de.tools.deleteConfirm}
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => void remove()}
-          text={interpolate(de.tools.deleteText, { tool: deleting.tool })}
+          onCancel={() => close(open)}
+          onConfirm={() => void remove(open)}
+          text={interpolate(de.tools.deleteText, { tool: open.entry.tool })}
           title={de.tools.deleteTitle}
         />
       ) : null}
-      {touchOff !== null ? (
-        <ConfirmDialog
-          confirmLabel={de.tools.touchOffConfirm}
-          onCancel={() => setTouchOff(null)}
-          onConfirm={() => {
-            touchOff(status?.position.work.z ?? 0);
-            setTouchOff(null);
-          }}
-          text={interpolate(de.tools.touchOffText, {
-            z: formatMillimeters(status?.position.work.z ?? 0),
-          })}
-          title={de.tools.touchOffTitle}
+      {open?.kind !== 'measure' ? null : measurable?.length === 0 ? (
+        <LockedDialog
+          onClose={() => close(open)}
+          reason={de.probing.why.neither}
+          title={de.tools.measure}
         />
-      ) : null}
-      {measuringLength ? (
-        <ProbeDialog
-          events={events}
-          kind="tool_length"
-          onClose={() => setMeasuringLength(false)}
+      ) : (
+        <ProbingDialog
+          key={open.id}
+          kinds={measurable ?? []}
+          onClose={() => close(open)}
+          onSave={(entry) => saveMeasured(open, entry)}
+          question={de.probing.chooseTool}
           sendCommand={sendCommand}
           status={status}
-          tools={table?.tools ?? []}
+          title={de.tools.measure}
+          tools={open.table?.tools ?? []}
         />
-      ) : null}
+      )}
     </section>
   );
 }
 
-interface ToolEditorProps {
-  entry: ToolEntry | null;
-  onCancel: () => void;
-  onRequestTouchOff: (apply: (value: number) => void) => void;
-  onSave: (entry: ToolEntry) => void;
+/**
+ * Welches Werkzeug steckt. Seit dem Start der Steuerung hat das vielleicht noch niemand gesagt.
+ *
+ * SAFETY: LinuxCNC always begins with an empty spindle. So this is what was in it before, and no
+ * more than that.
+ */
+function SpindleTag({ number, tool }: { number: number; tool: StatusData['tool'] }) {
+  if (number === tool?.number) return <em>{de.tools.inSpindle}</em>;
+  return number === tool?.last_number ? <em data-doubtful>{de.tools.lastInSpindle}</em> : null;
 }
 
-function ToolEditor({ entry, onCancel, onRequestTouchOff, onSave }: ToolEditorProps) {
-  const [draft, setDraft] = useState<ToolDraft>(() => toDraft(entry));
-  const [invalid, setInvalid] = useState(false);
-  const isEdit = entry !== null;
-  const update = <Key extends keyof ToolDraft>(key: Key, value: ToolDraft[Key]) => {
-    setDraft((current) => ({ ...current, [key]: value }));
-  };
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsed = parseDraft(draft);
-    if (parsed === null) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    onSave(parsed);
-  };
-
+/** Ein Maß aus der Tabelle, darunter das, mit dem LinuxCNC rechnet, wenn es ein anderes ist. */
+function Measure({ inForce, value }: { inForce: number | undefined; value: number }) {
+  const text = formatMillimetres(value);
+  const other = inForce === undefined ? text : formatMillimetres(inForce);
+  if (other === text) return <td>{text}</td>;
   return (
-    <div aria-modal="true" className="dialog-backdrop" role="dialog" aria-label={de.tools.title}>
-      <form className="confirm-dialog tool-editor" onSubmit={submit}>
-        <h2>{isEdit ? de.tools.editTitle : de.tools.createTitle}</h2>
-        <label>
-          <span>{de.tools.number}</span>
-          <input
-            inputMode="numeric"
-            onChange={(event) => update('tool', event.currentTarget.value)}
-            required
-            value={draft.tool}
-          />
-        </label>
-        <label>
-          <span>{de.tools.pocket}</span>
-          <input
-            inputMode="numeric"
-            onChange={(event) => update('pocket', event.currentTarget.value)}
-            required
-            value={draft.pocket}
-          />
-        </label>
-        <label>
-          <span>{de.tools.type}</span>
-          <select
-            onChange={(event) => update('type', event.currentTarget.value as ToolType)}
-            value={draft.type}
-          >
-            {toolTypes.map((type) => (
-              <option key={type} value={type}>
-                {de.tools.types[type]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>{de.tools.length}</span>
-          <input
-            inputMode="decimal"
-            onChange={(event) => update('length_mm', event.currentTarget.value)}
-            required
-            value={draft.length_mm}
-          />
-        </label>
-        <TouchButton
-          onClick={() => onRequestTouchOff((value) => update('length_mm', String(value)))}
-        >
-          {de.tools.touchOff}
-        </TouchButton>
-        <label>
-          <span>{de.tools.diameter}</span>
-          <input
-            inputMode="decimal"
-            onChange={(event) => update('diameter_mm', event.currentTarget.value)}
-            required
-            value={draft.diameter_mm}
-          />
-        </label>
-        <label>
-          <span>{de.tools.comment}</span>
-          <input
-            maxLength={120}
-            onChange={(event) => update('comment', event.currentTarget.value)}
-            value={draft.comment}
-          />
-        </label>
-        {invalid ? <p className="view-error">{de.tools.invalid}</p> : null}
-        <div className="confirm-dialog__actions">
-          <TouchButton onClick={onCancel}>{de.setup.cancel}</TouchButton>
-          <TouchButton tone="primary" type="submit">
-            {de.tools.save}
-          </TouchButton>
-        </div>
-      </form>
-    </div>
+    <td>
+      {text} <mark>{interpolate(de.tools.counts, { value: other })}</mark>
+    </td>
   );
 }
 
-interface ToolDraft {
-  tool: string;
-  pocket: string;
-  type: ToolType;
-  length_mm: string;
-  diameter_mm: string;
-  comment: string;
+/** Alle Werkzeuge, die beim Öffnen dieses Dialogs in der Tabelle standen, bis auf dieses eine. */
+function othersThan(entry: ToolEntry | null, { table }: Open): ToolEntry[] {
+  return table?.tools.filter(({ tool }) => tool !== entry?.tool) ?? [];
 }
 
-function toDraft(entry: ToolEntry | null): ToolDraft {
-  return {
-    tool: entry === null ? '' : String(entry.tool),
-    pocket: entry === null ? '' : String(entry.pocket),
-    type: entry?.type ?? 'end_mill',
-    length_mm: entry === null ? '' : String(entry.length_mm),
-    diameter_mm: entry === null ? '' : String(entry.diameter_mm),
-    comment: entry?.comment ?? '',
-  };
+/** Warum sich aus der Z-Position gerade keine Länge rechnen lässt, `null`, wenn es geht. */
+function touchOffProblem(status: StatusData | null): string | null {
+  if (status?.length_reference === null) return de.tools.noHeight;
+  return isAllowed(status, 'tool.length_from_position') ? null : de.tools.notNow;
 }
 
-function parseDraft(draft: ToolDraft): ToolEntry | null {
-  const tool = Number(draft.tool);
-  const pocket = Number(draft.pocket);
-  const length = Number(draft.length_mm.replace(',', '.'));
-  const diameter = Number(draft.diameter_mm.replace(',', '.'));
-  if (
-    !Number.isInteger(tool) ||
-    !Number.isInteger(pocket) ||
-    tool < 1 ||
-    tool > 9999 ||
-    pocket < 1 ||
-    pocket > 9999 ||
-    !Number.isFinite(length) ||
-    length < -1000 ||
-    length > 1000 ||
-    !Number.isFinite(diameter) ||
-    diameter <= 0 ||
-    diameter > 500 ||
-    draft.comment.length > 120 ||
-    draft.comment.includes('\r') ||
-    draft.comment.includes('\n') ||
-    draft.comment.includes('\u0000')
-  ) {
-    return null;
-  }
-  return {
-    tool,
-    pocket,
-    type: draft.type,
-    length_mm: length,
-    diameter_mm: diameter,
-    comment: draft.comment,
-  };
-}
-
-function isToolTable(value: unknown): value is ToolTable {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const document = value as Record<string, unknown>;
-  return (
-    Number.isInteger(document.revision) &&
-    (document.revision as number) >= 0 &&
-    Array.isArray(document.tools) &&
-    document.tools.every(isToolEntry)
-  );
-}
-
-function isToolEntry(value: unknown): value is ToolEntry {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    Number.isInteger(entry.tool) &&
-    Number.isInteger(entry.pocket) &&
-    toolTypes.includes(entry.type as ToolType) &&
-    typeof entry.length_mm === 'number' &&
-    Number.isFinite(entry.length_mm) &&
-    typeof entry.diameter_mm === 'number' &&
-    Number.isFinite(entry.diameter_mm) &&
-    typeof entry.comment === 'string'
-  );
-}
-
-function formatMillimeters(value: number): string {
-  return new Intl.NumberFormat('de-DE', { maximumFractionDigits: 3 }).format(value);
+/** Was sich mit den Tastern dieser Maschine messen lässt, `null`, solange das nicht zu lesen ist. */
+function whatToMeasure(status: StatusData | null): readonly ProbingKind[] | null {
+  if (status?.probing === undefined) return null;
+  const { probe, toolsetter } = status.probing;
+  return [
+    ...(toolsetter === null ? [] : (['tool_length', 'calibrate_toolsetter'] as const)),
+    ...(probe === null ? [] : (['calibrate_length', 'calibrate_tip'] as const)),
+  ];
 }

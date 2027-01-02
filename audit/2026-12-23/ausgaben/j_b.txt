@@ -1,0 +1,3 @@
+[  5.86] Vorschau (Rechenschleife) angefordert, Jog wird noch 2 s gehalten
+[  7.87] losgelassen bei X=72.1
+[ 21.64] Stillstand nach 13.17 s, Nachlauf 327.9 mm (X=400.0, Grenze 400)

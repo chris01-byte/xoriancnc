@@ -1,0 +1,8 @@
+unverändert                                angenommen, Warnungen: []
+Not-Aus als Schließer                      abgelehnt: Not-Aus-Rückmeldung muss ein Öffner sein: ein Drahtbruch bliebe sonst unbemerkt
+Eingang doppelt                            abgelehnt: Eingang 5 doppelt belegt: y min und Taster
+Eingang 40                                 abgelehnt: Taster: Eingang 40 gibt es an der 7i95 nicht (0 bis 23)
+Analogspindel                              abgelehnt: Die 7i95 hat keinen Analogausgang. Spindel über Takt/Richtung ansteuern oder die 7i76E nehmen
+kein Referenzschalter an Y                 abgelehnt: y: kein Referenzschalter angegeben
+Endschalter Schließer                      angenommen, Warnungen: ['x: Endschalter min ist ein Schließer, Drahtbruch bleibt unbemerkt']
+Pulszeiten wie Treibervorgabe              abgelehnt: x: 3000 mm/min verlangt 40 kHz, mit diesen Pulszeiten sind höchstens 229 mm/min möglich

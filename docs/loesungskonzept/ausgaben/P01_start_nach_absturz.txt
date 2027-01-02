@@ -1,0 +1,8 @@
+Runde 1: vorher X=50; nach kill -9: Prozesse [] Sperrdatei True Speicher 5
+         neu bereit nach 1.07 s: Zustand not_aus, X=0.0, referenziert [False, False, False], INI stimmt True
+Runde 2: vorher X=60; nach kill -9: Prozesse [] Sperrdatei False Speicher 0
+         neu bereit nach 0.93 s: Zustand not_aus, X=0.0, referenziert [False, False, False], INI stimmt True
+Runde 3: vorher X=70; nach kill -9: Prozesse [] Sperrdatei True Speicher 5
+         neu bereit nach 1.06 s: Zustand not_aus, X=0.0, referenziert [False, False, False], INI stimmt True
+Runde 4: vorher X=80; nach kill -9: Prozesse [] Sperrdatei True Speicher 5
+         neu bereit nach 1.08 s: Zustand not_aus, X=0.0, referenziert [False, False, False], INI stimmt True

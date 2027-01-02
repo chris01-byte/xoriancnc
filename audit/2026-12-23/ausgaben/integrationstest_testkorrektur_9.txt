@@ -1,0 +1,10 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /home/pruefer/xoriancnc/service
+configfile: pyproject.toml
+testpaths: tests
+collected 177 items / 176 deselected / 1 selected
+
+tests/test_linuxcnc_integration.py .                                     [100%]
+
+====================== 1 passed, 176 deselected in 3.47s =======================

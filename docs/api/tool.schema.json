@@ -5,19 +5,20 @@
   "description": "Vertrag für die vom Service geführte Werkzeugtabelle. Längen und Durchmesser sind in mm.",
   "$defs": {
     "tool_type": {
-      "enum": ["end_mill", "drill", "face_mill", "other"],
-      "description": "Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar."
+      "enum": ["end_mill", "drill", "face_mill", "probe", "other"],
+      "description": "Geschlossener Satz von Werkzeugarten; die UI übersetzt diese Werte gemäß Glossar. probe ist der Taster (ADR-0031): Sein Durchmesser ist der seiner Kugel."
     },
     "tool": {
       "type": "object",
       "properties": {
-        "tool": { "type": "integer", "minimum": 1, "maximum": 9999 },
-        "pocket": { "type": "integer", "minimum": 1, "maximum": 9999 },
+        "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer, wie im Programm hinter T." },
+        "pocket": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Platz im Magazin. Jeder darf nur einmal vorkommen." },
         "type": { "$ref": "#/$defs/tool_type" },
-        "length_mm": { "type": "number", "minimum": -1000, "maximum": 1000 },
-        "diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500 },
+        "length_mm": { "type": "number", "minimum": -1000, "maximum": 1000, "description": "Länge in mm. Ihr Bezugspunkt muss für alle Werkzeuge derselbe sein." },
+        "diameter_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 500, "description": "Durchmesser in mm." },
         "comment": {
           "type": "string",
+          "description": "Freier Text.",
           "maxLength": 120,
           "pattern": "^[^\\u0000\\r\\n]*$"
         }
@@ -27,38 +28,74 @@
     },
     "tools": {
       "type": "array",
+      "description": "Werkzeuge der Tabelle.",
       "items": { "$ref": "#/$defs/tool" },
       "maxItems": 200
     },
     "tool_table": {
       "type": "object",
       "properties": {
-        "revision": { "type": "integer", "minimum": 0 },
-        "tools": { "$ref": "#/$defs/tools" }
+        "revision": { "type": "integer", "minimum": 0, "description": "Steigt mit jedem Speichern um 1." },
+        "checksum": { "$ref": "#/$defs/table_checksum" },
+        "tools": { "$ref": "#/$defs/tools" },
+        "deviations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tool_measures" },
+          "description": "Mit diesen Werkzeugen rechnet LinuxCNC anders als diese Tabelle, etwa nach G10 L1 in einem Programm. Auch solche, die hier gar nicht stehen. Speichern macht beide gleich."
+        }
       },
-      "required": ["revision", "tools"],
+      "required": ["revision", "checksum", "tools", "deviations"],
       "additionalProperties": false
     },
-    "tool_change_request_data": {
+    "table_checksum": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 der Tabelle samt deviations. Dieselbe steht im Statusfeld tool_table_checksum, und tool.table.update nennt sie als based_on."
+    },
+    "tool_measures": {
       "type": "object",
+      "description": "Die Maße, mit denen LinuxCNC rechnet, in mm.",
       "properties": {
-        "tool": { "type": "integer", "minimum": 1 },
-        "pocket": { "type": "integer", "minimum": 1 },
-        "type": { "$ref": "#/$defs/tool_type" },
-        "length_mm": { "type": "number" },
-        "diameter_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "comment": { "type": "string" }
+        "tool": { "type": "integer", "minimum": 1, "description": "Nummer des Werkzeugs." },
+        "length_mm": { "type": "number", "description": "Länge." },
+        "diameter_mm": { "type": "number", "description": "Durchmesser." },
+        "x_mm": { "type": "number", "description": "Versatz in X. In der Tabelle ist er immer 0." },
+        "y_mm": { "type": "number", "description": "Versatz in Y. In der Tabelle ist er immer 0." }
       },
-      "required": ["tool", "pocket", "type", "length_mm", "diameter_mm", "comment"],
+      "required": ["tool", "length_mm", "diameter_mm", "x_mm", "y_mm"],
       "additionalProperties": false
     },
-    "tool_table_changed_data": {
+    "length_reference": {
       "type": "object",
+      "description": "Die gemerkte Höhe, gegen die der Service Werkzeuglängen aus der Z-Position rechnet (ADR-0030).",
       "properties": {
-        "revision": { "type": "integer", "minimum": 0 }
+        "tool": { "type": "integer", "minimum": 0, "description": "Damit ist sie gesetzt, 0 = mit der leeren Spindel." },
+        "set_at": { "type": "string", "format": "date-time" }
       },
-      "required": ["revision"],
+      "required": ["tool", "set_at"],
       "additionalProperties": false
+    },
+    "length_from_position": {
+      "type": "object",
+      "description": "Antwort auf tool.length_from_position.",
+      "properties": {
+        "length_mm": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "So lang ist das Werkzeug, das jetzt denselben Punkt berührt wie beim Merken der Bezugshöhe." },
+        "reference": { "$ref": "#/$defs/length_reference" }
+      },
+      "required": ["length_mm", "reference"],
+      "additionalProperties": false
+    },
+    "requested_tool": {
+      "description": "Das verlangte Werkzeug mit seinen Werten aus der Tabelle. tool 0 allein heißt: Spindel leeren.",
+      "oneOf": [
+        { "$ref": "#/$defs/tool" },
+        {
+          "type": "object",
+          "properties": { "tool": { "const": 0 } },
+          "required": ["tool"],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

@@ -1,0 +1,5 @@
+machine.enable {}: accepted 
+axis.home {'axis': 'all'}: accepted 
+mdi.execute {'line': 'G0 X20 Y20 Z-20'}: accepted 
+  LinuxCNC: Two g codes used from same modal group
+X vor dem Abheben 20.00, danach 20.00, Soll 18.00

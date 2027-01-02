@@ -1,0 +1,8 @@
+[  9.76] G54 X=0 g17     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [70.0, 59.95734176295034, 0.0] | gefahren [0.0, 0.0, -10.0] .. [70.0, 60.0, -0.0] | größte Abweichung 0.043 mm  []
+[ 18.32] G54 X=0 g18g19  Start accepted: Vorschau [0.0, 0.0, -29.95734176295035] .. [70.0, 70.0, 0.0] | gefahren [0.1, 0.1, -30.0] .. [70.0, 70.0, -0.0] | größte Abweichung 0.043 mm  []
+[ 22.09] G54 X=0 helix   Start rejected wrong_mode: Vorschau [0.0, 0.0, -15.0] .. [79.99999999999999, 59.95734176295034, 0.0] | gefahren [0.0, 0.0, 0.0] .. [0.0, 0.0, 0.0] | größte Abweichung 0.000 mm  []
+[ 30.47] G54 X=0 zoll    Start accepted: Vorschau [0.0, 0.0, -10.16] .. [76.19999999999999, 76.19999999999999, 0.0] | gefahren [0.1, 0.1, -10.2] .. [76.2, 76.2, -0.0] | größte Abweichung 0.042 mm  []
+[ 39.61] G54 X=7 g17     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [70.0, 59.95734176295034, 0.0] | gefahren [0.1, 0.1, -10.0] .. [77.0, 60.0, -0.0] | größte Abweichung 7.013 mm bei [77.0, 51.0, -10.0] []
+[ 48.26] G54 X=7 g18g19  Start accepted: Vorschau [0.0, 0.0, -29.95734176295035] .. [77.0, 70.0, 0.0] | gefahren [0.1, 0.1, -30.0] .. [77.0, 70.0, -0.0] | größte Abweichung 0.043 mm  []
+[ 52.13] G54 X=7 helix   Start rejected wrong_mode: Vorschau [0.0, 0.0, -15.0] .. [86.99999999999999, 59.95734176295034, 0.0] | gefahren [0.0, 0.0, 0.0] .. [0.0, 0.0, 0.0] | größte Abweichung 0.000 mm  []
+[ 60.61] G54 X=7 zoll    Start accepted: Vorschau [0.0, 0.0, -10.16] .. [83.19999999999999, 76.19999999999999, 0.0] | gefahren [0.1, 0.1, -10.2] .. [83.2, 76.2, -0.0] | größte Abweichung 0.043 mm  []

@@ -1,0 +1,16 @@
+[  1.12] ein  -> ok (0.0 ms)
+[  1.40] ohne Referenz: gewöhnlicher Schritt -> nicht_referenziert | Dauer-Jog -> nicht_referenziert
+[  1.42] einricht_schritt {'achse': 'x', 'mm': 1.0, 'v': 2.0} -> ok (0.2 ms)
+[  1.99] einricht_schritt {'achse': 'y', 'mm': -0.5, 'v': 2.0} -> ok (0.2 ms)
+[  2.31] einricht_schritt {'achse': 'z', 'mm': 0.2, 'v': 2.0} -> ok (0.2 ms)
+[  2.51] Einrichtschritte gefahren: [1.0, -0.5, 0.2] (soll 1.0, -0.5, 0.2) | 5 mm -> zu_weit_oder_zu_schnell | 20 mm/s -> zu_weit_oder_zu_schnell
+[  2.53] referenz {'achse': 'alle'} -> ok (0.1 ms)
+[  6.15] referenziert [True, True, True]
+[  6.17] aus  -> ok (0.2 ms)
+[  6.54] ein  -> ok (0.0 ms)
+[  6.82] nach Aus und Ein: referenziert [True, True, False] | MDI -> nicht_referenziert
+[  6.84] referenz {'achse': 'z'} -> ok (0.2 ms)
+[ 12.92] nur Z neu referenziert: [True, True, True] X, Y unverändert bei 20.0 20.0 | MDI -> ok
+[ 12.93] referenz {'achse': 'x'} -> ok (0.3 ms)
+[ 14.05] Referenzschalter tot, Endschalter betätigt: Stillstand nach 9 ms, 0.01 mm, Zustand aus ['j0 hit limit in home state 7', 'joint 0 on limit switch error', 'Referenzfahrt nicht vollständig']
+[ 14.77] beendet nach 0.7 s, Exit 0

@@ -1,0 +1,8 @@
+[  0.04] Zustand off Links {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'connected', 'modbus': 'not_configured'} Warnungen []
+[  0.23] machine.enable {} -> accepted  (193 ms)
+[  0.77] ein Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  0.77] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 100.0} -> rejected not_homed (0 ms)
+[  0.84] axis.home {'axis': 'z'} -> accepted  (71 ms)
+[  8.96] oberer Endschalter Z betätigt bei 3.4 mm (Schalterlage +3), joint homing = 1
+[ 17.97] Endzustand: homed (0, 0, 0) homing [0, 0, 1] tatsächliche Lage X/Y/Z [50.0, 50.0, 63.5] | Verfahrweg Z -120..0
+[ 18.00] Ende Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z113.499

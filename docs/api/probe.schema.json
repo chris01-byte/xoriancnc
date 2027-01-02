@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "probe.schema.json",
+  "title": "XorianCNC probing (v1, draft)",
+  "description": "Antasten und Werkzeuglänge messen (ADR-0031). Der Taster steckt wie ein Werkzeug in der Spindel, der Messtaster steht fest auf dem Tisch. Alle Stellen sind Maschinenkoordinaten in mm.",
+  "$defs": {
+    "kind": {
+      "enum": ["edge", "surface", "corner_outside", "corner_inside", "bore", "tool_length", "calibrate_length", "calibrate_tip", "calibrate_toolsetter"],
+      "description": "edge: Kante in X oder Y. surface: Oberfläche in Z. corner_outside, corner_inside: Außen- und Innenecke. bore: Mitte einer Bohrung. tool_length: Werkzeuglänge am Messtaster. calibrate_length: Länge des Tasters an der Fläche, an der die Bezugshöhe gemerkt ist. calibrate_tip: wirksamer Durchmesser der Tastkugel in einem Ring. calibrate_toolsetter: Bezugshöhe des Messtasters."
+    },
+    "direction": { "enum": ["plus", "minus"], "description": "In diese Richtung sucht der Taster, also zum Teil hin." },
+    "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Nummer des Werkzeugs in der Spindel. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab." },
+    "side_axis": { "enum": ["x", "y"] },
+    "lowest_point": {
+      "enum": ["center", "edge"],
+      "description": "Wo die tiefste Stelle eines Werkzeugs liegt, das breiter ist als die Tastfläche. center: in der Mitte, etwa bei Bohrer, Senker und V-Nutfräser, dann steht es genau über dem Messtaster. edge: außen an den Schneiden, etwa bei einem Planfräser, der in der Mitte hohl ist. Dann steht es daneben, und eine Schneide muss in tooth_direction zeigen. Ohne diese Angabe lehnt der Service bei einem breiten Werkzeug mit not_available ab: An der falschen Stelle gemessen, käme es zu kurz heraus. Bei einem schmaleren ist sie ohne Bedeutung."
+    },
+    "state": {
+      "type": "object",
+      "description": "Alles, was die Oberfläche zum Antasten braucht.",
+      "properties": {
+        "running": {
+          "anyOf": [{ "$ref": "#/$defs/kind" }, { "type": "null" }],
+          "description": "Dieser Ablauf läuft gerade. null, wenn keiner läuft."
+        },
+        "directions": {
+          "type": "object",
+          "description": "Dorthin sucht der laufende Ablauf, bei einer Ecke in beiden Achsen. Misst er ein breites Werkzeug an einer Schneide, zeigt sie dorthin. Leer, wenn keiner läuft oder er in alle Richtungen oder nach unten sucht.",
+          "properties": { "x": { "$ref": "#/$defs/direction" }, "y": { "$ref": "#/$defs/direction" } },
+          "additionalProperties": false
+        },
+        "jog_limit_mm_min": { "$ref": "#/$defs/jog_limit" },
+        "touching": { "$ref": "#/$defs/touching" },
+        "result": {
+          "anyOf": [{ "$ref": "#/$defs/result" }, { "type": "null" }],
+          "description": "Das letzte Ergebnis, solange es gilt. Es gibt immer nur eines."
+        },
+        "probe": {
+          "description": "Der Taster. null, wenn im Profil keiner steht.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "tool": { "type": "integer", "minimum": 1, "maximum": 9999, "description": "Unter dieser Nummer steht er in der Werkzeugtabelle." },
+                "tripped": { "$ref": "#/$defs/tripped" },
+                "proven": { "$ref": "#/$defs/proven" },
+                "max_search_distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weiter sucht er nicht." }
+              },
+              "required": ["tool", "tripped", "proven", "max_search_distance_mm"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "toolsetter": {
+          "description": "Der Messtaster. null, wenn im Profil keiner steht.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "tripped": { "$ref": "#/$defs/tripped" },
+                "proven": { "$ref": "#/$defs/proven" },
+                "plate_diameter_mm": { "type": "number", "exclusiveMinimum": 0, "description": "So breit ist seine Tastfläche. Bei einem breiteren Werkzeug kommt es darauf an, wo seine tiefste Stelle liegt (lowest_point)." },
+                "tooth_direction": { "$ref": "#/$defs/direction", "description": "Wird ein breiteres Werkzeug an einer Schneide gemessen (edge), muss sie vorher in diese Richtung in X zeigen. Dann steht sie über seiner Mitte." },
+                "reference": {
+                  "anyOf": [{ "$ref": "tool.schema.json#/$defs/length_reference" }, { "type": "null" }],
+                  "description": "Womit seine Bezugshöhe gemerkt ist. null, solange er nicht eingerichtet ist."
+                }
+              },
+              "required": ["tripped", "proven", "plate_diameter_mm", "tooth_direction", "reference"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["running", "directions", "jog_limit_mm_min", "touching", "result", "probe", "toolsetter"],
+      "additionalProperties": false
+    },
+    "jog_limit": {
+      "type": ["number", "null"],
+      "exclusiveMinimum": 0,
+      "description": "Schneller joggt gerade keine Achse, was auch immer verlangt ist: Der Taster steckt oder kann stecken, oder etwas drückt auf den Messtaster. Solange einer ausgelöst ist und bis sich das Signal des Tasters gezeigt hat, sind es 120 mm/min. null: Es gibt keine eigene Grenze."
+    },
+    "feeler": { "enum": ["probe", "toolsetter"], "description": "probe: der Taster. toolsetter: der Messtaster." },
+    "touching": {
+      "anyOf": [{ "$ref": "#/$defs/feeler" }, { "type": "null" }],
+      "description": "Dieser berührt etwas, und jemand muss zuerst wegfahren. Der Taster zählt, solange er ausgelöst ist und in der Spindel steckt oder stecken kann, der Messtaster, seit eine Achse gegen ihn gefahren ist, und mit dem Taster in der Spindel immer, wenn er ausgelöst ist. Ein Öffner, der ausgesteckt im Schrank liegt, zählt nicht. null: Nichts davon."
+    },
+    "tripped": { "type": ["boolean", "null"], "description": "Er ist gerade ausgelöst. null, solange es niemand weiß." },
+    "proven": {
+      "type": "boolean",
+      "description": "Sein Signal ist seit dem Einschalten einmal gekommen und wieder gegangen, beim Taster auch seit dem Einsetzen. Vorher startet keine Suche: Ein nicht gestecktes Kabel sieht sonst aus wie ein freier Taster. Im Simulator immer true."
+    },
+    "result": {
+      "type": "object",
+      "description": "Was ein Ablauf ergeben hat. Es verfällt mit expires_at, mit der Referenz, mit jeder Änderung an Nullpunkten und mit jedem anderen Werkzeug.",
+      "properties": {
+        "result_id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "measured_at": { "type": "string", "format": "date-time" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "failure": {
+          "type": ["string", "null"],
+          "description": "Warum es kein Ergebnis gibt, in einem Satz für den Bediener. Dann sind alle Werte null. Die Achsen stehen noch da, wo der Ablauf endete."
+        },
+        "spot": {
+          "description": "Die gemessene Stelle: Dorthin käme der Nullpunkt, wenn hier 0 sein soll. Radius der Kugel und Länge des Tasters sind eingerechnet. null ohne eine Stelle am Teil.",
+          "anyOf": [{ "$ref": "#/$defs/spot" }, { "type": "null" }]
+        },
+        "diameter_mm": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "Durchmesser der Bohrung. Bei calibrate_tip der wirksame Durchmesser der Kugel." },
+        "tool": { "type": ["integer", "null"], "minimum": 1, "description": "Mit diesem Werkzeug ist gemessen." },
+        "length_mm": { "type": ["number", "null"], "exclusiveMinimum": 0, "description": "Gemessene Länge dieses Werkzeugs." },
+        "shift_mm": { "type": ["number", "null"], "description": "Bei calibrate_toolsetter: So viel höher liegt die neue Bezugshöhe als die bisherige. null, wenn es keine gab." }
+      },
+      "required": ["result_id", "kind", "measured_at", "expires_at", "failure", "spot", "diameter_mm", "tool", "length_mm", "shift_mm"],
+      "additionalProperties": false
+    },
+    "spot": {
+      "type": "object",
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
+    "contact": {
+      "type": "object",
+      "description": "Eine Berührung, so wie LinuxCNC sie meldet: wo die Achsen in diesem Augenblick standen, ohne Radius und Länge.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "$ref": "#/$defs/direction" },
+        "at": { "$ref": "common.schema.json#/$defs/position" }
+      },
+      "required": ["axis", "direction", "at"],
+      "additionalProperties": false
+    },
+    "motion": {
+      "type": "object",
+      "description": "Wie schnell und wie weit gesucht wird. Die Werte stehen im Profil.",
+      "properties": {
+        "fast_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "fine_mm_min": { "type": "number", "exclusiveMinimum": 0 },
+        "search_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "retract_mm": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["fast_mm_min", "fine_mm_min", "search_mm", "retract_mm"],
+      "additionalProperties": false
+    }
+  }
+}

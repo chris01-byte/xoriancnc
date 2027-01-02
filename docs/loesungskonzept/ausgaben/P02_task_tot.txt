@@ -1,0 +1,6 @@
+[  3.65] bereit, referenziert
+[  3.87] start  -> ok (0.2 ms)
+[  6.04] läuft: programm Spindelausgang True X 37.8
+[  6.44] milltask mit kill -9 beendet: Freigabe fällt nach 0.30 s, Achse hat dann noch 0.1 mm/s, Weg 4.7 mm | Achsen frei False | Spindelbefehl True -> Spindelausgang False
+[  6.48] Anzeige: ausgefallen Prozess beendet: milltask | Stopp-Antwort: ok | Schritt: ausgefallen
+[  6.95] Maschinenprozess beendet sich, LinuxCNC räumt auf: Exit 4 übrig []

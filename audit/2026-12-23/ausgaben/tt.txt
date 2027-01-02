@@ -1,0 +1,17 @@
+[  0.00] bereit (referenziert)
+[  1.53] Start:   Datei ['T1 P1 Z10 D6', 'T2 P2 Z20 D6', 'T3 P7 Z30 D6'] | wirksam ({1: 10.0, 2: 20.0, 3: 30.0}, [])
+[  3.90] Runde 1: Antwort accepted Datei ['T1 P1 Z11 D6', 'T2 P2 Z21 D6', 'T3 P7 Z31 D6'] | wirksam ({1: 11.0, 2: 21.0, 3: 31.0}, []) Soll [11.0, 21.0, 31.0]
+[  6.25] Runde 2: Antwort accepted Datei ['T1 P1 Z12 D6', 'T2 P2 Z22 D6', 'T3 P7 Z32 D6'] | wirksam ({1: 12.0, 2: 22.0, 3: 32.0}, []) Soll [12.0, 22.0, 32.0]
+[  8.60] Runde 3: Antwort accepted Datei ['T1 P1 Z13 D6', 'T2 P2 Z23 D6', 'T3 P7 Z33 D6'] | wirksam ({1: 13.0, 2: 23.0, 3: 33.0}, []) Soll [13.0, 23.0, 33.0]
+[  9.92] T2 im Einsatz, G43 ohne H: 23.0
+[ 10.74] T2 auf 24 geändert, G43 noch aktiv: wirksamer Versatz 23.0 | Anzeige length_offset_mm 23.0
+[ 11.21] nach erneutem G43 (ohne H): 24.0
+[ 11.69] nach G43 H2: 24.0
+[ 11.69]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 11.69]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 11.69]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 11.69]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 12.73] nach M61 Q2 + G43: 24.0
+[ 13.55]    Ereignis tool_table_changed info Die Werkzeugtabelle wurde aktualisiert.
+[ 14.01] T5: 50.0
+[ 14.48] T9: 5e-05

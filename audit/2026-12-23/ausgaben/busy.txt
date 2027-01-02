@@ -1,0 +1,33 @@
+[  0.68] axis.home {'axis': 'all'} -> accepted  (92 ms)
+[  1.28] während Referenzfahrt Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.815
+[  1.28] homed {'x': False, 'y': False, 'z': False}
+[  1.32] program.load {'name': 'p.ngc'} -> accepted  (41 ms)
+[  2.79] Referenzfahrt fertig Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  2.86] mdi.execute {'line': 'G53 G0 Z-5'} -> accepted  (71 ms)
+[  3.62] --- Schrittbewegung 50 mm, währenddessen weitere Kommandos
+[  3.70] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 50.0, 'velocity_mm_min': 600.0} -> accepted  (82 ms)
+[  4.70] während Schritt Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X9.958 Y0.000 Z-5.000
+[  4.75] wcs.zero_axis {'axis': 'x'} -> accepted  (51 ms)
+[  5.05]    G54-Versatz X nach Nullen in der Bewegung: 0.0
+[  5.05]    LinuxCNC Ignoring task mode change while jogging
+[  5.05]    LinuxCNC Must be in MDI mode to issue MDI command
+[  9.04] Stillstand (Ziel war X=50) Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X50.000 Y0.000 Z-5.000
+[  9.04] --- zweites Beispiel: MDI während Schritt
+[  9.11] jog.increment {'axis': 'y', 'direction': 'plus', 'distance_mm': 50.0, 'velocity_mm_min': 600.0} -> accepted  (71 ms)
+[ 10.16] mdi.execute {'line': 'G53 G0 X100'} -> accepted  (51 ms)
+[ 10.66]    LinuxCNC Ignoring task mode change while jogging
+[ 10.66]    LinuxCNC Must be in MDI mode to issue MDI command
+[ 14.45] MDI kam bei Y=9.97 Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X50.000 Y50.000 Z-5.000
+[ 14.45] --- Programmstart während Schritt
+[ 14.52] jog.increment {'axis': 'y', 'direction': 'plus', 'distance_mm': 50.0, 'velocity_mm_min': 600.0} -> accepted  (72 ms)
+[ 15.58] program.start {'dry_run': False} -> accepted  (51 ms)
+[ 16.08]    LinuxCNC Ignoring task mode change while jogging
+[ 16.08] nach Start Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X50.000 Y65.428 Z-5.000
+[ 19.87] Ende Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X50.000 Y100.000 Z-5.000
+[ 19.87] --- Grenzprüfung gegen veraltete Position: X auf 395, dann 3x +4 mm schnell hintereinander (Grenze 400)
+[ 27.55] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 4.0, 'velocity_mm_min': 600.0} -> accepted  (91 ms)
+[ 27.63] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 4.0, 'velocity_mm_min': 600.0} -> accepted  (73 ms)
+[ 27.70] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 4.0, 'velocity_mm_min': 600.0} -> accepted  (72 ms)
+[ 28.31]    LinuxCNC Ignoring task mode change while jogging
+[ 28.31]    LinuxCNC Ignoring task mode change while jogging
+[ 28.31] Ende Zustand on Modus manual busy False Programm loaded dry_run False interp 1 X399.000 Y100.000 Z-5.000

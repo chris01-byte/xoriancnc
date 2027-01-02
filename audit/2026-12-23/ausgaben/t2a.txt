@@ -1,0 +1,8 @@
+[  0.00] bereit (referenziert)
+[  0.91] jog.stop {'axis': 'x'} -> accepted  (21 ms)
+[  0.99] mdi.execute {'line': 'G53 G0 X0'} -> accepted  (71 ms)
+[  2.14] X nach MDI direkt hinter jog.stop: 0.0 (Soll 0)
+[  2.92] program.start {'dry_run': False} -> accepted  (72 ms)
+[  3.02] Anzeige running X=0.0 T0 im Einsatz []
+[  3.53] Anzeige paused X=0.0 T1 im Einsatz []
+[ 12.00] Anzeige loaded X=60.0 T1 im Einsatz ['Programm „t.ngc“ wurde beendet.']

@@ -1,0 +1,6 @@
+[  4.09] bereit, referenziert
+[ 11.95] OK     G92            : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -35.0; X gefahren 60 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 17.24] OK     G43 und M6     : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -30.0; X gefahren 40 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 23.68] OK     ohne M5 und M2 : Z wirklich 0.001, Bewegung 0.000000 mm; gedacht bis -50.0; X gefahren 30 mm; Spindelbefehl kam True, Ausgang je an False; danach gelöst True, Sprung beim Lösen 0.0000 mm; Ende beendet []
+[ 27.26] Echtlauf danach: Z wirklich -50.0 Spindelausgang True Probelauf False
+[ 27.98] beendet nach 0.6 s, Exit 0

@@ -1,0 +1,5 @@
+[  3.66] bereit, referenziert
+[  3.88] start  -> ok (0.2 ms)
+[  6.10] läuft: programm Spindelausgang True X 38.8
+[ 31.14] 25 s mit 8 rechnenden Prozessen auf 4 Kernen: Wachhund ausgelöst 0 mal, längster Takt 61.2 ms, Status höchstens 45 ms alt, Zustand programm
+[ 31.75] beendet nach 0.6 s, Exit 0

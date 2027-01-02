@@ -2,29 +2,76 @@
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
 import os
 import re
-import socket
 import stat
 import tempfile
+import threading
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import Future
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from types import EllipsisType
+from typing import Any, Final, Literal, Protocol, TypeVar, cast
 
-from config.profile import MachineProfile, ProfileValidationError, load_profile
-
-DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
-MAX_PROFILE_BYTES: Final[int] = 1024 * 1024
-_PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_ISSUE_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^- (?P<path>\$[^:]*): Expected (?P<expected>.*?); found (?P<found>.*?)(?:\. |\.$)",
-    re.MULTILINE,
+from config.cards import CARDS, is_card_address
+from config.issues import ProfileIssue
+from config.profile import (
+    MachineIdentity,
+    MachineProfile,
+    ProfileValidationError,
+    ProfileWarning,
+    load_profile,
+)
+from core.card_detection import ask_for_name
+from core.durable import sync_directory
+from core.errors import plain_reason
+from core.machine_data import MachineFacts, is_another_machine, will_measure_otherwise
+from core.stored_text import (
+    StoredText,
+    is_to_write,
+    readable_version_at,
+    require_seen,
+    version_at,
 )
 
-ProfileReason = Literal["invalid_params", "not_found", "profile_invalid", "internal_error"]
+_Result = TypeVar("_Result")
+
+DEFAULT_PROFILE_DIRECTORY: Final[Path] = Path.home() / ".xoriancnc" / "profiles"
+MAX_PROFILE_BYTES: Final[int] = 256 * 1024
+"""Beim Aktivieren kommt der Text noch einmal, dann in JSON und bis zu doppelt so lang."""
+TOO_LONG: Final = f"Der Profiltext ist länger als {MAX_PROFILE_BYTES // 1024} KiB."
+_SPELLED_OUT: Final[Mapping[str, str]] = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"}
+_NOBODY_CHOSE: Final = "Es ist noch kein Profil aktiviert."
+_WAITS_FOR_THE_FILE_SECONDS: Final = 3.0
+"""So lange darf ein Datenträger brauchen, bis er anläuft. Klemmt er, hinge sonst der Service."""
+_NOTHING_KNOWN: Final[Mapping[str, object]] = {
+    "active": None,
+    "drafts": [],
+    "from_file": None,
+    "settled_file": None,
+    "activating": None,
+    "in_force": None,
+}
+"""So beginnt der Stand der Ablage. ``settled_file`` ist die Datei vom Start, wie sie war, als
+zuletzt feststand, was gilt: wo sie liegt, was darin stand, und ob sie da schon fehlte.
+``activating`` nennt das Profil, auf das die Steuerung wechselt. ``in_force`` ist, was jemand
+aktiviert hat: die Prüfsumme der Werte, die Warnungen, die er dazu bestätigt hat, und der
+Wortlaut."""
+_PROFILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+ProfileReason = Literal[
+    "invalid_params",
+    "not_found",
+    "profile_invalid",
+    "confirmation_required",
+    "busy",
+    "internal_error",
+]
 
 
 class ProfileStoreError(RuntimeError):
@@ -42,37 +89,36 @@ class ProfileDescriptor:
     name: str
     draft: bool
     active: bool
+    changed_by_hand: bool = False
+    """Die Datei des aktiven Profils lautet anders als das, womit die Maschine arbeitet."""
+    file_missing: bool = False
+    """Seine Datei gibt es nicht mehr. Die Maschine arbeitet weiter damit, bis sie neu startet."""
+    version: str | None = None
+    """Fassung seiner Datei. ``None``: Sie fehlt oder lässt sich nicht lesen."""
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``profile-management.schema.json``."""
-        return {"name": self.name, "draft": self.draft, "active": self.active}
-
-
-@dataclass(frozen=True)
-class ProfileValidationIssue:
-    """Maschinenlesbarer Fehler eines vollständigen Profilchecks."""
-
-    path: str
-    expected: str
-    found: str
-    message: str
-
-    def as_document(self) -> dict[str, str]:
-        """Liefere die API-Darstellung des Fehlers."""
         return {
-            "path": self.path,
-            "expected": self.expected,
-            "found": self.found,
-            "message": self.message,
+            "name": self.name,
+            "draft": self.draft,
+            "active": self.active,
+            "changed_by_hand": self.changed_by_hand,
+            "version": None if self.version is None else f'"{self.version}"',
+            "file_missing": self.file_missing,
         }
 
 
 @dataclass(frozen=True)
 class ProfileValidationResult:
-    """Vollständiges Ergebnis der Schema- und Semantikprüfung."""
+    """Ergebnis der vollständigen Prüfung: Fehler, oder wenn keiner da ist, die Warnungen."""
 
     name: str
-    errors: tuple[ProfileValidationIssue, ...]
+    errors: tuple[ProfileIssue, ...] = ()
+    warnings: tuple[ProfileWarning, ...] = ()
+    machine: MachineFacts | None = None
+    """Deren Nullpunkte und Werkzeuge danach gelten."""
+    confirmed: Collection[str] = ()
+    """Diese Warnungen hat jemand für das geltende Profil derselben Maschine schon bestätigt."""
 
     @property
     def valid(self) -> bool:
@@ -85,32 +131,42 @@ class ProfileValidationResult:
             "v": 1,
             "name": self.name,
             "valid": self.valid,
-            "errors": [issue.as_document() for issue in self.errors],
+            "errors": [
+                {
+                    "path": issue.path,
+                    "expected": issue.expected,
+                    "found": issue.found,
+                    "message": issue.message,
+                    "line": issue.line,
+                }
+                for issue in self.errors
+            ],
+            "warnings": [
+                {
+                    "id": warning.id,
+                    "path": warning.path,
+                    "message": warning.message,
+                    "confirmed": warning.id in self.confirmed,
+                    **({"asks_for_identity": True} if warning.asks_for_identity else {}),
+                }
+                for warning in self.warnings
+            ],
+            "machine": None if self.machine is None else self.machine.as_document(),
         }
 
 
 @dataclass(frozen=True)
 class ProfileActivationResult:
-    """Antwort einer kontrollierten Laufzeitaktivierung."""
+    """Antwort auf den Auftrag zur Aktivierung. Das Ergebnis folgt im Status."""
 
     name: str
     status: Literal["accepted", "rejected"]
-    active: bool
-    restarted: bool
-    rollback: bool
     reason: str | None = None
     message: str | None = None
 
     def as_document(self) -> dict[str, object]:
-        """Liefere die vertragliche Aktivierungsantwort."""
-        document: dict[str, object] = {
-            "v": 1,
-            "name": self.name,
-            "status": self.status,
-            "active": self.active,
-            "restarted": self.restarted,
-            "rollback": self.rollback,
-        }
+        """Liefere die vertragliche Antwort."""
+        document: dict[str, object] = {"v": 1, "name": self.name, "status": self.status}
         if self.reason is not None:
             document["reason"] = self.reason
         if self.message is not None:
@@ -119,22 +175,49 @@ class ProfileActivationResult:
 
 
 class ProfileActivator(Protocol):
-    """Startet eine bereits vollständig geprüfte Profilaufnahme kontrolliert."""
+    """Wechselt die laufende Steuerung im Hintergrund auf ein geprüftes Profil."""
 
-    async def activate_profile(self, profile: MachineProfile) -> ProfileActivationResult:
-        """Aktiviere das Profil oder liefere eine sichere Ablehnung zurück."""
+    @property
+    def activating(self) -> str | None:
+        """Nenne das Profil, auf das die Steuerung gerade wechselt."""
+
+    @property
+    def uses_a_card(self) -> bool:
+        """Melde, ob die Steuerung gerade mit einer Karte spricht."""
+
+    def refusal(self) -> tuple[str, str] | None:
+        """Sage mit Grund und Meldung, warum gerade kein Wechsel geht. Wartet auf nichts."""
+
+    def machines(self, profile: MachineProfile) -> tuple[MachineFacts, MachineFacts]:
+        """Nenne die Maschine, die das Profil beschreibt, und die, die gerade gilt."""
+
+    def is_the_same_machine(self, profile: MachineProfile) -> None:
+        """Das Profil beschreibt die, die gerade gilt, nur unter einem neuen Namen."""
+
+    def activate_profile(
+        self,
+        name: str,
+        profile: MachineProfile,
+        on_ready: Callable[[], object],
+        on_failed: Callable[[], object],
+    ) -> ProfileActivationResult:
+        """Beginne den Wechsel oder lehne ihn ab.
+
+        ``on_ready`` wird genau dann aufgerufen, wenn die Steuerung mit dem Profil bereit ist,
+        ``on_failed``, wenn sie danach wieder mit dem vorherigen arbeitet oder gar nicht. Endet der
+        Service vorher, kommt keines von beiden.
+        """
 
 
 @dataclass(frozen=True)
 class ControllerDetection:
-    """Reine, niemals schreibende Karten-Erkennung."""
+    """Wer sich unter der Adresse aus dem Profil meldet."""
 
     type: Literal["sim", "mesa"]
-    board: Literal["7i95", "7i76e"] | None
-    reachable: bool
-    firmware: str | None
-    target_check: bool
     message: str
+    board: str | None = None
+    card: str | None = None
+    matches: bool | None = None
 
     def as_document(self, name: str) -> dict[str, object]:
         """Liefere die Antwort der Aktion ``controller.detect``."""
@@ -145,111 +228,567 @@ class ControllerDetection:
             "controller": {
                 "type": self.type,
                 "board": self.board,
-                "reachable": self.reachable,
-                "firmware": self.firmware,
-                "target_check": self.target_check,
+                "card": self.card,
+                "matches": self.matches,
                 "message": self.message,
             },
         }
 
 
-ControllerDetector = Callable[[str, str | None, str | None], ControllerDetection]
+AsksForName = Callable[[str], str | None]
+
+
+@dataclass(frozen=True)
+class _FirstFile:
+    """Die Datei vom Start, und was darin stand, als zuletzt jemand nachsah."""
+
+    path: Path
+    content: bytes | None
+    """``None`` heißt: Sie fehlt oder ist nicht zu lesen."""
+    is_named: bool
+    """Jemand hat sie beim Start genannt. Sonst ist es die, mit der ein neuer Rechner beginnt."""
+    is_part_of_the_program: bool
+
+    @property
+    def place(self) -> str | None:
+        """Nenne, wo sie liegt. ``None`` heißt: beim Programm, gleich in welchem Ordner."""
+        return None if self.is_part_of_the_program else str(self.path)
+
+    @property
+    def digest(self) -> str | None:
+        """Es zählen ihre Werte. Steht noch ein TODO darin, gilt sie nicht, und ohne ist sie eine
+        andere."""
+        if self.content is None:
+            return None
+        is_unfinished = b"TODO" in self.content
+        return _sha256(self.content) if is_unfinished else _digest_of_values(self.content)
+
+    def says(self, values: bytes) -> bool:
+        """Melde, ob darin dieselben Werte stehen."""
+        return self.content is not None and _digest_of_values(self.content) == _digest_of_values(
+            values
+        )
+
+    def record(self, before: Mapping[str, object] | None) -> dict[str, object]:
+        """So steht sie in den Metadaten, sobald nichts zu entscheiden ist. Fehlt sie, bleibt
+        stehen, was zuletzt darin stand: Unverändert wieder da, ist sie dieselbe."""
+        is_known = self.content is None and before is not None and before["path"] == self.place
+        return {
+            "path": self.place,
+            "sha256": before["sha256"] if before is not None and is_known else self.digest,
+            "is_missing": self.content is None,
+        }
 
 
 class ProfileStore:
     """Speichere TOML-Profile und Entwurfsmetadaten atomar in einer Ablage."""
 
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        program_file: Path | None = None,
+        is_by_hand: bool = False,
+    ) -> None:
+        """``program_file`` ist das Profil, das zum Programm gehört. Es ändert sich mit manchem
+        Update und nicht, weil jemand etwas will. ``is_by_hand`` heißt, dass jemand den Service
+        selbst gestartet hat und nicht als eingerichteten Dienst."""
         self._root = (root or DEFAULT_PROFILE_DIRECTORY).expanduser().resolve()
+        self._program_file = None if program_file is None else program_file.expanduser().resolve()
         self._state_path = self._root / ".profiles.json"
+        self.writing = threading.RLock()
+        """Hält, wer hier schreibt oder daraus gerade ein Profil aktiviert. Wiedereintretend, falls
+        ein Aktivator schon während des Aufrufs fertig meldet."""
+        self._is_by_hand = is_by_hand
+        self._first: _FirstFile | None = None
+        self._awaits_a_decision = False
+        """Welches Profil gilt, steht nicht fest, obwohl schon eines galt."""
+        self._has_decided = False
+        """Seit dem Start hat jemand ein Profil aktiviert."""
+        self._interrupted: object = None
+        """Dieses Aktivieren war vor dem jetzigen schon nicht zu Ende gekommen."""
 
     @property
     def root(self) -> Path:
         """Gib das kanonische Profilverzeichnis zurück."""
         return self._root
 
-    def initialize(self, initial_profile_path: Path) -> str:
-        """Registriere genau einmal das beim Dienststart übergebene aktive Profil."""
-        source = initial_profile_path.expanduser().resolve()
-        name = _profile_name_from_path(source)
-        state = self._read_state()
-        active = state["active"]
-        if isinstance(active, str) and self._path_for(active).is_file():
-            return active
-        try:
-            text = source.read_text(encoding="utf-8")
-        except OSError as error:
+    def initialize(self, first: Path | None) -> str:
+        """Registriere genau einmal das beim Dienststart übergebene aktive Profil. ``None`` heißt:
+        Niemand hat eines genannt.
+
+        Ein ungültiges wird nicht registriert. Danach startete der Service sonst mit keinem mehr.
+
+        SAFETY: Only on the very first start. If somebody has already worked with other profiles,
+        the given one may have the wrong limits, and nobody would hear about it. And only without
+        warnings. Otherwise it is a draft until somebody has read them. Whoever corrects the file
+        instead gets the corrected one, as long as nobody has changed the draft.
+        """
+        with self.writing:
+            self._first = self._look_at(first)
+            return self._register(self._first)
+
+    def _look_at(self, first: Path | None) -> _FirstFile:
+        path = self._program_file if first is None else first.expanduser().resolve()
+        assert path is not None, "Ohne --profile braucht es die Datei, die zum Programm gehört."
+        return _FirstFile(path, _bytes_in_time(path), first is not None, path == self._program_file)
+
+    def _register(self, first: _FirstFile) -> str:
+        state, known, source = self._read_state(), self._names(), first.path
+        if isinstance(state["active"], str):
+            return state["active"]
+        name = profile_name_of(source)
+        instead = self.what_counts_instead_of(source if first.is_named else None)
+        if instead is not None:
+            raise ProfileStoreError(instead, reason="confirmation_required")
+        warnings, text = _in_time(
+            source, lambda path: (load_profile(path).warnings, _text_of(path))
+        )
+        is_the_same = known == [name] and self.read(name) == text
+        if known and state["from_file"] is None and not is_the_same:
             raise ProfileStoreError(
-                "Das Startprofil konnte nicht in die Profilablage übernommen werden.",
+                f"Welches Profil gilt, steht nicht mehr in {self._state_path}.",
                 reason="internal_error",
-            ) from error
+            )
         self._write_text(name, text)
-        drafts = set(state["drafts"])
-        drafts.discard(name)
-        self._write_state(active=name, drafts=drafts)
+        if warnings:
+            self._write_state(active=None, drafts={name}, from_file=name, activating=None)
+            raise ProfileStoreError(
+                f"Das Profil „{name}“ ist erst ein Entwurf. {_unread(warnings)}",
+                reason="confirmation_required",
+            )
+        self._write_state(
+            active=name,
+            drafts=set(),
+            settled_file=first.record(None),
+            activating=None,
+            in_force=_stand_of(text.encode("utf-8"), warnings),
+        )
         return name
 
-    def list(self) -> list[ProfileDescriptor]:
-        """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen."""
+    def what_counts_instead_of(self, first: Path | None) -> str | None:
+        """Sage, was statt der Datei vom ersten Start zählt, ``None``, wenn sie noch zählt.
+
+        SAFETY: It may name other limits or other steps per millimetre than the draft that somebody
+        is about to confirm (B-228).
+        """
+        state, known = self._read_state(), self._names()
+        if state["active"] is not None or set(known).isdisjoint(state["drafts"]):
+            return None
+        if first is None:
+            return _NOBODY_CHOSE
+        name = profile_name_of(first)
+        if state["from_file"] == name:
+            return None
+        if name not in known:
+            return f"{_NOBODY_CHOSE} {first} zählt nicht, denn es gibt schon andere Entwürfe."
+        if self.read(name) == _in_time(first, _text_of):
+            return _NOBODY_CHOSE
+        return (
+            f"{_NOBODY_CHOSE} {first} zählt nicht mehr, nur noch der Entwurf „{name}“, und der "
+            "lautet anders."
+        )
+
+    @property
+    def corrected_file(self) -> Path | None:
+        """Nenne die Datei vom Start, wenn sie inzwischen anders lautet, solange jemand entscheiden
+        muss, welches Profil gilt.
+
+        SAFETY: Somebody has corrected it and is about to confirm the old values of the draft
+        (B-245).
+        """
+        file = self._first
+        if file is None or not (self._awaits_a_decision or self._state()["active"] is None):
+            return None
+        return file.path if _bytes_in_time(file.path) not in (file.content, None) else None
+
+    def what_is_undecided(self, first: Path | None) -> list[str]:
+        """Nenne, warum nicht feststeht, dass das aktive Profil noch gilt.
+
+        SAFETY: The file named at the start counts only once. Whoever changed a limit in it or named
+        the simulator, to try something without danger, moved the machine with the old values (B-31,
+        B-263). To say so was not enough: The message got lost, it came without a reason, or an
+        activation of something else silenced it (B-258, B-264). And a file that cannot be read may
+        have changed as well (B-274).
+        """
+        return self._reasons_to_ask(self._look_at(first))
+
+    def _reasons_to_ask(self, file: _FirstFile) -> list[str]:
         state = self._read_state()
+        if state["active"] is None:
+            return []
+        reasons = self._reasons_in_the_store(state)
+        if self._says_something_else(file, state):
+            settled, is_missing = state["settled_file"], file.content is None
+            if settled is not None and settled["path"] != file.place:
+                reasons.append(
+                    f"Beim Start ist eine andere Profildatei genannt als bisher: {file.path}."
+                )
+                reasons += ["Sie fehlt oder ist nicht zu lesen."] if is_missing else []
+            elif is_missing:
+                reasons.append(f"Die Profildatei {file.path} fehlt oder ist nicht zu lesen.")
+            elif settled is None or settled["sha256"] in (file.digest, None):
+                reasons.append(
+                    f"Die Profildatei {file.path} lautet anders als das Profil, das gilt."
+                )
+            else:
+                reasons.append(f"Die Profildatei {file.path} ist geändert.")
+        return reasons
+
+    def _reasons_in_the_store(self, state: Mapping[str, object]) -> list[str]:
+        """Nenne, was am aktiven Profil selbst noch zu entscheiden ist, gleich welche Datei jemand
+        beim Start genannt hat."""
+        reasons, begun, name = list[str](), state["activating"], str(state["active"])
+        if begun is not None:
+            # SAFETY: The service ended in the middle of it. The operator takes the new profile for
+            # active, and the old one would start (B-266).
+            reasons.append(f"Das Aktivieren von „{begun}“ ist nicht zu Ende gekommen.")
+        if self._is_changed_by_hand(state):
+            # SAFETY: On the screen it is write-protected, for an editor it is not. The machine
+            # would move with limits that nobody has read, and the page showed them as in force.
+            return [
+                *reasons,
+                f"Das Profil „{name}“ ist in der Ablage geändert, seit es jemand aktiviert hat.",
+            ]
+        unseen = self._unconfirmed(name, state)
+        if unseen:
+            # SAFETY: A new version knows a danger in it that nobody has read about.
+            reasons.append(_unread(unseen))
+        return reasons
+
+    def _is_changed_by_hand(self, state: Mapping[str, object]) -> bool:
+        """Melde, ob in der Datei des aktiven Profils andere Werte stehen als beim Aktivieren."""
+        in_force = state["in_force"]
+        if state["active"] is None or not isinstance(in_force, Mapping):
+            return False
+        content = _bytes_if_there(self._path_for(str(state["active"])))
+        return content is not None and _digest_of_values(content) != in_force["sha256"]
+
+    def _unconfirmed(self, name: str, state: Mapping[str, object]) -> list[ProfileWarning]:
+        """Nenne die Warnungen, die zum aktiven Profil noch niemand bestätigt hat."""
+        in_force = state["in_force"]
+        confirmed = in_force["confirmed"] if isinstance(in_force, Mapping) else []
+        return [one for one in self._warnings_of(name) if one.id not in confirmed]
+
+    def _warnings_of(self, name: str) -> tuple[ProfileWarning, ...]:
+        try:
+            return load_profile(self._path_for(name)).warnings
+        except ProfileValidationError:
+            return ()  # Dann startet damit ohnehin nichts, und dort steht, warum.
+
+    def _says_something_else(self, file: _FirstFile, state: Mapping[str, object]) -> bool:
+        """Melde, ob mit der Datei etwas gemeint ist, wozu noch niemand etwas gesagt hat."""
+        if not file.is_named:
+            return False
+        in_force = self._content_in_force(state)
+        if in_force is not None and file.says(in_force):
+            return False
+        moves_a_machine = in_force is None or not _is_for_the_simulator(in_force)
+        if self._is_by_hand and moves_a_machine and not self._has_decided:
+            # SAFETY: Whoever names a file by hand means it now, whatever somebody decided last
+            # week. When the simulator was named again, the real machine moved without a word
+            # (B-276).
+            return True
+        settled = state["settled_file"]
+        is_as_before = file.is_part_of_the_program and (settled is None or settled["path"] is None)
+        if is_as_before and (file.content is None or _is_for_the_simulator(file.content)):
+            return False  # Das Programm bringt sie mit, und manches Update ändert sie.
+        if settled is None or settled["path"] != file.place:
+            return True
+        if file.content is None:
+            return not settled["is_missing"]
+        return file.digest != settled["sha256"]
+
+    def open_question(self) -> str | None:
+        """Steht nach ``initialize`` nicht fest, welches Profil gilt, sage, was zu tun ist, und lege
+        den Inhalt der Datei als Entwurf bereit."""
+        file = self._first
+        assert file is not None
+        with self.writing:
+            reasons, state = self._reasons_to_ask(file), self._read_state()
+            self._awaits_a_decision = bool(reasons)
+            self._keep_for_the_next_look(file, state, is_settled=not reasons)
+            if not reasons:
+                return None
+            is_about_the_file = self._says_something_else(file, state)
+            return " ".join(
+                [
+                    *reasons,
+                    "Die Steuerung startet erst, wenn jemand entschieden hat, welches Profil gilt.",
+                    f"Bisher galt „{state['active']}“.",
+                    *([self._offer(file)] if is_about_the_file else []),
+                    "Unter „Konfiguration“ das richtige prüfen und aktivieren.",
+                ]
+            )
+
+    @property
+    def asks_only_by_hand(self) -> bool:
+        """Melde, ob es ohne ``--profile`` nichts zu entscheiden gäbe. Der Dienst nennt immer eine
+        Datei, und niemand an der Maschine kann das ändern."""
+        return self._is_by_hand and not self._reasons_in_the_store(self._read_state())
+
+    def _keep_for_the_next_look(
+        self, file: _FirstFile, state: Mapping[str, object], *, is_settled: bool
+    ) -> None:
+        """Halte fest, womit der nächste Start die Datei vergleicht."""
+        before = state["settled_file"]
+        now = before
+        if file.is_named and is_settled:
+            now = file.record(before)
+        elif file.is_named and file.content is not None and before is not None:
+            # SAFETY: The question stays, even if the file is gone again at the next start (B-274).
+            now = before | {"is_missing": before["is_missing"] and before["path"] != file.place}
+        stand = state["in_force"]
+        is_complete = isinstance(stand, Mapping) and stand["text"] is not None
+        if is_settled and state["active"] is not None and not is_complete:
+            stand = self._stand_now(str(state["active"]))  # Früher hielt das niemand fest.
+        if (now, stand) != (before, state["in_force"]):
+            with suppress(ProfileStoreError):
+                self._write_state(**state | {"settled_file": now, "in_force": stand})
+
+    def _stand_now(self, name: str) -> dict[str, object] | None:
+        content = _bytes_if_there(self._path_for(name))
+        return None if content is None else _stand_of(content, self._warnings_of(name))
+
+    def _offer(self, file: _FirstFile) -> str:
+        """Sage, in welchem Profil der Inhalt der Datei steht. Gibt es keines, lege einen Entwurf
+        an."""
+        if file.content is None:
+            return "Ist sie wieder da, sieht „Steuerung neu starten“ noch einmal nach."
+        try:
+            name = self._same_as(file) or self._draft_of(file)
+            is_draft = self.descriptor(name).draft
+        except ProfileStoreError as error:
+            return f"Der Inhalt der Datei ließ sich nicht als Entwurf ablegen. {error}"
+        if is_draft:
+            return f"Der Inhalt der Datei liegt als Entwurf „{name}“ bereit."
+        return f"Dasselbe steht schon im Profil „{name}“."
+
+    def _same_as(self, file: _FirstFile) -> str | None:
+        """Nenne ein Profil mit denselben Werten. Unter einem neuen Namen fehlten seine Werkzeuge
+        und Nullpunkte."""
+        for name in sorted(self._names(), key=lambda name: (name != file.path.stem.lower(), name)):
+            there = replace(file, content=_bytes_if_there(self._path_for(name)))
+            if there.digest == file.digest:
+                return name
+        return None
+
+    def _draft_of(self, file: _FirstFile) -> str:
+        assert file.content is not None
+        try:
+            text = re.sub(r"\r\n?", "\n", file.content.decode("utf-8"))
+        except UnicodeDecodeError as error:
+            raise ProfileStoreError(
+                "Sie ist nicht in UTF-8 gespeichert.", reason="invalid_params"
+            ) from error
+        state, known, wanted = self._read_state(), self._names(), profile_name_of(file.path)
+        name = state["from_file"]
+        if name is None or re.fullmatch(rf"{wanted}(-\d+)?", name) is None:
+            name = _free_name(wanted, known)  # Unter dem eigenen steht meist, was bisher galt.
+        # Hat jemand den von damals geändert, nennt ihn der Stand nicht mehr.
+        self.put(name, text, version_at(self._path_for(name)))
+        self._write_state(**state | {"drafts": {*state["drafts"], name}, "from_file": name})
+        return name
+
+    def _content_in_force(self, state: Mapping[str, object]) -> bytes | None:
+        """Nenne den Inhalt des aktiven Profils. Ist seine Datei weg, gilt, womit es aktiviert
+        ist."""
+        name = str(state["active"])
+        if self._is_readable(name):
+            return _bytes_if_there(self._path_for(name))
+        text = self._activated_text(state)
+        return None if text is None else text.encode()
+
+    def _is_readable(self, name: str) -> bool:
+        """Melde, ob in der Datei eines Profils überhaupt etwas zu lesen ist."""
+        with suppress(ProfileStoreError):
+            return bool(self.read(name).strip())
+        return False
+
+    def list(self) -> list[ProfileDescriptor]:
+        """Liefere reguläre TOML-Profile mit gespeicherten Statusmarkierungen, und das aktive auch
+        ohne seine Datei.
+
+        SAFETY: Without it the page said that no profile was in force and the control stayed off,
+        while the machine stood ready to move (B-318).
+        """
+        state = self._state()
         active = state["active"]
-        drafts = set(state["drafts"])
-        descriptors = [
-            ProfileDescriptor(name=name, draft=name in drafts, active=name == active)
-            for name in self._names()
-        ]
+        names = {*self._names(), *([] if active is None else [active])}
+        descriptors = [self._describe(name, state) for name in names]
         return sorted(descriptors, key=lambda descriptor: (not descriptor.active, descriptor.name))
 
     def descriptor(self, name: str) -> ProfileDescriptor:
         """Liefere den Status eines einzelnen gespeicherten Profils."""
         self._require_existing(name)
-        state = self._read_state()
-        return ProfileDescriptor(
-            name=name,
-            draft=name in state["drafts"],
-            active=name == state["active"],
-        )
+        return self._describe(name, self._state())
+
+    def _describe(self, name: str, state: Mapping[str, Any]) -> ProfileDescriptor:
+        is_active = name == state["active"]
+        is_missing = is_active and not self._is_readable(name)
+        is_changed = is_active and not is_missing and self._is_changed_by_hand(state)
+        version = readable_version_at(self._path_for(name))
+        is_draft = name in state["drafts"]
+        return ProfileDescriptor(name, is_draft, is_active, is_changed, is_missing, version)
 
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
-        path = self._require_existing(name)
-        try:
-            return path.read_text(encoding="utf-8")
-        except OSError as error:
-            raise ProfileStoreError(
-                "Das Maschinenprofil konnte nicht gelesen werden.", reason="internal_error"
-            ) from error
+        return self.read_stored(name).text
 
-    def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere auch unvollständiges TOML atomar als Entwurf."""
+    def read_stored(self, name: str) -> StoredText:
+        """Lies es samt der Fassung, die ein Ersetzen nennen muss (ADR-0044)."""
+        return _stored_text_of(self._require_existing(name))
+
+    def read_activated(self, name: str) -> str:
+        """Nenne den Wortlaut, mit dem jemand das aktive Profil aktiviert hat.
+
+        SAFETY: That is what the machine works with. Whoever compares his draft with the file that
+        somebody has changed since sees no difference where there is one.
+        """
+        state = self._state()
+        text = self._activated_text(state) if name == state["active"] else None
+        if text is None:
+            self._require_existing(name)
+            raise ProfileStoreError(
+                f"Mit welchem Wortlaut „{name}“ aktiviert wurde, ist nicht bekannt.",
+                reason="not_found",
+            )
+        return text
+
+    def confirmed_for(self, machine: MachineIdentity) -> Collection[str]:
+        """Nenne die Warnungen, die jemand für das geltende Profil bestätigt hat.
+
+        SAFETY: Only for the same machine. What somebody accepts at one he may not want at another.
+        """
+        in_force = self._state()["in_force"]
+        if not isinstance(in_force, Mapping) or self.machine_in_force != machine:
+            return ()
+        return cast(Collection[str], in_force["confirmed"])
+
+    @property
+    def machine_in_force(self) -> MachineIdentity | None:
+        """Nenne die Maschine, für die zuletzt ein Profil galt, soweit bekannt.
+
+        SAFETY: Not from the file. If somebody has changed the name in there, nobody would say that
+        its zero points and tools stay behind with the old one.
+        """
+        text = self._activated_text(self._state())
+        with suppress(ValueError, LookupError, TypeError):
+            values = tomllib.loads(text or "")
+            name, kind = values["machine"]["name"], values["controller"]["type"]
+            return MachineIdentity(str(name), kind == "sim")
+        return None
+
+    @staticmethod
+    def _activated_text(state: Mapping[str, object]) -> str | None:
+        in_force = state["in_force"]
+        text = in_force["text"] if isinstance(in_force, Mapping) else None
+        return text if isinstance(text, str) else None
+
+    def put(self, name: str, text: str, seen: str | None = None) -> ProfileDescriptor:
+        """Speichere auch unvollständiges TOML atomar als Entwurf.
+
+        ``seen`` ist die Fassung, die er ersetzen soll. Ohne sie legt er nur an (ADR-0044).
+
+        SAFETY: Never over a profile that is in force or ever was. It is what somebody comes back to
+        after a trial, and no other copy of it exists.
+        """
         _validate_profile_name(name)
-        if (
-            not isinstance(text, str)
-            or "\x00" in text
-            or len(text.encode("utf-8")) > MAX_PROFILE_BYTES
-        ):
+        if not isinstance(text, str) or "\x00" in text:
             raise ProfileStoreError("Der Profiltext ist ungültig.", reason="invalid_params")
-        state = self._read_state()
+        if len(text.encode("utf-8")) > MAX_PROFILE_BYTES:
+            raise ProfileStoreError(TOO_LONG, reason="invalid_params")
+        state = self._state()
         if name == state["active"]:
-            # SAFETY: The file backing the running profile must remain rollback-safe.
             raise ProfileStoreError(
                 "Das aktive Profil ist schreibgeschützt; bitte als Entwurf speichern.",
                 reason="invalid_params",
             )
+        is_new = name not in state["drafts"]
+        if is_new and name in self._names():
+            raise ProfileStoreError(
+                f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
+                "anderen Namen speichern.",
+                reason="invalid_params",
+            )
+        if not is_to_write(name, self._path_for(name), text, seen):
+            return self.descriptor(name)
+        if is_new:
+            # Zuerst der Vermerk: Fehlt danach der Text, gibt es das Profil einfach nicht.
+            self._write_state(active=state["active"], drafts={*state["drafts"], name})
         self._write_text(name, text)
-        drafts = set(state["drafts"])
-        drafts.add(name)
-        self._write_state(active=state["active"], drafts=drafts)
         return self.descriptor(name)
 
-    def mark_active(self, name: str) -> ProfileDescriptor:
-        """Setze den aktiven Namen erst nach erfolgreichem Laufzeitneustart."""
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche einen Entwurf in der Fassung, die jemand gesehen hat, auch einen, der sich nicht
+        mehr lesen lässt (ADR-0044).
+
+        SAFETY: Never a profile that is in force or ever was. It is what somebody comes back to
+        after a trial, and no other copy of it exists.
+        """
+        path, state = self._require_existing(name), self._state()
+        if name not in state["drafts"]:
+            raise ProfileStoreError(
+                f"„{name}“ gilt oder galt schon einmal und ist geschützt. Löschen lassen sich nur "
+                "Entwürfe.",
+                reason="invalid_params",
+            )
+        require_seen(name, path, seen)
+        # Zuerst die Datei: Fehlt danach nur der Vermerk, ist ein neuer Entwurf wieder einer.
+        try:
+            path.unlink()
+        except OSError as error:
+            raise ProfileStoreError(
+                f"„{name}“ lässt sich nicht löschen. {plain_reason(error)}", reason="internal_error"
+            ) from error
+        from_file = None if state["from_file"] == name else state["from_file"]
+        left = {*state["drafts"]} - {name}
+        self._write_state(**state | {"drafts": left, "from_file": from_file})
+
+    def mark_active(
+        self, name: str, stand: Mapping[str, object] | None = None
+    ) -> ProfileDescriptor:
+        """Setze den aktiven Namen erst nach erfolgreichem Laufzeitneustart. ``stand`` nennt, was
+        jemand geprüft und bestätigt hat, ohne Angabe alles, was jetzt dasteht."""
         self._require_existing(name)
-        state = self._read_state()
+        state = self._state()
         drafts = set(state["drafts"])
         drafts.discard(name)
-        self._write_state(active=name, drafts=drafts)
+        settled = state["settled_file"]
+        if self._first is not None and self._first.is_named:
+            settled = self._first.record(settled)
+        self._write_state(
+            active=name,
+            drafts=drafts,
+            settled_file=settled,
+            activating=None,
+            in_force=stand or self._stand_now(name),
+        )
+        self._awaits_a_decision, self._has_decided = False, True
         return self.descriptor(name)
+
+    def begin_activation(self, name: str) -> None:
+        """Vermerke, auf welches Profil die Steuerung jetzt wechselt."""
+        try:
+            state = self._read_state()
+        except ProfileStoreError:
+            return  # Nach einem Abbruch startet dann ohnehin keine Steuerung.
+        self._interrupted = state["activating"]
+        self._write_state(**state | {"activating": name})
+
+    def give_up_activation(self) -> None:
+        """Vermerke, dass es wieder ist wie davor. War da schon eine Frage offen, bleibt sie es."""
+        with suppress(ProfileStoreError):
+            self._write_state(**self._read_state() | {"activating": self._interrupted})
+
+    def remembered_name(self) -> str | None:
+        """Nenne das zuletzt aktivierte Profil, ``None``, wenn es noch nie eines gab.
+
+        SAFETY: Also when its file is missing. Otherwise another machine profile would silently take
+        its place, with other limits and other zero points.
+        """
+        active = self._read_state()["active"]
+        return active if isinstance(active, str) else None
 
     def active_name(self) -> str:
         """Gib den dauerhaft registrierten aktiven Profilnamen zurück."""
@@ -288,6 +827,10 @@ class ProfileStore:
             raise ProfileStoreError(
                 "Das Maschinenprofil wurde nicht gefunden.", reason="not_found"
             ) from error
+        except OSError as error:
+            raise ProfileStoreError(
+                f"{path} ist nicht zu erreichen. {plain_reason(error)}", reason="internal_error"
+            ) from error
         if not stat.S_ISREG(file_status.st_mode):
             raise ProfileStoreError(
                 "Das Maschinenprofil ist keine reguläre Datei.", reason="invalid_params"
@@ -299,61 +842,119 @@ class ProfileStore:
             self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as error:
             raise ProfileStoreError(
-                "Die Profilablage konnte nicht angelegt werden.", reason="internal_error"
+                f"Der Ordner {self._root} lässt sich nicht anlegen. {plain_reason(error)}",
+                reason="internal_error",
             ) from error
+
+    def _state(self) -> dict[str, object]:
+        """Lies den Stand. Ist er unlesbar, gilt kein Profil, und keines ist ein Entwurf.
+
+        So lässt sich unter „Konfiguration“ trotzdem eines aktivieren, und das schreibt ihn neu.
+
+        SAFETY: Nobody knows any more which ones were in force. As drafts, the right one could be
+        overwritten, even after the next activation.
+        """
+        try:
+            return self._read_state()
+        except ProfileStoreError:
+            return dict(_NOTHING_KNOWN)
 
     def _read_state(self) -> dict[str, object]:
         self._ensure_root()
-        if not self._state_path.exists():
-            return {"active": None, "drafts": []}
         try:
             raw = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ProfileStoreError(
-                "Die Profilmetadaten sind nicht lesbar.", reason="internal_error"
-            ) from error
-        if not isinstance(raw, Mapping):
-            raise ProfileStoreError("Die Profilmetadaten sind ungültig.", reason="internal_error")
-        active = raw.get("active")
-        drafts = raw.get("drafts")
-        if active is not None and (
-            not isinstance(active, str) or not _PROFILE_NAME_PATTERN.fullmatch(active)
+        except FileNotFoundError:
+            return dict(_NOTHING_KNOWN)
+        except (OSError, ValueError) as error:
+            reason = plain_reason(error) if isinstance(error, OSError) else "Sie ist beschädigt."
+            raise self._unknown_state(reason) from error
+        active = raw.get("active") if isinstance(raw, Mapping) else 0
+        drafts = raw.get("drafts") if isinstance(raw, Mapping) else None
+        if (
+            not isinstance(drafts, list)
+            or (active is not None and not _is_profile_name(active))
+            or not all(_is_profile_name(name) for name in drafts)
         ):
-            raise ProfileStoreError("Der aktive Profilname ist ungültig.", reason="internal_error")
-        if not isinstance(drafts, list) or not all(
-            isinstance(name, str) and _PROFILE_NAME_PATTERN.fullmatch(name) for name in drafts
-        ):
-            raise ProfileStoreError("Die Entwurfsmetadaten sind ungültig.", reason="internal_error")
-        return {"active": active, "drafts": list(dict.fromkeys(drafts))}
+            raise self._unknown_state("Sie ist beschädigt.")
+        # Der Entwurf aus der Datei vom ersten Start, solange ihn noch niemand geändert hat, auch
+        # nicht von Hand in der Ablage.
+        origin = raw.get("from_file")
+        name = origin.get("name") if isinstance(origin, dict) else None
+        is_untouched = name in drafts and origin.get("sha256") == self._digest(name)
+        settled, begun = raw.get("settled_file"), raw.get("activating")
+        return {
+            "active": active,
+            "drafts": list(dict.fromkeys(drafts)),
+            "from_file": name if is_untouched else None,
+            "settled_file": _file_record(settled),
+            "activating": begun if _is_profile_name(begun) else None,
+            "in_force": _stand_record(raw.get("in_force")),
+        }
 
-    def _write_state(self, *, active: str | None, drafts: set[str]) -> None:
-        document = {"active": active, "drafts": sorted(drafts)}
+    def _unknown_state(self, reason: str) -> ProfileStoreError:
+        return ProfileStoreError(
+            f"Welches Profil gilt, steht in {self._state_path}, und die Datei ist nicht zu lesen. "
+            f"{reason}",
+            reason="internal_error",
+        )
+
+    def _write_state(
+        self,
+        *,
+        active: str | None,
+        drafts: Collection[str],
+        from_file: str | None = None,
+        settled_file: Mapping[str, object] | None = None,
+        activating: str | EllipsisType | None = ...,
+        in_force: Mapping[str, object] | None = None,
+    ) -> None:
+        """Ohne die letzten drei bleibt es bei dem, was dazu schon dasteht."""
+        origin, before = None, self._state()
+        if from_file is not None:
+            origin = {"name": from_file, "sha256": self._digest(from_file)}
+        document = {
+            "active": active,
+            "drafts": sorted(drafts),
+            "from_file": origin,
+            "settled_file": settled_file or before["settled_file"],
+            "activating": before["activating"] if activating is ... else activating,
+            "in_force": in_force or before["in_force"],
+        }
         self._atomic_write(self._state_path, json.dumps(document, ensure_ascii=False) + "\n")
+
+    def _digest(self, name: str) -> str | None:
+        try:
+            return hashlib.sha256(self._path_for(name).read_bytes()).hexdigest()
+        except OSError:
+            return None
 
     def _write_text(self, name: str, text: str) -> None:
         self._atomic_write(self._path_for(name), text)
 
     def _atomic_write(self, path: Path, text: str) -> None:
         self._ensure_root()
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=self._root
-        )
-        temporary_path = Path(temporary_name)
+        temporary_path: Path | None = None
         try:
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=f".{path.name}.", suffix=".tmp", dir=self._root
+            )
+            temporary_path = Path(temporary_name)
             with os.fdopen(descriptor, "wb", closefd=True) as temporary_file:
                 os.fchmod(temporary_file.fileno(), 0o600)
                 temporary_file.write(text.encode("utf-8"))
                 temporary_file.flush()
                 os.fsync(temporary_file.fileno())
             os.replace(temporary_path, path)
-            _sync_directory(self._root)
+            with suppress(OSError):
+                sync_directory(self._root)
         except OSError as error:
+            text = "Das Maschinenprofil konnte nicht sicher gespeichert werden."
             raise ProfileStoreError(
-                "Das Maschinenprofil konnte nicht sicher gespeichert werden.",
-                reason="internal_error",
+                f"{text} {plain_reason(error)}", reason="internal_error"
             ) from error
         finally:
-            temporary_path.unlink(missing_ok=True)
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
 
 
 class ProfileManager:
@@ -364,11 +965,12 @@ class ProfileManager:
         store: ProfileStore,
         activator: ProfileActivator,
         *,
-        detector: ControllerDetector | None = None,
+        ask_for_name: AsksForName = ask_for_name,
     ) -> None:
         self._store = store
         self._activator = activator
-        self._detector = detector or _detect_controller
+        self._ask_for_name = ask_for_name
+        self._writing = store.writing
 
     def list(self) -> list[ProfileDescriptor]:
         """Liefere alle Profile einschließlich Entwurfs- und Aktivstatus."""
@@ -382,49 +984,160 @@ class ProfileManager:
         """Lies TOML unverändert."""
         return self._store.read(name)
 
-    def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit."""
-        return self._store.put(name, text)
+    def read_stored(self, name: str) -> StoredText:
+        """Lies es samt der Fassung, die ein Ersetzen nennen muss."""
+        return self._store.read_stored(name)
+
+    def read_activated(self, name: str) -> str:
+        """Nenne den Wortlaut, mit dem das aktive Profil aktiviert ist."""
+        return self._store.read_activated(name)
+
+    def put(self, name: str, text: str, seen: str | None = None) -> ProfileDescriptor:
+        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen.
+
+        ``seen`` ist die Fassung, die er ersetzen soll (ADR-0044).
+        """
+        with self._writing:
+            if name == self._activator.activating:
+                # SAFETY: The machine would run with other limits than the file that is about to be
+                # marked as active, and the next start of the service would silently use that file.
+                raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
+            return self._store.put(name, text, seen)
+
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche einen Entwurf, und zwar die Fassung ``seen``. Darf im Thread laufen."""
+        with self._writing:
+            if name == self._activator.activating:
+                raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
+            self._store.delete(name, seen)
 
     def validate(self, name: str) -> ProfileValidationResult:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""
         path = self._store.path_for(name)
         try:
-            load_profile(path)
+            return self._found(name, load_profile(path))
         except ProfileValidationError as error:
-            return ProfileValidationResult(name=name, errors=_issues_from_error(str(error)))
-        return ProfileValidationResult(name=name, errors=())
+            return ProfileValidationResult(name, errors=error.issues)
 
-    async def activate(self, name: str) -> ProfileActivationResult:
-        """Aktiviere nur ein vollständiges Profil und aktualisiere Metadaten erst bei Erfolg."""
-        validation = self.validate(name)
-        if not validation.valid:
+    def _found(self, name: str, profile: MachineProfile) -> ProfileValidationResult:
+        machine, warnings = self._what_follows(profile)
+        return ProfileValidationResult(
+            name,
+            warnings=warnings,
+            machine=machine,
+            confirmed=self._store.confirmed_for(profile.identity),
+        )
+
+    def _what_follows(
+        self, profile: MachineProfile
+    ) -> tuple[MachineFacts, tuple[ProfileWarning, ...]]:
+        """Nenne die Maschine, deren Daten danach gelten, und was zu bestätigen ist."""
+        machine, in_force = self._activator.machines(profile)
+        found = (is_another_machine(machine, in_force), will_measure_otherwise(profile, machine))
+        return machine, (*(one for one in found if one is not None), *profile.warnings)
+
+    def activate(
+        self,
+        name: str,
+        content: str,
+        confirmed: Collection[str] = (),
+        *,
+        is_the_same_machine: bool = False,
+    ) -> ProfileActivationResult:
+        """Beginne den Wechsel auf ein vollständiges Profil, dessen Warnungen bestätigt sind.
+
+        ``content`` ist der Wortlaut, den der Bediener geprüft hat. Als aktiv gilt es erst, wenn die
+        Steuerung damit wirklich läuft. ``is_the_same_machine`` ist seine Antwort auf die Warnung,
+        dass es zu ihrem Namen noch keine Daten gibt.
+        """
+        # SAFETY: First of all. What follows reads and writes, and with a disk that hangs nobody got
+        # a „Stopp“ through for 8 s (B-273). While the machine is off, nothing moves meanwhile.
+        refusal = self._activator.refusal()
+        if refusal is not None:
+            return ProfileActivationResult(name, "rejected", *refusal)
+        # SAFETY: Never while a draft is being written, for the same reason as above. Without
+        # waiting: Whoever holds the lock may be waiting for the disk.
+        if not self._writing.acquire(blocking=False):
+            raise ProfileStoreError("Gerade wird ein Profil gespeichert.", reason="busy")
+        try:
+            return self._activate(name, content, confirmed, is_the_same_machine)
+        finally:
+            self._writing.release()
+
+    def _activate(
+        self, name: str, content: str, confirmed: Collection[str], is_the_same_machine: bool
+    ) -> ProfileActivationResult:
+        path = self._store.path_for(name)
+        corrected = self._store.corrected_file
+        if corrected is not None:
             return ProfileActivationResult(
                 name=name,
                 status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
-                reason="profile_invalid",
-                message="Das Maschinenprofil ist noch nicht vollständig validiert.",
+                reason="confirmation_required",
+                message=f"{corrected} lautet inzwischen anders. Zuerst die Steuerung neu starten: "
+                "Danach steht unter „Konfiguration“, was gilt.",
+            )
+        if self._store.read(name) != content:
+            # SAFETY: A page only knows what it has sent itself. Somebody left it, came back and
+            # saved something else. That was activated then, and nobody had asked for it (B-251).
+            return ProfileActivationResult(
+                name=name,
+                status="rejected",
+                reason="confirmation_required",
+                message=f"„{name}“ lautet inzwischen anders als das, was geprüft ist. Bitte unter "
+                "„Konfiguration“ noch einmal prüfen.",
             )
         try:
-            profile = load_profile(self._store.path_for(name))
+            profile = load_profile(path)
         except ProfileValidationError:
             return ProfileActivationResult(
                 name=name,
                 status="rejected",
-                active=False,
-                restarted=False,
-                rollback=False,
                 reason="profile_invalid",
                 message="Das Maschinenprofil ist noch nicht vollständig validiert.",
             )
-        result = await self._activator.activate_profile(profile)
-        if result.status == "accepted":
-            self._store.mark_active(name)
-            return replace(result, active=True, rollback=False)
-        return result
+        # SAFETY: Checked here and not only on the screen. Whoever has read the warnings of an
+        # earlier draft has not seen the ones of this file.
+        _, warnings = self._what_follows(profile)
+        unseen = [warning for warning in warnings if warning.id not in confirmed]
+        if unseen:
+            return ProfileActivationResult(
+                name=name,
+                status="rejected",
+                reason="confirmation_required",
+                message=_unread(unseen),
+            )
+        if is_the_same_machine and any(one.asks_for_identity for one in warnings):
+            try:
+                self._activator.is_the_same_machine(profile)
+            except OSError as error:
+                # SAFETY: Without them it would start at zero, and he has said that it must not.
+                raise ProfileStoreError(
+                    f"Die Daten der Maschine ließen sich nicht mitnehmen. {plain_reason(error)}",
+                    reason="internal_error",
+                ) from error
+        is_accepted = False
+        stand = _stand_of(content.encode("utf-8"), profile.warnings)
+        self._store.begin_activation(name)
+        try:
+            answer = self._activator.activate_profile(
+                name, profile, lambda: self._mark_active(name, stand), self._give_up
+            )
+            is_accepted = answer.status == "accepted"
+            return answer
+        finally:
+            if not is_accepted:
+                self._give_up()
+
+    def _give_up(self) -> None:
+        with self._writing:
+            self._store.give_up_activation()
+
+    def _mark_active(self, name: str, stand: Mapping[str, object]) -> None:
+        # SAFETY: A draft that was being saved just then wrote the old name back. The machine ran
+        # with the new limits, and the next start of the service would have used the old ones.
+        with self._writing:
+            self._store.mark_active(name, stand)
 
     def detect(self, name: str) -> ControllerDetection:
         """Führe die lesende Aktion ``controller.detect`` für einen Entwurf aus."""
@@ -438,115 +1151,189 @@ class ProfileManager:
         controller = document.get("controller") if isinstance(document, Mapping) else None
         if not isinstance(controller, Mapping):
             raise ProfileStoreError("Der Entwurf enthält keine Steuerung.", reason="invalid_params")
-        controller_type = controller.get("type")
-        board = controller.get("board")
-        ip = controller.get("ip")
-        if controller_type not in {"sim", "mesa"}:
+        kind, board, address = (controller.get(key) for key in ("type", "board", "ip"))
+        if kind == "sim":
+            return ControllerDetection("sim", "Der Simulator braucht keine Karte.")
+        if kind != "mesa":
             raise ProfileStoreError("Der Steuerungstyp ist ungültig.", reason="invalid_params")
-        if board is not None and board not in {"7i95", "7i76e"}:
-            raise ProfileStoreError("Die Mesa-Karte ist ungültig.", reason="invalid_params")
-        return self._detector(
-            controller_type,
-            board if isinstance(board, str) else None,
-            ip if isinstance(ip, str) else None,
-        )
-
-
-def _detect_controller(
-    controller_type: str, board: str | None, ip_address: str | None
-) -> ControllerDetection:
-    """Erkenne den Simulator deterministisch und frage Mesa nur lesend über TCP an."""
-    if controller_type == "sim":
-        return ControllerDetection(
-            type="sim",
-            board=None,
-            reachable=True,
-            firmware="sim",
-            target_check=False,
-            message="Simulator-Steuerung erkannt.",
-        )
-    if board not in {"7i95", "7i76e"} or ip_address is None:
-        return ControllerDetection(
-            type="mesa",
-            board=board if board in {"7i95", "7i76e"} else None,
-            reachable=False,
-            firmware=None,
-            target_check=True,
-            message="Mesa-Profil benötigt Karte und IPv4-Adresse für die Erkennung.",
-        )
-    reachable = _mesa_tcp_reachable(ip_address)
-    return ControllerDetection(
-        type="mesa",
-        board=board,
-        reachable=reachable,
-        firmware=None,
-        target_check=True,
-        message=(
-            "Mesa-Steuerung erreichbar; Firmware am Zielsystem gegen die reale Karte prüfen."
-            if reachable
-            else (
-                "Mesa-Steuerung nicht erreichbar; IP, Verkabelung und Firmware "
-                "am Zielsystem prüfen."
+        if board not in CARDS or not is_card_address(address):
+            text = "Dafür braucht das Profil einen Kartentyp und eine Adresse im eigenen Netz."
+            return ControllerDetection("mesa", text)
+        if self._activator.uses_a_card:
+            # SAFETY: A second program that talks to the card takes answers away from the driver.
+            # LinuxCNC would count them as lost and switch the machine off.
+            text = (
+                "Die Steuerung spricht gerade selbst mit ihrer Karte. Solange fragt der Service "
+                "nicht nach."
             )
-        ),
-    )
+            return ControllerDetection("mesa", text, board)
+        card, found = CARDS[board], self._ask_for_name(address)
+        if found is None:
+            text = (
+                f"Unter {address} antwortet keine Karte. Strom, Netzwerkkabel und Adresse prüfen."
+            )
+            return ControllerDetection("mesa", text, board)
+        if found in card.own_names:
+            return ControllerDetection(
+                "mesa", f"Unter {address} meldet sich eine {found}. Das passt.", board, found, True
+            )
+        text = f"Unter {address} meldet sich eine {found}, im Profil steht {card.label}."
+        return ControllerDetection("mesa", text, board, found, False)
 
 
-def _mesa_tcp_reachable(ip_address: str) -> bool:
-    """Teste nur eine Netzwerkverbindung, ohne eine Mesa-Karte zu schreiben."""
-    try:
-        with socket.create_connection((ip_address, 27181), timeout=0.25):
-            return True
-    except OSError:
-        return False
+def _unread(warnings: Sequence[ProfileWarning]) -> str:
+    """Sage, wie viele Warnungen noch zu bestätigen sind, und nenne die erste."""
+    count = "eine Warnung" if len(warnings) == 1 else f"{len(warnings)} Warnungen"
+    return f"Zu diesem Profil gibt es noch {count} zu bestätigen. Die erste: {warnings[0].message}"
 
 
-def _issues_from_error(message: str) -> tuple[ProfileValidationIssue, ...]:
-    issues = tuple(
-        ProfileValidationIssue(
-            path=match.group("path"),
-            expected=match.group("expected"),
-            found=match.group("found"),
-            message=match.group(0)[2:],
-        )
-        for match in _ISSUE_PATTERN.finditer(message)
-    )
-    if issues:
-        return issues
-    found = "unvollständiger oder ungültiger Entwurf"
-    if "TODO" in message:
-        found = "unaufgelöster TODO-Platzhalter"
-    elif "invalid TOML" in message:
-        found = "ungültiges TOML"
-    return (
-        ProfileValidationIssue(
-            path="$",
-            expected="vollständiges Maschinenprofil",
-            found=found,
-            message=message,
-        ),
-    )
-
-
-def _profile_name_from_path(path: Path) -> str:
+def profile_name_of(path: Path) -> str:
+    """Nenne den Namen, unter dem diese Datei zum Profil wird, oder sage, wie sie heißen müsste."""
     name = path.stem.lower()
-    _validate_profile_name(name)
-    return name
+    if _is_profile_name(name):
+        return name
+    spelled = "".join(_SPELLED_OUT.get(letter, letter) for letter in name)
+    better = re.sub(r"[^a-z0-9]+", "-", spelled).strip("-")
+    if not better[:1].isalpha():
+        better = f"profil-{better}".strip("-")
+    raise ProfileStoreError(
+        f"„{path.name}“ geht nicht als Name für ein Profil: nur Kleinbuchstaben ohne Umlaute, "
+        f"Ziffern und Bindestriche, vorn ein Buchstabe. Bitte umbenennen, etwa in "
+        f"„{better[:64]}.toml“.",
+        reason="invalid_params",
+    )
+
+
+def _free_name(wanted: str, taken: Collection[str]) -> str:
+    """Hänge eine Nummer an, wenn es den Namen schon gibt."""
+    if wanted not in taken:
+        return wanted
+    numbered = (f"{wanted[:60]}-{number}" for number in itertools.count(2))
+    return next(name for name in numbered if name not in taken)
+
+
+def _text_of(path: Path) -> str:
+    return _stored_text_of(path).text
+
+
+def _stored_text_of(path: Path) -> StoredText:
+    try:
+        return StoredText.of(path.read_bytes())
+    except (OSError, UnicodeDecodeError) as error:
+        raise ProfileStoreError(
+            f"{path} lässt sich nicht lesen.", reason="internal_error"
+        ) from error
+
+
+def _is_for_the_simulator(content: bytes) -> bool:
+    with suppress(ValueError):
+        controller = tomllib.loads(content.decode("utf-8")).get("controller")
+        return isinstance(controller, Mapping) and controller.get("type") == "sim"
+    return False
+
+
+def _digest_of_values(content: bytes) -> str:
+    """Zwei Dateien mit denselben Werten haben dieselbe Prüfsumme, auch wenn Kommentare,
+    Reihenfolge oder Zeilenenden anders sind. Was kein TOML ist, zählt Zeichen für Zeichen."""
+    with suppress(ValueError):  # Auch falsches UTF-8 und falsches TOML sind solche.
+        values = _with_plain_numbers(tomllib.loads(content.decode("utf-8")))
+        content = json.dumps(values, sort_keys=True, default=str).encode()
+    return _sha256(content)
+
+
+def _sha256(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _with_plain_numbers(value: object) -> object:
+    """320 und 320.0 meinen dasselbe."""
+    if isinstance(value, dict):
+        return {key: _with_plain_numbers(each) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_with_plain_numbers(each) for each in value]
+    return float(value) if type(value) is int else value
+
+
+def _stand_of(content: bytes, warnings: Iterable[ProfileWarning]) -> dict[str, object]:
+    """So steht in den Metadaten, was jemand aktiviert und dazu bestätigt hat."""
+    return {
+        "sha256": _digest_of_values(content),
+        "confirmed": sorted(warning.id for warning in warnings),
+        "text": content.decode("utf-8", errors="replace"),
+    }
+
+
+def _stand_record(value: object) -> dict[str, object] | None:
+    """Gib es zurück, wenn es zu gebrauchen ist. Ohne zählt keine Warnung als bestätigt."""
+    if not isinstance(value, dict) or not isinstance(value.get("sha256"), str):
+        return None
+    confirmed = value.get("confirmed")
+    if not isinstance(confirmed, list) or not all(isinstance(one, str) for one in confirmed):
+        return None
+    text = value.get("text")
+    return {
+        "sha256": value["sha256"],
+        "confirmed": confirmed,
+        "text": text if isinstance(text, str) else None,
+    }
+
+
+def _file_record(value: object) -> dict[str, object] | None:
+    """Gib zurück, was in den Metadaten zur Datei vom Start steht, wenn es zu gebrauchen ist."""
+    if not isinstance(value, dict):
+        return None
+    for key in ("path", "sha256"):
+        if value.get(key, 0) is not None and not isinstance(value[key], str):
+            return None
+    return {key: value.get(key) for key in ("path", "sha256")} | {
+        "is_missing": value.get("is_missing") is True
+    }
+
+
+def _bytes_if_there(path: Path) -> bytes | None:
+    """Lies eine Datei in jeder Kodierung, auch in einer, die hier nicht gilt."""
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _bytes_in_time(path: Path) -> bytes | None:
+    """Lies eine Datei, oder gib ``None`` zurück, wenn sie fehlt oder nicht antwortet."""
+    with suppress(ProfileStoreError):
+        return _in_time(path, _bytes_if_there)
+    return None
+
+
+def _in_time(path: Path, read: Callable[[Path], _Result]) -> _Result:
+    """Lies eine Datei, die sonst wo liegt, etwa auf einem Stick oder im Netz.
+
+    SAFETY: With a medium that hangs the service would wait for ever, and nobody would see a screen.
+    """
+    found: Future[_Result] = Future()
+
+    def look() -> None:
+        try:
+            found.set_result(read(path))
+        except Exception as error:
+            found.set_exception(error)
+
+    # Der Thread bleibt dann übrig. Er darf niemanden daran hindern, den Service zu beenden.
+    threading.Thread(target=look, daemon=True).start()
+    try:
+        return found.result(_WAITS_FOR_THE_FILE_SECONDS)
+    except TimeoutError as error:
+        raise ProfileStoreError(
+            f"{path} antwortet nicht. Antwortet sie wieder, sieht „Steuerung neu starten“ noch "
+            "einmal nach.",
+            reason="internal_error",
+        ) from error
+
+
+def _is_profile_name(name: object) -> bool:
+    return isinstance(name, str) and _PROFILE_NAME_PATTERN.fullmatch(name) is not None
 
 
 def _validate_profile_name(name: str) -> None:
-    if not isinstance(name, str) or _PROFILE_NAME_PATTERN.fullmatch(name) is None:
+    if not _is_profile_name(name):
         raise ProfileStoreError("Der Profilname ist ungültig.", reason="invalid_params")
-
-
-def _sync_directory(directory: Path) -> None:
-    try:
-        descriptor = os.open(directory, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)

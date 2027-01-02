@@ -1,0 +1,16 @@
+[  0.00] bereit (referenziert)
+[  0.00] HAL vorher: 4  bit   IN          FALSE  iocontrol.0.tool-changed <== tool:change-loop
+[  0.01] setp auf verbundenen Pin: <commandline>:0: pin 'iocontrol.0.tool-changed' is connected to a signal
+[  0.05] program.load {'name': 't.ngc'} -> accepted  (41 ms)
+[  0.42] program.start {'dry_run': False} -> accepted  (62 ms)
+[  1.42] M6 wartet? Zustand on Modus auto busy True Programm running dry_run False interp 2 X0.000 Y0.000 Z-5.000
+[  1.42]    tool-change-Pin: TRUE pocket_prepped 1 tool_in_spindle 0 | Service sieht angefordertes Werkzeug: None
+[  2.42] M6 wartet? Zustand on Modus auto busy True Programm running dry_run False interp 2 X0.000 Y0.000 Z-5.000
+[  2.43]    tool-change-Pin: TRUE pocket_prepped 1 tool_in_spindle 0 | Service sieht angefordertes Werkzeug: None
+[  3.43] M6 wartet? Zustand on Modus auto busy True Programm running dry_run False interp 2 X0.000 Y0.000 Z-5.000
+[  3.43]    tool-change-Pin: TRUE pocket_prepped 1 tool_in_spindle 0 | Service sieht angefordertes Werkzeug: None
+[  3.43] event.ack {'event_id': 'beliebig'} -> rejected wrong_program_state (0 ms)
+[  3.43] program.resume {} -> rejected wrong_program_state (0 ms)
+[  3.94] nach resume Zustand on Modus auto busy True Programm running dry_run False interp 2 X0.000 Y0.000 Z-5.000
+[  3.99] program.stop {} -> accepted  (51 ms)
+[  4.49] nach stop Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X0.000 Y0.000 Z-5.000

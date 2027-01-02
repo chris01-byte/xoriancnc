@@ -1,0 +1,2 @@
+# Ein USB-Stick wird von selbst eingehängt (ADR-0033). Ohne Desktop täte es sonst niemand.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xorian-usb@%k.service"

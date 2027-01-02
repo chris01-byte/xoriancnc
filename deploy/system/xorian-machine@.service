@@ -1,0 +1,44 @@
+[Unit]
+Description=XorianCNC LinuxCNC
+Documentation=https://github.com/chris01-byte/xoriancnc/blob/main/docs/service/installation.md
+# Beim Herunterfahren endet zuerst der Service, und mit ihm geordnet dieser Lauf.
+Before=xoriand.service
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+User=xorian-machine
+Group=xorian-machine
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/xoriancnc/current
+Environment=HOME=/var/lib/xorian-machine PYTHONUNBUFFERED=1
+StateDirectory=xorian-machine
+StateDirectoryMode=0750
+RuntimeDirectory=xorian-machine
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+# Der Service darf lesen, was hier entsteht.
+UMask=0027
+# Die Verbindung ist die Standardeingabe.
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+ExecStart=/opt/xoriancnc/current/.venv/bin/python -P -m core.machine.starter --runs /var/lib/xorian-machine --memory /run/xorian-machine
+# SAFETY: Signals go to the starter only. It tells the machine process to stop with a ramp and to
+# switch off, and then LinuxCNC tidies up. Killing all at once would end the realtime part first: the
+# axes end without a ramp and the outputs keep their last state (ADR-0023).
+KillMode=process
+TimeoutStopSec=60
+OOMPolicy=continue
+# Geht der Speicher aus, trifft es zuletzt die Steuerung.
+OOMScoreAdjust=-900
+LimitRTPRIO=99
+LimitMEMLOCK=infinity
+# SAFETY: Never add NoNewPrivileges here, nor anything that brings it along, for example
+# PrivateDevices, ProtectKernelTunables, RestrictAddressFamilies or SystemCallFilter. The realtime
+# part of LinuxCNC is a setuid program. Without the rights of the system it runs without realtime.
+ProtectSystem=strict
+ReadWritePaths=/dev/shm
+ProtectHome=yes
+PrivateTmp=yes
+SyslogIdentifier=xorian-machine

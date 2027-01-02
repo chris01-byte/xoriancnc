@@ -1,0 +1,4 @@
+[  3.17] bereit, referenziert
+[ 30.46] OK     Werkzeuglänge 30 mm, Start weit neben dem Messtaster: {'laenge': 29.9993}, größte Abweichung 0.0007 mm, Dauer 25.4 s, längste Statuslücke 69 ms
+[ 62.86] OK     Werkzeuglänge 45 mm, Start weit neben dem Messtaster: {'laenge': 44.9993}, größte Abweichung 0.0007 mm, Dauer 23.3 s, längste Statuslücke 75 ms
+[ 63.58] beendet nach 0.7 s, Exit 0

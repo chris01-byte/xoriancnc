@@ -1,0 +1,8 @@
+1280x800: Stopp-Knopf bei y=1076..1124 (sichtbar ohne Scrollen: false); Statusleiste position:static; abgeschnittene Statuswerte: ["Not-Aus aktiv","Soll 0 U/min · Ist 12.000 U/min","X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert"]
+1366x768: Stopp-Knopf bei y=1076..1124 (sichtbar ohne Scrollen: false); Statusleiste position:static; abgeschnittene Statuswerte: ["Soll 0 U/min · Ist 12.000 U/min","X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert"]
+1920x1080: Stopp-Knopf bei y=1076..1124 (sichtbar ohne Scrollen: false); Statusleiste position:static; abgeschnittene Statuswerte: ["Soll 0 U/min · Ist 12.000 U/min","X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert"]
+Werkzeugwechsel-Dialog: Fokus beim Öffnen auf BODY:
+    VerbundenMaschi
+Fokus auf 'Programm stoppen', Enter gedrückt -> gesendet: [ 'event.ack {"event_id":"etc"}' ]
+Fokus noch auf Navigationsknopf 'Diagnose', Enter -> gesendet: [ 'event.ack {"event_id":"tc2"}' ]
+Dialog Werkzeugwechsel vorhanden: vorher 1, nach fünf weiteren Meldungen 0

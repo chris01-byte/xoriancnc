@@ -1,0 +1,3 @@
+Bedienelemente unter 48 px Höhe: {"Ausführen INPUT:checkbox ":"24x24","Programm INPUT:file Programm hochladen":"300x24","Programm INPUT:text MDI-Zeile":"849x22"}
+nach Ansichtswechsel und zurück, ungespeicherter Text noch da: false
+nach Verbindungsabbruch, ungespeicherter Text noch da: true

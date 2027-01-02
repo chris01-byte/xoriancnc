@@ -1,0 +1,17 @@
+[1.3] Start: Maschine: Not-Aus aktiv | Modus: Manuell | WCS: G54 | Werkzeug: T0 | Längenkorrektur: 0 mm | Beschäftigt: Bereit | Spindel: Soll 0 U/min · Ist 12.000 U/min | Referenziert: X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert
+[2.3] ein: Maschine: Maschine ein | Modus: Manuell | WCS: G54 | Werkzeug: T0 | Längenkorrektur: 0 mm | Beschäftigt: Bereit | Spindel: Soll 0 U/min · Ist 12.000 U/min | Referenziert: X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert
+[2.3] Referenzfahrt: Rückfrage vor Bewegung? false
+[3.0] während Referenzfahrt: Maschine: Maschine ein | Modus: Manuell | WCS: G54 | Werkzeug: T0 | Längenkorrektur: 0 mm | Beschäftigt: Bereit | Spindel: Soll 0 U/min · Ist 12.000 U/min | Referenziert: X: nicht referenziert · Y: nicht referenziert · Z: nicht referenziert
+[3.1] {"Alle Achsen referenzieren":"aktiv","Achse X referenzieren":"aktiv"}
+[16.5] geladen: {"Start":"aktiv","Pause":"gesperrt","Fortsetzen":"gesperrt","Stopp":"aktiv"}
+[19.8] läuft: Maschine: Maschine ein | Modus: Auto-Modus | WCS: G54 | Werkzeug: T0 | Längenkorrektur: 0 mm | Beschäftigt: Beschäftigt | Spindel: Soll 0 U/min · Ist 12.000 U/min | Referenziert: X: referenziert · Y: referenziert · Z: referenziert
+[19.9] Bedienbar im Lauf: {"Start":"gesperrt","Pause":"gesperrt","Fortsetzen":"aktiv","Stopp":"aktiv"}
+[19.9] Programm nut.ngc Restzeit (Schätzung) ~2 min · Schätzung pausiert / Einzelsatz Aktuelle Zeile 4 / 14 Fortschritt 29 %
+[20.3] Ansicht Einrichten: Stopp-Knopf vorhanden: false | Ausschalten: true
+[20.6] Ansicht Werkzeuge: Stopp-Knopf vorhanden: false | Ausschalten: false
+[20.9] Ansicht Programm: Stopp-Knopf vorhanden: false | Ausschalten: false
+[21.2] Ansicht Diagnose: Stopp-Knopf vorhanden: false | Ausschalten: false
+[22.8] nach Stopp: Maschine: Maschine ein | Modus: Auto-Modus | WCS: G54 | Werkzeug: T0 | Längenkorrektur: 0 mm | Beschäftigt: Bereit | Spindel: Soll 0 U/min · Ist 12.000 U/min | Referenziert: X: referenziert · Y: referenziert · Z: referenziert
+[22.9] {"Start":"gesperrt","Pause":"gesperrt","Fortsetzen":"gesperrt","Stopp":"aktiv"}
+[23.3] Einrichten nach dem Lauf: {"Maschine einschalten":"aktiv","Maschine ausschalten":"aktiv","Alle Achsen referenzieren":"gesperrt","X plus":"gesperrt","Achse X nullen":"gesperrt"}
+[23.4] Browserfehler: []

@@ -1,0 +1,40 @@
+    self._target(*self._args, **self._kwargs)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/core/modbus.py", line 233, in _run
+    self.poll_once()
+    ~~~~~~~~~~~~~~^^
+  File "/home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/core/modbus.py", line 215, in poll_once
+    self._record_success(decoded)
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+  File "/home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/core/modbus.py", line 260, in _record_success
+    fault_code = round(decoded["drive_fault"])
+ValueError: cannot convert float NaN to integer
+machine_state-Signatur: (*, machine_power_state: 'str' = 'on', mode: 'str' = 'manual', homed: 'bool' = True, busy: 'bool' = False, position_x: 'float' = 100.0, program_state: 'str' = 'none') -> 'MachineState'
+VB-09  Jog accepted | Erneuerung rejected internal_error | jog_stop nach 4x Totmannzeit gesendet: False
+NEU    Totmann-Stopp scheitert einmal: Versuche 1 | spätere Versuche (auch bei Verbindungsverlust): 0 | gemeldet: []
+VB-10  machine.disable: rejected internal_error | disable gesendet: False
+NEU    machine.disable während Antasten (GIL frei gedacht): accepted erst nach 2.8 s; Reihenfolge der Aufrufe: ['program_stop', 'probe_abort', 'probe_abort', 'probe_retract', 'disable']
+NEU    Telemetrie rpm_actual = NaN (float32) | vorher 5 Statusnachrichten/0,5 s | danach 0 | Verbindung: offen | Kommando noch ausgeführt: True
+NEU    Telemetrie Umrichterfehler -1 (int16) | vorher 5 Statusnachrichten/0,5 s | danach 0 | Verbindung: ConnectionClosedError 1011 | Kommando noch ausgeführt: False
+       Neuverbindung: (0, [], 'ConnectionClosedError 1011')
+NEU    Ereignis mit Fehlercode -1: Umrichterfehler -1: Unbekannter Umrichterfehler (-1) | Ereignisverteilung läuft noch: False | danach gemeldeter Schleppfehler kommt an: False
+NEU    Fehlerregister NaN: Abfrage-Thread lebt: False | Anzeige: 12000.0 U/min (tatsächlich 5), veraltet = False
+NEU    Fehlermeldung ohne verbundene Oberfläche: aus LinuxCNC abgeholt: True | spätere Verbindung erhält sie: False
+Task exception was never retrieved
+future: <Task finished name='Task-10' coro=<StatusWebSocketServer._stream_status() done, defined at /home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/api/status_stream.py:353> exception=ValueError('Out of range float values are not JSON compliant: nan')>
+Traceback (most recent call last):
+  File "/home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/api/status_stream.py", line 383, in _stream_status
+    await self._send_json(session, message)
+  File "/home/pruefer/xoriancnc/.venv/lib/python3.14/site-packages/api/status_stream.py", line 536, in _send_json
+    payload = json.dumps(message, allow_nan=False, separators=(",", ":"))
+  File "/usr/lib/python3.14/json/__init__.py", line 242, in dumps
+    **kw).encode(obj)
+          ~~~~~~^^^^^
+  File "/usr/lib/python3.14/json/encoder.py", line 202, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "/usr/lib/python3.14/json/encoder.py", line 263, in iterencode
+    return _iterencode(o, 0)
+ValueError: Out of range float values are not JSON compliant: nan
+when serializing dict item 'rpm_actual'
+when serializing dict item 'spindle'
+when serializing dict item 'data'

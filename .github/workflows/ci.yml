@@ -1,0 +1,376 @@
+# Prüft jeden Pull Request und jeden Stand von main.
+# Was welcher Auftrag prüft, steht im README, Abschnitt „Automatische Prüfung".
+name: Prüfung
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Ein neuer Stand eines Pull Requests ersetzt den laufenden. Auf main wird jeder
+# Stand zu Ende geprüft.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'latest' }}
+  cancel-in-progress: true
+
+jobs:
+  # Auf einem Rechner dauern diese Tests zusammen über eine Viertelstunde.
+  service:
+    name: Service ohne LinuxCNC, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11" # älteste unterstützte Version
+      - run: python -m pip install --constraint constraints.txt ".[dev]"
+      - name: Installiertes Paket enthält den vollständigen Vertrag
+        run: |
+          contracts="$(python -c 'import api; print(api.__path__[0])')/contracts"
+          diff --recursive --exclude=README.md --exclude=examples ../docs/api "$contracts"
+      - run: python -m ruff check . ../tools ../deploy
+      - run: python -m ruff format --check . ../tools ../deploy
+      - name: Jede dritte Testdatei
+        run: >-
+          python -m pytest -m "not linuxcnc"
+          $(ls tests/test_*.py | awk 'NR % ${{ strategy.job-total }} == ${{ matrix.part }} - 1')
+      # Nur hier läuft ein echtes systemd.
+      - name: Der Service weiß, wann er der eingerichtete Dienst ist
+        run: ../tools/check_service_unit.sh "$(command -v python)"
+
+  # Jeder eingebaute Fehler kostet einen eigenen Testlauf. Auf einem Rechner dauern alle zusammen
+  # mehrere Stunden.
+  faults:
+    name: Eingebaute Fehler, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    runs-on: ubuntu-latest
+    # Meist dauert ein Teil 20 bis 35 Minuten, auf einem langsamen Rechner waren es schon mehr als 40.
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --constraint constraints.txt ".[dev]"
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: python ../tools/mutation_check.py --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  ui:
+    name: Oberfläche und Shell-Skripte
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+      - run: shellcheck ../deploy/*.sh ../deploy/system/*.sh ../service/tests/hal/*.sh ../tools/*.sh
+
+  ui-faults:
+    name: Oberfläche, eingebaute Fehler, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    # Meist sind es neun bis fünfzehn Minuten, je nachdem, welcher Rechner frei ist.
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Tests bemerken absichtlich eingebaute Fehler
+        run: npm run test:faults -- --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # Was jsdom nicht kann: ob „Stopp" zu sehen und zu treffen ist.
+  browser:
+    name: Oberfläche im Browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ui/browser-tests
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix .. ci
+      - run: npm --prefix .. run build
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+
+  # Getrennte Aufträge, weil auf einem Rechner nur ein LinuxCNC zugleich läuft.
+  linuxcnc:
+    name: LinuxCNC, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Umgebung, Modelle und Mesa-Karten
+            platform-tests: true
+            selection: tests/test_hal_models.py tests/test_mesa_machine.py
+            minimum: 55
+          - name: Start und Ausfälle
+            platform-tests: false
+            selection: >-
+              tests/test_control_start.py
+              tests/test_release_chain.py
+              tests/test_zero_history_live.py
+            minimum: 71
+          - name: Programme starten
+            platform-tests: false
+            selection: tests/test_program_start.py
+            minimum: 86
+          - name: Programme, Lauf und Vorschau
+            platform-tests: false
+            selection: >-
+              tests/test_program_run.py
+              tests/test_preview_process.py
+              tests/test_progress.py
+            minimum: 40
+          # Zwei Hälften einer Datei. Zusammen brauchten sie über eine halbe Stunde.
+          - name: Nullpunkte und Verschiebungen
+            platform-tests: false
+            selection: tests/test_known_zero_points.py -k "shift or typed or cut or vice"
+            minimum: 39
+          - name: Nullpunkte, alles Übrige
+            platform-tests: false
+            selection: tests/test_known_zero_points.py -k "not (shift or typed or cut or vice)"
+            minimum: 43
+          - name: Werkzeugwechsel und Bahn
+            platform-tests: false
+            selection: tests/test_tool_change.py tests/test_checked_path.py
+            minimum: 206
+          - name: Antasten und Werkzeuglänge
+            platform-tests: false
+            selection: tests/test_probing_live.py
+            minimum: 33
+          - name: Probelauf und sicheres Anfahren
+            platform-tests: false
+            selection: tests/test_dry_run_live.py
+            minimum: 58
+          - name: Bewegung
+            platform-tests: false
+            # Alles Übrige: Eine neue Testdatei läuft so von allein mit.
+            selection: >-
+              --ignore=tests/test_hal_models.py
+              --ignore=tests/test_mesa_machine.py
+              --ignore=tests/test_mesa_driver.py
+              --ignore=tests/test_control_start.py
+              --ignore=tests/test_release_chain.py
+              --ignore=tests/test_program_run.py
+              --ignore=tests/test_program_start.py
+              --ignore=tests/test_preview_process.py
+              --ignore=tests/test_progress.py
+              --ignore=tests/test_known_zero_points.py
+              --ignore=tests/test_zero_history_live.py
+              --ignore=tests/test_tool_change.py
+              --ignore=tests/test_checked_path.py
+              --ignore=tests/test_probing_live.py
+              --ignore=tests/test_dry_run_live.py
+            minimum: 112
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      # Der Echtzeitteil läuft als root und muss auf den gemeinsamen Speicher
+      # des Benutzers zugreifen. Ohne dieses Recht startet LinuxCNC nicht.
+      options: --cap-add=IPC_OWNER
+    # Die Achsen fahren so langsam wie in Wirklichkeit. Der längste Auftrag braucht rund 30 Minuten.
+    timeout-minutes: 40
+    steps:
+      - name: LinuxCNC aus dem Ubuntu-Archiv installieren
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            ca-certificates curl git linuxcnc-uspace procps psmisc python3-venv
+      - uses: actions/checkout@v6
+      - name: Service als gewöhnlicher Benutzer installieren
+        run: |
+          useradd --create-home tester
+          chown --recursive tester: .
+          su tester -c 'python3 -m venv --system-site-packages .venv'
+          su tester -c '.venv/bin/python -m pip install -c service/constraints.txt "./service[dev]"'
+      - name: Tests ohne LinuxCNC auf der Zielplattform
+        if: matrix.platform-tests
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"'
+      - name: Integrationstests
+        run: su tester -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc --durations=5 --junitxml=linuxcnc.xml ${{ matrix.selection }}'
+      # Ohne diesen Schritt gälten übersprungene Tests als bestanden.
+      - name: Alle Integrationstests wurden wirklich ausgeführt
+        if: ${{ !cancelled() }}
+        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum ${{ matrix.minimum }}
+
+  # Der unveränderte Treiber der Mesa-Karten gegen eine nachgebildete Karte. Sie hängt an einem
+  # virtuellen Netzwerkkabel, und das darf nur anlegen, wer das Netz verwalten darf.
+  card-driver:
+    name: LinuxCNC, echter Kartentreiber
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --cap-add=IPC_OWNER --cap-add=NET_ADMIN --cap-add=SYS_ADMIN
+    # Der Test selbst braucht drei Minuten, das Ubuntu-Archiv an schlechten Tagen eine Viertelstunde.
+    timeout-minutes: 35
+    steps:
+      - name: LinuxCNC und einen C-Compiler aus dem Ubuntu-Archiv installieren
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            ca-certificates curl gcc git iproute2 iptables libc6-dev linuxcnc-uspace procps \
+            psmisc python3-venv
+      - uses: actions/checkout@v6
+      - name: Service als gewöhnlicher Benutzer installieren
+        run: |
+          useradd --create-home tester
+          chown --recursive tester: .
+          su tester -c 'python3 -m venv --system-site-packages .venv'
+          su tester -c '.venv/bin/python -m pip install -c service/constraints.txt "./service[dev]"'
+      - name: Integrationstests mit nachgebildeter Karte
+        run: >-
+          service/tests/hal/run_with_card.sh su tester -c
+          'cd service && ../.venv/bin/python -m pytest -m linuxcnc --durations=5
+          --junitxml=linuxcnc.xml tests/test_mesa_driver.py'
+      - name: Alle Integrationstests wurden wirklich ausgeführt
+        if: ${{ !cancelled() }}
+        run: python3 tools/require_integration_tests.py service/linuxcnc.xml --minimum 13
+
+  # Der Service läuft wie oben auf Ubuntu 26.04, der Browser daneben auf dem Rechner der CI.
+  machine-browser:
+    name: LinuxCNC im Browser, ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Simulator
+            service: xoriand
+            tests: test:machine
+          # Jemand richtet eine Fräse ein, vom leeren Profil bis zum letzten Nachweis. Die Karte und
+          # alles, was daran hängt, sind nachgebildet.
+          - name: Inbetriebnahme mit Karte
+            service: tests.hal.card_mill
+            tests: test:card
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            ui/browser-tests/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run build
+      - name: Service mit LinuxCNC starten
+        run: |
+          docker run --detach --name machine --network host --cap-add=IPC_OWNER \
+            --volume "$PWD:/repository:ro" ubuntu:26.04 sh -ec '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+                linuxcnc-uspace procps psmisc python3-venv
+              useradd --create-home tester
+              cp --recursive /repository /home/tester/xoriancnc
+              chown --recursive tester: /home/tester
+              cd /home/tester/xoriancnc
+              su tester -c "python3 -m venv --system-site-packages .venv"
+              su tester -c ".venv/bin/python -m pip install -c service/constraints.txt ./service[dev]"
+              cd service
+              exec su tester -c "../.venv/bin/python -m ${{ matrix.service }} \
+                --profile ../profiles/sim.toml --ui-directory ../ui/dist"'
+      - run: npm ci
+        working-directory: ui/browser-tests
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui/browser-tests
+      # Bis dahin lädt der Container rund 600 Pakete. An manchen Tagen dauert das über 5 Minuten.
+      - name: Warten, bis die Steuerung bereit ist
+        run: |
+          timeout 600 sh -c '
+            until curl --silent http://127.0.0.1:8400/api/v1/health | grep --quiet "\"service\": *\"ready\""
+            do sleep 2; done'
+      # Die Adresse mit Zugangsschlüssel gibt es nur für das Konto, unter dem der Service läuft.
+      - name: Bedienen im Browser
+        run: |
+          XORIAN_LINK="$(docker exec machine su tester -c \
+            '/home/tester/xoriancnc/.venv/bin/python -m xoriand --show-link')"
+          export XORIAN_LINK
+          npm run ${{ matrix.tests }}
+        working-directory: ui/browser-tests
+      - name: Ausgabe des Service
+        if: ${{ failure() }}
+        run: docker logs --tail 200 machine
+
+  # Alles, was ein Betreiber mit dem Rechner seiner Maschine tut, und was dabei schiefgehen kann. Der
+  # Rechner ist eine virtuelle Maschine, sonst ist nichts nachgebildet.
+  installation:
+    name: Installation in einer virtuellen Maschine
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+      - name: Virtuelle Maschinen erlauben
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            dosfstools genisoimage qemu-system-x86 qemu-utils
+      - name: Ubuntu Server 26.04 holen
+        run: >-
+          curl --fail --location --retry 3 --silent --show-error --output ubuntu.img
+          https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img
+      - name: Installieren, aktualisieren, Stecker ziehen, zurückgehen, sichern
+        run: python3 tools/installation_check.py ubuntu.img rechner
+      # Auch nach einem Erfolg: So sieht der Bildschirm der Maschine wirklich aus.
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: bildschirm
+          path: |
+            rechner/*.png
+            rechner/seriell.txt

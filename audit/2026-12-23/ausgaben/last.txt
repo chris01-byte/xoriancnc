@@ -1,0 +1,5 @@
+[  9.51]  1 Clients: 9.2 Status/s, Antwort Mittel 24 ms, Max 33 ms, CPU des Service 5 %
+[ 14.04]  5 Clients: 9.2 Status/s, Antwort Mittel 24 ms, Max 33 ms, CPU des Service 12 %
+[ 18.61] 10 Clients: 9.2 Status/s, Antwort Mittel 24 ms, Max 43 ms, CPU des Service 18 %
+[ 23.17] 20 Clients: 8.9 Status/s, Antwort Mittel 24 ms, Max 43 ms, CPU des Service 31 %
+[ 23.71] Beenden 0.5158991010002865

@@ -1,0 +1,19 @@
+# Diese Datei liegt als Kopie in /etc/systemd/system und nicht als Verweis: Sie gilt auch dann, wenn
+# die neue Version nichts taugt. Ausgetauscht wird sie erst nach einer bestandenen Probezeit.
+[Unit]
+Description=XorianCNC goes back to the version before an update that broke off
+Documentation=https://github.com/chris01-byte/xoriancnc/blob/main/docs/service/installation.md
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=sockets.target xorian-machine.socket xoriand.service xorian-screen.service
+ConditionPathIsSymbolicLink=/opt/xoriancnc/way-back
+
+[Service]
+Type=oneshot
+# SAFETY: What was still on trial when the power failed never starts by itself. The tool of the old
+# version does this, for that one is known to work.
+ExecStart=/usr/bin/python3 /opt/xoriancnc/way-back/deploy/xoriancnc go-back
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

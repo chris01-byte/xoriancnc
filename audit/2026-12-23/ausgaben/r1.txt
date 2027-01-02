@@ -1,0 +1,2 @@
+[  1.82] Referenzfahrt läuft, homing [1, 1, 0]
+[  7.84] home: nach 6 s X0.0 Y-1.2 homed (1, 0, 1) -> NORMAL

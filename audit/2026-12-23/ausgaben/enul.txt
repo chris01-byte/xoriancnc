@@ -1,0 +1,6 @@
+[  0.00] bereit (referenziert)
+[ 12.98] nullpunkt einfach : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben
+[ 26.78] nullpunkt G55     : tiefster Punkt ohne -40.0, mit Anhebung -40.0 -> NICHT angehoben (nur +0.0 statt +10)
+[ 40.27] nullpunkt G53     : tiefster Punkt ohne -40.0, mit Anhebung -40.0 -> NICHT angehoben (nur +0.0 statt +10)
+[ 63.92] nullpunkt G28     : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben
+[ 75.81] nullpunkt G92     : tiefster Punkt ohne -35.0, mit Anhebung -35.0 -> NICHT angehoben (nur +0.0 statt +10)

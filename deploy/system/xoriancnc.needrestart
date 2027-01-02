@@ -1,0 +1,4 @@
+# SAFETY: needrestart startet nach jedem apt alle Dienste neu, die etwas davon benutzen. Diese hier nie:
+# Mit ihnen endet LinuxCNC.
+$nrconf{override_rc}{qr(^xorian)} = 0;
+$nrconf{override_rc}{qr(^seatd)} = 0;

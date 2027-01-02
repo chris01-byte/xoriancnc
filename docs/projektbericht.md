@@ -2,6 +2,15 @@
 
 Stand: 11. Juli 2026 · Repository: github.com/chris01-byte/xoriancnc
 
+> **Überholt seit dem 23. Dezember 2026.** Dieser Bericht beschreibt, was gebaut
+> wurde, nicht was geprüft ist. Die externe Prüfung fand 65 Mängel, davon 22 der
+> höchsten Stufe, und gibt keine Betriebsstufe frei. Unter anderem startete der
+> Service nicht mit echtem LinuxCNC (behoben mit LP-2), und die Vorschau zeigt
+> nicht garantiert, was die Maschine fährt. Maßgeblich sind der
+> [Prüfbericht](../audit/2026-12-23/pruefbericht.md) und das
+> [Lösungskonzept](loesungskonzept/loesungskonzept.md). Der Text unten bleibt
+> unverändert als Zeitdokument stehen.
+
 ## Was ist XorianCNC?
 
 Eine moderne, aufgeräumte CNC-Steuerungsoberfläche auf dem bewährten
@@ -63,7 +72,7 @@ Alles, was echte Hardware braucht — bewusst, denn die UHPC-Fräse ist
 noch im Bau. Konkret, in sinnvoller Reihenfolge:
 
 1. Maschine fertig bauen, Mesa-Karte und Not-Aus-Kette verdrahten.
-2. `profiles/uhpc-mill.toml` ausfüllen (die Vorlage verweigert das
+2. `profiles/uhpc-mill.toml` (seit Dezember 2026 `vorlage-mesa.toml`) ausfüllen (die Vorlage verweigert das
    Laden, bis jeder TODO-Platzhalter durch echte Werte ersetzt ist).
 3. Die Inbetriebnahme-Checkliste von oben nach unten: Not-Aus zuerst,
    Endschalter von Hand betätigen und in der Diagnose leuchten sehen,

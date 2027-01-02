@@ -1,0 +1,57 @@
+[Unit]
+Description=XorianCNC screen
+Documentation=https://github.com/chris01-byte/xoriancnc/blob/main/docs/service/installation.md
+Wants=seatd.service
+After=seatd.service systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
+After=xorian-way-back.service
+# SAFETY: It does not wait for the service. Until that answers, the window says so itself.
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=xorian-screen
+Group=xorian-screen
+SupplementaryGroups=video render
+# Der erste Textbildschirm gehört dem Fenster. Auf die anderen kommt man mit Strg+Alt+F2.
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+Environment=HOME=/var/lib/xorian-screen XDG_RUNTIME_DIR=/run/xorian-screen LANG=C.UTF-8
+Environment=LIBSEAT_BACKEND=seatd QT_QPA_PLATFORM=wayland QT_LOGGING_RULES=*.debug=false
+RuntimeDirectory=xorian-screen
+RuntimeDirectoryMode=0700
+StateDirectory=xorian-screen
+StateDirectoryMode=0700
+ExecStart=/usr/bin/cage -s -- /usr/bin/python3 -u /opt/xoriancnc/current/deploy/screen/window.py
+# SAFETY: Without the window there is no „Stopp“ at the machine. So it comes back at once, and if it
+# hangs, systemd ends it.
+Restart=always
+RestartSec=200ms
+WatchdogSec=20
+NotifyAccess=all
+TimeoutStopSec=5
+TimeoutAbortSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SyslogIdentifier=xorian-screen
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=200
+
+[Install]
+WantedBy=multi-user.target

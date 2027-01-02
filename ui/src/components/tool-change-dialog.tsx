@@ -1,139 +1,124 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import type { ApiEvent, ToolEntry } from '../api/protocol';
+import { isToolEntry, type PendingToolChange } from '../api/protocol';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
-import { de, interpolate } from '../i18n/de';
-import { TouchButton } from './touch-button';
+import { commandReasonText, de, interpolate } from '../i18n/de';
+import { formatMillimetres } from '../i18n/format';
+import { useReadable } from '../state/press-guard';
+import { Dialog } from './dialog';
+import { HoldButton } from './hold-button';
 
 interface ToolChangeDialogProps {
-  events: readonly ApiEvent[];
-  onDismiss: (eventId: string) => void;
+  /** Steht im Status, solange die Maschine wartet. Danach verschwindet der Dialog von selbst. */
+  pending: PendingToolChange;
   sendCommand: CommandSender;
 }
 
-/** Zeigt einen vom Service erneut lieferbaren, quittierbaren M6-Werkzeugwechsel. */
-export function ToolChangeDialog({ events, onDismiss, sendCommand }: ToolChangeDialogProps) {
-  const event = events.find(
-    (candidate) => candidate.name === 'tool_change_request' && candidate.requires_ack,
-  );
-  const tool = event === undefined ? null : toolFromEvent(event);
-  const [submitting, setSubmitting] = useState(false);
+/** So bald danach gehört ein Wechsel noch zum vorigen. */
+const soonMs = 10_000;
+let lastConfirmed: { event_id: string; tool: number; at: number } | null = null;
 
-  const acknowledge = useCallback(async () => {
-    if (event === undefined || tool === null || submitting) return;
-    setSubmitting(true);
+/** Nenne das Werkzeug, das hier eben erst bestätigt wurde, `null`, wenn es länger her ist. */
+function justConfirmed(event_id: string): number | null {
+  if (lastConfirmed === null || lastConfirmed.event_id === event_id) return null;
+  return performance.now() - lastConfirmed.at < soonMs ? lastConfirmed.tool : null;
+}
+
+/**
+ * Lässt den Bediener einen Werkzeugwechsel bestätigen. Jeder braucht einen eigenen Dialog, mit
+ * `event_id` als `key`. Abgebrochen wird er mit „Stopp“ in der Kopfzeile.
+ *
+ * SAFETY: With the confirmation spindle and axes start, and a hand may still be at the tool. So it
+ * takes a second of holding, and no key does it. Enter used to do so everywhere on the page (B-16).
+ */
+export function ToolChangeDialog({ pending, sendCommand }: ToolChangeDialogProps) {
+  const { event_id, spindle_at_rest } = pending;
+  const tool = pending.tool.tool;
+  /** Ob eine Bestätigung unterwegs ist. So lange geht es kein zweites Mal. */
+  const [isConfirming, setConfirming] = useState(false);
+  /** Warum die letzte nicht galt. */
+  const [problem, setProblem] = useState<string | null>(null);
+  const [previous] = useState(() => justConfirmed(event_id));
+  // SAFETY: Two tool changes may follow each other within half a second, at the same place. A press
+  // never passes over to the next one, because for that one the button is disabled at first. And the
+  // dialog appears by itself, below a hand that was reaching for something else.
+  const isReadable = useReadable();
+
+  const confirm = async () => {
+    setConfirming(true);
+    // Schon jetzt: Der nächste Wechsel kann vor der Antwort da sein.
+    lastConfirmed = { event_id, tool, at: performance.now() };
     try {
-      const response = await sendCommand('event.ack', { event_id: event.event_id });
-      if (response.status === 'accepted') {
-        onDismiss(event.event_id);
-      }
+      const response = await sendCommand('tool_change.confirm', { event_id, tool });
+      if (response.status === 'accepted') return;
+      lastConfirmed = null;
+      setProblem(response.message ?? commandReasonText(response.reason));
     } catch {
-      // The persistent event is replayed by the service after a reconnect.
-    } finally {
-      setSubmitting(false);
+      // Wartet die Maschine nach dem Wiederverbinden noch, steht der Wechsel wieder im Status.
+      setProblem(de.localErrors.connectionLost);
     }
-  }, [event, onDismiss, sendCommand, submitting, tool]);
-
-  const stopProgram = useCallback(async () => {
-    if (event === undefined || submitting) return;
-    setSubmitting(true);
-    try {
-      // SAFETY: This remains an immediate program.abort path while M6 is waiting.
-      const response = await sendCommand('program.stop', {});
-      if (response.status === 'accepted') {
-        onDismiss(event.event_id);
-      }
-    } catch {
-      // The operator can retry the service-owned stop action after reconnect.
-    } finally {
-      setSubmitting(false);
-    }
-  }, [event, onDismiss, sendCommand, submitting]);
-
-  useEffect(() => {
-    if (event === undefined || tool === null) return undefined;
-    const onKeyDown = (keyboardEvent: KeyboardEvent) => {
-      const target = keyboardEvent.target;
-      if (
-        keyboardEvent.key !== 'Enter' ||
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLSelectElement ||
-        target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-      keyboardEvent.preventDefault();
-      void acknowledge();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [acknowledge, event, tool]);
-
-  if (event === undefined || tool === null) {
-    return null;
-  }
+    setConfirming(false);
+  };
+  // Ohne Eintrag aus der Tabelle steht nur die 0 da: Die Spindel soll leer werden.
+  const details = isToolEntry(pending.tool) ? pending.tool : null;
 
   return (
-    <div
-      aria-label={de.toolChange.title}
-      aria-modal="true"
-      className="dialog-backdrop"
-      role="dialog"
-    >
-      <section className="confirm-dialog tool-change-dialog">
-        <h2>{de.toolChange.title}</h2>
-        <p>{interpolate(de.toolChange.instruction, { tool: tool.tool })}</p>
-        <dl className="tool-change-dialog__facts">
-          <div>
-            <dt>{de.tools.type}</dt>
-            <dd>{de.tools.types[tool.type]}</dd>
-          </div>
-          <div>
-            <dt>{de.tools.comment}</dt>
-            <dd>{tool.comment || de.common.unknown}</dd>
-          </div>
-        </dl>
-        <p className="tool-change-dialog__hint">{de.toolChange.keyboardHint}</p>
-        <div className="confirm-dialog__actions">
-          <TouchButton disabled={submitting} onClick={() => void stopProgram()} tone="danger">
-            {de.toolChange.stop}
-          </TouchButton>
-          <TouchButton disabled={submitting} onClick={() => void acknowledge()} tone="primary">
-            {de.toolChange.continue}
-          </TouchButton>
-        </div>
-      </section>
-    </div>
+    <Dialog className="tool-change" closesItself title={de.toolChange.title} tone="action">
+      {previous === null ? null : (
+        // SAFETY: It looks almost like the one before. Whoever thinks his confirmation did not count
+        // confirms the next one unread.
+        <p className="note" data-tone="caution">
+          {previous === 0
+            ? de.toolChange.previousEmpty
+            : interpolate(de.toolChange.previous, { tool: previous })}
+        </p>
+      )}
+      <div className="tool-change__task">
+        <strong aria-hidden="true">{tool === 0 ? de.toolChange.noTool : `T${tool}`}</strong>
+        <p>
+          {tool === 0
+            ? de.toolChange.emptySpindle
+            : interpolate(de.toolChange.instruction, { tool })}
+          {details === null ? null : (
+            <small>
+              {interpolate(de.toolChange.tool, {
+                type: de.tools.types[details.type],
+                diameter: formatMillimetres(details.diameter_mm),
+              })}
+            </small>
+          )}
+        </p>
+      </div>
+      {/* SAFETY: Before the comment. A long one would push this out of sight on a phone. */}
+      <p className="note" data-tone={spindle_at_rest === true ? 'running' : 'danger'} role="status">
+        {spindle_at_rest === null
+          ? de.toolChange.spindleUnknown
+          : spindle_at_rest
+            ? de.toolChange.spindleAtRest
+            : de.toolChange.spindleTurning}
+      </p>
+      {details === null ? null : <p>{details.comment}</p>}
+      <div className="tool-change__confirm">
+        {problem === null || isConfirming ? (
+          <p>{de.toolChange.goesOn}</p>
+        ) : (
+          <p className="note" data-tone="danger" role="alert">
+            {problem}
+          </p>
+        )}
+        {isConfirming ? (
+          // SAFETY: On a slow line spindle and axes start a moment later. Whoever takes this for a
+          // failure reaches in just then.
+          <p className="tool-change__confirmed" role="status">
+            {de.toolChange.confirmed}
+          </p>
+        ) : (
+          <HoldButton disabled={!isReadable} onHeld={() => void confirm()}>
+            {tool === 0 ? de.toolChange.empty : interpolate(de.toolChange.inserted, { tool })}
+          </HoldButton>
+        )}
+        <p>{de.toolChange.abort}</p>
+      </div>
+    </Dialog>
   );
-}
-
-function toolFromEvent(event: ApiEvent): ToolEntry | null {
-  const value = event.data;
-  if (
-    value === undefined ||
-    !Number.isInteger(value.tool) ||
-    !Number.isInteger(value.pocket) ||
-    !isToolType(value.type) ||
-    !isFiniteNumber(value.length_mm) ||
-    !isFiniteNumber(value.diameter_mm) ||
-    typeof value.comment !== 'string'
-  ) {
-    return null;
-  }
-  return {
-    tool: value.tool as number,
-    pocket: value.pocket as number,
-    type: value.type,
-    length_mm: value.length_mm as number,
-    diameter_mm: value.diameter_mm as number,
-    comment: value.comment,
-  };
-}
-
-function isToolType(value: unknown): value is keyof typeof de.tools.types {
-  return value === 'end_mill' || value === 'drill' || value === 'face_mill' || value === 'other';
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value);
 }

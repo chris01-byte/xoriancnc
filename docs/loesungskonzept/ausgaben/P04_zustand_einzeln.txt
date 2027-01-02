@@ -1,0 +1,10 @@
+[  3.76] bereit, referenziert
+[  3.90]        während Schritt: {'mdi': 'beschaeftigt:faehrt', 'referenz': 'beschaeftigt:faehrt', 'start': 'beschaeftigt:faehrt', 'schritt': 'beschaeftigt:faehrt', 'jog': 'beschaeftigt:faehrt'}
+[  8.26] OK     Schritt 40 mm: gefahren 4.0 s, gemeldet ['bereit', 'faehrt'], längster Widerspruch 13 ms, 'bereit' 34 ms nach Stillstand
+[  8.38]        während MDI: beschaeftigt:faehrt
+[ 10.93] OK     lange MDI-Fahrt: gefahren 2.1 s, gemeldet ['bereit', 'faehrt'], längster Widerspruch 13 ms, 'bereit' 80 ms nach Stillstand
+[ 12.53] OK     Dauer-Jog: gefahren 1.2 s, gemeldet ['bereit', 'joggen', 'faehrt'], längster Widerspruch 12 ms, 'bereit' 25 ms nach Stillstand
+[ 13.06]        zweites Referenzkommando: beschaeftigt:referenzfahrt
+[ 17.71] OK     Referenzfahrt: gefahren 4.1 s, gemeldet ['bereit', 'referenzfahrt'], längster Widerspruch 0 ms, 'bereit' 46 ms nach Stillstand
+[ 17.71]        referenziert: [True, True, True] Lage [-0.0, -0.0, 0.0]
+[ 18.38] beendet nach 0.6 s, Exit 0

@@ -1,0 +1,2 @@
+[  0.00] bereit (referenziert)
+[ 12.66] nullpunkt G43     : tiefster Punkt ohne -40.0, mit Anhebung -30.0 -> angehoben

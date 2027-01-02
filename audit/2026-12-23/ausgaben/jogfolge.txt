@@ -1,0 +1,18 @@
+[  0.00] bereit (referenziert)
+[  0.13] jog.start {'axis': 'x', 'direction': 'plus', 'velocity_mm_min': 600.0} -> accepted  (93 ms)
+[  0.43] --- Absender: pruefung
+[  0.43] program.start {'dry_run': False} -> rejected busy (0 ms)
+[  0.43] mdi.execute {'line': 'G53 G0 X0'} -> rejected busy (0 ms)
+[  0.43] axis.home {'axis': 'all'} -> rejected busy (0 ms)
+[  0.43] jog.increment {'axis': 'y', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 300.0} -> rejected busy (0 ms)
+[  0.43] wcs.zero_axis {'axis': 'x'} -> rejected busy (0 ms)
+[  0.51] --- Absender: anderer
+[  0.51] program.start {'dry_run': False} -> rejected busy (0 ms)
+[  0.51] mdi.execute {'line': 'G53 G0 X0'} -> rejected busy (0 ms)
+[  0.51] axis.home {'axis': 'all'} -> rejected busy (0 ms)
+[  0.51] jog.increment {'axis': 'y', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 300.0} -> rejected busy (0 ms)
+[  0.51] wcs.zero_axis {'axis': 'x'} -> rejected busy (0 ms)
+[  0.60] jog.stop {'axis': 'x'} -> accepted  (21 ms)
+[  1.20] nach jog.stop durch den anderen Bediener: steht 4.67
+[  1.20]    LinuxCNC Ignoring task mode change while jogging
+[  1.20]    LinuxCNC Ignoring task mode change while jogging

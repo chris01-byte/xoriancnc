@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "program.schema.json",
   "title": "XorianCNC program HTTP resources (v1, draft)",
-  "description": "JSON-Dokumente der HTTP-Programmablage unter /api/v1/programs. Der Programmtext selbst wird als text/plain; charset=utf-8 ausgeliefert.",
+  "description": "JSON-Dokumente der HTTP-Programmablage unter /api/v1/programs und der Startpruefung (ADR-0026). Der Programmtext selbst wird als text/plain; charset=utf-8 ausgeliefert.",
   "$defs": {
     "program_name": {
       "$ref": "common.schema.json#/$defs/program_name"
@@ -33,14 +33,14 @@
       "type": "object",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
-        "program": { "$ref": "#/$defs/program_descriptor" },
-        "reloaded": { "type": "boolean", "description": "true, wenn ein gleichnamiges geladenes Programm nach atomischem Speichern kontrolliert neu geöffnet wurde." }
+        "program": { "$ref": "#/$defs/program_descriptor" }
       },
-      "required": ["v", "program", "reloaded"],
+      "required": ["v", "program"],
       "additionalProperties": false
     },
     "http_error_reason": {
-      "enum": ["invalid_params", "not_found", "busy", "forbidden", "program_invalid", "internal_error"]
+      "enum": ["invalid_params", "not_found", "forbidden", "text_outdated", "program_invalid", "preview_limit", "internal_error"],
+      "description": "text_outdated = unter diesem Namen steht ein anderer Text als der, den die Anfrage ersetzen oder löschen will (ADR-0044); program_invalid = LinuxCNC kann das Programm nicht lesen, oder es enthält gesperrte Befehle; preview_limit = die Vorschau wurde an einer Grenze für Zeit, Speicher oder Punkte abgebrochen, das Programm ist endlos oder sehr groß."
     },
     "http_error": {
       "type": "object",
@@ -53,14 +53,200 @@
       "required": ["error", "reason", "message"],
       "additionalProperties": false
     },
-    "program_finished_data": {
+    "finding_code": {
+      "enum": [
+        "travel_exceeded", "tool_missing", "unsafe_code", "unsupported_code", "spindle_unable", "probe_in_spindle",
+        "tool_length_zero", "tool_length_mismatch", "tool_length_unused", "tool_data_differs",
+        "tool_length_changed", "tool_table_changed", "tool_change_aborted", "low_start", "zero_from_position", "slanting_move",
+        "slanting_move_in_air", "wcs_changed", "shift_active", "shift_ignored", "shift_changed", "origin_changed",
+        "commissioning_open", "probing", "tapping",
+        "tapping_cycle", "spindle_off", "spindle_speed_unset", "spindle_speed_limited", "unset_parameter", "preview_failed", "corners_rounded",
+        "depends_on_start"
+      ],
+      "description": "Befund der Startprüfung. travel_exceeded = die Bahn verlässt den Verfahrweg; tool_missing = ein Werkzeug steht nicht in der Tabelle, im Probelauf auch das in der Spindel; unsafe_code = das Programm schreibt Dateien oder führt Befehle des Rechners aus; unsupported_code = ein Befehl, den es hier nicht gibt oder mit dem die Maschine anders fährt als die Vorschau; spindle_unable = so läuft die Spindel nicht: Laut Profil kann sie nicht links herum laufen oder keine Achse in ihrem Takt führen, das Programm schneidet mit S0, oder es rechnet die Drehzahl mit G96 aus dem Abstand zu X0; probe_in_spindle = die Spindel dreht sich, während der Taster darin steckt oder noch stecken kann, oder das Programm fährt mit ihm im Vorschub und tastet nirgends mit ihm an, oder ein Probelauf oder „Sicher anfahren“ führe mit ihm zur Seite; tool_length_zero = LinuxCNC rechnet mit der Werkzeuglänge 0, und es kommt auf sie an; tool_length_mismatch = ein Werkzeug arbeitet mit einer Länge, die nicht seine ist oder nicht die, mit der das Programm seinen Nullpunkt gesetzt hat, oder die Längenkorrektur verschiebt es zur Seite; tool_length_unused = das Programm rechnet ohne Werkzeuglänge, obwohl das Werkzeug laut Tabelle eine hat oder laut Steuerung gar keines in der Spindel steckt; tool_data_differs = LinuxCNC rechnet bei einem benutzten Werkzeug mit anderen Maßen, als in der Werkzeugtabelle stehen; tool_length_changed = Z ist in einem Nullpunktsystem, das das Programm benutzt, mit einem Werkzeug genullt, mit dem LinuxCNC jetzt um mehr als 0,5 mm kürzer rechnet; tool_table_changed = das Programm ändert Werkzeuglängen; tool_change_aborted = der letzte Werkzeugwechsel wurde abgebrochen, und das Programm fährt mit dem Werkzeug los, das LinuxCNC noch in der Spindel vermutet, oder mit einer leeren; low_start = das Programm fährt zuerst zur Seite, in der Höhe, in der das Werkzeug gerade steht, und will danach selbst höher sein. Ist der letzte Lauf abgebrochen und war Z seither nicht ganz oben, genügt es, dass es Z nicht zuerst dorthin fährt. Ebenso, wenn es irgendwo tiefer an einer Stelle vorbeifährt, an der ein anderes Programm gefräst oder jemand genullt hat, als dort Luft war, oder am Anfang tiefer über sein eigenes Teil als später zwischen den Schnitten. Weiß der Service nicht, was auf dem Tisch steht, genügt es, dass es nicht zuerst ganz oben über sein eigenes Teil fährt. In jeder Laufart auch, wenn ein Werkzeug selbst ganz oben noch in ein bekanntes oder das eigene Teil hineinreicht und darüber fährt; zero_from_position = das Programm legt seinen Nullpunkt dorthin, wo das Werkzeug beim Start steht; slanting_move = X und Y fahren mit, obwohl der Satz keine von beiden nennt, während der Fräser noch am Teil stehen kann; slanting_move_in_air = dasselbe, aber nach den Schnitten davor über dem Werkstück; wcs_changed = das Programm arbeitet in einem anderen Nullpunktsystem, als der Bediener erwartet; shift_active = es gilt eine Verschiebung durch G52 oder G92, oder das Programm holt eine ausgesetzte zurück, und es führe damit woandershin als ohne sie; shift_ignored = es gilt eine, und das Programm fährt trotzdem ohne sie; shift_changed = seit der Bediener den Nullpunkt zuletzt gesehen hat, hat jemand in MDI eine Verschiebung eingegeben oder zurückgenommen, oder ein Programm hat selbst genullt oder am Ende eine stehen lassen; origin_changed = ein Nullpunkt, eine Drehung oder eine Stelle für G28 oder G30 liegt anders, als der Bediener sie zuletzt gesehen hat, oder das ist unklar; commissioning_open = an dieser Maschine ist noch nicht alles nachgewiesen, was ein Programm voraussetzt (ADR-0042); probing = das Programm tastet an, die Bahn danach ist unbekannt; tapping = Gewindebohren mit G33.1, bei dem die Achse tiefer fährt als programmiert; tapping_cycle = Gewindebohren mit G74 oder G84, bei dem Spindel und Achse nichts voneinander wissen; spindle_off = das Programm fährt im Vorschub zur Seite oder nach unten, während die Spindel steht: vor dem ersten M3 oder M4, nach M5, nach einem Werkzeugwechsel oder weil M72 oder M73 sie ausgeschaltet hat; spindle_speed_unset = die Spindel läuft, ohne dass das Programm eine Drehzahl genannt hat, oder nach einem Werkzeugwechsel mit der Drehzahl oder in der Richtung des Werkzeugs davor; spindle_speed_limited = das Programm verlangt eine Drehzahl, die es laut Profil an dieser Spindel nicht gibt oder in der wohl ein Punkt die Tausender trennen sollte (S12.000 sind 12 U/min), oder es rechnet eine erst aus, und niemand erfährt, welche; unset_parameter = das Programm liest einen Wert, den es nicht selbst gesetzt hat; preview_failed = ohne Vorschau ist nichts davon geprüft; corners_rounded = das Programm schaltet die Bahntoleranz ab, LinuxCNC rundet Ecken dann beliebig weit, und die Vorschau zeigt das nicht; depends_on_start = in dieser Laufart geht es nicht: Das Programm zählt oder tastet von dort aus, wo das Werkzeug beim Start steht, und sei es erst bei einem späteren Schnitt, es steht nicht fest, wo es zum ersten Mal schneidet, oder es tastet an, und im Probelauf berührt der Taster nichts. Im Probelauf fehlt alles, was nur die Werkzeuglänge, die Höhe oder die Spindel betrifft. Danach fragt erst der echte Start."
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/finding_code" },
+        "severity": {
+          "enum": ["block", "confirm", "note"],
+          "description": "block = der Start ist gesperrt; confirm = er verlangt eine ausdrückliche Bestätigung; note = nur ein Hinweis."
+        },
+        "message": { "type": "string", "minLength": 1, "description": "Ein deutscher Satz für den Bediener." },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "Zeile, die den Befund auslöst; null, wenn es keine einzelne ist." }
+      },
+      "required": ["code", "severity", "message", "line"],
+      "additionalProperties": false
+    },
+    "range": {
+      "type": "object",
+      "description": "Ein Stück einer Achse, in Maschinenkoordinaten.",
+      "properties": {
+        "min_mm": { "type": "number" },
+        "max_mm": { "type": "number" }
+      },
+      "required": ["min_mm", "max_mm"],
+      "additionalProperties": false
+    },
+    "other_part": {
+      "type": "object",
+      "description": "Ein Bereich auf dem Tisch, in dem früher gefräst oder genullt wurde und in dem der Service deshalb noch ein Teil vermutet. Der Name des Programms allein genügt nicht: Mancher nennt jedes gleich und nimmt immer G54, und oft haben zwei Programme am selben Teil gefräst.",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "So nennt es program.forget_parts. Gilt nur zusammen mit dieser check_id."
+        },
+        "program": {
+          "anyOf": [{ "$ref": "#/$defs/program_name" }, { "type": "null" }],
+          "description": "Dieses hat dort zuletzt gefräst; null, wenn dort zuletzt jemand genullt hat."
+        },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+        "region": {
+          "type": "object",
+          "description": "SAFETY: Hier muss jemand nachsehen, bevor der Service diesen Eintrag vergisst, denn hier warnt er danach nicht mehr. Der Bereich reicht von allem, was dort gefräst oder beim Nullen berührt ist, bis zum Nullpunkt und 50 mm weiter, höchstens bis ans Ende des Verfahrwegs. Darin können mehrere Teile stehen, auch eines gleich daneben, das ein anderes Programm gefräst hat. Solange dort noch ein früheres steht, darf er nichts vergessen.",
+          "properties": {
+            "x": { "$ref": "#/$defs/range" },
+            "y": { "$ref": "#/$defs/range" }
+          },
+          "required": ["x", "y"],
+          "additionalProperties": false
+        },
+        "may_be_own": {
+          "type": "boolean",
+          "description": "SAFETY: In diesem Bereich fräst auch dieses Programm. Vielleicht steht dort noch dasselbe Teil, und es arbeitet von einem anderen Nullpunkt aus daran weiter. Der Eintrag trägt dann den Namen des Programms davor. Die UI kreuzt ihn deshalb von sich aus an, und weg ist er erst, wenn jemand den Haken wegnimmt."
+        }
+      },
+      "required": ["number", "program", "wcs", "region", "may_be_own"],
+      "additionalProperties": false
+    },
+    "axis_range": {
+      "type": "object",
+      "description": "Bereich, den eine Achse vom jetzigen Stand an fährt, in Maschinenkoordinaten der Achse. Anders als in der Vorschau ist die Werkzeuglänge eingerechnet.",
+      "properties": {
+        "min_mm": { "type": "number", "description": "Kleinster Wert, den das Programm anfährt." },
+        "max_mm": { "type": "number", "description": "Größter Wert, den das Programm anfährt." },
+        "travel_min_mm": { "type": "number", "description": "Untere Grenze des Verfahrwegs aus dem Profil." },
+        "travel_max_mm": { "type": "number", "description": "Obere Grenze des Verfahrwegs aus dem Profil." }
+      },
+      "required": ["min_mm", "max_mm", "travel_min_mm", "travel_max_mm"],
+      "additionalProperties": false
+    },
+    "program_check": {
+      "type": "object",
+      "description": "Antwortdaten von program.check. Sie gelten für die Laufkopie und genau den Stand der Maschine, bei dem die Prüfung begann.",
+      "properties": {
+        "check_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung für program.start."
+        },
+        "program": { "$ref": "#/$defs/program_name" },
+        "mode": { "$ref": "common.schema.json#/$defs/run_mode", "description": "Für diese Laufart gilt die Prüfung." },
+        "first_cut": {
+          "description": "Hier schneidet das Programm zum ersten Mal, in X und Y des Nullpunktsystems aus origin. Dorthin führt safe_approach. null, wenn das nicht feststeht.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "x_mm": { "type": "number", "description": "Lage in X." },
+                "y_mm": { "type": "number", "description": "Lage in Y." }
+              },
+              "required": ["x_mm", "y_mm"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/finding" },
+          "description": "Sperrende zuerst. Leer, wenn nichts auffiel."
+        },
+        "other_parts": {
+          "type": "array",
+          "description": "Was der Service außer dem Teil dieses Programms noch auf dem Tisch vermutet, das Neueste zuerst. Leer, solange kein Befund von einem davon handelt. Was davon nicht mehr dasteht, vergisst er mit program.forget_parts.",
+          "items": { "$ref": "#/$defs/other_part" }
+        },
+        "axes": {
+          "description": "Bereich je Achse; null, wenn die Vorschau nicht möglich war.",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "x": { "$ref": "#/$defs/axis_range" },
+                "y": { "$ref": "#/$defs/axis_range" },
+                "z": { "$ref": "#/$defs/axis_range" }
+              },
+              "required": ["x", "y", "z"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "description": "Werkzeuge, mit denen das Programm fährt, in dieser Reihenfolge, auch das schon eingesetzte.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tool": { "type": "integer", "minimum": 0, "description": "Nummer des Werkzeugs, 0 ist die leere Spindel." },
+              "length_mm": { "type": ["number", "null"], "description": "Länge aus der Werkzeugtabelle; null, wenn es dort fehlt." }
+            },
+            "required": ["tool", "length_mm"],
+            "additionalProperties": false
+          }
+        },
+        "origin": {
+          "type": "object",
+          "description": "Der Nullpunkt, in dem das Programm zuerst fräst, auch wenn es davor in einem anderen hochfährt. Fräst es nirgends, der, in dem es zuerst fährt.",
+          "properties": {
+            "wcs": { "$ref": "common.schema.json#/$defs/wcs" },
+            "position": {
+              "$ref": "common.schema.json#/$defs/position",
+              "description": "Lage in Maschinenkoordinaten. Eine Verschiebung durch G52 oder G92 zählt nicht mit: Mit einer von vorher fährt kein Programm."
+            },
+            "rotation_deg": { "type": "number", "description": "Drehung des Nullpunktsystems um Z." },
+            "changed_at": {
+              "type": ["string", "null"],
+              "format": "date-time",
+              "description": "Letzte Änderung dieses Nullpunkts, soweit sie im Verlauf steht, sonst null."
+            },
+            "changed_by": {
+              "description": "Wodurch er sich da geändert hat; null, wenn es nicht im Verlauf steht.",
+              "anyOf": [{ "$ref": "zero.schema.json#/$defs/zero_cause" }, { "type": "null" }]
+            }
+          },
+          "required": ["wcs", "position", "rotation_deg", "changed_at", "changed_by"],
+          "additionalProperties": false
+        },
+        "tool_changes": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "So oft wartet das Programm darauf, dass jemand das Werkzeug wechselt; null ohne Vorschau. Steckt es schon in der Spindel, wartet es nicht. Im Probelauf wechselt niemand, es wartet also nie."
+        },
+        "estimated_seconds": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Geschätzte Laufzeit mit den jetzigen Overrides, ohne Werkzeugwechsel; null ohne Vorschau."
+        }
+      },
+      "required": ["check_id", "program", "mode", "first_cut", "findings", "other_parts", "axes", "tools", "origin", "tool_changes", "estimated_seconds"],
+      "additionalProperties": false
+    },
+    "program_ended_data": {
       "type": "object",
       "properties": {
         "program": { "$ref": "#/$defs/program_name" },
-        "line": { "type": "integer", "minimum": 1 },
+        "outcome": { "$ref": "common.schema.json#/$defs/program_outcome" },
+        "line": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Letzte ausgeführte Zeile; null, wenn keine Bewegung ausgeführt wurde."
+        },
         "total_lines": { "type": "integer", "minimum": 1 }
       },
-      "required": ["program", "line", "total_lines"],
+      "required": ["program", "outcome", "line", "total_lines"],
       "additionalProperties": false
     }
   }

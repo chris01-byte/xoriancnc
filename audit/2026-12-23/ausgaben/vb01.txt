@@ -1,0 +1,5 @@
+Start gelungen nach 4.0 s
+task_state 1 g5x_index 0
+nach machine.enable: task_state 1 (4 = eingeschaltet)
+Fehlermeldungen: []
+snapshot-Fehler: LinuxCNC WCS index 0 cannot be represented by the v1 API contract. Extend common.schema.json before using G59.1 through 

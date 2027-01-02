@@ -1,0 +1,75 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /home/pruefer/xoriancnc/service
+configfile: pyproject.toml
+testpaths: tests
+collected 177 items / 176 deselected / 1 selected
+
+tests/test_linuxcnc_integration.py F                                     [100%]
+
+=================================== FAILURES ===================================
+_________________ test_linuxcnc_milestone_4_program_lifecycle __________________
+
+repository_root = PosixPath('/home/pruefer/xoriancnc')
+tmp_path = PosixPath('/tmp/pytest-of-pruefer/pytest-0/test_linuxcnc_milestone_4_prog0')
+
+    @pytest.mark.linuxcnc
+    @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+    def test_linuxcnc_milestone_4_program_lifecycle(repository_root: Path, tmp_path: Path) -> None:
+        """Simulator: Programm laden, starten, pausieren, fortsetzen und Abschlussereignis."""
+>       asyncio.run(_run_program_lifecycle(repository_root, tmp_path))
+
+tests/test_linuxcnc_integration.py:37: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/asyncio/runners.py:204: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/runners.py:127: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/base_events.py:719: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests/test_linuxcnc_integration.py:132: in _run_program_lifecycle
+    runtime.start()
+src/core/simulator.py:278: in start
+    self._wait_until_ready()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <core.simulator.SimulatorRuntime object at 0x7fb419d9fe00>
+
+    def _wait_until_ready(self) -> None:
+        if self._process is None or self._stat is None:
+            message = "Simulator startup state is incomplete."
+            raise SimulatorStartupError(message)
+    
+        deadline = time.monotonic() + self._startup_timeout_seconds
+        last_error: Exception | None = None
+        while time.monotonic() < deadline:
+            exit_code = self._process.poll()
+            if exit_code is not None:
+                message = f"LinuxCNC exited during startup with exit code {exit_code}."
+                raise SimulatorStartupError(message)
+            try:
+                _poll_status(self._stat)
+            except Exception as error:
+                last_error = error
+                time.sleep(0.1)
+            else:
+                return
+    
+        details = f" Last status error: {last_error}" if last_error is not None else ""
+        message = (
+            f"Timed out after {self._startup_timeout_seconds:.1f} seconds waiting for LinuxCNC."
+            f"{details}"
+        )
+>       raise SimulatorStartupError(message)
+E       core.simulator.SimulatorStartupError: Timed out after 15.0 seconds waiting for LinuxCNC. Last status error: <built-in method poll of linuxcnc.stat object at 0xc03cce0> returned NULL without setting an exception
+
+src/core/simulator.py:968: SimulatorStartupError
+----------------------------- Captured stderr call -----------------------------
+tool_mmap_user(): tool mmap not available
+poll(): continuing without tool mmap data
+=========================== short test summary info ============================
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_4_program_lifecycle
+====================== 1 failed, 176 deselected in 16.05s ======================

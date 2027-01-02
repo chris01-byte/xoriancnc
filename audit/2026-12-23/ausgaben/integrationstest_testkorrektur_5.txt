@@ -1,0 +1,59 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.4, pytest-8.4.2, pluggy-1.7.0
+rootdir: /home/pruefer/xoriancnc/service
+configfile: pyproject.toml
+testpaths: tests
+collected 177 items / 176 deselected / 1 selected
+
+tests/test_linuxcnc_integration.py F                                     [100%]
+
+=================================== FAILURES ===================================
+__________________ test_linuxcnc_milestone_5_two_tool_program __________________
+
+repository_root = PosixPath('/home/pruefer/xoriancnc')
+tmp_path = PosixPath('/tmp/pytest-of-pruefer/pytest-0/test_linuxcnc_milestone_5_two_0')
+
+    @pytest.mark.linuxcnc
+    @pytest.mark.skipif(not linuxcnc_available(), reason="LinuxCNC is not installed")
+    def test_linuxcnc_milestone_5_two_tool_program(repository_root: Path, tmp_path: Path) -> None:
+        """Simulator: zwei M6-Anforderungen werden quittiert und enden in program_finished."""
+>       asyncio.run(_run_two_tool_program(repository_root, tmp_path))
+
+tests/test_linuxcnc_integration.py:44: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.14/asyncio/runners.py:204: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/runners.py:127: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/asyncio/base_events.py:719: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests/test_linuxcnc_integration.py:251: in _run_two_tool_program
+    first_change = await _wait_for_event(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+websocket = <websockets.asyncio.client.ClientConnection object at 0x7fc04042b380>
+name = 'tool_change_request'
+
+    async def _wait_for_event(
+        websocket: ClientConnection,
+        name: str,
+        *,
+        timeout_seconds: float,
+    ) -> dict[str, object]:
+        deadline = asyncio.get_running_loop().time() + timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            message = await _receive_json(
+                websocket, timeout_seconds=deadline - asyncio.get_running_loop().time()
+            )
+            if message.get("type") == "event" and message.get("name") == name:
+                return message
+>       raise AssertionError(f"Timed out waiting for event {name}.")
+E       AssertionError: Timed out waiting for event tool_change_request.
+
+tests/test_linuxcnc_integration.py:429: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_linuxcnc_integration.py::test_linuxcnc_milestone_5_two_tool_program
+====================== 1 failed, 176 deselected in 14.45s ======================

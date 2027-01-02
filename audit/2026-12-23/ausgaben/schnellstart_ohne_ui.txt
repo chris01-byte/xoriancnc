@@ -1,0 +1,3 @@
+$ python -m xoriand --profile profiles/sim.toml   (Schnellstart aus README.md, UI noch nicht gebaut)
+xoriand: UI build missing. Run `pnpm --dir ui build` or pass --ui-directory.
+Exit-Code 2

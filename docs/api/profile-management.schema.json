@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile-management.schema.json",
   "title": "XorianCNC profile management HTTP resources (v1)",
-  "description": "Vertrag für gespeicherte Maschinenprofile, Entwürfe, Validierung, Aktivierung und Karten-Erkennung. TOML selbst wird bei GET/PUT als text/plain übertragen.",
+  "description": "Vertrag für gespeicherte Maschinenprofile, Entwürfe, Validierung, Aktivierung und Karten-Erkennung. TOML selbst wird bei GET/PUT als text/plain übertragen, einzelne Werte ändert /profile-edit.",
   "$defs": {
     "profile_name": {
       "type": "string",
@@ -14,9 +14,32 @@
       "properties": {
         "name": { "$ref": "#/$defs/profile_name" },
         "draft": { "type": "boolean" },
-        "active": { "type": "boolean" }
+        "active": { "type": "boolean" },
+        "changed_by_hand": {
+          "type": "boolean",
+          "description": "Nur beim aktiven Profil true: Die Datei in der Ablage lautet anders als das, womit die Maschine arbeitet. Erst nach dem Aktivieren gilt, was jetzt darin steht."
+        },
+        "version": {
+          "type": ["string", "null"],
+          "pattern": "^\"[0-9a-f]{64}\"$",
+          "description": "Fassung seiner Datei, so wie ETag sie nennt, samt Anführungszeichen. Wer löscht, was er in dieser Liste sah, nennt sie in If-Match. null, wenn die Datei fehlt oder sich nicht lesen lässt."
+        },
+        "file_missing": {
+          "type": "boolean",
+          "description": "Nur beim aktiven Profil true: Seine Datei ist nicht mehr da, leer oder nicht zu lesen. Die Maschine arbeitet weiter damit, bis die Steuerung neu startet. Den Wortlaut nennt noch GET /profiles/{name}/activated."
+        }
       },
-      "required": ["name", "draft", "active"],
+      "required": ["name", "draft", "active", "changed_by_hand", "version", "file_missing"],
+      "additionalProperties": false
+    },
+    "profile_delete": {
+      "type": "object",
+      "description": "Antwort auf DELETE /profiles/{name}.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "deleted": { "$ref": "#/$defs/profile_name" }
+      },
+      "required": ["v", "deleted"],
       "additionalProperties": false
     },
     "profile_list": {
@@ -43,9 +66,29 @@
         "path": { "type": "string", "minLength": 1 },
         "expected": { "type": "string", "minLength": 1 },
         "found": { "type": "string", "minLength": 1 },
-        "message": { "type": "string", "minLength": 1 }
+        "message": { "type": "string", "minLength": 1 },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "Zeile im Text des Profils, die der Expertenmodus zeigt; null, wenn es keine einzelne ist, etwa weil die Angabe fehlt." }
       },
-      "required": ["path", "expected", "found", "message"],
+      "required": ["path", "expected", "found", "message", "line"],
+      "additionalProperties": false
+    },
+    "profile_warning": {
+      "type": "object",
+      "description": "Erlaubt, aber mit Folgen, die der Bediener kennen muss. Jede bestätigt er einzeln, bevor das Profil gilt (ADR-0029).",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Kennung dieser Warnung an dieser Stelle. Sie ändert sich, wenn sich die Angabe ändert." },
+        "path": { "type": "string", "minLength": 1, "description": "Stelle im Profil, etwa axes.x.switches.min." },
+        "message": { "type": "string", "minLength": 1, "description": "Was es bedeutet, auf Deutsch." },
+        "confirmed": {
+          "type": "boolean",
+          "description": "true: Genau diese Warnung ist für das geltende Profil schon bestätigt. Beim Aktivieren muss sie trotzdem genannt sein."
+        },
+        "asks_for_identity": {
+          "const": true,
+          "description": "Nur bei der Warnung, dass es zum Namen der Maschine noch keine Daten gibt. Dann muss der Bediener sagen, ob es dieselbe unter einem neuen Namen ist oder eine andere. Seine Antwort steht in same_machine."
+        }
+      },
+      "required": ["id", "path", "message", "confirmed"],
       "additionalProperties": false
     },
     "profile_validation": {
@@ -54,24 +97,121 @@
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "name": { "$ref": "#/$defs/profile_name" },
         "valid": { "type": "boolean" },
-        "errors": { "type": "array", "items": { "$ref": "#/$defs/validation_error" } }
+        "errors": { "type": "array", "items": { "$ref": "#/$defs/validation_error" } },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/profile_warning" }, "description": "Leer, solange es Fehler gibt." },
+        "machine": {
+          "description": "Diese Maschine beschreibt das Profil. Ihre Nullpunkte und Werkzeuge gelten nach dem Aktivieren (ADR-0030). null, solange es Fehler gibt.",
+          "anyOf": [{ "$ref": "#/$defs/machine_facts" }, { "type": "null" }]
+        }
       },
-      "required": ["v", "name", "valid", "errors"],
+      "required": ["v", "name", "valid", "errors", "warnings", "machine"],
+      "additionalProperties": false
+    },
+    "value_path": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,5}$",
+      "maxLength": 100,
+      "description": "Stelle im Profil nach profile.schema.json, etwa axes.x.drive.steps_per_mm."
+    },
+    "profile_edit_request": {
+      "type": "object",
+      "description": "POST /profile-edit: Rechne aus, wie ein Profiltext mit diesen Änderungen lautet. Gespeichert wird nichts (ADR-0042).",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "content": {
+          "type": ["string", "null"],
+          "description": "Der Text, den der Bediener vor sich hat. null: mit einem leeren Profil beginnen."
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 200,
+          "description": "Leer, wenn nur die Werte gefragt sind.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "$ref": "#/$defs/value_path" },
+              "value": {
+                "type": ["number", "boolean", "string", "object", "null"],
+                "description": "null entfernt die Angabe oder den ganzen Abschnitt."
+              }
+            },
+            "required": ["path", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["v", "content", "changes"],
+      "additionalProperties": false
+    },
+    "profile_edit": {
+      "type": "object",
+      "description": "Antwort auf POST /profile-edit.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "content": {
+          "type": "string",
+          "description": "Der neue Text. Kommentare stehen noch da, nur ein TODO neben einer geänderten Angabe ist weg."
+        },
+        "values": {
+          "type": "object",
+          "description": "Was darin steht, nach profile.schema.json. Eine Angabe, neben der noch ein TODO steht, fehlt: Ihr Wert ist nur ein Beispiel. Leer, wenn der Text nicht zu lesen ist."
+        },
+        "unreadable": {
+          "type": ["string", "null"],
+          "description": "Warum sich die Werte nicht lesen lassen, sonst null. Dann hilft nur der Expertenmodus."
+        },
+        "errors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/validation_error" },
+          "description": "Was noch fehlt oder nicht zusammenpasst. Leer, wenn es ein vollständiges Profil ist. Warnungen nennt erst validate."
+        }
+      },
+      "required": ["v", "content", "values", "unreadable", "errors"],
+      "additionalProperties": false
+    },
+    "machine_facts": {
+      "type": "object",
+      "description": "Was an einer Maschine schon eingerichtet ist.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "machine.name aus dem Profil. Zwei Profile mit demselben Namen sind dieselbe Maschine." },
+        "new": { "type": "boolean", "description": "true: Noch hat niemand etwas eingerichtet. Alles beginnt bei 0." },
+        "tools": { "type": ["integer", "null"], "minimum": 0, "description": "Anzahl der Werkzeuge in ihrer Tabelle, null, wenn die nicht zu lesen ist." },
+        "systems": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/wcs" }, "uniqueItems": true, "description": "Nullpunktsysteme, in denen ein Nullpunkt liegt." },
+        "proofs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "So viele Nachweise der Inbetriebnahme gibt es schon (ADR-0042)."
+        }
+      },
+      "required": ["name", "new", "tools", "systems", "proofs"],
+      "additionalProperties": false
+    },
+    "profile_activation_request": {
+      "type": "object",
+      "description": "Auftrag zur Aktivierung, für genau diesen Wortlaut. Lautet das gespeicherte Profil anders oder ist eine Warnung nicht bestätigt, wird er mit confirmation_required abgelehnt.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "content": { "type": "string", "minLength": 1, "description": "Was der Bediener geprüft und bestätigt hat, so wie es GET liefert." },
+        "confirmed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 100, "uniqueItems": true, "description": "Kennungen aller Warnungen, die er bestätigt hat." },
+        "same_machine": {
+          "type": "boolean",
+          "description": "true: Es ist die Maschine, die bisher galt, sie heißt nur anders. Nullpunkte, Werkzeuge und Nachweise gelten weiter. Zählt nur, wenn eine Warnung mit asks_for_identity da ist. Ohne Angabe beginnt sie bei null."
+        }
+      },
+      "required": ["v", "content", "confirmed"],
       "additionalProperties": false
     },
     "profile_activation": {
       "type": "object",
+      "description": "Antwort auf den Auftrag. accepted heißt: Der Wechsel läuft jetzt im Hintergrund. Verlauf und Ergebnis stehen im Statusfeld profile_activation.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "name": { "$ref": "#/$defs/profile_name" },
         "status": { "enum": ["accepted", "rejected"] },
         "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
-        "message": { "type": "string" },
-        "active": { "type": "boolean" },
-        "restarted": { "type": "boolean" },
-        "rollback": { "type": "boolean" }
+        "message": { "type": "string" }
       },
-      "required": ["v", "name", "status", "active", "restarted", "rollback"],
+      "required": ["v", "name", "status"],
       "additionalProperties": false,
       "allOf": [
         {
@@ -83,6 +223,7 @@
     },
     "controller_detection": {
       "type": "object",
+      "description": "Wer meldet sich unter der Adresse aus dem Profil? Der Service fragt die Karte nach ihrem Namen und schreibt nichts. Solange die Steuerung mit einer Karte läuft, fragt er nicht, denn das störte ihren Treiber.",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "action": { "const": "controller.detect" },
@@ -91,13 +232,12 @@
           "type": "object",
           "properties": {
             "type": { "enum": ["sim", "mesa"] },
-            "board": { "anyOf": [{ "enum": ["7i95", "7i76e"] }, { "type": "null" }] },
-            "reachable": { "type": "boolean" },
-            "firmware": { "type": ["string", "null"] },
-            "target_check": { "type": "boolean" },
+            "board": { "anyOf": [{ "$ref": "common.schema.json#/$defs/mesa_board" }, { "type": "null" }], "description": "Karte laut Profil." },
+            "card": { "type": ["string", "null"], "description": "So nennt sich die Karte selbst, etwa 7I76EU. null, wenn niemand geantwortet hat." },
+            "matches": { "type": ["boolean", "null"], "description": "true, wenn das die Karte aus dem Profil ist. null, wenn sich das nicht sagen lässt." },
             "message": { "type": "string", "minLength": 1 }
           },
-          "required": ["type", "board", "reachable", "firmware", "target_check", "message"],
+          "required": ["type", "board", "card", "matches", "message"],
           "additionalProperties": false
         }
       },

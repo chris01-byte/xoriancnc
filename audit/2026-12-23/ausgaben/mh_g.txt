@@ -1,0 +1,10 @@
+[  0.04] Zustand off Links {'service': 'connected', 'linuxcnc': 'connected', 'hostmot2': 'connected', 'modbus': 'not_configured'} Warnungen []
+[  0.16] machine.enable {} -> accepted  (122 ms)
+[  0.70] ein Zustand on Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z0.000
+[  0.70] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 100.0} -> rejected not_homed (0 ms)
+[  0.77] axis.home {'axis': 'z'} -> accepted  (72 ms)
+[  8.89] oberer Endschalter Z betätigt bei 3.0 mm (Schalterlage +3), joint homing = 0
+[  8.90] Endzustand: homed (0, 0, 0) homing [0, 0, 0] tatsächliche Lage X/Y/Z [50.0, 50.0, 3.0] | Verfahrweg Z -120..0
+[  8.93] Ende Zustand off Modus manual busy False Programm none dry_run False interp 1 X0.000 Y0.000 Z53.012
+[  8.93]    LinuxCNC j2 hit limit in home state 7
+[  8.93]    LinuxCNC joint 2 on limit switch error

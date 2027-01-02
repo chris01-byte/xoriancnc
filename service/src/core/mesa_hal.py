@@ -1,0 +1,541 @@
+"""HAL-Verdrahtung einer Mesa-Karte aus dem Maschinenprofil (ADR-0029).
+
+Jeder Schutz gehört immer dazu. Was das Profil nicht nennt, fehlt hier sichtbar, und die Prüfung hat
+davor gewarnt.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from typing import Final
+
+from config.profile import (
+    AxisProfile,
+    InputSignal,
+    MachineProfile,
+    PulseTimes,
+    StepDirDrive,
+    Terminal,
+)
+from config.profile_check import STEP_RATE_RESERVE
+from core.machine import release_chain
+from core.machine.probe_signal import ProbeSignal
+from core.machine.release_chain import AND, NAND, NOR, OR, Timing
+from core.machine.z_lock import WHILE_Z_IS_FREE, Z_IS_HELD, ZLock
+from core.mesa_cards import CARD_PINS, CardPins
+
+_LIMIT_PINS: Final = {"min": "neg-lim-sw-in", "max": "pos-lim-sw-in"}
+
+# SAFETY: Without a cycle of LinuxCNC for so long the card stops all steps and switches all outputs
+# off by itself, whatever has happened to the computer or the cable.
+_CARD_WATCHDOG_NS: Final = 5_000_000
+
+_HAS_SPEED: Final = "xorian-spindle-has-speed"
+"""Dieses Signal sagt, dass die Spindel eine Drehzahl hat, in einer Richtung, in die sie kann."""
+
+
+FEED_GATES: Final[Mapping[str, int]] = {"xorian-not-on": NAND | 1, "xorian-may-feed": OR | 3}
+
+
+def number_text(value: float) -> str:
+    """Schreibe eine Zahl so, dass INI, HAL und G-Code sie ohne Verlust lesen."""
+    return format(value, ".15g")
+
+
+def feed_wiring_lines(reached: str) -> list[str]:
+    """Verdrahte ``FEED_GATES``: Worauf ein Vorschub wartet. ``reached`` ist das Signal, das sagt,
+    dass die Spindel ihre Drehzahl hat.
+
+    SAFETY: A spindle that is switched off holds back nothing. LinuxCNC asks after every S, also
+    after the one that ends each run. The next typed feed set off seconds later, when nobody
+    expected it any more (B-240), or never, for a drive at rest reports nothing (B-209).
+    """
+    return [
+        f"net {reached} => xorian-may-feed.in-00",
+        "net xorian-spindle-on => xorian-not-on.in-00",
+        "net xorian-spindle-not-on xorian-not-on.nand => xorian-may-feed.in-01",
+        f"net {Z_IS_HELD} => xorian-may-feed.in-02",
+        "net xorian-feed-allowed xorian-may-feed.or => spindle.0.at-speed",
+    ]
+
+
+class MesaHal:
+    """Baut die Zeilen in der Reihenfolge, in der LinuxCNC sie braucht."""
+
+    def __init__(self, profile: MachineProfile, timing: Timing) -> None:
+        assert profile.controller_board is not None
+        self._profile = profile
+        self._timing = timing
+        self._card: CardPins = CARD_PINS[profile.controller_board]
+        self._gates: dict[str, int] = {}
+        self._loads: list[str] = []
+        self._before: list[str] = []
+        """Rechnet in jedem Takt, bevor LinuxCNC die Achsen führt."""
+        self._after: list[str] = []
+        """Und das danach, noch vor der Freigabekette."""
+        self._last: list[str] = []
+        """Und das hinter ihr: Erst jetzt steht fest, was die Spindel wirklich bekommt."""
+        self._at_the_end: list[str] = []
+        """Und das zuletzt, kurz vor der Karte."""
+        self._wires: list[str] = []
+        joint = list(profile.axes).index("z")
+        self.lock: Final = ZLock(joint, "z-position", "z-feedback", "xorian-axes-enabled")
+        """Sie hält Z im Probelauf fest."""
+        self._sources: dict[int, str] = {}
+        """Je Eingang das Signal, das er speist."""
+        self.watched: dict[str, str] = {}
+        """Diese Eingänge zeigt der Maschinenprozess an: ihr Name und ihr Signal."""
+        self.conditions: dict[str, str] = {"card": "xorian-card-ok"}
+        """Ohne eine davon gibt die Freigabekette nicht frei: ihr Name und ihr Signal."""
+        self.silent: Final = "xorian-card-packets"
+        """Dieses Signal ist wahr, sobald die Karte nicht mehr antwortet."""
+
+    def lines(
+        self, tool_loads: Sequence[str], tool_gates: Mapping[str, int], tool_wires: Sequence[str]
+    ) -> list[str]:
+        """Gib die ganze Datei zurück, ohne die eigenen Zeilen der Maschine.
+
+        Was zum Werkzeugwechsel gehört, ist für jede Maschine gleich und kommt von außen.
+        """
+        profile, card = self._profile, self._card
+        self._estop()
+        self._switches()
+        self._faults()
+        conditions = list(self.conditions.values())
+        watch = self._watch_the_card()
+        for name, axis in profile.axes.items():
+            self._axis(name, axis)
+        self._drive_enables()
+        self._spindle()
+        self._coolant()
+        feeler = self._probes()
+        self._free_terminals()
+        for_the_spindle = [_HAS_SPEED, WHILE_Z_IS_FREE, *feeler.spindle_conditions]
+
+        gates = {
+            **release_chain.gates(conditions, for_the_spindle),
+            **tool_gates,
+            **self._gates,
+        }
+        return [
+            "# Generated by XorianCNC. Changes are replaced on the next generation.",
+            f"# {profile.card.label} at {profile.controller_ip}. No line here proves the wiring.",
+            "loadrt [KINS]KINEMATICS",
+            "loadrt [EMCMOT]EMCMOT servo_period_nsec=[EMCMOT]SERVO_PERIOD num_joints=[KINS]JOINTS",
+            "loadrt hostmot2",
+            f'loadrt hm2_eth board_ip={profile.controller_ip} config="{self._driver_options()}"',
+            *release_chain.load_lines(feeler.pulses()),
+            release_chain.logic_line(gates),
+            *tool_loads,
+            *self._loads,
+            "",
+            f"addf {card.prefix}.read servo-thread",
+            *self._before,
+            "addf motion-command-handler servo-thread",
+            "addf motion-controller servo-thread",
+            *self._after,
+            *release_chain.function_lines(),
+            *self._last,
+            *self._at_the_end,
+            f"addf {card.prefix}.write servo-thread",
+            "",
+            "# The card watches the computer, and the release chain watches the card.",
+            f"setp {card.prefix}.watchdog.timeout_ns {_CARD_WATCHDOG_NS}",
+            f"setp {card.prefix}.dpll.01.timer-us -50",
+            f"setp {card.prefix}.stepgen.timer-number 1",
+            *watch,
+            "",
+            *release_chain.wiring_lines(
+                "xorian-axes-enabled motion.motion-enabled",
+                self._timing,
+                conditions=conditions,
+                spindle_conditions=for_the_spindle,
+                jog_stop=feeler.jog_stop,
+            ),
+            "",
+            "# There is nothing to prepare for a manual tool change.",
+            "net xorian-tool-prepare iocontrol.0.tool-prepare => iocontrol.0.tool-prepared",
+            *tool_wires,
+            *self._wires,
+        ]
+
+    def _watch_the_card(self) -> list[str]:
+        """Bemerke, wenn die Karte nicht mehr arbeitet oder ihre Eingänge nicht mehr frisch sind."""
+        prefix, link_state = self._card.prefix, self._card.link_state
+        signs = {
+            "watchdog": f"{prefix}.watchdog.has_bit",
+            "packets": f"{prefix}.packet-error-exceeded",
+        }
+        lines = []
+        if link_state is not None:
+            signs["terminals"] = "xorian-terminals-lost.nand"
+            self._loads.append("loadrt bitslice names=xorian-terminals personality=2")
+            self._gates["xorian-terminals-lost"] = NAND | 2
+            self._before += [
+                "addf xorian-terminals servo-thread",
+                "addf xorian-terminals-lost servo-thread",
+            ]
+            lines = [
+                "# Only 3 means that the terminals answer. No other state has both bits.",
+                f"net xorian-terminals-state {prefix}.{link_state} => xorian-terminals.in",
+                *(
+                    f"net xorian-terminals-bit-{bit} xorian-terminals.out-{bit:02d} "
+                    f"=> xorian-terminals-lost.in-{bit:02d}"
+                    for bit in range(2)
+                ),
+            ]
+        self._gates["xorian-card"] = NOR | len(signs)
+        self._before.append("addf xorian-card servo-thread")
+        return [
+            *lines,
+            *(
+                f"net xorian-card-{name} {pin} => xorian-card.in-{number:02d}"
+                for number, (name, pin) in enumerate(signs.items())
+            ),
+            "net xorian-card-ok xorian-card.nor",
+        ]
+
+    # ---- Eingänge ----------------------------------------------------------------------------
+
+    def _input(self, signal: InputSignal, name: str, *targets: str) -> str:
+        """Führe einen Eingang zu diesen Pins. Teilen ihn sich mehrere, ist es ein Signal."""
+        known = self._sources.get(signal.input)
+        source = "" if known else f" {self._card.input(signal)}"
+        net = self._sources.setdefault(signal.input, f"xorian-in-{name}")
+        self.watched[name] = net
+        if source or targets:
+            arrow = f" => {' '.join(targets)}" if targets else ""
+            self._wires.append(f"net {net}{source}{arrow}")
+        return net
+
+    def _estop(self) -> None:
+        estop = self._profile.estop_feedback
+        assert estop is not None
+        self._comment("Feedback of the E-stop chain. No output can bypass the chain itself.")
+        # Umgekehrt zu allen anderen: wahr, solange nicht gedrückt ist.
+        pin = self._card.input(estop, when_active=False)
+        self._wires.append(f"net xorian-estop-closed {pin} => iocontrol.0.emc-enable-in")
+
+    def _switches(self) -> None:
+        for joint, (axis_name, axis) in enumerate(self._profile.axes.items()):
+            if not axis.switches:
+                continue
+            self._comment(f"Switches of {axis_name.upper()}")
+            home = axis.switches.get("home")
+            for side, signal in axis.switches.items():
+                name = f"{axis_name}-{side}"
+                if side == "home":
+                    self._input(signal, name, f"joint.{joint}.home-sw-in")
+                    continue
+                target = f"joint.{joint}.{_LIMIT_PINS[side]}"
+                if home is None or signal.input != home.input:
+                    self._input(signal, name, target)
+                    continue
+                # SAFETY: The axis has to reach this switch to find her reference. So it does not
+                # count as a limit while this very axis is homing. Every other one goes on counting,
+                # and so does this one without power: LinuxCNC still calls an axis homing that lost
+                # hers on the switch, and nobody could drive her off it (B-212).
+                self._gates[f"xorian-{name}"] = AND | 2
+                self._before.append(f"addf xorian-{name} servo-thread")
+                self._input(signal, name, f"xorian-{name}.in-00")
+                self._not_homing(joint, axis_name, f"xorian-{name}.in-01")
+                self._wires.append(f"net xorian-{name}-limit xorian-{name}.and => {target}")
+
+    def _not_homing(self, joint: int, axis_name: str, target: str) -> None:
+        gate = f"xorian-{axis_name}-not-homing"
+        if gate not in self._gates:
+            self._gates[gate] = NAND | 2
+            self._before.insert(0, f"addf {gate} servo-thread")
+            self._wires.append(f"net {axis_name}-homing joint.{joint}.homing => {gate}.in-00")
+            self._wires.append(f"net xorian-axes-enabled => {gate}.in-01")
+            self._wires.append(f"net {gate}-ok {gate}.nand")
+        self._wires.append(f"net {gate}-ok => {target}")
+
+    def _faults(self) -> None:
+        """Führe jede Störungsmeldung zu LinuxCNC und in die Freigabekette."""
+        targets: dict[int, list[str]] = defaultdict(list)
+        names: dict[str, InputSignal] = {}
+        for joint, (axis_name, axis) in enumerate(self._profile.axes.items()):
+            if axis.drive is not None and axis.drive.fault is not None:
+                names[f"{axis_name}-fault"] = axis.drive.fault
+                targets[axis.drive.fault.input].append(f"joint.{joint}.amp-fault-in")
+        spindle_fault = self._profile.spindle.fault
+        if spindle_fault is not None:
+            names["spindle-fault"] = spindle_fault
+            targets[spindle_fault.input].append("spindle.0.amp-fault-in")
+        if not names:
+            return
+        self._comment("Drive faults. LinuxCNC names the drive, the release chain stops them all.")
+        self._gates["xorian-drives"] = NOR | len(targets)
+        self._before.append("addf xorian-drives servo-thread")
+        numbers = {number: index for index, number in enumerate(targets)}
+        for name, signal in names.items():
+            pins = targets.pop(signal.input, [])
+            if pins:
+                pins.append(f"xorian-drives.in-{numbers[signal.input]:02d}")
+            self._input(signal, name, *pins)
+        self._wires.append("net xorian-drives-ok xorian-drives.nor")
+        self.conditions["drives"] = "xorian-drives-ok"
+
+    def _probes(self) -> ProbeSignal:
+        """Führe Taster und Messtaster zu LinuxCNC."""
+        profile = self._profile
+        signals = {
+            name: self._input(feeler.input, name)
+            for name, feeler in (("probe", profile.probe), ("toolsetter", profile.toolsetter))
+            if feeler is not None
+        }
+        way = ProbeSignal(signals.get("probe"), signals.get("toolsetter"))
+        if way.exists:
+            self._comment("Probe and tool setter")
+            self._loads += way.loads()
+            self._gates |= way.gates()
+            self._before += way.functions()
+            self._wires += way.wires()
+        return way
+
+    def _free_terminals(self) -> None:
+        """Zeige auch die Klemmen, an denen laut Profil nichts hängt.
+
+        Sitzt ein Schalter an der falschen, sieht man es nur so (ADR-0042).
+        """
+        estop = self._profile.estop_feedback
+        taken = {*self._sources, *(() if estop is None else (estop.input,))}
+        free = [number for number in range(self._profile.card.inputs) if number not in taken]
+        if free:
+            self._comment("Terminals without a task, only for looking at them")
+        for number in free:
+            name, pin = f"input-{number:02d}", self._card.input_name(number)
+            self.watched[name] = f"xorian-{name}"
+            self._wires.append(f"net xorian-{name} {self._card.prefix}.{pin}")
+
+    # ---- Achsen --------------------------------------------------------------------------------
+
+    def _axis(self, name: str, axis: AxisProfile) -> None:
+        drive = axis.drive
+        assert isinstance(drive, StepDirDrive)
+        joint = list(self._profile.axes).index(name)
+        channel = self._channel(drive.channel)
+        scale = -drive.steps_per_mm if drive.reverse else drive.steps_per_mm
+        self._comment(f"{name.upper()}: step and direction at channel {drive.channel}")
+        self._step_generator(
+            channel,
+            drive.times,
+            scale=scale,
+            velocity=axis.max_velocity_mm_min / 60.0,
+            acceleration=axis.max_accel_mm_s2 * STEP_RATE_RESERVE,
+        )
+        self._wires += [
+            f"setp {channel}.control-type 0",
+            f"net {name}-position joint.{joint}.motor-pos-cmd",
+            f"net {name}-feedback {channel}.position-fb",
+            f"net {name}-enable joint.{joint}.amp-enable-out => {channel}.enable",
+        ]
+        if name == "z":
+            self._through_the_lock(f"{channel}.position-cmd")
+            return
+        self._wires += [
+            f"net {name}-position => {channel}.position-cmd",
+            f"net {name}-feedback => joint.{joint}.motor-pos-fb",
+        ]
+
+    def _through_the_lock(self, drive: str) -> None:
+        """Führe Z über die Sperre des Probelaufs zum Antrieb und zurück."""
+        lock = self.lock
+        self._loads += release_chain.part_lines(lock.parts)
+        self._gates |= lock.gates
+        self._before.append(f"addf {lock.to_linuxcnc} servo-thread")
+        self._at_the_end += [f"addf {name} servo-thread" for name in (*lock.decides, lock.to_drive)]
+        self._wires += lock.wires(drive)
+
+    def _step_generator(
+        self,
+        channel: str,
+        times: PulseTimes,
+        *,
+        scale: float,
+        velocity: float,
+        acceleration: float,
+    ) -> None:
+        # SAFETY: All of them, always. With the defaults of the driver the pulses take 164 µs, and
+        # an axis reaches 229 mm/min and no more (B-21).
+        settings = {
+            "step_type": 0.0,
+            "position-scale": scale,
+            "maxvel": velocity * STEP_RATE_RESERVE,
+            "maxaccel": acceleration,
+            "steplen": times.pulse_ns,
+            "stepspace": times.pause_ns,
+            "dirsetup": times.dir_setup_ns,
+            "dirhold": times.dir_hold_ns,
+        }
+        self._wires += [
+            f"setp {channel}.{name} {number_text(value)}" for name, value in settings.items()
+        ]
+
+    def _drive_enables(self) -> None:
+        """Schalte die Freigaben der Antriebe. Mehrere dürfen am selben Ausgang hängen."""
+        outputs: dict[Terminal, bool] = {}
+        for name, axis in self._profile.axes.items():
+            enable = axis.drive.enable if axis.drive is not None else None
+            if enable is None or enable.output in outputs:
+                continue
+            if not outputs:
+                self._comment("Enable inputs of the drives")
+            outputs[enable.output] = enable.inverted
+            if enable.inverted:
+                self._wires.append(f"setp {self._card.inverts(enable.output)} 1")
+            self._wires.append(f"net {name}-enable => {self._card.output(enable.output)}")
+
+    # ---- Spindel und Kühlung -------------------------------------------------------------------
+
+    def _spindle(self) -> None:
+        spindle, card = self._profile.spindle, self._card
+        assert spindle.enable is not None and spindle.spinup_s is not None
+        self._comment("Spindle. Its enable follows the release chain.")
+        enables = [card.output(spindle.enable)]
+        self._wires.append("net xorian-spindle-speed spindle.0.speed-out-abs")
+        if spindle.output == "analog":
+            analog = card.analog
+            assert analog is not None
+            for name, value in analog.settings.items():
+                text = number_text(spindle.rpm_max if math.isnan(value) else value)
+                self._wires.append(f"setp {card.prefix}.{name} {text}")
+            self._wires.append(f"net xorian-spindle-speed => {card.prefix}.{analog.speed}")
+            enables.append(f"{card.prefix}.{analog.enable}")
+        if spindle.step_dir is not None:
+            channel = self._channel(spindle.step_dir.channel)
+            highest = spindle.rpm_max / 60.0
+            # Ohne Reserve: Schneller, als das Profil sagt, schafft es der Motor vielleicht nicht.
+            self._step_generator(
+                channel,
+                spindle.step_dir.times,
+                scale=spindle.step_dir.steps_per_rev,
+                velocity=highest,
+                acceleration=highest / spindle.spinup_s,
+            )
+            self._wires += [
+                f"setp {channel}.control-type 1",
+                f"net xorian-spindle-clock spindle.0.speed-out-rps => {channel}.velocity-cmd",
+            ]
+            enables.append(f"{channel}.enable")
+        # An der 7i76E kann die Klemme für die Spannung zugleich die der Spindel sein.
+        self._wires.append(f"net xorian-spindle-enable => {' '.join(dict.fromkeys(enables))}")
+        # SAFETY: „spindle.0.on“ alone is not enough. It is also set by „M3 S0“, and a relay would
+        # start the spindle although the status says that it stands (B-197). And a direction alone
+        # is not enough either: After every abort LinuxCNC repeats the last speed with the direction
+        # it has read ahead. With that a stop kept the spindle running, or started it (B-207).
+        if spindle.can_reverse:
+            self._gates["xorian-spindle-turns"] = OR | 2
+            self._after.append("addf xorian-spindle-turns servo-thread")
+            self._wires += [
+                "net xorian-spindle-forward spindle.0.forward => xorian-spindle-turns.in-00",
+                "net xorian-spindle-reverse spindle.0.reverse => xorian-spindle-turns.in-01",
+                f"net {_HAS_SPEED} xorian-spindle-turns.or",
+            ]
+        else:
+            self._wires.append(f"net {_HAS_SPEED} spindle.0.forward")
+        if spindle.reverse is not None:
+            # SAFETY: At a terminal that means „run backwards“ it would keep the spindle running
+            # after the release chain has switched off.
+            self._gates["xorian-spindle-back"] = AND | 2
+            self._last.append("addf xorian-spindle-back servo-thread")
+            self._wires += [
+                "net xorian-spindle-reverse => xorian-spindle-back.in-00",
+                "net xorian-spindle-enable => xorian-spindle-back.in-01",
+                "net xorian-spindle-back xorian-spindle-back.and => "
+                f"{card.output(spindle.reverse)}",
+            ]
+        self._wait_for_the_spindle(spindle.rpm_max / spindle.spinup_s, spindle.at_speed)
+
+    def _wait_for_the_spindle(self, slope: float, report: InputSignal | None) -> None:
+        """Halte den Vorschub zurück, bis die Spindel ihre Drehzahl haben kann.
+
+        SAFETY: LinuxCNC takes a missing signal for „reached“. It only asks until it has been told
+        so once, and a drive still reports the old speed for a moment after it got a new one. So the
+        run-up is always calculated, and a report counts in addition (B-200).
+
+        SAFETY: What the spindle does once it is switched off nobody knows. So there are two
+        calculations: In one it coasts, and turning back takes longer. In the other it begins at
+        zero again, as drives and step generators do. The feed waits for the slower one (B-196).
+        """
+        self._comment("The feed waits until the spindle can have its speed.")
+        self._loads += [
+            "loadrt mux2 names=xorian-spindle-driven",
+            "loadrt limit2 names=xorian-coasting,xorian-restarting",
+            "loadrt near names=xorian-coasting-there,xorian-restarting-there",
+        ]
+        inputs = ["xorian-coasting-there.out", "xorian-restarting-there.out", "xorian-no-wait.nand"]
+        if report is not None:
+            self._input(report, "at-speed", f"xorian-speed.in-{len(inputs):02d}")
+        self._gates |= {
+            "xorian-spindle-off": NAND | 1,
+            "xorian-no-wait": NAND | 2,
+            "xorian-speed": AND | (len(inputs) + (report is not None)),
+            **FEED_GATES,
+        }
+        self._last += [
+            f"addf {name} servo-thread"
+            for name in (
+                "xorian-spindle-off",
+                "xorian-spindle-driven",
+                "xorian-coasting",
+                "xorian-restarting",
+                "xorian-coasting-there",
+                "xorian-restarting-there",
+                "xorian-no-wait",
+                "xorian-speed",
+                *FEED_GATES,
+            )
+        ]
+        self._wires += [
+            "net xorian-spindle-signed spindle.0.speed-out => xorian-spindle-driven.in1",
+            "net xorian-spindle-enable => xorian-spindle-driven.sel xorian-spindle-off.in-00",
+            "net xorian-spindle-is-off xorian-spindle-off.nand => xorian-restarting.load "
+            "xorian-no-wait.in-01",
+            "net xorian-spindle-target xorian-spindle-driven.out => xorian-coasting.in "
+            "xorian-restarting.in xorian-coasting-there.in1 xorian-restarting-there.in1",
+            f"setp xorian-coasting.maxv {number_text(slope)}",
+            f"setp xorian-restarting.maxv {number_text(slope)}",
+            "net xorian-coasting-speed xorian-coasting.out => xorian-coasting-there.in2",
+            "net xorian-restarting-speed xorian-restarting.out => xorian-restarting-there.in2",
+            "setp xorian-coasting-there.difference 1",
+            "setp xorian-restarting-there.difference 1",
+            "# It shall turn, but has no enable, as after S0: Then nothing is reached.",
+            "net xorian-spindle-on => xorian-no-wait.in-00",
+            *(
+                f"net {pin.replace('.', '-')} {pin} => xorian-speed.in-{number:02d}"
+                for number, pin in enumerate(inputs)
+            ),
+            *feed_wiring_lines("xorian-speed-reached xorian-speed.and"),
+        ]
+
+    def _coolant(self) -> None:
+        """Schalte die Pumpen. Im Probelauf fräst niemand, und wer zusieht, steht dicht davor."""
+        coolant = self._profile.coolant
+        for name, terminal in (("flood", coolant.flood), ("mist", coolant.mist)):
+            if terminal is not None:
+                gate = f"xorian-{name}"
+                self._gates[gate] = AND | 2
+                self._at_the_end.append(f"addf {gate} servo-thread")
+                self._wires += [
+                    f"net coolant-{name} iocontrol.0.coolant-{name} => {gate}.in-00",
+                    f"net {WHILE_Z_IS_FREE} => {gate}.in-01",
+                    f"net {gate} {gate}.and => {self._card.output(terminal)}",
+                ]
+
+    # ---- Gemeinsames ---------------------------------------------------------------------------
+
+    def _channel(self, number: int) -> str:
+        return f"{self._card.prefix}.stepgen.{number:02d}"
+
+    def _driver_options(self) -> str:
+        drives = [axis.drive.channel for axis in self._profile.axes.values() if axis.drive]
+        clock = self._profile.spindle.step_dir
+        channels = [*drives, *([clock.channel] if clock else [])]
+        return f"num_stepgens={max(channels) + 1} {self._card.driver_options}"
+
+    def _comment(self, text: str) -> None:
+        self._wires += ["", f"# {text}"]

@@ -1,0 +1,10 @@
+[  0.00] bereit (referenziert)
+[  0.00] --- apply_probe_wcs mit 1.4210854715202e-14 (Rundungsrest einer Messung)
+[  0.59]    LinuxCNC E word with no G70, G76, M66, M67 or M68 to use it
+[  0.59] G54 X/Y jetzt: (0.0, 0.0) Soll (0, 12.5)
+[  1.15] Gegenprobe mit 0.0: (0.0, 12.5)
+[  2.14] program.start {'dry_run': False} -> accepted  (71 ms)
+[  4.64] Grenze Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X0.000 Y0.000 Z-5.000
+[  4.64]    LinuxCNC Linear move on line 3 would exceed X's positive limit
+[  4.64]    LinuxCNC Linear move on line 3 would exceed joint 0's positive limit
+[  4.64]    LinuxCNC invalid params in linear command

@@ -1,5 +1,9 @@
 # Meilenstein 11: Programm-Komfort — Editor, Probelauf, Laufzeitschätzung
 
+> **Überholt, kein Auftrag mehr.** Dieser Text ist vom Juli 2026 und bleibt nur als Zeitdokument stehen. Was heute
+> gilt, steht im [Wiki](../wiki/README.md) und in den [Entscheidungen](../wiki/referenz/entscheidungen.md), was noch
+> kommt, im [Lösungskonzept](../loesungskonzept/loesungskonzept.md).
+
 Aufgabe für einen KI-Agenten (Claude Code). Vorher verbindlich lesen:
 `AGENTS.md`, ADR-0006/0013, `docs/api/`, `docs/ui/bildschirmstruktur.md`,
 `docs/service/zustandsmaschine.md`, `docs/glossar.md`.

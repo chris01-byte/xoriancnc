@@ -1,0 +1,22 @@
+[  3.68] bereit, referenziert
+[  4.57] pause  -> ok (20.3 ms)
+[  5.75]        pausiert, steht: True | Schritt in der Pause: beschaeftigt:programm_pausiert
+[  5.79] weiter  -> ok (20.4 ms)
+[  8.30] OK     Pause und Weiter, kurz eingelesen: gefahren 2.7 s, gemeldet ['bereit', 'programm', 'programm_pausiert'], längster Widerspruch 17 ms, 'bereit' 147 ms nach Stillstand
+[  8.30]        Ende: beendet (erwartet beendet) ['beendet: Programm p.ngc: beendet, Zeile 2']
+[  9.18] pause  -> ok (20.4 ms)
+[ 10.37]        pausiert, steht: True | Schritt in der Pause: beschaeftigt:programm_pausiert
+[ 10.41] weiter  -> ok (20.5 ms)
+[ 15.84] OK     Pause und Weiter, lang: gefahren 5.6 s, gemeldet ['bereit', 'programm', 'programm_pausiert'], längster Widerspruch 17 ms, 'bereit' 147 ms nach Stillstand
+[ 15.84]        Ende: beendet (erwartet beendet) ['beendet: Programm p.ngc: beendet, Zeile 5']
+[ 17.57]        M0 erkannt
+[ 17.91] weiter  -> ok (20.5 ms)
+[ 18.01]        nach Weiter: programm
+[ 21.86] OK     M0 mitten im Programm: gefahren 4.8 s, gemeldet ['bereit', 'programm', 'programm_pausiert'], längster Widerspruch 33 ms, 'bereit' 113 ms nach Stillstand
+[ 21.86]        Ende: beendet (erwartet beendet) ['beendet: Programm p.ngc: beendet, Zeile 5']
+[ 23.13] stopp  -> ok (0.1 ms)
+[ 23.81] OK     Stopp mitten im Lauf: gefahren 1.1 s, gemeldet ['bereit', 'programm'], längster Widerspruch 0 ms, 'bereit' 180 ms nach Stillstand
+[ 23.81]        Ende: abgebrochen (erwartet abgebrochen) ['abgebrochen: Programm p.ngc: abgebrochen, Zeile 2']
+[ 24.98] OK     Fehler in Zeile 4: gefahren 0.4 s, gemeldet ['bereit', 'programm'], längster Widerspruch 0 ms, 'bereit' 134 ms nach Stillstand
+[ 24.98]        Ende: gestoert (erwartet gestoert) ['fehler: No characters found in reading real value', 'gestoert: Programm p.ngc: gestoert, Zeile 2']
+[ 25.70] beendet nach 0.7 s, Exit 0

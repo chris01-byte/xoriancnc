@@ -1,0 +1,17 @@
+[  4.41] vor Probelauf: spindle.0.on=FALSE Sperre and2.0.in1=TRUE -> Freigabeausgang=FALSE
+[  4.96] program.start {'dry_run': True} -> accepted  (215 ms)
+[  4.96]    LinuxCNC Two g codes used from same modal group
+[  5.80] im Probelauf: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE | Anzeige Spindel: cw spindle_enable False Probelauf-Kennzeichen False paused
+[  6.64] im Probelauf: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE | Anzeige Spindel: cw spindle_enable False Probelauf-Kennzeichen False paused
+[  7.49] im Probelauf: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE | Anzeige Spindel: cw spindle_enable False Probelauf-Kennzeichen False loaded
+[  8.33] im Probelauf: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE | Anzeige Spindel: cw spindle_enable False Probelauf-Kennzeichen False loaded
+[  8.33] Abtastung Freigabeausgang: ['400', 'FALSE']
+[  8.34] nach Programmende (ohne M5/M2, Ende mit %): spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE
+[  8.34] wcs.zero_axis {'axis': 'x'} -> rejected wrong_mode (0 ms)
+[  8.34]   (Auto-Sperre, siehe Befund) -> Moduswechsel von Hand, wie nach deren Behebung
+[  8.70] nach Wechsel auf Manuell: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE
+[  8.78] mdi.execute {'line': 'M3 S3000'} -> accepted  (75 ms)
+[  9.19] MDI M3: spindle.0.on=TRUE Sperre and2.0.in1=TRUE -> Freigabeausgang=TRUE
+[  9.20] Sperre zu (Zustand wie nach Probelauf), Spindelbefehl steht noch: spindle.0.on=TRUE Sperre and2.0.in1=FALSE -> Freigabeausgang=FALSE
+[  9.28] wcs.zero_axis {'axis': 'x'} -> accepted  (75 ms)
+[  9.69] nach 'Achse X nullen': spindle.0.on=TRUE Sperre and2.0.in1=TRUE -> Freigabeausgang=TRUE

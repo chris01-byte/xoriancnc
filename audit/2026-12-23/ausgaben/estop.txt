@@ -1,0 +1,21 @@
+[  0.00] bereit (referenziert)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  7.42] läuft Zustand on Modus auto busy True Programm paused dry_run False interp 4 X139.705 Y50.000 Z-20.000
+[  7.42] HAL: 4  bit   IN           TRUE  iocontrol.0.emc-enable-in <== estop:loop
+[  7.43] NOT-AUS (emc-enable-in = FALSE)
+[  8.43] nach Not-Aus Zustand estop Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[  8.43] homed {'x': True, 'y': True, 'z': True} Spindel stopped estop_feedback False
+[  8.43]    Ereignis program_finished info Programm „p.ngc“ wurde beendet.
+[  8.64] machine.enable {} -> accepted  (214 ms)
+[  9.44] Einschalten bei gedrücktem Not-Aus Zustand estop Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[  9.44]    LinuxCNC Note: Motion enabled after reaching a coordinate soft limit with active external offsets
+[  9.95] Not-Aus gelöst, nichts bedient Zustand off Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[ 10.12] machine.enable {} -> accepted  (173 ms)
+[ 10.93] eingeschaltet Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[ 10.93] homed {'x': True, 'y': True, 'z': True}
+[ 10.93]    LinuxCNC Note: Motion enabled after reaching a coordinate soft limit with active external offsets
+[ 10.93] program.start {'dry_run': False} -> rejected wrong_mode (0 ms)
+[ 11.53] Neustart Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[ 11.53]    Zeile 0 Ziel fährt mit Z = -20.0 zuerst X/Y im Eilgang
+[ 13.03] weiter Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X142.005 Y50.000 Z-20.000
+[ 13.09] program.stop {} -> accepted  (61 ms)

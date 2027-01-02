@@ -1,0 +1,6 @@
+[  3.70] bereit, referenziert
+[  3.92] start  -> ok (0.2 ms)
+[  6.13] läuft: programm Spindelausgang True X 38.8
+[  6.59] milltask eingefroren (SIGSTOP): Freigabe fällt nach 0.36 s, Achse hat dann noch 0.2 mm/s, Weg 6.2 mm | Achsen frei False | Spindelbefehl True -> Spindelausgang False
+[  7.60] wieder frei: aus {'zustand': 'gestoert', 'name': 'lang.ngc'}
+[  8.21] beendet nach 0.6 s, Exit 0

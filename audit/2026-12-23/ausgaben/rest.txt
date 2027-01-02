@@ -1,0 +1,3 @@
+VB-14: Karte antwortet auf UDP 27181, Erkennung des Service meldet erreichbar: False
+Messung: measured {'x': 52.0}
+nach Aus/Ein und neuer Referenzfahrt, von anderem Client übernommen: accepted [('apply_probe_wcs', 'g54', {'x': 52.0})]

@@ -1,0 +1,6 @@
+[  1.82] Referenzfahrt läuft, homing [1, 1, 0]
+[  7.89] mode_teleop_home: nach 6 s X0.0 Y58.9 homed (1, 0, 1) -> ACHSE Y LÄUFT WEG
+[  7.91] jog.stop {'axis': 'y'} -> accepted  (21 ms)
+[  9.11]    nach jog.stop: Y 65.1 -> 71.1 läuft weiter
+[  9.17] program.stop {} -> accepted  (51 ms)
+[ 10.37]    nach program.stop: Y 71.5 -> 71.5 steht

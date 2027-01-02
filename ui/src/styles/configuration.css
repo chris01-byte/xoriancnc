@@ -1,0 +1,636 @@
+/* Konfiguration: Profile ausfüllen, prüfen und die Maschine damit in Betrieb nehmen (ADR-0042). */
+.configuration-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  overflow: auto;
+}
+
+.configuration-view > .pane {
+  flex: 1 0 auto;
+}
+
+/* Hier rollt nur die Mitte. Was sie bedeutet und wie es weitergeht, bleibt immer zu sehen. */
+.configuration-view > :is(.profile-form, .commissioning, .expert) {
+  flex: 1 1 0;
+  min-height: 360px;
+}
+
+.profiles > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 56px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.profiles ~ .touch-button {
+  align-self: flex-start;
+  margin: 12px 12px 0;
+}
+
+.profiles__name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: center;
+  margin-right: auto;
+}
+
+.profiles__name mark {
+  padding: 1px 8px;
+  background: var(--color-caution);
+  color: var(--color-caution-text);
+  font-weight: 600;
+}
+
+/* ---- Ausfüllen ---- */
+
+.profile-form__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Die Seiten als Reiter. Der Strich oben sagt, wie weit eine ist, das Wort steht im Namen. */
+.profile-form__pages {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  padding-bottom: 2px;
+  background: var(--color-gap);
+}
+
+.profile-form__pages .touch-button {
+  padding: 4px 2px;
+  border: 0;
+  border-top: 5px solid var(--color-caution);
+  font-size: var(--text-base);
+}
+
+.profile-form__pages .touch-button[data-state='done'] {
+  border-top-color: var(--color-running);
+}
+
+.profile-form__pages .touch-button[data-state='wrong'] {
+  border-top-color: var(--color-danger);
+}
+
+.profile-form__pages .touch-button[data-state='unused'] {
+  border-top-color: var(--color-line);
+}
+
+.profile-form__pages .touch-button[aria-current] {
+  background: var(--color-key-chosen);
+  color: var(--color-key-chosen-text);
+  font-weight: 700;
+}
+
+.profile-form__fields {
+  display: grid;
+  flex: 1 1 0;
+  gap: 2px;
+  align-content: start;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+}
+
+.profile-field {
+  display: grid;
+  grid-template-columns: minmax(180px, 34%) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 52px;
+}
+
+.profile-field > span,
+.axis-table th[scope='row'] {
+  font-weight: 600;
+  text-align: left;
+}
+
+.profile-field small,
+.axis-table th small {
+  margin-left: 8px;
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.profile-field > .profile-input {
+  max-width: 320px;
+}
+
+.profile-input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* SAFETY: Missing and wrong look different. What is missing has never been anything else. */
+.profile-input[data-state='missing'] {
+  outline: 2px solid var(--color-caution);
+  outline-offset: -2px;
+}
+
+/* Um die Tasten herum und nicht darunter: Dort lag er, und niemand sah ihn. */
+.profile-choice[data-state='missing'] {
+  outline: 3px solid var(--color-caution);
+}
+
+.profile-input[data-state='wrong'] {
+  outline: 3px solid var(--color-danger);
+  outline-offset: -3px;
+}
+
+.profile-choice[data-state='wrong'] {
+  outline: 3px solid var(--color-danger);
+}
+
+.profile-input::placeholder {
+  color: var(--color-text-muted);
+  font-style: italic;
+  opacity: 1;
+}
+
+.profile-choice .choice,
+.terminal-input {
+  display: flex;
+  gap: 2px;
+}
+
+.profile-choice .touch-button {
+  flex: 1 1 0;
+  padding: 0 6px;
+}
+
+.terminal-input > .profile-input {
+  flex: 1 1 64px;
+}
+
+.terminal-input .touch-button {
+  flex: 0 1 auto;
+  padding: 0 8px;
+}
+
+.profile-field .terminal-input {
+  max-width: 460px;
+}
+
+.axis-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.axis-table :is(th, td) {
+  height: 52px;
+  padding: 2px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.axis-table thead th {
+  height: 30px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  text-align: left;
+}
+
+.axis-table th:first-child {
+  width: 25%;
+  padding-right: 8px;
+}
+
+.axis-table__nothing {
+  padding-left: 10px;
+  color: var(--color-text-muted);
+}
+
+.axis-table .touch-button {
+  font-size: var(--text-base);
+}
+
+.profile-section {
+  display: grid;
+  gap: 2px;
+}
+
+.profile-section + .profile-section {
+  margin-top: 14px;
+}
+
+.profile-section > h3 {
+  padding: 4px 0;
+  font-size: var(--text-key);
+  font-weight: 700;
+}
+
+.profile-section > .touch-button {
+  justify-self: start;
+}
+
+.profile-form__here {
+  justify-self: start;
+  margin: 4px 0;
+}
+
+.profile-form__here small {
+  display: block;
+  font-weight: 400;
+}
+
+.profile-form__note {
+  padding-left: 0;
+}
+
+.profile-form__wrong {
+  margin: 0 12px 8px;
+}
+
+/* Immer gleich hoch: Was hier kommt und geht, darf keine Taste verschieben. */
+.profile-form__help {
+  display: grid;
+  flex: none;
+  align-content: center;
+  min-height: 74px;
+  margin-top: auto;
+  padding: 6px 12px;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-field);
+}
+
+:is(.profile-form, .profile-check, .expert) > .actions {
+  flex: none;
+  padding: 8px 12px;
+}
+
+/* Darauf steht der Name des Profils, bis zu 64 Zeichen. */
+:is(.profile-check, .expert) .touch-button {
+  overflow-wrap: anywhere;
+}
+
+/* ---- Prüfen ---- */
+
+:is(.profile-check, .expert) > :not(.pane__title, .hint) {
+  margin: 10px 12px 0;
+}
+
+.profile-check > .actions {
+  padding: 0;
+}
+
+.profile-check .note .choice {
+  margin-top: 8px;
+}
+
+.profile-check h3 {
+  font-size: var(--text-key);
+}
+
+.profile-check pre {
+  overflow: auto;
+  padding: 8px;
+  background: var(--color-field);
+  font-family: var(--font-code);
+}
+
+.profile-check__page {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-top: 8px;
+}
+
+.expert > .editor {
+  flex: 1;
+  border: 1px solid var(--color-line);
+}
+
+.expert > .field {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.expert > .actions {
+  margin-bottom: 12px;
+  padding: 0;
+}
+
+/* ---- Inbetriebnahme ---- */
+
+.commissioning {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: var(--gap);
+}
+
+.commissioning__pages {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  background: var(--color-pane);
+}
+
+.commissioning__pages .touch-button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 52px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 8px solid var(--color-caution);
+  text-align: left;
+}
+
+.commissioning__pages .touch-button > span {
+  min-width: 1.2em;
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.commissioning__pages .touch-button[data-state='done'] {
+  border-left-color: var(--color-running);
+}
+
+.commissioning__pages .touch-button[data-state='absent'] {
+  border-left-color: var(--color-line);
+}
+
+.commissioning__pages .touch-button[aria-current] {
+  background: var(--color-key-chosen);
+  color: var(--color-key-chosen-text);
+}
+
+.commissioning__body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.commissioning__body > :not(.proofs) {
+  margin: 10px 12px 0;
+}
+
+.commissioning__intro {
+  font-size: var(--text-key);
+}
+
+.commissioning .hint {
+  padding: 0;
+}
+
+/* SAFETY: Always at the bottom and always the same height. The task above may grow as it likes. */
+.commissioning__keys {
+  position: relative;
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-line);
+}
+
+/* Liegt über dem, was darüber steht, und verschiebt nichts. Ein Druck darauf nimmt es weg. */
+.commissioning__refusal {
+  position: absolute;
+  right: 12px;
+  bottom: 100%;
+  left: 12px;
+  padding: 10px 12px;
+  border: 2px solid var(--color-danger);
+  border-bottom-width: 1px;
+  background: var(--color-pane);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-key);
+  text-align: left;
+}
+
+.commissioning__keys > .hint {
+  min-height: 1.4em;
+}
+
+.commissioning__keys > .actions {
+  align-items: end;
+}
+
+.axis-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, var(--jog-key));
+  gap: 2px 8px;
+}
+
+.axis-steps > div {
+  display: grid;
+  gap: 2px;
+}
+
+.axis-steps > .touch-button {
+  height: 100%;
+}
+
+/* SAFETY: Somebody reads it from the machine, with one hand at the switch. */
+.task {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border-left: 10px solid var(--color-action);
+  background: var(--color-field);
+}
+
+.task__order {
+  font-size: var(--text-state);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.task__detail {
+  font-size: var(--text-key);
+}
+
+.task__signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 34px;
+  font-size: var(--text-key);
+  font-weight: 600;
+}
+
+.task__signals span {
+  padding: 2px 10px;
+  background: var(--color-key-off);
+}
+
+.task__signals span[data-state='notable'] {
+  background: var(--color-caution);
+  color: var(--color-caution-text);
+}
+
+.task__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+
+.task__answers .touch-button {
+  min-height: 62px;
+  padding: 0 20px;
+}
+
+.task__direction {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.task__direction p {
+  font-size: var(--text-key);
+}
+
+.direction-sketch {
+  width: 100%;
+  background: var(--color-preview);
+}
+
+.direction-sketch__table {
+  fill: var(--color-preview-grid);
+  stroke: var(--color-preview-axes);
+}
+
+.direction-sketch__part {
+  fill: var(--color-key);
+  stroke: var(--color-preview-axes);
+}
+
+.direction-sketch__tool {
+  fill: var(--color-field);
+  stroke: var(--color-text);
+  stroke-width: 3;
+}
+
+.direction-sketch__arrow {
+  fill: var(--color-action);
+}
+
+.commissioning__who {
+  flex: 1 1 200px;
+}
+
+/* Der Text links, das Verwerfen immer rechts an derselben Stelle. */
+.corrections li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.corrections li > .touch-button {
+  flex: none;
+}
+
+.proofs {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+}
+
+.proofs :is(th, td) {
+  padding: 4px 12px;
+  border-top: 1px solid var(--color-line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.proofs thead th {
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+}
+
+.proofs small {
+  display: block;
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.proofs td:first-of-type {
+  border-left: 6px solid var(--color-caution);
+}
+
+.proofs tr[data-state='proven'] td:first-of-type {
+  border-left-color: var(--color-running);
+}
+
+.proofs tr[data-state='skipped'] td:first-of-type {
+  border-left-color: var(--color-line);
+}
+
+.proofs tr[aria-current] > * {
+  background: var(--color-action-soft);
+  color: var(--color-action-soft-text);
+}
+
+.proofs td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* ---- Eingangsklemmen, unter „Diagnose“ ---- */
+
+.diagnostics-view__wide {
+  grid-column: 1 / -1;
+}
+
+.terminals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+}
+
+.terminals li {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: baseline;
+  padding: 4px 10px;
+  border-left: 6px solid transparent;
+  background: var(--color-field);
+}
+
+.terminals li[data-state='notable'] {
+  border-left-color: var(--color-caution);
+}
+
+.terminals small {
+  color: var(--color-text-muted);
+}
+
+.terminals li[data-current='true'] small {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.parking__way {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.4em;
+  list-style: decimal;
+}
+
+/* ---- Sicherung ---- */
+
+.backup > :is(p, .actions) {
+  max-width: 46em;
+  padding: 10px 12px 0;
+}
+
+.backup > .note {
+  margin: 12px;
+  padding: 10px 12px;
+}

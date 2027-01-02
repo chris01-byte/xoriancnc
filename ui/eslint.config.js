@@ -23,6 +23,18 @@ export default tseslint.config(
     },
     rules: {
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+      // SAFETY: React calls whatever an effect returns. Newer browsers return a promise from
+      // `scrollIntoView`, and with that the whole page was gone, „Stopp“ included (B-433).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.name=/^use(Layout)?Effect$/] > ' +
+            "ArrowFunctionExpression[body.type!='BlockStatement'][body.type!='ArrowFunctionExpression']",
+          message:
+            'Ein Effekt gibt nur zurück, womit er aufräumt. Bitte geschweifte Klammern setzen.',
+        },
+      ],
     },
   },
   prettier,

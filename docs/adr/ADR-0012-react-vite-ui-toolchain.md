@@ -33,6 +33,7 @@ lokal geschaltet, um Bundle und Abhängigkeiten im Kiosk klein zu halten.
 | `typescript` | Strikte Typprüfung | Apache-2.0 |
 | `vitest`, `@testing-library/*`, `jsdom` | UI- und WebSocket-Fake-Tests | MIT |
 | `eslint`, `typescript-eslint`, React-Plugins, `prettier` | Linting und Formatierung | MIT |
+| `@playwright/test` (seit LP-7) | Tests im echten Browser, als eigenes Paket unter `ui/browser-tests/` (ADR-0035) | Apache-2.0 |
 
 ## Konsequenzen
 

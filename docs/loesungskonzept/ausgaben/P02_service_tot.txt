@@ -1,0 +1,5 @@
+[  3.71] bereit, referenziert
+[  3.93] start  -> ok (0.2 ms)
+[  6.12] läuft: programm Spindelausgang True X 38.4
+[  6.34] Service-Verbindung geschlossen: Stillstand nach 0.12 s, 2.2 mm | motion-ok True | Achsen frei False | Spindelbefehl False -> Spindelausgang False
+[  6.76] LinuxCNC räumt selbst auf: Exit 0 übrig []

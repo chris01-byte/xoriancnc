@@ -1,0 +1,8 @@
+[  8.27] G54 X=0 g92     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [60.0, 60.0, 0.0] | gefahren [0.0, 0.0, -10.0] .. [60.0, 60.0, -0.0] | größte Abweichung 0.000 mm  []
+[ 20.78] G54 X=0 wcs     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [130.0, 70.0, 0.0] | gefahren [0.0, 0.0, -10.0] .. [130.0, 70.0, -0.0] | größte Abweichung 0.000 mm  []
+[ 28.80] G54 X=0 rot     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [72.9422863405995, 70.98076211353316, 0.0] | gefahren [0.1, 0.0, -10.0] .. [72.9, 71.0, -0.0] | größte Abweichung 0.043 mm  []
+[ 35.68] G54 X=0 sub     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [50.0, 35.0, 0.0] | gefahren [0.1, 0.1, -10.0] .. [50.0, 35.0, -0.0] | größte Abweichung 0.008 mm  []
+[ 43.13] G54 X=7 g92     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [60.0, 60.0, 0.0] | gefahren [0.1, 0.1, -10.0] .. [67.0, 60.0, -0.0] | größte Abweichung 7.000 mm bei [67.0, 50.0, -10.0] []
+[ 55.25] G54 X=7 wcs     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [130.0, 70.0, 0.0] | gefahren [0.0, 0.0, -10.0] .. [130.0, 70.0, -0.0] | größte Abweichung 0.000 mm  []
+[ 63.39] G54 X=7 rot     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [79.9422863405995, 70.98076211353316, 0.0] | gefahren [0.1, 0.0, -10.0] .. [79.9, 71.0, -0.0] | größte Abweichung 0.043 mm  []
+[ 70.37] G54 X=7 sub     Start accepted: Vorschau [0.0, 0.0, -10.0] .. [57.0, 35.0, 0.0] | gefahren [0.1, 0.1, -10.0] .. [57.0, 35.0, -0.0] | größte Abweichung 0.010 mm  []

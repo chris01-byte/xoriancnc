@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "command.schema.json",
   "title": "XorianCNC commands (v1, draft)",
-  "description": "UI→Service-Kommandos und Service→UI-Antworten. Jede Anfrage trägt eine vom Client erzeugte id und erhält genau eine Antwort. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
+  "description": "UI→Service-Kommandos und Service→UI-Antworten. Jede Anfrage trägt eine vom Client erzeugte id und erhält genau eine Antwort. Kommandos, die anhalten, bestätigt der Service vorher schon beim Empfang. Die verbindliche Zulässigkeitsprüfung macht die Zustandsmaschine im Service — nie die UI (AGENTS.md §2.4).",
   "oneOf": [
     { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/receipt" },
     { "$ref": "#/$defs/response" }
   ],
   "$defs": {
@@ -21,15 +22,28 @@
           "enum": [
             "machine.enable",
             "machine.disable",
+            "machine.park_and_disable",
+            "control.restart",
             "axis.home",
+            "axis.leave_limit",
             "jog.start",
+            "jog.renew",
             "jog.stop",
             "jog.increment",
+            "setup.enter",
+            "setup.step",
+            "setup.leave",
+            "spindle.try",
             "wcs.set_active",
             "wcs.zero_axis",
+            "wcs.history.get",
+            "wcs.take_back",
+            "position.measure_from_here",
             "mdi.execute",
             "override.set",
             "program.load",
+            "program.check",
+            "program.forget_parts",
             "program.start",
             "program.pause",
             "program.resume",
@@ -37,16 +51,39 @@
             "program.set_single_block",
             "tool.table.get",
             "tool.table.update",
-            "event.ack",
+            "tool.set_in_spindle",
+            "tool.length_reference.set",
+            "tool.length_from_position",
+            "tool_change.confirm",
             "probe.edge",
-            "probe.corner",
+            "probe.surface",
+            "probe.corner_outside",
+            "probe.corner_inside",
             "probe.bore",
             "probe.tool_length",
+            "probe.calibrate_length",
+            "probe.calibrate_tip",
+            "probe.calibrate_toolsetter",
             "probe.apply",
-            "probe.abort"
+            "commissioning.get",
+            "commissioning.begin",
+            "commissioning.answer",
+            "commissioning.skip",
+            "commissioning.discard",
+            "commissioning.end"
           ]
         },
-        "params": { "type": "object" }
+        "params": { "type": "object" },
+        "seen_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "sent_at des Status, den der Bediener vor sich hatte. Ist er älter als 2 s oder aus der Zukunft, also von vor einem Neustart des Rechners, lehnt der Service alles ab, was nicht anhält, jog.start, jog.renew, program.resume und tool_change.confirm schon ab 0,5 s. Ohne die Angabe entfällt diese Prüfung."
+        },
+        "resent": {
+          "type": "boolean",
+          "description": "true: Dasselbe Kommando noch einmal, mit derselben id, weil seine Antwort ausblieb. Gilt nur für Kommandos, die anhalten. Hat das erste schon gewirkt, antwortet der Service noch einmal dasselbe und hält nicht ein zweites Mal an. Als dasselbe gilt nur eines vom selben Gerät, höchstens 90 s später. Die id muss dafür zufällig sein, nicht gezählt."
+        }
       },
       "required": ["v", "type", "id", "action", "params"],
       "additionalProperties": false,
@@ -60,12 +97,24 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
+          "if": { "properties": { "action": { "const": "control.restart" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
           "if": { "properties": { "action": { "const": "axis.home" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.home" } } }
         },
         {
+          "if": { "properties": { "action": { "const": "axis.leave_limit" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.axis.leave_limit" } } }
+        },
+        {
           "if": { "properties": { "action": { "const": "jog.start" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.start" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "jog.renew" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.jog.renew" } } }
         },
         {
           "if": { "properties": { "action": { "const": "jog.stop" } }, "required": ["action"] },
@@ -84,6 +133,18 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.zero_axis" } } }
         },
         {
+          "if": { "properties": { "action": { "const": "wcs.history.get" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "position.measure_from_here" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "wcs.take_back" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.wcs.take_back" } } }
+        },
+        {
           "if": { "properties": { "action": { "const": "mdi.execute" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.mdi.execute" } } }
         },
@@ -94,6 +155,14 @@
         {
           "if": { "properties": { "action": { "const": "program.load" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.program.load" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.check" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.check" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "program.forget_parts" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.program.forget_parts" } } }
         },
         {
           "if": { "properties": { "action": { "const": "program.start" } }, "required": ["action"] },
@@ -124,23 +193,55 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.table.update" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "event.ack" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.event.ack" } } }
+          "if": { "properties": { "action": { "const": "tool.set_in_spindle" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.set_in_spindle" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.length_reference.set" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool.length_reference.set" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool.length_from_position" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "tool_change.confirm" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.tool_change.confirm" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.edge" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.edge" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "probe.corner" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner" } } }
+          "if": { "properties": { "action": { "const": "probe.surface" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.corner_outside" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_outside" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.corner_inside" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.corner_inside" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.bore" } }, "required": ["action"] },
-          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.bore" } } }
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
         },
         {
           "if": { "properties": { "action": { "const": "probe.tool_length" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.calibrate_length" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.calibrate_tip" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.calibrate_tip" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "probe.calibrate_toolsetter" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.tool_length" } } }
         },
         {
@@ -148,10 +249,64 @@
           "then": { "properties": { "params": { "$ref": "#/$defs/params.probe.apply" } } }
         },
         {
-          "if": { "properties": { "action": { "const": "probe.abort" } }, "required": ["action"] },
+          "if": { "properties": { "action": { "const": "machine.park_and_disable" } }, "required": ["action"] },
           "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.enter" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.step" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.setup.step" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "setup.leave" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "spindle.try" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.spindle.try" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.get" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.end" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "#/$defs/params.empty" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.begin" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.begin" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.answer" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.answer" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.skip" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.skip" } } }
+        },
+        {
+          "if": { "properties": { "action": { "const": "commissioning.discard" } }, "required": ["action"] },
+          "then": { "properties": { "params": { "$ref": "commissioning.schema.json#/$defs/params.discard" } } }
         }
       ]
+    },
+    "receipt": {
+      "type": "object",
+      "description": "Service→UI, sofort nach dem Empfang eines Kommandos, das anhält: Der Service hat es und führt es aus. Ob es gewirkt hat, sagt erst command.response, und das dauert so lange, wie die Achsen bremsen.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "command.received" },
+        "id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "id der zugehörigen Anfrage."
+        }
+      },
+      "required": ["v", "type", "id"],
+      "additionalProperties": false
     },
     "response": {
       "type": "object",
@@ -166,11 +321,11 @@
         "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
         "message": {
           "type": "string",
-          "description": "Menschlich lesbare Erläuterung auf Deutsch mit Glossarbegriffen."
+          "description": "Menschlich lesbare Erläuterung auf Deutsch mit Glossarbegriffen: der genaue Grund und, wo es geht, was stattdessen hilft. Die UI zeigt sie. Nur bei control_failed zeigt sie zuerst, was zu tun ist, wenn sich noch etwas bewegt."
         },
         "data": {
           "type": "object",
-          "description": "Aktionsspezifische Antwortdaten."
+          "description": "Aktionsspezifische Antwortdaten: bei tool.table.* die Werkzeugtabelle, bei tool.length_from_position tool.schema.json#/$defs/length_from_position, bei position.measure_from_here die gemerkte Stelle in Maschinenkoordinaten (common.schema.json#/$defs/position), bei program.check program.schema.json#/$defs/program_check, bei wcs.history.get zero.schema.json#/$defs/zero_history, bei commissioning.get commissioning.schema.json#/$defs/document."
         }
       },
       "required": ["v", "type", "id", "status"],
@@ -190,18 +345,59 @@
     },
     "params.axis.home": {
       "type": "object",
-      "properties": { "axis": { "$ref": "common.schema.json#/$defs/home_target" } },
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/home_target" },
+        "on_switch": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/axis" },
+          "uniqueItems": true,
+          "description": "Achsen, die nach Augenschein des Bedieners wirklich auf ihrem ausgelösten Referenzschalter stehen (io.limits.*.home). Nennt es andere als die ausgelösten, folgt confirmation_required: Eine Achse fährt von einem ausgelösten Schalter zuerst weg, entgegen der Richtung im Profil, und ein Schalter, der trotz Achse nicht auslöst, ist defekt. Achsen, die nicht fahren, zählen nicht."
+        },
+        "at_mark": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/axis" },
+          "uniqueItems": true,
+          "description": "Achsen mit Referenz von Hand (axes.*.homing.method), die der Bediener an ihre Marke gestellt hat. Fehlt eine davon, folgt confirmation_required."
+        },
+        "untouched": {
+          "type": "array",
+          "items": { "$ref": "probe.schema.json#/$defs/feeler" },
+          "uniqueItems": true,
+          "description": "Taster und Messtaster, die nach Augenschein des Bedieners nichts berühren, obwohl sie ausgelöst sind, etwa weil ein Kabel ab ist. Fehlt einer, folgt confirmation_required, sobald eine Achse zur Seite oder nach unten fährt, bevor Z oben ist: LinuxCNC hält nur an, wo eine Berührung beginnt. Der Taster zählt nur, wenn er in der Spindel steckt oder stecken kann."
+        }
+      },
       "required": ["axis"],
+      "additionalProperties": false
+    },
+    "params.axis.leave_limit": {
+      "type": "object",
+      "description": "Fährt eine Achse langsam von ihrem ausgelösten Endschalter weg (io.limits.*). Geht nur bei ausgeschalteter Maschine, danach ist sie ein und nicht referenziert.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": {
+          "enum": ["plus", "minus"],
+          "description": "Weg vom Schalter. Ist nur einer der beiden Endschalter ausgelöst, lehnt der Service die falsche Richtung ab, und die Achse fährt 5 mm. Hängen beide an einem Eingang, oder ist noch nicht nachgewiesen, wohin die Achse fährt und wo ihre Endschalter sitzen (commissioning.unproven_axes), weiß nur der Bediener die Richtung, und sie fährt 1 mm."
+        }
+      },
+      "required": ["axis", "direction"],
       "additionalProperties": false
     },
     "params.jog.start": {
       "type": "object",
+      "description": "Beginnt einen gehaltenen Jog mit einer Frist von 0,5 s. Ohne jog.renew hält ihn der Totmann danach an.",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
-        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchstens die Geschwindigkeit der Achse im Profil." }
       },
       "required": ["axis", "direction", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.jog.renew": {
+      "type": "object",
+      "description": "Verlängert die Frist eines laufenden eigenen Jogs, die Oberfläche tut das alle 0,15 s. Startet nie eine Bewegung: Ist der Jog schon beendet, folgt jog_ended.",
+      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
+      "required": ["axis"],
       "additionalProperties": false
     },
     "params.jog.stop": {
@@ -214,11 +410,32 @@
       "type": "object",
       "properties": {
         "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
-        "distance_mm": { "type": "number", "exclusiveMinimum": 0 },
-        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0 }
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "distance_mm": { "type": "number", "exclusiveMinimum": 0, "description": "Weg in mm. Das Ziel muss im Verfahrweg liegen." },
+        "velocity_mm_min": { "type": "number", "exclusiveMinimum": 0, "description": "Höchstens die Geschwindigkeit der Achse im Profil." }
       },
       "required": ["axis", "direction", "distance_mm", "velocity_mm_min"],
+      "additionalProperties": false
+    },
+    "params.setup.step": {
+      "type": "object",
+      "description": "Ein Schritt im Einrichtbetrieb, auch ohne Referenz (ADR-0041): genau eine Achse, mit 2 mm/s oder langsamer, wenn sie laut Profil nicht so schnell kann. Solange einer fährt, folgt auf den nächsten busy. Nur die Verbindung, die den Einrichtbetrieb eingeschaltet hat, darf darin fahren.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "direction": { "enum": ["plus", "minus"], "description": "In Maschinenkoordinaten." },
+        "distance_mm": { "enum": [0.01, 0.1, 1], "description": "Schrittweite in mm." }
+      },
+      "required": ["axis", "direction", "distance_mm"],
+      "additionalProperties": false
+    },
+    "params.spindle.try": {
+      "type": "object",
+      "description": "Lässt die Spindel zur Probe laufen, ohne Werkzeug: nach dem Hochlauf noch 5 s, dann geht sie von selbst wieder aus. Steckt ein Werkzeug oder weiß niemand, was steckt, lehnt der Service mit wrong_tool ab.",
+      "properties": {
+        "direction": { "enum": ["cw", "ccw"], "description": "cw = rechts herum wie mit M3, von oben gesehen im Uhrzeigersinn; ccw = links herum wie mit M4." },
+        "rpm": { "type": "number", "exclusiveMinimum": 0, "description": "Drehzahl in U/min, im Bereich aus dem Profil. Kann die Steuerung die Spindel nur ein- und ausschalten, genau deren Drehzahl (commissioning.get, spindle.highest_rpm)." }
+      },
+      "required": ["direction", "rpm"],
       "additionalProperties": false
     },
     "params.wcs.set_active": {
@@ -229,21 +446,35 @@
     },
     "params.wcs.zero_axis": {
       "type": "object",
-      "properties": { "axis": { "$ref": "common.schema.json#/$defs/axis" } },
-      "required": ["axis"],
+      "description": "Legt den Nullpunkt so, dass die Achse hier einen bestimmten Wert hat. Vorher nimmt der Service die Verschiebung dieser Achse zurück (G52, G92), denn Programme starten nur ohne (ADR-0037). Er lehnt ab, solange nicht sicher der Versatz des Werkzeugs gilt, das in der Spindel steckt.",
+      "properties": {
+        "axis": { "$ref": "common.schema.json#/$defs/axis" },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "In diesem Nullpunktsystem. Gilt ein anderes, wird es zuerst gewählt. Nach jedem Programm gilt G54: Wer nur die Achse nennte, verstellte es leicht aus Versehen (B-176)." },
+        "position_mm": { "type": "number", "minimum": -10000, "maximum": 10000, "description": "Diesen Wert hat die Achse danach an der jetzigen Stelle. Ohne Angabe 0. An einer Kante ist es etwa -3 mit einem Fräser von 6 mm." }
+      },
+      "required": ["axis", "wcs"],
+      "additionalProperties": false
+    },
+    "params.wcs.take_back": {
+      "type": "object",
+      "description": "Nimmt eine Änderung aus dem Verlauf zurück (ADR-0030). An ihrer Stelle gelten danach wieder die Werte von davor. Geht nur, solange noch gilt, was sie gesetzt hat.",
+      "properties": {
+        "change": { "type": "integer", "minimum": 1, "description": "id aus wcs.history.get." }
+      },
+      "required": ["change"],
       "additionalProperties": false
     },
     "params.mdi.execute": {
       "type": "object",
-      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 254 } },
+      "properties": { "line": { "type": "string", "minLength": 1, "maxLength": 254, "description": "Eine Zeile G-Code. Sie darf höchstens 254 Byte lang sein, Umlaute zählen doppelt." } },
       "required": ["line"],
       "additionalProperties": false
     },
     "params.override.set": {
       "type": "object",
       "properties": {
-        "target": { "enum": ["feed", "rapid", "spindle"] },
-        "value": { "type": "number", "minimum": 0, "maximum": 200 }
+        "target": { "enum": ["feed", "rapid", "spindle"], "description": "feed = Vorschub; rapid = Eilgang; spindle = Spindeldrehzahl." },
+        "value": { "type": "number", "minimum": 0, "maximum": 200, "description": "In Prozent. Beim Eilgang höchstens 100, bei der Spindel mindestens 50: Bei 0 bliebe sie mitten im Schnitt stehen, und der Vorschub liefe weiter." }
       },
       "required": ["target", "value"],
       "additionalProperties": false,
@@ -251,6 +482,10 @@
         {
           "if": { "properties": { "target": { "const": "rapid" } }, "required": ["target"] },
           "then": { "properties": { "value": { "maximum": 100 } } }
+        },
+        {
+          "if": { "properties": { "target": { "const": "spindle" } }, "required": ["target"] },
+          "then": { "properties": { "value": { "minimum": 50 } } }
         }
       ]
     },
@@ -262,69 +497,179 @@
     },
     "params.program.set_single_block": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" } },
+      "properties": { "enabled": { "type": "boolean", "description": "true hält nach jedem Satz an." } },
       "required": ["enabled"],
+      "additionalProperties": false
+    },
+    "params.program.check": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "common.schema.json#/$defs/run_mode",
+          "description": "So soll es laufen. Davon hängt ab, wo es beginnt und wonach die Prüfung fragt."
+        }
+      },
+      "required": ["mode"],
+      "additionalProperties": false
+    },
+    "params.program.forget_parts": {
+      "type": "object",
+      "description": "Diese Teile aus other_parts stehen nicht mehr auf dem Tisch. Der Service vergisst sie, und danach fragt die nächste Prüfung nicht mehr nach ihnen (ADR-0030). Was er sonst vom Tisch weiß, bleibt, auch das Teil dieses Programms. Dass irgendwo Luft sei, folgt daraus nie.",
+      "properties": {
+        "check_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung der Prüfung, die sie nennt. Ist sie überholt, folgt check_outdated."
+        },
+        "parts": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Die Nummern der Teile, die weg sind, aus other_parts. Steht eine dort nicht, folgt invalid_params."
+        }
+      },
+      "required": ["check_id", "parts"],
       "additionalProperties": false
     },
     "params.program.start": {
       "type": "object",
-      "description": "Die Laufart wird für jeden Start explizit gewählt und nie still aus einer UI-Voreinstellung abgeleitet.",
-      "properties": { "dry_run": { "type": "boolean" } },
-      "required": ["dry_run"],
+      "description": "Startet nur, was program.check zuletzt geprüft hat (ADR-0026). Laufart und Bestätigungen stehen in jedem Start ausdrücklich, nie still aus einer UI-Voreinstellung.",
+      "properties": {
+        "check_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Kennung aus program_check. Sie verfällt, sobald sich Lage, Nullpunkt, Werkzeug oder Programm ändern können."
+        },
+        "mode": {
+          "$ref": "common.schema.json#/$defs/run_mode",
+          "description": "Muss dieselbe sein wie bei der Prüfung, sonst folgt check_outdated."
+        },
+        "confirmed": {
+          "type": "array",
+          "items": { "$ref": "program.schema.json#/$defs/finding_code" },
+          "uniqueItems": true,
+          "description": "Befunde, die der Bediener bestätigt hat. Fehlt einer, folgt confirmation_required."
+        }
+      },
+      "required": ["check_id", "mode", "confirmed"],
       "additionalProperties": false
     },
     "params.tool.table.update": {
       "type": "object",
+      "description": "Ersetzt die ganze Tabelle. Was fehlt, ist danach gelöscht. Hat das Werkzeug in der Spindel danach eine andere Länge, und galt bisher seine alte, gilt sofort die neue. Nur wenn Z im geltenden Nullpunktsystem mit ihm und dieser alten Länge genullt ist, bleibt sie, bis jemand das Werkzeug neu nennt: Beide gehören zusammen. Eine Meldung sagt, was gilt. Rechnet LinuxCNC ein Werkzeug mit anderen Maßen, und es geht nebenbei so mit, wie es in der Tabelle steht, lehnt der Service mit confirmation_required ab: Zuerst entscheidet jemand, welche gelten.",
       "properties": {
-        "tools": { "$ref": "tool.schema.json#/$defs/tools" }
+        "tools": { "$ref": "tool.schema.json#/$defs/tools" },
+        "based_on": {
+          "$ref": "tool.schema.json#/$defs/table_checksum",
+          "description": "checksum der Tabelle, die der Bediener vor sich hatte. Hat inzwischen ein anderes Gerät oder ein Programm etwas geändert, lehnt der Service mit table_outdated ab: Sonst ginge das still verloren."
+        }
       },
-      "required": ["tools"],
+      "required": ["tools", "based_on"],
       "additionalProperties": false
     },
-    "params.event.ack": {
+    "params.tool.set_in_spindle": {
       "type": "object",
+      "description": "Jemand hat nachgesehen, welches Werkzeug steckt. LinuxCNC rechnet danach mit ihm und mit seiner Länge aus der Tabelle, bei 0 ohne Länge.",
       "properties": {
-        "event_id": { "$ref": "common.schema.json#/$defs/message_id" }
+        "tool": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Nummer des Werkzeugs, 0 = die Spindel ist leer." }
       },
-      "required": ["event_id"],
+      "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.tool.length_reference.set": {
+      "type": "object",
+      "description": "Merkt sich die jetzige Höhe als Bezug für Werkzeuglängen. Die leere Spindelnase oder ein Werkzeug mit bekannter Länge berührt dabei einen festen Punkt, etwa ein Endmaß auf dem Tisch. Sie gilt, bis die Achsen im Profil anders zählen, jemand die Länge dieses Werkzeugs berichtigt oder Z von Hand neu referenziert.",
+      "properties": {
+        "tool": { "type": "integer", "minimum": 0, "maximum": 9999, "description": "Was laut Bediener steckt, 0 = nichts. Sagt die Steuerung etwas anderes, lehnt der Service mit wrong_tool ab." }
+      },
+      "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.tool_change.confirm": {
+      "type": "object",
+      "description": "Das verlangte Werkzeug ist eingesetzt, Spindel und Achsen dürfen wieder anlaufen (ADR-0027).",
+      "properties": {
+        "event_id": {
+          "$ref": "common.schema.json#/$defs/message_id",
+          "description": "Aus dem Eintrag in pending. Eine verspätete Bestätigung gilt nie für den nächsten Wechsel."
+        },
+        "tool": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999,
+          "description": "Nummer des eingesetzten Werkzeugs, 0 = die Spindel ist leer. Eine andere als die verlangte wird mit wrong_tool abgelehnt."
+        }
+      },
+      "required": ["event_id", "tool"],
       "additionalProperties": false
     },
     "params.probe.edge": {
       "type": "object",
+      "description": "Sucht eine Kante. Der Taster steht daneben, die Kugel tiefer als die Oberkante.",
       "properties": {
-        "axis": { "$ref": "common.schema.json#/$defs/axis" },
-        "direction": { "enum": ["plus", "minus"] },
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+        "axis": { "$ref": "probe.schema.json#/$defs/side_axis" },
+        "direction": { "$ref": "probe.schema.json#/$defs/direction" }
       },
-      "required": ["axis", "direction", "wcs"],
+      "required": ["axis", "direction"],
       "additionalProperties": false
     },
-    "params.probe.corner": {
+    "params.probe.corner_outside": {
       "type": "object",
+      "description": "Sucht eine Außenecke: zuerst die Kante in X, dann um die Ecke herum die in Y. Der Taster steht neben der Kante in X.",
       "properties": {
-        "x_direction": { "enum": ["plus", "minus"] },
-        "y_direction": { "enum": ["plus", "minus"] },
-        "wcs": { "$ref": "common.schema.json#/$defs/wcs" }
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "distance_mm": { "type": "number", "minimum": 2, "maximum": 100, "description": "So weit steht der Taster höchstens von der Ecke weg, in Y gemessen. So weit neben ihr berührt er danach auch die zweite Kante." }
       },
-      "required": ["x_direction", "y_direction", "wcs"],
+      "required": ["x_direction", "y_direction", "distance_mm"],
       "additionalProperties": false
     },
-    "params.probe.bore": {
+    "params.probe.corner_inside": {
       "type": "object",
-      "properties": { "wcs": { "$ref": "common.schema.json#/$defs/wcs" } },
-      "required": ["wcs"],
+      "description": "Sucht eine Innenecke: zuerst die Wand in X, dann die in Y. Der Taster steht in der Ecke.",
+      "properties": {
+        "x_direction": { "$ref": "probe.schema.json#/$defs/direction" },
+        "y_direction": { "$ref": "probe.schema.json#/$defs/direction" }
+      },
+      "required": ["x_direction", "y_direction"],
       "additionalProperties": false
     },
     "params.probe.tool_length": {
       "type": "object",
-      "properties": { "tool": { "type": "integer", "minimum": 1, "maximum": 9999 } },
+      "description": "Vermisst dieses Werkzeug am Messtaster. Z fährt zuerst ganz nach oben und dann darüber, das letzte Stück im Suchgang. Bei probe.calibrate_toolsetter muss seine Länge in der Werkzeugtabelle stimmen: Aus ihr folgt die Bezugshöhe. Hängt das Werkzeug laut Tabelle auch ganz oben noch tiefer als der Messtaster hoch ist, lehnt der Service mit not_available ab.",
+      "properties": {
+        "tool": { "$ref": "probe.schema.json#/$defs/tool" },
+        "lowest_point": { "$ref": "probe.schema.json#/$defs/lowest_point" }
+      },
       "required": ["tool"],
+      "additionalProperties": false
+    },
+    "params.probe.calibrate_tip": {
+      "type": "object",
+      "description": "Misst in einem Ring, wie groß die Kugel wirkt. Der Taster steht darin, ungefähr in der Mitte. Übernommen wird der Wert über die Werkzeugtabelle.",
+      "properties": {
+        "diameter_mm": { "type": "number", "minimum": 5, "maximum": 200, "description": "Innendurchmesser des Rings. Er muss genau bekannt sein, der Innenring eines Kugellagers genügt." }
+      },
+      "required": ["diameter_mm"],
       "additionalProperties": false
     },
     "params.probe.apply": {
       "type": "object",
-      "properties": { "result_id": { "$ref": "common.schema.json#/$defs/message_id" } },
-      "required": ["result_id"],
+      "description": "Macht aus dem letzten Ergebnis einen Nullpunkt, gleich wo die Achsen jetzt stehen. Vorher nimmt der Service die Verschiebung dieser Achsen zurück (G52, G92).",
+      "properties": {
+        "result_id": { "$ref": "common.schema.json#/$defs/message_id", "description": "Kennung des Ergebnisses, das der Bediener vor sich hatte. Gilt inzwischen ein anderes oder keines, lehnt der Service mit not_found ab." },
+        "wcs": { "$ref": "common.schema.json#/$defs/wcs", "description": "In diesem Nullpunktsystem. Gilt ein anderes, wird es dabei gewählt." },
+        "position_mm": {
+          "type": "object",
+          "description": "Diesen Wert hat die Achse danach an der gemessenen Stelle, ohne Angabe 0. Nur für Achsen, die gemessen sind.",
+          "properties": {
+            "x": { "type": "number", "minimum": -10000, "maximum": 10000 },
+            "y": { "type": "number", "minimum": -10000, "maximum": 10000 },
+            "z": { "type": "number", "minimum": -10000, "maximum": 10000 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["result_id", "wcs"],
       "additionalProperties": false
     }
   }

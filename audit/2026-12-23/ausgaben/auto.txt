@@ -1,0 +1,22 @@
+[  0.00] bereit (referenziert)
+[  0.41] program.start {'dry_run': False} -> accepted  (72 ms)
+[  2.42] Programm beendet Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X5.000 Y0.000 Z-5.000
+[  2.42] mdi.execute {'line': 'G0 X6'} -> rejected wrong_mode (0 ms)
+[  2.42] jog.increment {'axis': 'x', 'direction': 'plus', 'distance_mm': 1.0, 'velocity_mm_min': 500.0} -> rejected wrong_mode (0 ms)
+[  2.42] jog.start {'axis': 'x', 'direction': 'plus', 'velocity_mm_min': 500.0} -> rejected wrong_mode (0 ms)
+[  2.42] wcs.zero_axis {'axis': 'x'} -> rejected wrong_mode (0 ms)
+[  2.42] axis.home {'axis': 'all'} -> rejected wrong_mode (0 ms)
+[  2.42] probe.edge {'axis': 'x', 'direction': 'plus', 'wcs': 'g54'} -> rejected wrong_mode (0 ms)
+[  2.42] program.start {'dry_run': False} -> rejected wrong_mode (0 ms)
+[  2.42] --- Versuch, aus AUTO herauszukommen
+[  2.47] program.stop {} -> accepted  (51 ms)
+[  2.51] program.load {'name': 'p.ngc'} -> accepted  (41 ms)
+[  2.81] program.start {'dry_run': False} -> rejected wrong_mode (0 ms)
+[  3.09] machine.disable {} -> accepted  (275 ms)
+[  3.76] machine.enable {} -> accepted  (173 ms)
+[  4.56] nach Aus/Ein Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X5.000 Y0.000 Z-5.000
+[  4.56]    LinuxCNC Note: Motion enabled after reaching a coordinate soft limit with active external offsets
+[  4.56] program.start {'dry_run': False} -> rejected wrong_mode (0 ms)
+[  4.56] axis.home {'axis': 'all'} -> rejected wrong_mode (0 ms)
+[  4.56] mdi.execute {'line': 'G0 X6'} -> rejected wrong_mode (0 ms)
+[  4.56] Ende Zustand on Modus auto busy False Programm loaded dry_run False interp 1 X5.000 Y0.000 Z-5.000

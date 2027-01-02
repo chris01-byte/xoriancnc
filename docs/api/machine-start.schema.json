@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "machine-start.schema.json",
+  "title": "XorianCNC start of the control (v1)",
+  "description": "Interne Verbindung zwischen Service und Starter (ADR-0033): Unix-Socket vom Typ SOCK_SEQPACKET, ein JSON-Objekt je Paket. Jede Verbindung gilt genau einem Lauf von LinuxCNC. Der Service schickt nur Angaben, nie INI oder HAL: Beides schreibt der Starter selbst, nach denselben Prüfungen. Was zu groß für ein Paket ist, hängt als Datei daran (SCM_RIGHTS, Feld „Anhang“ in der Beschreibung). Endet die Verbindung, beendet der Starter den Lauf. Die UI sieht diese Nachrichten nie.",
+  "oneOf": [
+    { "$ref": "#/$defs/start" },
+    { "$ref": "#/$defs/refused" },
+    { "$ref": "#/$defs/launched" },
+    { "$ref": "#/$defs/connected" },
+    { "$ref": "#/$defs/script_ended" },
+    { "$ref": "#/$defs/ended" },
+    { "$ref": "#/$defs/note" },
+    { "$ref": "#/$defs/program" },
+    { "$ref": "#/$defs/program_forgotten" },
+    { "$ref": "#/$defs/tool_table" },
+    { "$ref": "#/$defs/done" },
+    { "$ref": "#/$defs/end" }
+  ],
+  "$defs": {
+    "start": {
+      "type": "object",
+      "description": "Service→Starter, genau einmal und zuerst: Starte LinuxCNC. Anhang: der Auftrag, siehe order.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "start" }
+      },
+      "required": ["v", "type"],
+      "additionalProperties": false
+    },
+    "order": {
+      "type": "object",
+      "description": "Anhang von start: alles, womit LinuxCNC beginnt. SAFETY: Der Starter prüft das Profil wie der Service und die beiden Texte Zeile für Zeile. Bausteine des Echtzeitteils kommen nie von hier.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "profile": {
+          "type": "object",
+          "description": "Inhalt des aktiven Profils, siehe profile.schema.json."
+        },
+        "tool_table": {
+          "type": "string",
+          "maxLength": 1048576,
+          "description": "Werkzeuge in der Form, in der LinuxCNC sie lädt."
+        },
+        "last_tools": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "description": "Eines davon steckte zuletzt, 0 für keines. Leer: Das weiß niemand."
+        },
+        "parameters": {
+          "type": "string",
+          "maxLength": 1048576,
+          "description": "Nullpunkte und Parameter vom letzten Mal, leer beim ersten Start."
+        }
+      },
+      "required": ["v", "profile", "tool_table", "last_tools", "parameters"],
+      "additionalProperties": false
+    },
+    "refused": {
+      "type": "object",
+      "description": "Starter→Service: Daraus wird nichts, und es läuft auch nichts davon. Mit id ist nur diese eine Bitte abgelehnt (program, tool_table), ohne id der ganze Start.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "refused" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "message": { "type": "string", "minLength": 1 },
+        "details": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["v", "type", "message"],
+      "additionalProperties": false
+    },
+    "launched": {
+      "type": "object",
+      "description": "Starter→Service: Das Startskript von LinuxCNC läuft. Anhang: seine Ausgabe, nur zum Lesen.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "launched" },
+        "ini": { "type": "string", "minLength": 1 },
+        "parameters": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ordner, in dem LinuxCNC seine Nullpunkte und Parameter schreibt. Der Service liest sie dort."
+        }
+      },
+      "required": ["v", "type", "ini", "parameters"],
+      "additionalProperties": false
+    },
+    "connected": {
+      "type": "object",
+      "description": "Starter→Service: Der Maschinenprozess ist da. Anhang: die Verbindung zu ihm, siehe machine-process.schema.json. SAFETY: Der Starter behält nichts davon. Stirbt der Service, endet sie, und die Maschine hält an (ADR-0023).",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "connected" }
+      },
+      "required": ["v", "type"],
+      "additionalProperties": false
+    },
+    "script_ended": {
+      "type": "object",
+      "description": "Starter→Service: Das Startskript ist vor dem Maschinenprozess gestorben. Der Starter räumt danach selbst auf.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "script_ended" }
+      },
+      "required": ["v", "type"],
+      "additionalProperties": false
+    },
+    "ended": {
+      "type": "object",
+      "description": "Starter→Service, zuletzt: Von diesem Lauf ist nichts mehr übrig. Danach schließt er die Verbindung.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "ended" },
+        "exit_code": { "type": "integer" },
+        "disk_is_full": {
+          "type": "boolean",
+          "description": "Ob auf der Platte mit dem Laufordner kein Platz mehr ist. LinuxCNC selbst sagt davon nichts."
+        }
+      },
+      "required": ["v", "type", "exit_code", "disk_is_full"],
+      "additionalProperties": false
+    },
+    "note": {
+      "type": "object",
+      "description": "Starter→Service, jederzeit: Das gehört ins Protokoll.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "note" },
+        "severity": { "enum": ["info", "warning"] },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "required": ["v", "type", "severity", "message"],
+      "additionalProperties": false
+    },
+    "program": {
+      "type": "object",
+      "description": "Service→Starter: Lege diese Laufkopie an (ADR-0026). Anhang: ihr Text. Antwort: done mit path oder refused.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "program" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "name": { "$ref": "common.schema.json#/$defs/program_name" }
+      },
+      "required": ["v", "type", "id", "name"],
+      "additionalProperties": false
+    },
+    "program_forgotten": {
+      "type": "object",
+      "description": "Service→Starter: Diese Laufkopie braucht niemand mehr. Darauf kommt keine Antwort.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "program_forgotten" },
+        "path": { "type": "string", "minLength": 1 }
+      },
+      "required": ["v", "type", "path"],
+      "additionalProperties": false
+    },
+    "tool_table": {
+      "type": "object",
+      "description": "Service→Starter: Ersetze die Datei, aus der LinuxCNC seine Werkzeuge lädt. Anhang: ihr neuer Text. Antwort: done, im Anhang der bisherige, oder refused. Geladen wird sie erst mit tool.table.update.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "tool_table" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" }
+      },
+      "required": ["v", "type", "id"],
+      "additionalProperties": false
+    },
+    "done": {
+      "type": "object",
+      "description": "Starter→Service: Die Bitte mit dieser id ist erfüllt.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "done" },
+        "id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 254,
+          "description": "Nach program: unter diesem Pfad öffnet LinuxCNC die Laufkopie. SAFETY: Enthält sie gesperrte Befehle, liegt sie in einem Ordner blocked, und der Maschinenprozess startet sie nie."
+        }
+      },
+      "required": ["v", "type", "id"],
+      "additionalProperties": false
+    },
+    "end": {
+      "type": "object",
+      "description": "Service→Starter: Beende den Lauf. Dasselbe heißt das Ende der Verbindung. SAFETY: Angehalten und ausgeschaltet wird zuerst, das tut der Maschinenprozess, sobald seine eigene Verbindung endet. Erst wenn er zu lange braucht, bricht der Starter ihn ab.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "type": { "const": "end" },
+        "is_silent": {
+          "type": "boolean",
+          "description": "Der Maschinenprozess antwortet nicht mehr und merkt auch das Ende der Verbindung nicht. Lange zu warten hat dann keinen Sinn."
+        }
+      },
+      "required": ["v", "type", "is_silent"],
+      "additionalProperties": false
+    }
+  }
+}

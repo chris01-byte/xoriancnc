@@ -1,0 +1,3 @@
+vorher : Soll die aktuelle Z-Position von -23,4 mm als Werkzeuglänge übernommen werden?
+Verbindung weg: Soll die aktuelle Z-Position von 0 mm als Werkzeuglänge übernommen werden?
+übernommene Länge: 0

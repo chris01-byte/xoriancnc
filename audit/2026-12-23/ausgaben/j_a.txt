@@ -1,0 +1,2 @@
+[  7.13] TCP-Abriss (RST/Schließen) -> Stillstand: 0.10 s, 1.4 mm
+[ 10.68] keine Erneuerung mehr (WLAN weg, Verbindung halb offen) -> Stillstand: 0.94 s, 22.2 mm

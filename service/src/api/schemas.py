@@ -11,6 +11,10 @@ from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+# Im Repository verweisen diese Dateien auf docs/api, beim Bauen des Pakets werden sie kopiert.
+# So gehört zu jedem installierten Service genau der Vertrag, mit dem er gebaut wurde.
+_CONTRACTS_DIRECTORY = Path(__file__).resolve().parent / "contracts"
+
 
 class SchemaValidationError(ValueError):
     """Beschreibt verständlich, warum ein API-Dokument nicht valide ist."""
@@ -19,26 +23,56 @@ class SchemaValidationError(ValueError):
 class ApiSchemaValidator:
     """Validiert API-Dokumente gegen die versionierten JSON-Schemas."""
 
-    def __init__(self, api_directory: Path | None = None) -> None:
-        self._api_directory = (api_directory or _find_api_directory()).resolve()
-        self._registry = _schema_registry(self._api_directory)
+    def __init__(self) -> None:
+        self._registry = _schema_registry(_CONTRACTS_DIRECTORY)
         self._validators: dict[str, Draft202012Validator] = {}
 
-    def validate_profile(self, document: object) -> None:
-        """Validiere ein nach TOML geparstes Maschinenprofil."""
-        self._validate(document, "profile.schema.json")
+    def profile_errors(self, document: object) -> tuple[list[ValidationError], dict[str, Any]]:
+        """Nenne alle Fehler eines nach TOML geparsten Maschinenprofils und sein Schema dazu."""
+        name = "profile.schema.json"
+        validator = self._validator(name, name)
+        schema = validator.schema
+        assert isinstance(schema, dict)
+        return sorted(validator.iter_errors(document), key=_error_sort_key), schema
 
     def validate_status(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Statusnachricht."""
         self._validate(document, "status.schema.json")
 
+    @property
+    def status_fields(self) -> tuple[str, ...]:
+        """Nenne die Felder des Status, die für jede Verbindung gleich sind."""
+        definitions = _read_schema(_CONTRACTS_DIRECTORY / "status.schema.json")["$defs"]
+        names = definitions["status_data"]["properties"]
+        return tuple(name for name in names if name not in {"invalid", "access"})
+
+    def validate_status_field(self, name: str, value: object) -> None:
+        """Validiere ein einzelnes Feld des Status."""
+        self._validate_definition(value, "status.schema.json", f"status_data/properties/{name}")
+
+    def validate_clock_request(self, document: object) -> None:
+        """Validiere die Frage der UI nach der Zeit des Service."""
+        self._validate_definition(document, "clock.schema.json", "request")
+
+    def validate_clock_response(self, document: object) -> None:
+        """Validiere die Antwort darauf."""
+        self._validate_definition(document, "clock.schema.json", "response")
+
     def validate_command_request(self, document: object) -> None:
         """Validiere ein UI-zu-Service-Kommando gegen genau die Anfrageform."""
         self._validate_definition(document, "command.schema.json", "request")
 
+    def validate_command_receipt(self, document: object) -> None:
+        """Validiere die Bestätigung, dass ein anhaltendes Kommando angekommen ist."""
+        self._validate_definition(document, "command.schema.json", "receipt")
+
     def validate_command_response(self, document: object) -> None:
         """Validiere eine Service-zu-UI-Kommandoantwort gegen genau die Antwortform."""
         self._validate_definition(document, "command.schema.json", "response")
+
+    def validate_access(self, document: object) -> None:
+        """Validiere irgendeine Nachricht der LAN-Anmeldung."""
+        self._validate(document, "access.schema.json")
 
     def validate_access_request(self, document: object) -> None:
         """Validiere eine LAN-Anmeldung vor jeder Status- oder Kommandofreigabe."""
@@ -52,9 +86,53 @@ class ApiSchemaValidator:
         """Validiere ein asynchrones Service-zu-UI-Ereignis."""
         self._validate(document, "event.schema.json")
 
+    def validate_machine_process(self, document: object) -> None:
+        """Validiere eine Nachricht zwischen Service und Maschinenprozess."""
+        self._validate(document, "machine-process.schema.json")
+
+    def validate_machine_start(self, document: object) -> None:
+        """Validiere eine Nachricht zwischen Service und Starter."""
+        self._validate(document, "machine-start.schema.json")
+
+    def validate_start_order(self, document: object) -> None:
+        """Validiere den Auftrag, der an ``start`` hängt."""
+        self._validate_definition(document, "machine-start.schema.json", "order")
+
     def validate_health(self, document: object) -> None:
         """Validiere den kompakten HTTP-Bereitschaftsschnappschuss."""
         self._validate(document, "health.schema.json")
+
+    def validate_storage_error(self, document: object) -> None:
+        """Validiere eine Ablehnung bei Sicherungen und USB-Sticks."""
+        self._validate_definition(document, "backup.schema.json", "error")
+
+    def validate_restore_plan(self, document: object) -> None:
+        """Validiere, was sich beim Zurückspielen ändern würde."""
+        self._validate_definition(document, "backup.schema.json", "restore_plan")
+
+    def validate_restore_request(self, document: object) -> None:
+        """Validiere den Auftrag, eine geprüfte Sicherung zurückzuspielen."""
+        self._validate_definition(document, "backup.schema.json", "restore_request")
+
+    def validate_restore_started(self, document: object) -> None:
+        """Validiere die Antwort darauf."""
+        self._validate_definition(document, "backup.schema.json", "restore_started")
+
+    def validate_backup_manifest(self, document: object) -> None:
+        """Validiere das Verzeichnis am Ende einer Sicherung."""
+        self._validate_definition(document, "backup.schema.json", "manifest")
+
+    def validate_stick_list(self, document: object) -> None:
+        """Validiere die Liste der USB-Sticks."""
+        self._validate_definition(document, "stick.schema.json", "stick_list")
+
+    def validate_stick_written(self, document: object) -> None:
+        """Validiere die Antwort auf eine geschriebene Datei."""
+        self._validate_definition(document, "stick.schema.json", "written")
+
+    def validate_log(self, document: object) -> None:
+        """Validiere eine Antwort mit Einträgen des Protokolls."""
+        self._validate_definition(document, "log.schema.json", "log")
 
     def validate_profile_list(self, document: object) -> None:
         """Validiere die Liste gespeicherter Profile."""
@@ -64,9 +142,29 @@ class ApiSchemaValidator:
         """Validiere die Antwort eines gespeicherten Profilentwurfs."""
         self._validate_definition(document, "profile-management.schema.json", "profile_put")
 
+    def validate_profile_delete(self, document: object) -> None:
+        """Validiere die Antwort auf das Löschen eines Entwurfs."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_delete")
+
+    def validate_profile_edit_request(self, document: object) -> None:
+        """Prüfe die Frage, wie ein Profiltext mit einer Änderung lautet."""
+        self._validate_definition(
+            document, "profile-management.schema.json", "profile_edit_request"
+        )
+
+    def validate_profile_edit(self, document: object) -> None:
+        """Prüfe die Antwort darauf."""
+        self._validate_definition(document, "profile-management.schema.json", "profile_edit")
+
     def validate_profile_validation(self, document: object) -> None:
         """Validiere strukturierte Fehler eines vollständigen Profilchecks."""
         self._validate_definition(document, "profile-management.schema.json", "profile_validation")
+
+    def validate_profile_activation_request(self, document: object) -> None:
+        """Validiere den Auftrag zur Aktivierung mit den bestätigten Warnungen."""
+        self._validate_definition(
+            document, "profile-management.schema.json", "profile_activation_request"
+        )
 
     def validate_profile_activation(self, document: object) -> None:
         """Validiere die kontrollierte Aktivierungsantwort."""
@@ -86,6 +184,18 @@ class ApiSchemaValidator:
         """Validiere einen revisionsnummerierten Werkzeugtabellen-Schnappschuss."""
         self._validate_definition(document, "tool.schema.json", "tool_table")
 
+    def validate_length_from_position(self, document: object) -> None:
+        """Prüfe eine Werkzeuglänge aus der Z-Position."""
+        self._validate_definition(document, "tool.schema.json", "length_from_position")
+
+    def validate_zero_history(self, document: object) -> None:
+        """Prüfe den Verlauf der Nullpunkte."""
+        self._validate_definition(document, "zero.schema.json", "zero_history")
+
+    def validate_commissioning(self, document: object) -> None:
+        """Prüfe die Antwortdaten von ``commissioning.get``."""
+        self._validate_definition(document, "commissioning.schema.json", "document")
+
     def validate_preview(self, document: object) -> None:
         """Validiere eine serverseitig erzeugte Vorschau-Geometrie."""
         self._validate(document, "preview.schema.json")
@@ -97,6 +207,10 @@ class ApiSchemaValidator:
     def validate_program_upload(self, document: object) -> None:
         """Validiere die JSON-Antwort eines Programm-Uploads."""
         self._validate_definition(document, "program.schema.json", "program_upload")
+
+    def validate_program_check(self, document: object) -> None:
+        """Validiere die Antwortdaten einer Startprüfung."""
+        self._validate_definition(document, "program.schema.json", "program_check")
 
     def validate_http_error(self, document: object) -> None:
         """Validiere eine HTTP-Fehlerantwort der Programmablage."""
@@ -119,10 +233,19 @@ class ApiSchemaValidator:
         validator_key: str,
         schema: str | dict[str, object],
     ) -> None:
+        validator = self._validator(validator_key, schema)
+        errors = sorted(validator.iter_errors(document), key=_error_sort_key)
+        if errors:
+            formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
+            raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
+
+    def _validator(
+        self, validator_key: str, schema: str | dict[str, object]
+    ) -> Draft202012Validator:
         validator = self._validators.get(validator_key)
         if validator is None:
             schema_document = (
-                _read_schema(self._api_directory / schema) if isinstance(schema, str) else schema
+                _read_schema(_CONTRACTS_DIRECTORY / schema) if isinstance(schema, str) else schema
             )
             validator = Draft202012Validator(
                 schema_document,
@@ -130,23 +253,7 @@ class ApiSchemaValidator:
                 format_checker=Draft202012Validator.FORMAT_CHECKER,
             )
             self._validators[validator_key] = validator
-        errors = sorted(validator.iter_errors(document), key=_error_sort_key)
-        if errors:
-            formatted_errors = "\n".join(f"- {_format_error(error)}" for error in errors)
-            raise SchemaValidationError(f"{validator_key} validation failed:\n{formatted_errors}")
-
-
-def _find_api_directory() -> Path:
-    candidates = (Path.cwd(), *Path(__file__).resolve().parents)
-    for candidate in candidates:
-        api_directory = candidate / "docs" / "api"
-        if api_directory.is_dir():
-            return api_directory
-    packaged_contracts = Path(__file__).resolve().parent / "contracts"
-    if packaged_contracts.is_dir():
-        return packaged_contracts
-    message = "Could not find docs/api for the XorianCNC API contract."
-    raise FileNotFoundError(message)
+        return validator
 
 
 def _read_schema(schema_path: Path) -> dict[str, Any]:

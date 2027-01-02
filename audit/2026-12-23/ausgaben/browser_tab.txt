@@ -1,0 +1,3 @@
+Tab versteckt (Ereignis nachgestellt): fuhr (X 12.29), 0,3 s danach X 12.69, weitere 1,2 s später X 12.69 -> steht
+Fenster verliert Fokus (Ereignis nachgestellt): fuhr (X 24.93), 0,3 s danach X 25.38, weitere 1,2 s später X 25.38 -> steht
+Tab geschlossen: fuhr (X 37.64), 0,3 s danach X 38.08, weitere 1,2 s später X 38.08 -> steht

@@ -1,0 +1,4 @@
+Kante X+ (linke Seite): measured {'x': 100.0} | Soll {'x': 100} | Weg [('x', 'plus', 'Kontakt', 98.0), ('x', 'plus', 'Kontakt', 98.0)]
+Fläche Z- (Oberkante): measured {'z': -52.0} | Soll {'z': -50} | Weg [('z', 'minus', 'Kontakt', -50.0), ('z', 'minus', 'Kontakt', -50.0)]
+Außenecke links unten, X+ dann Y plus, Start neben der linken Seite: no_contact {} | Soll {'x': 100, 'y': 100} | Weg [('x', 'plus', 'Kontakt', 98.0), ('x', 'plus', 'Kontakt', 98.0), ('y', 'plus', 'kein Kontakt', 160.01)]
+Außenecke links unten, X+ dann Y minus, Start neben der linken Seite: no_contact {} | Soll {'x': 100, 'y': 100} | Weg [('x', 'plus', 'Kontakt', 98.0), ('x', 'plus', 'Kontakt', 98.0), ('y', 'minus', 'kein Kontakt', 59.99)]

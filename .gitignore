@@ -14,6 +14,7 @@ build/
 # Node
 node_modules/
 dist/
+test-results/
 
 # Lokales
 *.local.toml

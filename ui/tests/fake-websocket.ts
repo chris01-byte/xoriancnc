@@ -1,4 +1,5 @@
 import type { SocketFactory, WebSocketLike } from '../src/state/websocket-client';
+import { serviceTime } from './fixtures';
 
 const connecting = 0;
 const open = 1;
@@ -12,12 +13,30 @@ export class FakeWebSocket implements WebSocketLike {
   public onclose: (() => void) | null = null;
   public onerror: (() => void) | null = null;
   public readonly sent: string[] = [];
+  /** Fragen nach der Zeit, die noch niemand beantwortet hat. */
+  public readonly clockQuestions: string[] = [];
+
+  /** `serviceClock` beantwortet sie sofort, `null` gar nicht. */
+  public constructor(public serviceClock: (() => number) | null = serviceTime) {}
 
   public send(data: string): void {
     if (this.readyState !== open) {
       throw new Error('Socket is not open.');
     }
-    this.sent.push(data);
+    const message = JSON.parse(data) as { type: string; id: string };
+    if (message.type !== 'clock.request') {
+      this.sent.push(data);
+      return;
+    }
+    this.clockQuestions.push(message.id);
+    if (this.serviceClock !== null) this.answerClock(this.serviceClock());
+  }
+
+  /** Beantworte alle offenen Fragen nach der Zeit. */
+  public answerClock(now: number): void {
+    for (const id of this.clockQuestions.splice(0)) {
+      this.receive({ v: 1, type: 'clock.response', id, now });
+    }
   }
 
   public close(): void {
