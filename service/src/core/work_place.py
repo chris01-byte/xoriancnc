@@ -430,15 +430,19 @@ class WorkPlace:
     Dann liegt er auf keinem Teil. Meist ist Z noch nie genullt."""
 
     @property
-    def middle(self) -> tuple[float, float]:
-        """Die Mitte dessen, was davon bekannt ist, in X und Y der Maschine. Daran findet ein
-        Bediener es auf dem Tisch wieder."""
+    def spots(self) -> list[tuple[float, float]]:
+        """Nenne, wo ein Bediener es auf dem Tisch wiederfindet: die Mitte von allem, was nah
+        beieinander liegt, in X und Y der Maschine.
+
+        SAFETY: From one zero point a program may mill two parts. In the middle between them there
+        is nothing, and whoever looks there believes that both are gone.
+        """
         own = [area for area in self.areas if not area.is_edge] or self.areas
-        if not own:
-            return self.zero[0], self.zero[1]
-        x = [end for area in own for end in area.x]
-        y = [end for area in own for end in area.y]
-        return (min(x) + max(x)) / 2.0, (min(y) + max(y)) / 2.0
+        middles = [
+            ((ground.x[0] + ground.x[1]) / 2.0, (ground.y[0] + ground.y[1]) / 2.0)
+            for ground in grounds_of(own)
+        ]
+        return sorted(middles) or [(self.zero[0], self.zero[1])]
 
     @classmethod
     def from_document(cls, document: Mapping[str, Any]) -> WorkPlace:
@@ -545,6 +549,17 @@ class WorkPlace:
         is_for_it = self.program is None and self.system == system and not self.is_outlined
         x, y = zero[:2] if is_for_it else self.zero[:2]
         return is_same_zero((x, y, *self.zero[2:]), zero)
+
+    def may_be(self, own: WorkPlace) -> bool:
+        """Melde, ob das vielleicht dasselbe Teil ist wie das eigene, nur von einem anderen
+        Nullpunkt aus gefräst.
+
+        SAFETY: After the first program of a job comes the second, with a zero point of its own. The
+        part is still there, and it bears the name of the first. It may reach this far beyond both.
+        """
+        return any(
+            here.apart_from(there) <= BEYOND_MM for here in self.places for there in own.places
+        )
 
     def is_at_one_of(self, zeros: Collection[tuple[int, Zero]]) -> bool:
         """Melde, ob es an einem dieser Nullpunkte steht, jeweils mit seinem System."""
@@ -954,10 +969,6 @@ class WorkPlaces:
             in_one_go=tuple(one for one in self.in_one_go if one != system),
         )
 
-    def besides(self, zeros: Collection[tuple[int, Zero]]) -> tuple[WorkPlace, ...]:
-        """Nenne alle Teile, die an keinem dieser Nullpunkte stehen, das neueste zuerst."""
-        return tuple(place for place in reversed(self.known) if not place.is_at_one_of(zeros))
-
     def without(self, gone: Collection[WorkPlace]) -> WorkPlaces:
         """Nenne, was gilt, wenn diese Teile nicht mehr auf dem Tisch stehen.
 
@@ -1167,8 +1178,7 @@ def in_the_program(zero: Zero, x_mm: float, y_mm: float) -> tuple[float, float]:
 
 def zero_in(offsets: Offsets) -> Zero:
     """Nenne den Nullpunkt, der mit diesen Verschiebungen gilt."""
-    x, y, z = (one + other for one, other in zip(offsets.origin, offsets.g92, strict=True))
-    return x, y, z, offsets.rotation_deg
+    return *offsets.zero_point, offsets.rotation_deg
 
 
 def is_same_corner(one: Zero, other: Zero) -> bool:

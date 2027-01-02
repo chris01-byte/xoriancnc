@@ -416,9 +416,9 @@ class ProgramCheck:
     mode: RunMode = "normal"
     first_cut: tuple[float, float] | None = None
     """Hier schneidet es zum ersten Mal, in X und Y des Nullpunkts aus ``origin``."""
-    other_parts: tuple[WorkPlace, ...] = ()
-    """Was außer seinem eigenen Teil noch auf dem Tisch stehen soll, das neueste zuerst. Leer, wenn
-    kein Befund von einem davon handelt."""
+    other_parts: tuple[OtherPart, ...] = ()
+    """Was außer dem Teil an seinem Nullpunkt noch auf dem Tisch stehen soll, das neueste zuerst.
+    Leer, wenn kein Befund von einem davon handelt."""
     check_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     @property
@@ -474,10 +474,10 @@ class ProgramCheck:
         return [
             {
                 "number": number,
-                "program": None if part.program is None else part.program.name,
-                "wcs": COORDINATE_SYSTEMS[part.system - 1],
-                "x_mm": round(part.middle[0], 1),
-                "y_mm": round(part.middle[1], 1),
+                "program": None if part.place.program is None else part.place.program.name,
+                "wcs": COORDINATE_SYSTEMS[part.place.system - 1],
+                "spots": [{"x_mm": round(x, 1), "y_mm": round(y, 1)} for x, y in part.place.spots],
+                "may_be_own": part.may_be_own,
             }
             for number, part in enumerate(self.other_parts, start=1)
         ]
@@ -1019,18 +1019,31 @@ def _at_the_very_top(situation: Situation) -> Iterator[Finding]:
     )
 
 
+@dataclass(frozen=True)
+class OtherPart:
+    """Ein Teil, das der Service außer dem am Nullpunkt dieses Programms auf dem Tisch vermutet."""
+
+    place: WorkPlace
+    may_be_own: bool
+    """Dort fräst auch dieses Programm. Vielleicht ist es doch dasselbe Teil."""
+
+
 def other_parts(
     known: WorkPlaces, preview: Summary, zeros: Iterable[tuple[int, Zero]], mode: RunMode
-) -> tuple[WorkPlace, ...]:
-    """Nenne, was der Service außer dem Teil dieses Programms auf dem Tisch vermutet, das neueste
-    zuerst. Leer, wenn der Dialog in dieser Laufart nach keinem davon fragt.
+) -> tuple[OtherPart, ...]:
+    """Nenne, was der Service außer dem Teil am Nullpunkt dieses Programms auf dem Tisch vermutet,
+    das neueste zuerst. Leer, wenn der Dialog in dieser Laufart nach keinem davon fragt.
 
     ``zeros`` sind die Nullpunkte, die es benutzt, mit ihrem System.
 
     SAFETY: Whatever stands at one of them belongs to this program, and so does what somebody has
-    only touched there. Its own part is never among those that one press forgets.
+    only touched there. It is never among those that one press forgets. What was milled close to
+    where it mills may be the same part, with the name of the program before. On a large table it
+    is mostly the last one, long gone, and nothing but his eyes can tell. So it is marked, and the
+    dialog takes it for present until somebody says otherwise.
     """
-    own = {*zeros, *((place.system, place.zero) for place in preview.whereabouts.places)}
+    places = preview.whereabouts.places
+    own = {*zeros, *((place.system, place.zero) for place in places)}
     asked = (
         meeting.place
         for meeting in preview.whereabouts.meetings
@@ -1039,7 +1052,11 @@ def other_parts(
     )
     if all(place is None or place.is_at_one_of(own) for place in asked):
         return ()
-    return known.besides(own)
+    return tuple(
+        OtherPart(part, any(part.may_be(place) for place in places))
+        for part in reversed(known.known)
+        if not part.is_at_one_of(own)
+    )
 
 
 def _that_matter(meetings: Iterable[Meeting], zeroed_from_start: int | None) -> list[Meeting]:

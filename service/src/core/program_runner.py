@@ -598,7 +598,7 @@ class ProgramRunner:
         Tisch.
 
         SAFETY: Nobody can look whether that is true. So it takes exactly those somebody has read,
-        and never the part of this program.
+        and never the part at the zero point of this program.
         """
         checked = self._checks.get(check_id)
         if checked is None or checked.check.revision != self._machine.revision:
@@ -606,7 +606,7 @@ class ProgramRunner:
         named = dict(enumerate(checked.check.other_parts, start=1))
         if not named.keys() >= set(numbers):
             raise CommandRejectedError("invalid_params", "Diese Teile nennt die Prüfung nicht.")
-        gone = [named[number] for number in numbers]
+        gone = [named[number].place for number in numbers]
         notes = self._machine.notes
         notes.change(places=notes.now.places.without(gone))
 

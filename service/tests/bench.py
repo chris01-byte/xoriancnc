@@ -24,7 +24,7 @@ from core.preview.interpreter import interpret
 from core.preview.job import PARAMETER_FILE, PROGRAM_FILE, PreviewJob, StartState, Summary
 from core.preview.whereabouts import Trace
 from core.preview.worker import write_document
-from core.program_check import other_parts
+from core.program_check import OtherPart, other_parts
 from core.run_beginning import at_the_beginning
 from core.state_machine import RunMode
 from core.tool_data import ToolData
@@ -32,7 +32,6 @@ from core.work_place import (
     Point,
     Program,
     Whereabouts,
-    WorkPlace,
     WorkPlaces,
     is_beside_an_edge,
     zero_in,
@@ -94,7 +93,7 @@ class Look:
     hits: Mapping[str, float]
     """So tief fährt es in andere Klötze, und in seine eigenen, bevor es an ihnen fräst oder tiefer,
     als es dort je gefräst hat."""
-    other_parts: tuple[WorkPlace, ...] = ()
+    other_parts: tuple[OtherPart, ...] = ()
     """Diese nennt der Dialog, und ein Knopf vergisst sie."""
 
     @property
@@ -218,9 +217,9 @@ class Bench:
         if stops_after is None:
             self._now_knows(self.places.with_finished(look.work, program))
 
-    def forget(self, look: Look, *still_there: WorkPlace) -> None:
+    def forget(self, look: Look, *still_there: OtherPart) -> None:
         """Halte „Keines davon ist mehr da“, oder kreuze vorher an, was noch dasteht."""
-        gone = [part for part in look.other_parts if part not in still_there]
+        gone = [part.place for part in look.other_parts if part not in still_there]
         self._now_knows(self.places.without(gone))
 
     def go(self, x: float | None = None, y: float | None = None, z: float | None = None) -> None:
