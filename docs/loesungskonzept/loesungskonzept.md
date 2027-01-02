@@ -110,7 +110,7 @@ ab, ändert sich nur, was in der letzten Spalte steht.
 | E8 | Nach jedem Ausschalten neu referenzieren? | ja | Takt/Richtung hat keine Rückmeldung, stromlose Achsen lassen sich verschieben | nur für Achsen, die nachweislich stehen bleiben | **ja,** 23.12.2026 |
 | E9 | Probelauf mit festgehaltener Z-Achse statt mit Anhebung? | ja | 10 mm Anhebung reichen für ein 20 mm tiefes Programm nicht (Abschnitt 5 J) | Funktion ganz streichen | **ja,** 01.01.2027 |
 | E10 | Aus dem LAN nur beobachten? | ja | kein Fremder kann fahren | Bedienen nur mit eigenem Geheimnis und Bestätigung am Kiosk | **ja,** 26.12.2026 |
-| E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen | offen, bisher so gebaut |
+| E11 | Zielplattform Ubuntu 26.04? | ja | bringt LinuxCNC 2.9.4, einen Echtzeitkernel und einen Wayland-Kiosk aus dem normalen Archiv | LP-15 neu prüfen | **ja,** 02.01.2027 |
 | E12 | GitHub Pro? | **nicht mehr nötig** | Das Repository ist seit dem 25.12.2026 öffentlich, damit ist der Schutz von `main` kostenlos. Einschalten muss ihn der Betreiber: *Settings → Rules → Rulesets* | Regel von Hand: nie zusammenführen, solange ein Test rot ist | erledigt, nur noch einzuschalten |
 | E13 | Dürfen KI-Agenten vorbereiten, aber nie starten? | ja | nimmt Arbeit ab, ohne dass jemand anders als der Bediener die Maschine bewegt | Programme weiter von Hand hochladen | offen |
 | E14 | Soll die Steuerung auf Knopfdruck selbst über das Teil fahren, bevor ein Programm beginnt? | ja, mit einem Knopf „Sicher anfahren“ im Startdialog | Z geht ganz nach oben, dann über den ersten Schnitt, und erst dort beginnt das Programm. Bei Programmen, die mit `G0 Z5` beginnen, entfällt damit rund die Hälfte der Fragen nach anderen Teilen | Der Bediener fährt weiter selbst dorthin oder ändert den Anfang des Programms | **ja,** 01.01.2027 |
@@ -817,16 +817,15 @@ ist.
 | Mitlesen im Netz (B-35) | LAN nur verschlüsselt, das Zertifikat erzeugt die Installation |
 | G-Code schreibt Dateien oder führt Befehle aus (B-37, B-73) | `LOGOPEN`, `LOGAPPEND`, `PROBEOPEN`, Python und Namen von Unterprogrammen mit Sonderzeichen starten nicht und gehen weder in die Vorschau noch in MDI, in jeder Schreibweise (LP-4). Auch beim Hochladen werden sie abgelehnt (LP-8) |
 | Profil führt Befehle aus (B-37) | `custom_hal` verschwindet aus dem Profil. Eigene HAL-Zeilen kommen aus `/etc/xoriancnc/custom.hal`, die nur root ändern kann |
-| Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben. Der Weg über `rtapi_app` bleibt bis LP-15 offen: Es lädt Module mit Systemrechten aus jedem Ordner |
+| Vom Dienstbenutzer zu Systemrechten (B-37) | Der Programmordner gehört root, der Dienst darf nur in seinen Datenordner schreiben. `rtapi_app` lädt Module mit Systemrechten aus jedem Ordner, deshalb startet es seit LP-15 ein eigenes Konto, und der Service schickt ihm nur Angaben, keine Dateien (ADR-0033) |
 | Veraltete Bausteine (B-64) | Prüfung in der CI, jeden Monat und bei jeder geänderten Abhängigkeit |
 
 **Einschränkungen durch systemd.** `ProtectSystem=strict`, `ProtectHome` und ein
 einziger beschreibbarer Datenordner sind die zweite Barriere, falls ein Filter
 versagt. Eine Ausnahme ist wichtig: `NoNewPrivileges` darf **nicht** für den
 Teil gelten, der LinuxCNC startet. `rtapi_app` braucht Systemrechte für die
-Echtzeit und liefe sonst nicht mehr. Service und LinuxCNC-Teil bekommen deshalb
-mit LP-15 getrennte Einheiten, der Service die strengere. Erst das trennt auch das Konto des Service von
-`rtapi_app`. Seit LP-8 gelten die Einschränkungen für beide zusammen, ohne `NoNewPrivileges`.
+Echtzeit und liefe sonst nicht mehr. Service und LinuxCNC-Teil haben deshalb
+seit LP-15 getrennte Einheiten und getrennte Konten, der Service die strengere mit `NoNewPrivileges`.
 
 ### N. Einrichtbetrieb, Assistent, Inbetriebnahme
 
@@ -886,6 +885,19 @@ ins Profil.
 
 **Behebt** B-47, B-48, B-49, Teile von B-65 · **Paket** LP-15 · **Nachweis** P14,
 Paketprüfung
+
+So sah der Entwurf aus. Umgesetzt ist er mit LP-15, siehe
+[ADR-0033](../adr/ADR-0033-ubuntu-2604-installation-bildschirm-update.md). Beim Bauen kam dazu oder anders:
+
+- **Drei Konten** statt eines: Der Service, LinuxCNC und das Fenster laufen getrennt. Wer den Service übernimmt, hat damit
+  nicht mehr den Rechner.
+- **Ohne `greetd`.** systemd startet das Fenster selbst, und nach einem Absturz ist es in Sekunden wieder da.
+- **Das Fenster fotografiert den Bildschirm.** Die Seite kann „geladen“ melden, während nichts zu sehen ist (B-471).
+- **Keine Sperre „Wartung“.** Gebaut wird neben der laufenden Version, so lange lässt sich die Maschine bedienen. Danach
+  bittet das Update den Service zu enden, und er selbst entscheidet in einem Schritt, ob die Maschine aus ist.
+- **Ein Stromausfall in der Probezeit** führt beim Einschalten zur alten Version zurück, nicht zur unbewährten.
+- **Ubuntu aktualisiert nichts mehr von selbst** (B-470).
+- **Ein USB-Stick** erscheint in einer eigenen Liste der Oberfläche, die Dateiauswahl des Browsers läge über „Stopp“.
 
 **Plattform.** Ubuntu 26.04 bringt alles aus dem normalen Archiv mit:
 
@@ -1214,7 +1226,7 @@ AP. Jedes ist so geschnitten, dass ein Coding-Agent es allein umsetzen kann.
 | LP-12 Probelauf mit Z-Sperre, „Sicher anfahren“ | mittel | B-01, B-18, B-22, baut die in LP-3 entfernte Funktion neu, B-381 bis B-402 |
 | LP-13 Einrichtbetrieb und Assistent | mittel | B-45, B-53, B-403 bis B-450 |
 | LP-14 Editor und Expertenmodus | klein | B-39, B-40, B-451 bis B-469 |
-| LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65 |
+| LP-15 Installation, Kiosk, Update, Sicherung | **groß** | B-49, B-65, B-470 bis B-472 |
 | LP-16 Schnittstelle für KI-Agenten | mittel | Wunsch vom 26.12.2026 (Abschnitt 5 Q) |
 | LP-17 Zwei Motoren an einer Achse | mittel | Wunsch vom 30.12.2026 |
 | LP-18 Glasmaßstäbe an den Achsen | mittel | Wunsch vom 30.12.2026 |
@@ -1389,7 +1401,8 @@ Hinweise aus LP-4 für die nächsten Pakete:
 - LP-14: „Prüfen" im Editor speichert nicht mehr, und vor dem Überschreiben einer fremden
   Änderung kommt eine Rückfrage. Es fehlt die Rückfrage beim Hochladen. Den Wechsel der Ansicht
   übersteht ein Entwurf seit LP-7. *Erledigt.*
-- LP-15: Fehlt dem Browser WebGL, sagt die Vorschau das. Auf dem Kiosk nachmessen.
+- LP-15 (erledigt): Fehlt dem Browser WebGL, sagt die Vorschau das. Im neuen Fenster zeichnet sie auch ohne Grafikkarte. Mit
+  einer echten hat es noch niemand gesehen.
 
 Hinweise aus LP-5 für die nächsten Pakete:
 
@@ -1500,7 +1513,7 @@ Hinweise aus LP-7 für die nächsten Pakete:
 - LP-9: Schaltet ein Referenzschalter, ohne dass etwas fährt, ist sein Draht lose. Das merkt heute nur die offene
   Rückfrage auf einem einzelnen Gerät und die Referenzfahrt selbst. Es gehört in den Maschinenprozess, der die
   Schalter immer sieht, auch nach der Referenzfahrt. Das finge auch den Rest von B-116.
-- LP-15: Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
+- LP-15 (erledigt): Der Kiosk braucht einen Bildschirm ab 1280 × 800 und soll Vergrößern und Zurückwischen im
   Browser abschalten, ebenso die Blase für Downloads. Die Dateiauswahl beim Hochladen verdeckt „Stopp", dort braucht es einen anderen
   Weg, etwa eine eigene Liste der Dateien auf dem USB-Stick. `diagnostics.simulated_io` im Profil liest niemand,
   und ob aiohttp (Apache-2.0) neben LinuxCNC (nur GPL 2) weitergegeben werden darf, ist offen
@@ -1518,14 +1531,14 @@ Hinweise aus LP-8 für die nächsten Pakete:
 - LP-9: `[network]` in alten Profilen hat keine Wirkung mehr und entfällt mit Profil 2.
 - LP-9: Eigene HAL-Zeilen gelten nur für Profile mit einer Karte und kommen aus `/etc/xoriancnc/custom.hal`.
   Gelaufen sind sie bisher nur am Simulator, beim Generat der Karte ist nur der Text geprüft.
-- LP-15: `rtapi_app` lädt mit Systemrechten Module aus jedem Ordner, auch `../../../tmp/x.so`. Wer das Konto
+- LP-15 (erledigt): `rtapi_app` lädt mit Systemrechten Module aus jedem Ordner, auch `../../../tmp/x.so`. Wer das Konto
   `xorian` hat, hat damit den Rechner. Erst zwei Konten schließen das: eines für den Service, eines für
   LinuxCNC. Der Socket dazwischen gehört dann beiden.
-- LP-15: Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
+- LP-15 (erledigt): Das neue Kioskfenster muss die Startseite oder den Schlüssel lesen können. Chromium als Snap darf es
   nicht. `update.sh` baut seit LP-8 neben der laufenden Fassung und tauscht erst, wenn die Maschine ein
-  zweites Mal ruht. Den Weg zurück gibt es noch nicht. Wer an diesen Skripten etwas ändert, prüft es mit
-  `service/tests/test_installation.py`: Dort fällt an jeder Stelle der Strom aus.
-- LP-15: Die Skripte des Kiosks liegen im Ordner des Repositorys. Nach einem gescheiterten Update gelten schon die neuen,
+  zweites Mal ruht. Den Weg zurück gibt es seit LP-15, und die Skripte sind durch `deploy/installer/` ersetzt. Wer daran
+  etwas ändert, prüft es mit `service/tests/test_installer.py`: Dort fällt an jeder Stelle der Strom aus.
+- LP-15 (erledigt): Die Skripte des Kiosks liegen im Ordner des Repositorys. Nach einem gescheiterten Update gelten schon die neuen,
   obwohl noch die alte Fassung läuft. Sie müssen sich mit ihr vertragen, bis auch sie mitgetauscht werden. Dann kann
   ein Stromausfall sie auch nicht mehr leeren (B-127).
 - **Was der Bildschirm der Maschine braucht, darf an nichts anderem hängen.** Volle Platte, ungültiges Profil,
@@ -1547,13 +1560,13 @@ Hinweise aus LP-8 für die nächsten Pakete:
   erst, wenn der Service vergleicht: `GET` nennt eine Kennung des Textes, und `PUT` schickt sie mit. *Erledigt (ADR-0044).*
 - LP-14: Ein Kommentar mit `<`, etwa `(Vorschub so < 500)`, gilt beim Speichern manchmal als gesperrter Befehl. Der
   Editor soll die Stelle zeigen und sagen, was hilft. *Erledigt. Die Sperre selbst ist unverändert.*
-- LP-15: Stürzt die Seite im Kiosk ab oder bleibt sie auf einer Fehlerseite stehen, fehlt „Stopp". `kiosk-session.sh`
+- LP-15 (erledigt): Stürzt die Seite im Kiosk ab oder bleibt sie auf einer Fehlerseite stehen, fehlt „Stopp". `kiosk-session.sh`
   merkt das an `operators` in der Health-Antwort und öffnet das Fenster nach 20 bis 40 s neu. Das neue Kioskfenster muss
   das auch tun, und schneller. Solange ein zweites Fenster am selben Rechner offen ist, bemerkt es niemand. Die Blase für
   Downloads rät außerdem zu Esc, und das ist hier „Stopp".
-- LP-15: `network-online.target` verzögert den Start ohne Netz um bis zu zwei Minuten. Für das Zusehen ist es nicht mehr
+- LP-15 (erledigt, niemand wartet mehr darauf): `network-online.target` verzögert den Start ohne Netz um bis zu zwei Minuten. Für das Zusehen ist es nicht mehr
   nötig, der Service versucht es alle 30 s. Die Karte am Netzwerkkabel braucht es vielleicht noch.
-- LP-15: Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Die Regeln
+- LP-15 (erledigt): Der Treiber der Karte schreibt Firewall-Regeln und schaltet IPv6 an der Netzwerkkarte ab. Die Regeln
   gehen mit den neuen Einschränkungen von systemd, ausprobiert ohne Karte. IPv6 gab es in der Prüfumgebung
   nicht.
 
@@ -1586,7 +1599,8 @@ Hinweise aus LP-9 für die nächsten Pakete:
 - LP-13 (erledigt): „Parken und ausschalten“.
 - LP-13 (erledigt): Schaltet ein Referenzschalter, ohne dass etwas fährt, merkte das nur die offene Rückfrage auf einem
   einzelnen Gerät (Hinweis aus LP-7). Jetzt betätigt jemand in der Inbetriebnahme jeden Schalter und zieht jeden Draht.
-- LP-15: Die Karte braucht einen eigenen Netzwerkanschluss mit fester Adresse. Einrichten muss ihn noch jemand von Hand.
+- LP-15 (erledigt): Die Karte braucht einen eigenen Netzwerkanschluss mit fester Adresse. Einrichten tut ihn
+  `sudo xoriancnc card-port`.
 - LP-17: Portalfräsen mit zwei Motoren an einer Achse sind häufig und gehen noch nicht. Bisher ist im Code jedes Gelenk
   genau eine Achse.
 - **Ein Drehgeber an der Spindel** fehlt im Profil. Bis dahin sperrt die Startprüfung an einer Karte `G33`, `G33.1`, `G76`
@@ -1603,9 +1617,9 @@ Hinweise aus LP-10 für die nächsten Pakete:
   ergeben, sonst passen alte und neue Werkzeuge nicht zueinander. Das gehört in die Abnahme.
 - LP-13 (erledigt): Wer den Namen der Maschine ändert, begann mit leeren Daten. Jetzt fragt das Aktivieren, ob es
   dieselbe ist, und nimmt sie dann mit.
-- LP-15: Zum Sichern genügen `machines/`, `profiles/` und `programs/`. Beim Zurückholen fragt der Startdialog einmal nach
+- LP-15 (erledigt): Zum Sichern genügen `machines/`, `profiles/` und `programs/`. Beim Zurückholen fragt der Startdialog einmal nach
   jedem Nullpunkt, wenn die Achsen im Profil inzwischen anders sind.
-- LP-15: Bekommt der Kiosk eine Bildschirmtastatur, braucht sie für Zahlen ein Minus. An einer Kante ist die Zahl beim
+- Später: Eine Bildschirmtastatur gibt es nicht, auch nicht seit LP-15. Bekommt der Kiosk eine, braucht sie für Zahlen ein Minus. An einer Kante ist die Zahl beim
   Nullen meist negativ.
 - LP-16: Welches Nullpunktsystem frei ist und welches Programm zuletzt wo gefräst hat, steht im Statusfeld `origins`.
   Ein Auftrag soll es nennen, statt immer G54 zu nehmen.
@@ -1659,7 +1673,8 @@ Hinweise aus LP-13 für die nächsten Pakete:
 - LP-14 (erledigt): Den Text eines Profils ändert seit LP-13 der Service, und Kommentare bleiben stehen (`config/profile_text.py`).
   Der Expertenmodus speichert ihn schon unverändert. Es fehlt, dass zwei Fenster mit demselben Entwurf sich nicht
   überschreiben.
-- LP-15: Nachweise liegen mit den übrigen Notizen unter `machines/`. Wer das sichert, sichert sie mit.
+- LP-15 (erledigt): Nachweise liegen mit den übrigen Notizen unter `machines/`. Wer das sichert, sichert sie mit. Beim
+  Zurückspielen gelten die von heute, nicht die aus der Datei.
 - LP-17: Der Einrichtbetrieb fährt genau ein Gelenk. Hat eine Achse zwei Motoren, muss er beide zugleich bewegen, und Drehrichtung
   und Maßstab sind je Motor nachzuweisen, **bevor** das Portal fest verschraubt ist.
 
@@ -1884,7 +1899,7 @@ eine Seite ohne echtes Signal nicht weitergeht. **Danach F3 bewerten.**
 4. Update mit Versionsordnern und Rückweg, Sicherung und Rückspielen.
 5. Aufräumen: toter Code, ein Lockfile, Lizenzangaben.
 
-*Dateien:* `deploy/`, `docs/service/kiosk-betrieb.md`, `docs/lizenzen.md`.
+*Dateien:* `deploy/`, `core/backup.py`, `core/machine/starter.py`, `docs/service/installation.md`, `docs/lizenzen.md`.
 *Vorlage:* `kiosk.py`. *Fertig, wenn* Installation, Update, abgebrochenes Update
 und Rückkehr zur alten Version in einer frischen virtuellen Maschine gelingen.
 **Danach F4 bewerten.**
@@ -2050,7 +2065,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-34 | S2 | Ein unsinniger Umrichterwert legt die Oberfläche lahm | F | LP-5 | – | behoben |
 | B-35 | S2 | LAN-Freigabe: PIN und Rollen schützen kaum | M | LP-8 | `test_network_access.py` | behoben |
 | B-36 | S2 | Laufendes Programm lässt sich löschen | E | LP-4 | `test_program_start.py` | behoben |
-| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_deploy_scripts.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
+| B-37 | S2 | Profile und G-Code können Befehle und Dateien einschleusen | M | LP-4, LP-8 | `test_program_store.py`, `test_custom_hal.py`, `test_starter.py`, `test_system_units.py` | behoben, der Weg über `rtapi_app` mit LP-15 |
 | B-38 | S2 | Vorschau eines Endlosprogramms füllt den Speicher | B | LP-4 | P11 | behoben |
 | B-39 | S2 | Expertenmodus verwirft Eingaben | L | LP-9, LP-14 | `configuration-view.test.tsx`, `machine.spec.ts` | behoben (Zeichen für Zeichen seit LP-9, B-194, der Editor mit Zeilennummern und Suche mit LP-14) |
 | B-40 | S2 | Programmeditor überschreibt ohne Rückfrage | L | LP-7, LP-14 | `test_unseen_text.py`, `program-view.test.tsx`, `machine.spec.ts` | behoben (auch beim Hochladen, und der Service lehnt es selbst ab) |
@@ -2060,9 +2075,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-44 | S2 | Großes Programm legt die Oberfläche lahm | L | LP-4 (vorgezogen) | `program-source.test.tsx` | behoben |
 | B-45 | S2 | Inbetriebnahme-Checkliste ist nicht durchführbar | L, N | LP-7, LP-13 | P10, `test_setup_mode_live.py`, `card.spec.ts` | behoben (Einrichtbetrieb, jede Prüfung mit Nachweis, Checkliste neu) |
 | B-46 | S2 | Drahtbruch an Not-Aus- und Endschaltern bleibt unbemerkt | K | LP-9 | P13, `test_mesa_machine.py` | behoben |
-| B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen) | `test_deploy_scripts.py`, Wegwerf-Installation | behoben |
-| B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen) | Wegwerf-Installation | behoben |
-| B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-8, LP-15 | P14, Wegwerf-Installation | teilweise (Dienst und Update gehen auf Ubuntu 26.04, der Kiosk mit LP-15) |
+| B-47 | S2 | Update kann eine laufende Bewegung abbrechen | O | LP-8 (vorgezogen), LP-15 | `test_installer.py`, `installation_check.py` | behoben |
+| B-48 | S3 | `update.sh` scheitert immer an Git | O | LP-8 (vorgezogen), LP-15 | `test_installer.py`, `installation_check.py` | behoben (auf der Maschine gibt es keine Kopie von git mehr) |
+| B-49 | S3 | Installation nach Anleitung gelingt nicht | O | LP-8, LP-15 | P14, `test_screen.py`, `installation_check.py` | behoben (in einer frischen virtuellen Maschine, vom Installieren bis zum Bild auf dem Schirm) |
 | B-50 | S3 | Der Dienst schreibt kein Protokoll | A | LP-2 | – | behoben |
 | B-51 | S3 | Not-Aus und veraltete Werte fallen nicht auf | L | LP-7 | `frame.test.tsx`, `diagnostics-view.test.tsx` | behoben |
 | B-52 | S3 | Profilprüfung lässt Unsinn durch | K | LP-9 | `test_profile.py` | behoben |
@@ -2078,7 +2093,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-62 | S3 | Fortschritt und Restzeit sind bei Schleifen falsch | E | LP-4 | P15 | behoben |
 | B-63 | S3 | Neue Werkzeugtabelle kommt gelegentlich nicht an | H | LP-10 | `test_tools_live.py` | behoben (100 Tabellen direkt nach einer abgelehnten Zeile kamen alle an) |
 | B-64 | S4 | 23 Meldungen zu Entwicklungsabhängigkeiten | M | LP-8 | `dependencies.yml` | behoben |
-| B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx` | teilweise (ein Lockfile, `simulated_io` und die Frage zu aiohttp mit LP-15) |
+| B-65 | S4 | Texte, toter Code, Lizenzhinweise | L, O | LP-7, LP-15 | `messages.test.tsx`, `test_starter.py` | behoben (aiohttp läuft nie im selben Prozess wie LinuxCNC, siehe [Lizenzen](../lizenzen.md)) |
 | B-66 | **S1** | Ein Schritt nach minus fährt nach plus | D | LP-3 | Meilenstein 2 | behoben |
 | B-67 | **S1** | Programm beginnt in einem anderen Zustand als seine Vorschau | E | LP-3 | `test_program_run.py` | behoben |
 | B-68 | **S1** | Gehaltener Jog läuft nach dem Loslassen weiter | B, L | LP-3 | `continuous-jog.test.tsx` | behoben |
@@ -2138,9 +2153,9 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-122 | S3 | Unter `G20` steht der Vorschub 25-mal zu klein auf dem Bildschirm | F | LP-8 | `test_status_truth.py`, `test_readings.py` | behoben |
 | B-123 | **S1** | Meldung und Startdialog raten nach einem abgebrochenen Wechsel nur zu `M61`. Dann gilt die Länge des alten Werkzeugs weiter | G | LP-8 | `test_operations.py`, `test_program_check.py` | behoben |
 | B-124 | **S1** | Ein „Stopp“ lässt `G52` und `G92` stehen. Der nächste Start fährt um so viel versetzt, auch in der Tiefe, und niemand fragt | E | LP-8 | `test_known_zero_points.py`, `test_zero_questions.py` | behoben (Rückfrage) |
-| B-125 | S2 | Endet die letzte Anmeldung des Kontos `xorian`, löscht das System LinuxCNC nach 10 s den gemeinsamen Speicher, auch mitten im Programm | O | LP-8 | `test_installation.py`, Wegwerf-Installation | behoben |
-| B-126 | S2 | Bekommt der Rechner einen anderen Namen, zeigt der Kiosk nur noch einen Hinweis von Chromium, ohne „Stopp“ | O | LP-8 | `test_deploy_scripts.py` | behoben |
-| B-127 | S2 | Fällt bis zu 36 s nach dem Holen einer neuen Fassung der Strom aus, sind die Skripte leer, mit denen der Bildschirm startet, und kein Update geht mehr | O | LP-8 | `test_installation.py`, Versuch mit echten Stromausfällen | behoben (bis auf den Bruchteil einer Sekunde beim Schreiben, Ausweg in der [Anleitung](../service/kiosk-betrieb.md#update-und-geordnetes-herunterfahren)) |
+| B-125 | S2 | Endet die letzte Anmeldung des Kontos `xorian`, löscht das System LinuxCNC nach 10 s den gemeinsamen Speicher, auch mitten im Programm | O | LP-8 | `test_system_units.py` | behoben (seit LP-15 meldet sich unter keinem der Konten mehr jemand an) |
+| B-126 | S2 | Bekommt der Rechner einen anderen Namen, zeigt der Kiosk nur noch einen Hinweis von Chromium, ohne „Stopp“ | O | LP-8 | `test_screen.py` | behoben (seit LP-15 zeigt ein eigenes Fenster die Seite) |
+| B-127 | S2 | Fällt bis zu 36 s nach dem Holen einer neuen Fassung der Strom aus, sind die Skripte leer, mit denen der Bildschirm startet, und kein Update geht mehr | O | LP-8 | `test_installer.py`, `installation_check.py` | behoben, seit LP-15 ohne Rest: Umgeschaltet wird mit einem einzigen Umbenennen ([Anleitung](../service/installation.md#update)) |
 | B-128 | **S1** | Ein Programm verstellt mit `G10` einen Nullpunkt oder seine Drehung, mit `G28.1` die Stelle für `G28`. Nach „Stopp“ und Programmende bleibt das so, und niemand fragt | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py` | behoben (Rückfrage) |
 | B-129 | **S1** | „auf 0 setzen“ rechnet eine übrig gebliebene Verschiebung mit ein. Nimmt das nächste Programm sie zurück, fräst es um so viel daneben | E | LP-8 | `test_known_zero_points.py`, `test_operations.py` | behoben |
 | B-130 | **S1** | Nach einem abgebrochenen Lauf im hohen Teil fährt ein Programm für ein flacheres mitten hindurch, ohne Frage | E | LP-8 | `test_known_zero_points.py`, `test_approach.py` | behoben (Rückfrage, bis Z einmal ganz oben war) |
@@ -2154,22 +2169,22 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-138 | **S1** | Die Startprüfung verfolgt jeden Nullpunkt einzeln und übersieht, was erst zusammen zählt, etwa einen, der nur mit seiner Verschiebung stimmt | E | LP-8 | `test_comparison.py`, `test_checked_path.py`, `test_known_zero_points.py` | behoben (Vergleich der Wege) |
 | B-139 | **S1** | „auf 0 setzen“ in `G55` nimmt auch eine Verschiebung zurück, die der Bediener selbst gesetzt hat. Ein Teil, das er in `G54` mit `G92` genullt hat, liegt dann daneben | E | LP-8 | `test_operations.py`, `test_known_zero_points.py` | behoben |
 | B-140 | **S1** | `G10 L20 Z0` gleich nach `G92 Z0` setzt keinen neuen Nullpunkt. Nimmt `G52 Z0` die Verschiebung zurück, fährt ein Werkzeug ohne `G43` um seine Länge zu tief, ohne Frage | E | LP-8 | `test_zero_height.py` | behoben (Rückfrage) |
-| B-141 | S2 | `update.sh` rät, beide Dienste anzuhalten, und lehnt dann eine Installation von vor LP-8 ab. Die Maschine bleibt ohne Bildschirm | O | LP-8 | `test_installation.py` | behoben |
-| B-142 | S3 | Kommt eine neue Fassung halb an, bleiben neue Dateien leer, oder `install.sh` und `update.sh` verweisen aufeinander. Einen Ordner mit fremdem Besitzer lehnt `install.sh` als „unvollständig“ ab | O | LP-8 | `test_installation.py` | behoben |
-| B-143 | S2 | Der Ausweg nach einem Stromausfall führt nicht hinaus: `install.sh` rät, den Ordner umzubenennen, in dem das laufende Programm liegt. Fehlt danach das Netz, bleibt die Maschine ohne Bildschirm. Und die Befehle der Anleitung lehnt git bei einer Installation von vor LP-8 ab | O | LP-8 | `test_installation.py` führt die Befehle aus der Anleitung aus | behoben |
-| B-144 | S2 | Fehlt den Skripten nach dem Kopieren des Ordners das Recht zum Ausführen, richtet `install.sh` alles ein, und der Kiosk startet nie. Sind die Rechte nur anders, scheitert jedes Update an „lokalen Änderungen“ | O | LP-8 | `test_installation.py` | behoben |
+| B-141 | S2 | `update.sh` rät, beide Dienste anzuhalten, und lehnt dann eine Installation von vor LP-8 ab. Die Maschine bleibt ohne Bildschirm | O | LP-8 | `test_installer.py` | behoben |
+| B-142 | S3 | Kommt eine neue Fassung halb an, bleiben neue Dateien leer, oder `install.sh` und `update.sh` verweisen aufeinander. Einen Ordner mit fremdem Besitzer lehnt `install.sh` als „unvollständig“ ab | O | LP-8 | `test_installer.py` | behoben |
+| B-143 | S2 | Der Ausweg nach einem Stromausfall führt nicht hinaus: `install.sh` rät, den Ordner umzubenennen, in dem das laufende Programm liegt. Fehlt danach das Netz, bleibt die Maschine ohne Bildschirm. Und die Befehle der Anleitung lehnt git bei einer Installation von vor LP-8 ab | O | LP-8 | `test_installer.py` | behoben |
+| B-144 | S2 | Fehlt den Skripten nach dem Kopieren des Ordners das Recht zum Ausführen, richtet `install.sh` alles ein, und der Kiosk startet nie. Sind die Rechte nur anders, scheitert jedes Update an „lokalen Änderungen“ | O | LP-8 | `test_installer.py` | behoben |
 | B-145 | **S1** | Beim verlangten Wechsel setzt jemand das Werkzeug ein und drückt dann „Stopp“, weil Z noch nicht genullt ist. LinuxCNC rechnet weiter mit der Länge des alten, und das neue fährt um den Unterschied zu tief | E | LP-8 | `test_tool_change.py`, `test_operations.py` | behoben (gesperrt, in MDI Rückfrage) |
 | B-146 | **S1** | Hat ein Programm den Nullpunkt verstellt und tippt der Bediener danach `G52 X60`, gilt der falsche Ort als gewollt, und niemand fragt. Wer mit `G52` arbeitet, wird dagegen jedes Mal unnötig gefragt | E | LP-8 | `test_program_runner.py`, `test_zero_points.py`, `test_known_zero_points.py` | behoben |
 | B-147 | S2 | Selten: Beim Nullen gilt ein Versatz zur Seite (`G43.1`), eine Länge aus `G10 L1` oder bei negativer Länge gar keine, oder ein zweites Gerät prüft im selben Augenblick. Danach liegt der Nullpunkt daneben | E | LP-8 | `test_operations.py`, `test_program_runner.py` | behoben (gesperrt, Rückfrage oder Hinweis) |
 | B-148 | **S1** | Wer mit `G52` in zwei Schraubstöcken arbeitet: Derselbe Betrag im zweiten zählt nicht, und Nullen im zweiten gilt als Zurücknehmen im ersten. Das nächste Programm bohrt 60 mm daneben, ohne Frage. Im gedrehten System macht `G52 Y20` auch eine Verschiebung in X bekannt | E | LP-8 | `test_known_zero_points.py`, `test_program_runner.py`, `test_zero_points.py` | behoben (Gedächtnis neu gefasst) |
 | B-149 | **S1** | Ändert sich beim Nullen in MDI keine Zahl, weil das Werkzeug schon auf der angezeigten Null steht, fällt eine Verschiebung aus einem Programm nicht auf. Ebenso wenig, was ein gescheiterter Start verstellt hat, während die letzte Zeile des Bedieners noch zählte. Und in gedrehten Systemen wandert die Null auf Wegen, die niemand nennt | E | LP-8 | `test_operator_model.py`, `test_known_zero_points.py`, `test_zero_points.py` | behoben (Rückfrage) |
-| B-150 | S2 | „Git kann den Ordner nicht lesen“ holt die Fassung von `main`, solange LP-8 noch auf seinem Zweig liegt. Der Kiosk öffnet danach eine Seite ohne Zugang. Nach `git pull` von Hand und einem Stromausfall scheitert jedes weitere Update, selten löscht der Rat `git reset --hard` das ganze Programm. Zweimal eingegeben, nimmt der Tauschbefehl den Bestand von git ganz weg | O | LP-8 | `test_installation.py` führt die Befehle aus der Anleitung aus | behoben |
+| B-150 | S2 | „Git kann den Ordner nicht lesen“ holt die Fassung von `main`, solange LP-8 noch auf seinem Zweig liegt. Der Kiosk öffnet danach eine Seite ohne Zugang. Nach `git pull` von Hand und einem Stromausfall scheitert jedes weitere Update, selten löscht der Rat `git reset --hard` das ganze Programm. Zweimal eingegeben, nimmt der Tauschbefehl den Bestand von git ganz weg | O | LP-8 | `test_installer.py` | behoben |
 | B-151 | **S1** | Am einen Gerät tippt jemand `G52 X60`, am anderen drückt gleich danach jemand einen Knopf, und LinuxCNC lehnt ihn ab. Die Verschiebung ist damit vergessen. Nimmt das nächste Programm sie zurück, bohrt es 60 mm daneben, ohne Frage | E | LP-8 | `test_known_zero_points.py`, `test_program_runner.py`, `test_zero_points.py` | behoben |
 | B-152 | **S1** | Bricht ein „Stopp“ eine MDI-Zeile vor ihrem Ende ab (`G4 P1 G92.1`), gilt sie trotzdem als ausgeführt. Die Verschiebung, die sie zurücknehmen sollte, bleibt und zählt als bekannt | E | LP-8 | `test_known_zero_points.py`, `test_operations.py`, `test_zero_points.py` | behoben (Rückfrage) |
 | B-153 | S3 | Wer die Anzeige zum Messen mit `G92 X0` nullt und mit `G92.1` zurückgeht, wird trotzdem gefragt, und der Rat ist, den richtigen Nullpunkt neu zu setzen. Drei andere Sätze nennen das falsche Koordinatensystem oder raten zu etwas, das nichts ändert | E | LP-8 | `test_known_zero_points.py`, `test_zero_questions.py`, `test_operator_model.py` | behoben |
 | B-154 | **S1** | Selten: Der Bediener nullt in MDI, solange noch eine Verschiebung aus einem Programm gilt, bestätigt das im Startdialog und nimmt sie danach zurück. Die Null liegt um so viel tiefer, ohne Frage. Oder das Programm arbeitet in zwei Koordinatensystemen, und der Dialog nennt nur die Verschiebung für alle, nicht, was in einem davon noch woanders liegt. Bestätigt, fragt danach niemand mehr | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_zero_questions.py`, `test_operator_model.py` | behoben (Rückfrage, vollständiger Satz) |
-| B-155 | S2 | Ist der Zweig, dem eine Installation folgt, in `main` übernommen, meldet `update.sh` jedes Mal Erfolg und holt nie wieder etwas. Fällt der Strom beim Wechseln des Zweigs oder nach `git pull` von Hand aus, führt die Anleitung nicht mehr heraus | O | LP-8 | `test_installation.py` | behoben, `update.sh` wechselt von selbst zu `main` und verwirft dabei nichts Eigenes |
-| B-156 | S2 | Selten: Fällt beim Wechseln der Fassung von Hand der Strom aus, ist `require-rest.sh` leer und hält jede Maschine für ruhend. Das nächste Update startet den Dienst mitten in der Fahrt neu | O | LP-8 | `test_installation.py` | behoben (abgelehnt) |
+| B-155 | S2 | Ist der Zweig, dem eine Installation folgt, in `main` übernommen, meldet `update.sh` jedes Mal Erfolg und holt nie wieder etwas. Fällt der Strom beim Wechseln des Zweigs oder nach `git pull` von Hand aus, führt die Anleitung nicht mehr heraus | O | LP-8 | `test_installer.py` | behoben, `update.sh` wechselt von selbst zu `main` und verwirft dabei nichts Eigenes |
+| B-156 | S2 | Selten: Fällt beim Wechseln der Fassung von Hand der Strom aus, ist `require-rest.sh` leer und hält jede Maschine für ruhend. Das nächste Update startet den Dienst mitten in der Fahrt neu | O | LP-8 | `test_installer.py` | behoben (abgelehnt) |
 | B-157 | **S1** | Wechselt ein Programm das Koordinatensystem (`G55`), hält die Vorschau die Verschiebung des Bedieners für eine des Programms. Hat er sie einmal bestätigt, fragt danach niemand mehr nach ihr. Das nächste Programm bohrt 60 mm daneben und 4 mm zu tief | E | LP-8 | `test_preview.py`, `test_checked_path.py`, `test_operator_model.py` | behoben |
 | B-158 | **S1** | `G92.1` gilt immer als Ende einer Messung. Es nimmt aber auch das eigene `G52 X60` von davor zurück, oder den Nullpunkt, mit dem er schon gefräst hat. Das nächste Programm bohrt bis 60 mm daneben und 5 mm zu tief, ohne Frage. Kommt sie doch, rät sie zum falschen Betrag oder verschweigt, dass ein Programm den Nullpunkt verstellt hat | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_zero_questions.py`, `test_program_runner.py`, `test_operator_model.py` | behoben (Rückfrage, vollständiger Satz) |
 | B-159 | **S1** | Eine in MDI getippte Verschiebung zählt nur für das Koordinatensystem, das gerade gilt, und nach jedem Programm ist das G54. Wer in G55 arbeitet und `G52 X60 Z-3` tippt, bestätigt sie dort. Das nächste Programm für G54 fährt 60 mm daneben und 3 mm zu tief, ohne Frage. Bei zwei Schraubstöcken löscht der Rat für den einen, was für den anderen galt | E | LP-8 | `test_known_zero_points.py`, `test_zero_points.py`, `test_program_runner.py`, `test_comparison.py`, `test_operator_model.py` | behoben (eine Frage je Koordinatensystem nach jeder getippten Verschiebung) |
@@ -2292,7 +2307,7 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-276 | S2 | Wer im Terminal zum zweiten Mal den Simulator nannte und beim ersten Mal das Profil der Karte gewählt hatte, bewegte still die echte Maschine. Und was vor dem Update in der Datei geändert war, sagte niemand | K | LP-9 | `test_app.py` | behoben (im Terminal zählt jedes Mal, was dort steht, und nach dem Update fragt der erste Start) |
 | B-277 | S3 | Bei jedem Update mit eigener Datei hieß es zu Unrecht, die Steuerung starte nicht. Jeder Wechsel zwischen Maschine und Simulator legte ein weiteres Profil ohne Werkzeuge und Nullpunkte an. Ohne Schreibrecht in der Ablage startete der Service gar nicht | K | LP-9 | `test_app.py`, `configuration-view.test.tsx` | behoben |
 | B-278 | S2 | Ohne Terminal gestartet, etwa mit `nohup`, aus einem Skript oder durch einen KI-Agenten, hielt sich der Service für den Dienst. Galt das Profil einer Karte, bewegte sich still die echte Maschine, obwohl der Simulator genannt war | K | LP-9 | `test_app.py` | behoben (als Dienst zählt nur noch, wen systemd selbst gestartet hat) |
-| B-279 | S2 | Nach manchem Update rät `update.sh` zu `install.sh`. Ohne `XORIAN_PROFILE` nannte der Dienst danach wieder den Simulator. Wer später seine eigene Datei berichtigte, fuhr still mit den alten Werten weiter | K | LP-9 | `test_installation.py` | behoben (`install.sh` übernimmt Datei und Konto aus dem Dienst, der schon eingerichtet ist) |
+| B-279 | S2 | Nach manchem Update rät `update.sh` zu `install.sh`. Ohne `XORIAN_PROFILE` nannte der Dienst danach wieder den Simulator. Wer später seine eigene Datei berichtigte, fuhr still mit den alten Werten weiter | K | LP-9 | `test_installer.py` | behoben (`install.sh` übernimmt Datei und Konto aus dem Dienst, der schon eingerichtet ist) |
 | B-280 | S3 | Antwortete die Profildatei beim allerersten Start nicht, etwa auf einem Stick, wartete der Service ohne Ende, und kein Bildschirm sagte, warum | K | LP-9 | `test_app.py` | behoben (auch hier gilt die Grenze von 3 s) |
 | B-281 | S3 | Kam die Antwort auf eine alte Frage nach den Profilen zuletzt an, ersetzte sie die neue Liste. Der Entwurf, den die Störung nennt, fehlte dann wieder, und ein verspäteter Fehler löschte die ganze Liste | K | LP-9 | `configuration-view.test.tsx` | behoben (es zählt nur die Antwort auf die letzte Frage) |
 | B-282 | S2 | Eine Drehzahl außerhalb des Profils nahm MDI an, und LinuxCNC drehte still mit der nächsten: `S500` an einer Spindel ab 6000 U/min mit 6000. Im Programm fragt danach der Startdialog, in MDI niemand, auch nicht bei einer berechneten oder in einem gerufenen Unterprogramm | K | LP-9 | `test_commands.py` | behoben (MDI nimmt nur Zahlen, die das Profil hat) |
@@ -2483,15 +2498,18 @@ LinuxCNC-Simulator nachgewiesen, nicht an einer Maschine.
 | B-467 | **S1** | Zwei Teile sind in einem Zug geplant, das rechte bekommt noch ein eigenes Programm und kommt dann weg. Das linke gilt seitdem als ersetzt, und in der Liste stand nur der Platz des rechten. Nach dem Knopf warnte vor dem linken niemand mehr | L | LP-14 | `test_other_parts.py` | behoben (der Bereich reicht 50 mm weiter, so weit wie die Warnung) |
 | B-468 | S2 | Blieb auf „Speichern“ die Antwort aus, waren die Tasten danach für immer grau, auch als die Verbindung wieder da war, und niemand erfuhr, warum | L | LP-14 | `program-api.test.ts`, `program-view.test.tsx` | behoben (nach 15 s sagt es die Seite) |
 | B-469 | S3 | Kleinigkeiten: Dass ein Programm nicht gelöscht ist, erfuhr in einer anderen Ansicht niemand, nach einer verlorenen Antwort galt der eigene Text als fremde Änderung, in einer schmalen Meldezeile war nur der Name zu lesen, und warum ein Text fehlt, verschwand wieder, sobald die Liste kam | L | LP-14 | `program-view.test.tsx` | behoben |
+| B-470 | S2 | Ubuntu Server spielt Sicherheitsupdates von selbst ein und startet danach die Dienste neu, die etwas davon benutzen. Das trifft auch den Service, mitten im Programm. Gleich nach dem ersten Start sperrt es damit außerdem die Pakete, und wer genau dann installierte, kam nicht weiter | O | LP-15 | `test_installer.py`, `test_system_units.py`, `installation_check.py` | behoben (beides ist abgeschaltet, aktualisiert wird bei ausgeschalteter Maschine, und die Installation wartet, bis Ubuntu fertig ist) |
+| B-471 | S2 | Die Seite meldete „geladen“, das Fenster hielt sich für gezeichnet, und auf dem Bildschirm war nichts zu sehen, auch kein „Stopp“. Braucht ein Bild länger als 100 ms, hört Qt auf zu zeichnen | O | LP-15 | `test_screen.py`, `screen_check.py` | behoben (das Fenster fotografiert den Bildschirm und sieht nach) |
+| B-472 | S2 | War am selben Rechner ein zweites Fenster offen, bemerkte niemand, dass der Bildschirm der Maschine abgestürzt war | O | LP-15 | `test_health_and_static_hosting.py`, `test_installer.py` | behoben (nur das eigene Fenster zählt als Bildschirm) |
 
-B-66 bis B-469 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-14 auf, B-67 bis
+B-66 bis B-472 stehen nicht im Prüfbericht. Sie fielen erst bei LP-3 bis LP-15 auf, B-67 bis
 B-70, B-78 bis B-91, B-93 bis B-185, B-190 bis B-290, B-296 bis B-358, B-360 bis B-450 und B-457 bis B-469 fast alle durch die unabhängige Gegenprüfung, B-92 durch zufällige
 Programme, B-177 durch das Modell des Bedieners, B-433 durch den Testdurchgang an der nachgebildeten Karte. Der Quelltext auf `main` hat dieselben Fehler. Nur B-94, B-105, B-106, B-123, B-139, B-141 bis
 B-144, B-150, B-155 und B-156 kamen erst mit der Umsetzung, durch die Stopp-Leiter aus LP-3, die Fahrt nach oben aus LP-6, den
 Schutz der Seite aus LP-5, die Meldungen aus LP-6 und den Umbau von Nullen, Installation und Update aus LP-8.
 B-137, B-138, B-140, B-146, B-148, B-149, B-151 bis B-154, B-157 bis B-185, B-241 bis B-243, B-247 bis B-249, B-260, B-262, B-269, B-271, B-284 und B-287 bis B-290 sind Lücken in
 Rückfragen, die es auf `main` gar nicht gibt. B-186 bis B-189 fielen bei LP-9 im Quelltext des Kartentreibers und am nachgebildeten Aufbau
-auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-381 bis B-402 mit LP-12, B-403 bis B-451 mit LP-13, B-457 bis B-459, B-463 und B-466 bis B-468 mit LP-14, B-198
+auf, B-190 bis B-193, B-195 bis B-197, B-199 bis B-204, B-206 bis B-212, B-214 bis B-216, B-220, B-224, B-228, B-232, B-235, B-238, B-240, B-245, B-246, B-250, B-251, B-255 bis B-259, B-261, B-264, B-265, B-267, B-268, B-272 bis B-279, B-281 und B-285 kamen erst mit LP-9, B-296 bis B-358 mit LP-10, B-360 bis B-380 mit LP-11, B-381 bis B-402 mit LP-12, B-403 bis B-451 mit LP-13, B-457 bis B-459, B-463 und B-466 bis B-468 mit LP-14, B-471 mit LP-15, B-198
 steckt seit LP-2 in der Freigabekette, B-219 seit LP-3 im Maschinenprozess, B-222 und B-230 seit LP-8 in der Profilablage. Auf
 `main` lief gar keine Karte (B-26).
 

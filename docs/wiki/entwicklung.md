@@ -35,7 +35,9 @@ Die Adresse, die er nennt, braucht wie sonst den Teil ab `#key=` aus `--show-lin
 | Service ohne LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"` | 15 min, auf GitHub in drei Teilen |
 | Service am echten LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m linuxcnc` | 45 min |
 | Verdrahtung am echten Kartentreiber | als root `service/tests/hal/run_with_card.sh su BENUTZER -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc tests/test_mesa_driver.py'` | 1 min |
-| Stil Python | `cd service && ../.venv/bin/python -m ruff check . ../tools` | Sekunden |
+| Installation und Update an einem frischen Ubuntu | `python3 tools/installation_check.py ABBILD ORDNER` | 30 min, braucht KVM |
+| Das Fenster am Bildschirm der Maschine | `python3 tools/screen_check.py`, auf einem Rechner mit installiertem XorianCNC | 1 min |
+| Stil Python | `cd service && ../.venv/bin/python -m ruff check . ../tools ../deploy` | Sekunden |
 | Oberfläche | `cd ui && npm test && npm run typecheck && npm run lint && npm run format:check` | 1 min |
 | Oberfläche im Browser | `cd ui && npm run build && cd browser-tests && npm ci && npm test` | 4 min |
 | Eine neue Fräse einrichten, im Browser | siehe unten | 6 min |
@@ -100,6 +102,16 @@ Anführungszeichen: Ein Test vergleicht ihn mit der Sprachdatei.
   Maschine.
 - Lieber die Funktion nicht anbieten als eine halbe Prüfung einbauen.
 
+### Etwas an Installation oder Update
+
+- Jede Änderung am Rechner geht durch `deploy/installer/computer.py`. `service/tests/test_installer.py` tauscht genau
+  diesen Teil aus und lässt **an jeder einzelnen Stelle den Strom ausfallen.** Was daran vorbei schreibt, prüft niemand.
+- Eine neue Version muss die Daten der alten lesen können. Geht das nicht, zählt `DATA_FORMAT` in
+  `service/src/core/backup.py` eins weiter, und `rollback` fragt dann nach der Sicherung von damals.
+- Dienste und Regeln gelten immer aus dem Ordner der Version, die gerade läuft (`deploy/system/`). Kommt eine Datei oder
+  ein Paket dazu, steht das in `deploy/installer/host.py`. Das richtet die neue Version selbst ein, noch vor dem Umschalten.
+- An einer Maschine nichts davon ausprobieren. Auf GitHub läuft alles in einer virtuellen Maschine, samt Stecker ziehen.
+
 ## Womit man rechnen muss
 
 - **LinuxCNC verhält sich oft anders als beschrieben.** Was gemessen ist, steht unter
@@ -124,3 +136,5 @@ Anführungszeichen: Ein Test vergleicht ihn mit der Sprachdatei.
 - Kein Test wird übersprungen oder abgeschwächt, damit er grün wird
 - Keine neue Abhängigkeit ohne kurze Begründung und Lizenz in einer Entscheidung
 - Die Doku ändert sich im selben Pull Request wie der Code
+- Die Versionsnummer steht nur in `service/src/xoriand/__init__.py`. Wer etwas abgibt, das an die Maschinen soll, zählt
+  sie weiter. Holen würde `sudo xoriancnc update` es auch sonst, aber niemand könnte die Versionen auseinanderhalten.

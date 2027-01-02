@@ -148,7 +148,7 @@ links kommt zurück. Der Status ist gekürzt.
 ```text
 ← {"v": 1, "type": "access.required", "method": "access_key"}
 → {"v": 1, "type": "access.authenticate", "id": "c81e", "secret": "…"}
-← {"v": 1, "type": "access.response", "id": "c81e", "status": "accepted", "role": "operator", "access_token": "GddqAFMo3hTkKZBUYYnnmMPAo1kTlJw3OmpmTP_To1o"}
+← {"v": 1, "type": "access.response", "id": "c81e", "status": "accepted", "role": "operator", "access_token": "GddqAFMo3hTkKZBUYYnnmMPAo1kTlJw3OmpmTP_To1o", "release": "0.15.0-a1b2c3d4"}
 ← {"v": 1, "type": "status", "seq": 0, "full": true, "sent_at": 7339916, "data": {"activity": "estop", "…": "alle Felder"}}
 → {"v": 1, "type": "command", "id": "4f0a", "action": "machine.enable", "params": {}, "seen_at": 7339916}
 ← {"v": 1, "type": "command.response", "id": "4f0a", "status": "accepted"}

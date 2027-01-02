@@ -17,6 +17,7 @@ Dieses Wiki erklärt die Software für Menschen und dient KI-Agenten als Nachsch
 | Ich möchte … | Seite |
 |---|---|
 | XorianCNC zum ersten Mal in Betrieb nehmen | [Inbetriebnahme](inbetriebnahme.md) |
+| den Rechner einer Maschine einrichten, aktualisieren oder alles sichern | [Installation](installation.md) |
 | an der Oberfläche arbeiten | [Bedienung](bedienung.md) |
 | wissen, welchen G-Code ich benutzen kann und was der Startdialog meint | [Programme](programme.md) |
 | Nullpunkt und Werkzeuglänge richtig setzen | [Nullpunkte und Werkzeuge](nullpunkte-und-werkzeuge.md) |

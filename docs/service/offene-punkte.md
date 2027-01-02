@@ -23,13 +23,20 @@ ist kein Ersatz für die vollständige
   Maschinenprozess mit `# SAFETY:` markiert. Ihre Simulator-Tests ersetzen keine
   Prüfung an der Hardware.
 - Wer bedienen darf, prüft der Service vor jeder Anfrage (ADR-0028), belegt durch die
-  Angriffe aus dem Prüfbericht. Offen bis LP-15: Wer das Konto `xorian` übernimmt,
-  bekommt über den Echtzeitteil von LinuxCNC den ganzen Rechner.
+  Angriffe aus dem Prüfbericht. Seit LP-15 laufen Service und LinuxCNC unter getrennten Konten (ADR-0033). Wer den Service
+  übernimmt, kann die Maschine bedienen, aber nicht den Rechner.
 - Beim Betreiber bleiben ein starkes Kennwort für das Zusehen, Aktualisierungen des
   Betriebssystems und ein Rechner, auf dem niemand nebenbei im Internet surft.
 - Die Profilaktivierung und der Update-Pfad dürfen weiterhin nur bei
   sicherem Leerlauf erfolgen; reale Realtime-Eigenschaften müssen auf Ubuntu
   und der Ziel-Mesa geprüft werden.
+
+## Am Rechner der Maschine
+
+- Installation, Update und Bildschirm liefen nur in virtuellen Maschinen. Was ein echter Rechner zeigen muss, steht in der
+  [Anleitung](installation.md#am-echten-rechner-zu-prüfen).
+- Eine Tastatur auf dem Bildschirm gibt es nicht. Wer Zahlen eingibt, braucht eine echte.
+- Für zwei Bildschirme zugleich ist das Fenster nicht gedacht.
 
 ## Löschbare Feature-Branches nach bestätigtem Merge
 

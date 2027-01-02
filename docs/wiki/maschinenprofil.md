@@ -286,7 +286,7 @@ was fehlt, steht nur in den Datenblättern. Also mit der Vorlage neu anfangen.
 ## Was nicht ins Profil gehört
 
 - **Eigene HAL-Zeilen,** etwa für eine Bremse. Sie stehen in `/etc/xoriancnc/custom.hal` und gehören root,
-  siehe [Kiosk-Betrieb](../service/kiosk-betrieb.md#eigene-hal-zeilen). LinuxCNC führt sie mit Systemrechten
+  siehe [Eigene HAL-Zeilen](../service/installation.md#eigene-hal-zeilen). LinuxCNC führt sie mit Systemrechten
   aus, und ein Profil, das jemand weitergibt, soll das nicht können. Stehen in einem alten Profil noch Zeilen
   unter `[custom_hal]`, startet die Steuerung nicht. Die Oberfläche nennt den Grund. Dann unter
   **„Konfiguration“** eine Kopie ohne diese Zeilen anlegen und aktivieren.

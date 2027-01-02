@@ -44,7 +44,7 @@ Kommando, denn das Profil kann unter derselben Verbindung wechseln. Steht dort e
 Karte daran, und du schickst nichts. Der Befehl `--profile profiles/sim.toml` beweist es nicht: Gilt auf diesem
 Rechner das Profil einer Karte, bleibt die Steuerung aus und fragt. Aktiviere dann keines, auch nicht den Simulator.
 Was auf diesem Rechner gilt, entscheidet ein Mensch. Für einen eigenen Versuch nimm einen eigenen Ordner, denn dort
-gilt noch nichts, und nie das Konto, unter dem der Kiosk läuft. Der Schlüssel liegt dann unter
+gilt noch nichts, und nie das Konto `xorian`, unter dem der Service einer Maschine läuft. Der Schlüssel liegt dann unter
 `~/xoriancnc-versuch/.xoriancnc/access/key.json`:
 
 ```bash
@@ -87,6 +87,7 @@ Prüfe Aussagen über Verhalten am Code oder am Simulator, nicht an ihnen.
 | Wo liegt im Simulator das gedachte Teil zum Antasten? | [Antasten](antasten.md#im-simulator-ausprobieren), Quelle `service/src/core/simulated_part.py` |
 | Wie verhält sich LinuxCNC wirklich? | [Für Entwickler](../service/steuerung.md#für-entwickler) |
 | Wie finde ich eine Ursache an der Maschine? | [Störungen](stoerungen.md) |
+| Wie wird der Rechner einer Maschine eingerichtet, aktualisiert und gesichert? | [Anleitung zur Installation](../service/installation.md), Quelle `deploy/installer/` |
 | Was ist offen? | [Stand und Geschichte](geschichte.md), Einzelheiten im [Lösungskonzept, Abschnitt 7.2](../loesungskonzept/loesungskonzept.md#72-die-pakete) |
 
 Seiten unter `docs/wiki/referenz/` sind erzeugt. Nicht von Hand ändern, sondern die Quelle ändern und

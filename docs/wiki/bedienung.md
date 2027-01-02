@@ -280,4 +280,4 @@ Alles Weitere nennt [`tastenkuerzel.md`](../ui/tastenkuerzel.md).
 
 Andere Geräte im selben Netz können zusehen, wenn das eingerichtet ist: Istwerte, Programm, Bahn und
 Meldungen. Bedienen können sie nichts, auch nicht anhalten. Ein „Stopp“ gibt es dort nicht. Eingerichtet wird
-es am Maschinenrechner, siehe [Kiosk-Betrieb](../service/kiosk-betrieb.md#zusehen-im-netz).
+es am Maschinenrechner, siehe [Zusehen im Netz](../service/installation.md#zusehen-im-netz).

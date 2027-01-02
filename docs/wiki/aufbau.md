@@ -20,6 +20,7 @@ flowchart TB
   ui["Oberfläche im Browser<br/>zeigt an, nimmt Eingaben"]
   service["Service xoriand<br/>Zugang, Dateien, Prüfungen"]
   preview["Vorschauprozess<br/>rechnet die Bahn"]
+  starter["Starter<br/>startet LinuxCNC, räumt auf"]
   machine["Maschinenprozess<br/>entscheidet, was erlaubt ist"]
   lcnc["LinuxCNC<br/>führt G-Code aus"]
   rt["Echtzeitteil, Freigabekette<br/>regelt die Achsen,<br/>tausendmal je Sekunde"]
@@ -27,6 +28,8 @@ flowchart TB
 
   ui <-->|"JSON über WebSocket und HTTP"| service
   service -->|"je Anfrage"| preview
+  service -->|"Auftrag: Profil, Werkzeuge, Nullpunkte"| starter
+  starter -->|"startet"| lcnc
   service <-->|"Socket"| machine
   machine <-->|"Kommandos, Status"| lcnc
   machine -->|"Lebenszeichen alle 20 ms"| rt
@@ -44,12 +47,18 @@ LinuxCNC bleibt unverändert. XorianCNC ersetzt nur, was darüber liegt: Oberfl�
 | **Oberfläche** (`ui/`) | TypeScript, React | anzeigen, was der Service sagt, und Eingaben weiterreichen | LinuxCNC, G-Code, Sicherheit |
 | **Service** (`service/src/api`, `core`) | Python | Zugang, Programme, Profile, Werkzeuge, Startprüfung, Protokoll | wie eine Achse fährt |
 | **Vorschauprozess** (`core/preview`) | Python | rechnet mit dem Interpreter von LinuxCNC, wohin ein Programm fährt | der laufenden Maschine |
+| **Starter** (`core/machine/starter.py`) | Python | schreibt die Dateien für LinuxCNC, startet es und räumt danach auf | Netz und Browser |
 | **Maschinenprozess** (`core/machine`) | Python | spricht als Einziger mit LinuxCNC, prüft jedes Kommando, überwacht, hält an | Netz und Browser |
 | **LinuxCNC** | fremd, unverändert | führt G-Code aus und plant die Bewegung | XorianCNC |
 | **Freigabekette** | Bausteine von LinuxCNC | gibt Achsen und Spindel nur frei, solange das Lebenszeichen kommt | allem anderen |
 
 **Warum so viele Prozesse?** Damit ein Fehler in einem Teil die anderen nicht mitreißt. Eine endlose Vorschau
 hält keinen Stopp auf, und ein Absturz des Service lässt keine Achse weiterfahren.
+
+**Am Rechner der Maschine** laufen sie unter drei Konten: der Service mit dem Zugang zum Netz, LinuxCNC mit Starter und
+Maschinenprozess, und das Fenster am Bildschirm. Der Service darf LinuxCNC nicht selbst starten. Er schickt dem Starter nur
+Angaben, und der prüft sie noch einmal. Wer den Service übernimmt, hat deshalb nicht den Rechner
+([ADR-0033](../adr/ADR-0033-ubuntu-2604-installation-bildschirm-update.md)).
 
 ## Der Weg eines Kommandos
 
@@ -88,11 +97,12 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 | `programs/` | hochgeladene Programme |
 | `profiles/` | eigene Maschinenprofile und Entwürfe |
 | `machines/<Maschine>/` | was an einer Maschine eingerichtet ist: Nullpunkte (`xoriancnc.var`), ihr Verlauf (`xoriancnc.history`), welche davon der Bediener kennt (`xoriancnc.known`), Werkzeuge (`xoriancnc.tools.json`) und Notizen des Service (`xoriancnc.notes`), darin auch die Nachweise der Inbetriebnahme. Der Ordner heißt nach ihrem Namen im Profil |
-| `runtime/<Profil>/run/` | je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe. Nichts davon muss man sichern |
+| `runtime/<Profil>/run/` | je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe, am Rechner der Maschine unter `/var/lib/xorian-machine/run/`. Nichts davon muss man sichern |
 | `log/` | Protokoll, eine Datei je Monat |
 | `access/` | Zugangsschlüssel und Startseite |
+| `backups/` | der Stand vor jedem Zurückspielen |
 
-Zum Sichern genügt es, bei beendetem Service `machines/`, `profiles/` und `programs/` zu kopieren. In einer Fassung von
+Zum Sichern gibt es eine [eigene Seite und einen Befehl](installation.md#sichern). In einer Fassung von
 vor dem 30.12.2026 lagen Nullpunkte und Werkzeuge unter `runtime/<Profil>/`. Der erste Start danach übernimmt sie und
 lässt die alten liegen. Danach zählen sie nicht mehr, es sei denn, jemand arbeitet mit der alten Fassung weiter.
 
@@ -115,7 +125,10 @@ HAL-Zeilen.
 | `ui/src/views/`, `ui/src/features/` | die sechs Ansichten und ihre größeren Teile |
 | `ui/src/i18n/de.ts` | alle Texte der Oberfläche |
 | `service/tests/`, `ui/tests/`, `ui/browser-tests/` | Tests |
-| `deploy/` | Installation, Dienst, Kiosk |
+| `service/src/core/backup.py` | Sicherung und Zurückspielen |
+| `deploy/installer/` | das Werkzeug `xoriancnc`: einrichten, aktualisieren, zurückgehen |
+| `deploy/system/` | Dienste, Konten und Regeln für Ubuntu |
+| `deploy/screen/` | das Fenster am Bildschirm der Maschine |
 | `tools/` | Hilfsprogramme |
 
 Was jede Datei im Kern tut, steht unter [Steuerung und Meldungen](../service/steuerung.md#für-entwickler).

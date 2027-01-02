@@ -169,7 +169,7 @@ selbst, also wer die Maschine später benutzen will. Dafür gibt es eine Liste z
 | **F1** Simulator | alles üben | erreicht, wenn der Betreiber die Abnahme gemacht hat |
 | **F2** Elektrik, Motoren stromlos | Karte, Not-Aus und Schalter prüfen | die Software ist so weit. Jetzt braucht es die echte Karte und die [Seiten 1 bis 3](neue-maschine.md#teil-2-die-inbetriebnahme) der Inbetriebnahme |
 | **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | F2, dazu Z gegen Absinken gesichert. Die Software ist so weit: Seiten 4 bis 9, danach die [Checkliste](../service/hardware-inbetriebnahme.md) |
-| **F4** Zerspanen | arbeiten | Installation und Kiosk (LP-14, LP-15), Abnahme von F1 bis F3 |
+| **F4** Zerspanen | arbeiten | Abnahme von F1 bis F3, die Software ist so weit |
 
 Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
 
@@ -193,8 +193,7 @@ Die Warum-Fragen dazu beantworten die
   lässt sich jetzt schon im Simulator üben.
 - [Checkliste zur Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): was danach an der Maschine einmal zu
   prüfen ist, etwa Ausfälle und der Bremsweg.
-- [Kiosk-Betrieb](../service/kiosk-betrieb.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm. Ein Entwurf,
-  bis F4 erreicht ist.
+- [Am Rechner der Maschine installieren](installation.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm.
 
 ## Wenn etwas nicht klappt
 
@@ -211,5 +210,5 @@ Die Warum-Fragen dazu beantworten die
 
 **Neuere Fassung holen:** XorianCNC beenden, `git pull` eingeben und die Schritte 3 bis 5 wiederholen. Ist der
 Pull Request 13 inzwischen übernommen, vorher `git switch main` eingeben. Das gespeicherte Maschinenprofil
-ändert sich dabei nicht. Für die eingerichtete Maschine gilt das nicht, dort holt
-[`update.sh`](../service/kiosk-betrieb.md#update-und-geordnetes-herunterfahren) die neue Fassung.
+ändert sich dabei nicht. Für den Rechner einer Maschine gilt das nicht, dort geht es
+[mit einem Befehl und mit einem Weg zurück](installation.md#aktualisieren).

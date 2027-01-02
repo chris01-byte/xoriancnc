@@ -90,7 +90,7 @@ und eine Hand am Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.
 | | Am Rechner der Maschine | An einem Gerät im Netz |
 |---|---|---|
 | Darf | bedienen | nur zusehen, auch nicht anhalten |
-| Braucht | den Zugangsschlüssel, der Kiosk hat ihn von allein | ein Kennwort, und die Freigabe muss eingerichtet sein |
+| Braucht | den Zugangsschlüssel, der Bildschirm der Maschine hat ihn von allein | ein Kennwort, und die Freigabe muss eingerichtet sein |
 | Verbindung | bleibt im Rechner | verschlüsselt |
 
 - **Eine Webseite im selben Browser** kann die Maschine nicht bewegen. Der Service nimmt nur Anfragen seiner
@@ -111,7 +111,8 @@ Warum es so gebaut ist, steht in
 | Die Ansteuerung der Mesa-Karte lief bisher nur mit dem echten Treiber und einer nachgebildeten Karte | mit der Freigabestufe F2 |
 | Der Probelauf zeigt nicht, wie tief ein Programm geht, und X und Y fahren dabei wirklich | bleibt so |
 | Antasten und Längen messen lief noch nie mit einem echten Taster. Ob seine Kugel rund läuft und wie weit er wirklich nachgibt, weiß die Software nicht | mit der Freigabestufe F3 |
-| Service und LinuxCNC laufen unter demselben Benutzerkonto. Wer es übernimmt, bekommt den ganzen Rechner | LP-15 |
+| Die Installation lief bisher nur in virtuellen Maschinen, ohne echte Grafikkarte und ohne Mesa-Karte | mit der Freigabestufe F2 |
+| Wer das Konto des Service übernimmt, kann die Maschine bedienen. An den Rechner kommt er nicht | bleibt so |
 
 Was die Prüfung im Dezember 2026 fand und was davon behoben ist, steht im
 [Lösungskonzept, Abschnitt 10](../loesungskonzept/loesungskonzept.md#10-rückverfolgung-aller-befunde).

@@ -25,10 +25,9 @@ Die Seite selbst rollt nie. Was hier steht, steht in jeder Ansicht an derselben 
 **„Stopp"** hält alles an: Programm, MDI, Joggen, Referenzfahrt. Es gibt genau eines, es ist nie gesperrt,
 und nichts verdeckt es. Es wirkt beim Drücken, nicht erst beim Loslassen. Bis die Maschine es ausgeführt
 hat, steht „Hält an" darauf. „Stopp" ist kein Not-Aus: Es braucht Software, Netz und LinuxCNC. Den Not-Aus
-zeigt die Oberfläche nur an, auslösen kann sie ihn nicht. Zwei Ausnahmen gibt es: Solange beim Hochladen die
-Dateiauswahl des Betriebssystems offen ist, erreicht kein Druck die Seite, auch keiner auf „Stopp". Und
-„Protokoll speichern" zeigt die Blase des Browsers für Downloads, die der nächste Druck nur schließt
-(beides für LP-15 vorgemerkt).
+zeigt die Oberfläche nur an, auslösen kann sie ihn nicht. Am Bildschirm der Maschine gibt es davon keine Ausnahme: Dateien
+öffnet und speichert dort eine eigene Liste der USB-Sticks. In einem gewöhnlichen Browser liegen seine Dateiauswahl und seine
+Blase für Downloads einen Augenblick lang darüber.
 
 **Wer nur zusieht,** im Netz also jeder, sieht statt „Stopp" den Satz, dass Anhalten nur an der Maschine geht,
 und keine Tasten der Maschine. Das gilt vom ersten Augenblick an, auch vor der Anmeldung. Die Uhr mit dem

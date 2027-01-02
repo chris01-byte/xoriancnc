@@ -12,7 +12,7 @@ Der Service startet sie im Hintergrund und läuft auch dann weiter, wenn sie feh
 | Werte blass, im Zustandsfeld „Werte nicht aktuell" | Sie sind älter als eine halbe Sekunde | warten, meist ist es gleich vorbei |
 | Keine Verbindung zur Maschine | Seit 2 s kommt nichts Neues: Netz oder Browser stocken, oder der Service ist beendet. Nur im zweiten Fall hält die Maschine von selbst an, sonst läuft ein Programm weiter. Ein gehaltener Jog endet immer | Soll sie stehen: **Not-Aus** |
 | Stopp nicht zugestellt | Der Service hat binnen 1 s nicht gesagt, dass er ihn hat. Steht die Verbindung wieder, wird er nachgeholt, höchstens 60 s nach dem Drücken | **Not-Aus** |
-| Kein Zugang | Diese Seite hat den Zugangsschlüssel nicht, etwa in einem neuen Fenster oder nach einem Neustart des Rechners. „Stopp" gibt es hier nicht | Die Seite über die [Startseite](kiosk-betrieb.md#wer-bedienen-darf) öffnen. Soll die Maschine stehen: **Not-Aus** |
+| Kein Zugang | Diese Seite hat den Zugangsschlüssel nicht, etwa in einem neuen Fenster oder nach einem Neustart des Rechners. „Stopp" gibt es hier nicht | Die Seite über die [Startseite](installation.md#wer-bedienen-darf) öffnen. Soll die Maschine stehen: **Not-Aus** |
 | Zusehen | Dieses Gerät ist im Netz. Es zeigt alles und kann nichts, auch nicht anhalten | Bedienen nur an der Maschine |
 | Stopp nicht bestätigt | Der Service hat ihn, meldet aber seit 5 s keinen Stillstand | **Not-Aus** |
 | Nach „Stopp" oder einem Dialog nimmt die Seite kurz nur an, was anhält | Absicht: Wer noch drückt, meinte, was eben noch dort war | loslassen, eine knappe Sekunde warten |
@@ -60,9 +60,9 @@ Service, das alle 2,5 s kommt. Danach beendet es ihn, und etwa 5 s später ist d
 Kürzer darf die Frist nicht sein, sonst bräche ein Rechner, der nur stockt, das Programm ab. Wo der
 Service hing, steht im Journal. Im Terminal gestartet, etwa für den Simulator, beendet ihn niemand.
 
-Dass die Achsen auch unter systemd bremsen, liegt daran, dass `xoriand.service` nur den Hauptprozess
-beendet (`KillMode=process`). Ein `systemctl kill` ohne `--kill-whom=main` tötet
-dagegen auch den Echtzeitteil. Dann bremst niemand mehr, und die Ausgänge bleiben
+Dass die Achsen auch unter systemd bremsen, liegt daran, dass `xorian-machine@.service` nur den Starter
+beendet (`KillMode=process`) und der den Maschinenprozess anhalten lässt. Ein `systemctl kill` ohne `--kill-whom=main` tötet
+dort auch den Echtzeitteil. Dann bremst niemand mehr, und die Ausgänge bleiben
 stehen, bis die Karte selbst abschaltet.
 
 Geregelt heißt: Die Maschine bekommt so lange Zeit, wie sie wirklich bremst. Eine schwere
@@ -305,9 +305,9 @@ Ursachen:
 | Die Karte antwortet, ihre Klemmen aber nicht | An den Klemmen der 7i76E fehlen die 24 V. Sonst passt die Firmware nicht |
 | Es antwortet eine …. Das Profil nennt eine andere Karte | `board` im Profil stimmt nicht |
 | In einem Terminal dieses Rechners ist noch „halrun“ offen | Dort `exit` eingeben. Beide benutzen denselben Echtzeitteil und dieselbe Karte |
-| Zeile … in /etc/xoriancnc/custom.hal stimmt nicht | Tippfehler in den [eigenen HAL-Zeilen](kiosk-betrieb.md#eigene-hal-zeilen), oder ein Pin, den es an dieser Karte nicht gibt |
+| Zeile … in /etc/xoriancnc/custom.hal stimmt nicht | Tippfehler in den [eigenen HAL-Zeilen](installation.md#eigene-hal-zeilen), oder ein Pin, den es an dieser Karte nicht gibt |
 | … hat sich beim Start beendet (Exit-Code …) | ohne einen der Sätze davor meist ein Fehler in der erzeugten HAL-Datei. Datei und Zeile stehen in der Ausgabe |
-| /etc/xoriancnc/custom.hal … | Die Datei ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](kiosk-betrieb.md#eigene-hal-zeilen) |
+| /etc/xoriancnc/custom.hal … | Die Datei ist nicht lesbar, oder andere als root können sie ändern. [So muss sie liegen](installation.md#eigene-hal-zeilen) |
 | Die Freigabekette … | Der Selbsttest ist gescheitert. Eigene HAL-Zeilen verdrahten `motion.enable`, `motion.feed-inhibit`, `motion.feed-hold` oder `motion.jog-stop` anders |
 
 Alles zu einem Start liegt in seinem Laufordner
@@ -377,7 +377,8 @@ nennt er höchstens alle zehn Sekunden, sonst füllte jemand, der rät, das ganz
 | `driver.py` | der einzige Ort, der LinuxCNC Kommandos gibt |
 | `pins.py`, `supervision.py` | HAL-Anschlüsse und Aufsicht über die LinuxCNC-Prozesse |
 | `channel.py` | Socket zwischen beiden Seiten |
-| `control.py`, `run_directory.py` | Start, Beobachtung und Ende im Service, Laufordner |
+| `starter.py`, `order.py`, `run_directory.py` | Starter: startet LinuxCNC unter dessen Konto und räumt auf, der Auftrag dazu, Laufordner |
+| `control.py` | Beobachtung und Ende im Service |
 
 Die Regeln, was wann erlaubt ist, stehen in `service/src/core/state_machine.py` und gelten
 für Service und Maschinenprozess.
@@ -388,6 +389,7 @@ für Service und Maschinenprozess.
 | `run_copy.py`, `unsafe_code.py` | Laufkopie, gesperrter G-Code |
 | `configuration.py`, `mesa_hal.py`, `mesa_cards.py` | macht aus dem Profil INI und HAL, die HAL für eine Mesa-Karte, wie der Treiber ihre Klemmen nennt |
 | `card_detection.py` | fragt eine Karte nach ihrem Namen |
+| `backup.py`, `sticks.py` | Sicherung und Zurückspielen, USB-Sticks am Rechner der Maschine |
 | `setup_commands.py` | Einschalten, Einrichtbetrieb, Parken und Probelauf der Spindel, und was davon ohne Nachweis nicht geht |
 | `commissioning/items.py`, `commissioning/watches.py` | was an dieser Maschine nachzuweisen ist, und worauf der Service dabei achtet |
 | `commissioning/record.py`, `commissioning/proof.py` | was nachgewiesen ist, für welche Werte, und was davon abhängt |
@@ -412,6 +414,7 @@ Eingang hängt), `profile_text.py` (einzelne Werte im Text ändern, Kommentare b
 | `outbox.py` | Warteschlange einer Verbindung: Nachrichten der Reihe nach, vom Status nur der neueste |
 | `message_store.py` | Meldungen mit Nummer, die letzten 50 zum Nachliefern |
 | `status_stream.py` | Verbindungen und ihre Grenzen, Kommandos, Alter der Anzeige |
+| `storage_http.py` | HTTP-Wege für Sicherung und USB-Sticks |
 | `access.py` | wer hineinkommt und als was: Namen, Herkunft, Rolle, Ausweise |
 | `access_key.py`, `network_access.py` | der Zugang am Rechner mit Schlüssel und Startseite, der im Netz mit Kennwort und Sperre |
 

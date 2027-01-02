@@ -68,8 +68,9 @@ versehentliches Antippen soll das nicht auslösen.
 
 ### Was passiert, wenn der Browser abstürzt?
 
-Ein Programm läuft weiter, ein gehaltener Jog hält an. Soll die Maschine sofort stehen: Not-Aus. Sonst das
-[Fenster wieder öffnen](stoerungen.md#das-fenster-ist-zu), es zeigt, was die Maschine gerade tut.
+Ein Programm läuft weiter, ein gehaltener Jog hält an. Soll die Maschine sofort stehen: Not-Aus. Am Rechner der
+Maschine kommt das Fenster von allein wieder, sonst [öffnet man ein neues](stoerungen.md#das-fenster-ist-zu). Es zeigt, was
+die Maschine gerade tut.
 
 ### Kann ich mitten im Programm wieder einsteigen?
 
@@ -108,9 +109,26 @@ Dezember 2026 gezeigt.
 
 ### Ich habe das Kennwort zum Zusehen vergessen.
 
-Am Rechner der Maschine das Werkzeug zum [Einrichten](../service/kiosk-betrieb.md#zusehen-im-netz) noch einmal
-ausführen und ein neues vergeben. Danach die Maschine ausschalten und den Service neu starten, vorher gilt weiter
-das alte. Die Geräte fragen dann von selbst nach dem neuen Kennwort.
+Die Maschine ausschalten, am Textbildschirm `sudo xoriancnc lan-access` eingeben und ein neues vergeben, siehe
+[Zusehen im Netz](../service/installation.md#zusehen-im-netz). Die Geräte fragen dann von selbst nach dem neuen.
+
+## Update und Sicherung
+
+### Kann ein Update die Maschine lahmlegen?
+
+Dagegen ist vorgesorgt. Die neue Version hat eine Minute Zeit, sich zu bewähren. Gelingt ihr das nicht oder fällt der Strom aus,
+läuft danach wieder die alte mit allen Daten. Auch später geht es mit einem Befehl zurück. Siehe
+[Aktualisieren](installation.md#aktualisieren).
+
+### Was ist, wenn der Rechner kaputtgeht?
+
+Auf einem neuen Rechner XorianCNC installieren und die letzte [Sicherung](installation.md#sichern) zurückspielen. Ohne eine ist
+alles neu einzurichten, deshalb gehört nach der Inbetriebnahme eine auf einen Stick.
+
+### Warum fragt nach dem Zurückspielen der Startdialog nach jedem Nullpunkt?
+
+Weil die Sicherung nicht weiß, was inzwischen auf dem Tisch liegt. Sonst führe das erste Programm an einer Stelle, an der vor
+Wochen ein anderes Teil lag.
 
 ## Programme
 

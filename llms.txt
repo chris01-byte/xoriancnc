@@ -13,6 +13,7 @@ Wichtig für Agenten: Keine echte Maschine ansteuern. „Stopp“ ist kein Not-A
 ## Benutzen
 
 - [Inbetriebnahme](docs/wiki/inbetriebnahme.md): vom leeren Rechner zum ersten Programm im Simulator, Weg zur echten Maschine
+- [Installation](docs/wiki/installation.md): den Rechner einer Maschine einrichten, aktualisieren, zurückgehen, sichern und zurückspielen
 - [Bedienung](docs/wiki/bedienung.md): Bildschirm, Anhalten, Referenzfahrt, Joggen, Programm, Werkzeugwechsel
 - [Programme](docs/wiki/programme.md): erlaubter und gesperrter G-Code, Einstellungen für CAM, Startdialog
 - [Nullpunkte und Werkzeuge](docs/wiki/nullpunkte-und-werkzeuge.md): Koordinaten, Werkzeuglängen, Z einrichten

@@ -27,7 +27,7 @@ Maschine, mit Verlauf), LP-11 (Antasten und Werkzeuglänge), LP-12 (Probelauf
 und „Sicher anfahren“) und LP-13 (Einrichtbetrieb, Inbetriebnahme mit Nachweis,
 Parken). Alles davon läuft mit LinuxCNC 2.9.4 im Simulator oder mit einer
 nachgebildeten Karte, nichts davon ist an einer Maschine geprüft. Als Nächstes kommt
-LP-14 (Editor und Expertenmodus).
+LP-15 (Installation, Update und Sicherung).
 
 Der Machine-Service `xoriand` erzeugt eine
 LinuxCNC-Simulator-Konfiguration aus `profiles/sim.toml`, liefert einen
@@ -35,7 +35,7 @@ validierten Status-Stream und nimmt über dieselbe WebSocket-Verbindung
 zustandsgeprüfte Kommandos entgegen. Er verwaltet Programme unter
 `~/.xoriancnc/programs/` und stellt serverseitig berechnete
 Vorschau-Geometrie bereit. Er liefert den Produktions-Build der UI selbst aus
-und kann mit systemd und Chromium als lokaler Kiosk betrieben werden.
+und zeigt sie am Bildschirm der Maschine in einem eigenen Fenster.
 Maschinenprofile werden als Entwürfe unter `~/.xoriancnc/profiles/` geprüft
 und erst nach einem sicheren LinuxCNC-Neustart aktiviert.
 
@@ -58,7 +58,7 @@ Trajektorienplanung, HAL, hostmot2-Treiber für Mesa) und einer historisch
 gewachsenen GUI-/Konfigurationsschicht. XorianCNC übernimmt den Kern
 unverändert und ersetzt die obere Schicht durch eine klare, moderne
 Architektur: ein Machine-Service kapselt LinuxCNC vollständig, ein
-Web-Frontend (Kiosk + Remote) spricht ausschließlich dessen API, und
+Web-Frontend (Bildschirm der Maschine + Netz) spricht ausschließlich dessen API, und
 lesbare TOML-Maschinenprofile ersetzen die INI/HAL-Handarbeit — inklusive
 geführtem Einrichtungsassistenten.
 
@@ -75,7 +75,7 @@ geführtem Einrichtungsassistenten.
 | `service/`  | Machine-Service (Python) — einziger Ort mit LinuxCNC-Bezug |
 | `ui/`       | Web-Frontend (TypeScript) — kennt nur die API |
 | `profiles/` | TOML-Maschinenprofile: `sim.toml` für den Simulator, `vorlage-mesa.toml` für eine Karte |
-| `deploy/`   | Kiosk-Setup, systemd |
+| `deploy/`   | Installation, Update, Dienste, das Fenster am Bildschirm der Maschine |
 | `tools/`    | Entwicklungsskripte |
 
 ## Stufenplan
@@ -218,6 +218,8 @@ Jeder Pull Request und jeder Stand von `main` läuft durch
 | LinuxCNC im Browser, Simulator | die wichtigsten Handgriffe an der echten Oberfläche: einschalten, Einrichtbetrieb, referenzieren, fahren, Programm mit Werkzeugwechsel, Pause, Stopp, parken, ausschalten. Dazu die Angriffe einer fremden Webseite | grün |
 | LinuxCNC im Browser, Inbetriebnahme mit Karte | eine Fräse einrichten, vom leeren Profil bis zum letzten Nachweis, an einer nachgebildeten Maschine, an der Drähte vertauscht sind und Achsen falsch laufen | grün |
 
+| Installation in einer virtuellen Maschine | ein frisches Ubuntu Server 26.04: installieren samt Echtzeitkernel, neu starten, ist „Stopp“ wirklich zu sehen, aktualisieren, kaputte Versionen, Stromausfall mitten im Update, zurückgehen, sichern und zurückspielen, USB-Stick | grün |
+
 In den LinuxCNC-Aufträgen darf kein Test fehlen oder übersprungen sein. Seit LP-3 ist
 keiner mehr bekannt rot.
 
@@ -232,8 +234,8 @@ liegt es an der Umgebung, nicht am Service.
 Dieselben Prüfungen auf dem eigenen Rechner:
 
 ```bash
-(cd service && ../.venv/bin/python -m ruff check . ../tools)
-(cd service && ../.venv/bin/python -m ruff format --check . ../tools)
+(cd service && ../.venv/bin/python -m ruff check . ../tools ../deploy)
+(cd service && ../.venv/bin/python -m ruff format --check . ../tools ../deploy)
 (cd service && ../.venv/bin/python -m pytest -m "not linuxcnc")
 (cd service && ../.venv/bin/python -m pytest -m linuxcnc)
 .venv/bin/python tools/mutation_check.py
@@ -278,7 +280,7 @@ npm run lint
 npm run format:check
 npm run build
 npm run test:faults      # eingebaute Fehler, rund 40 Minuten
-shellcheck ../deploy/*.sh
+shellcheck ../deploy/*.sh ../deploy/system/*.sh
 ```
 
 Was jsdom nicht kann, prüft Playwright im echten Browser. Es liegt in einem eigenen
@@ -294,15 +296,29 @@ XORIAN_LINK='http://127.0.0.1:8400/#key=…' npm run test:machine  # am laufende
 `test:machine` bewegt Achsen, setzt einen Nullpunkt und legt ein Werkzeug an. **Nur am
 Simulator ausführen.**
 
-## Kiosk-Betrieb
+## Am Rechner der Maschine
 
-Die Installation auf dem Maschinenrechner, sichere Updates,
-Dienstdiagnose und die zwingenden Zielsystemprüfungen stehen in
-[`docs/service/kiosk-betrieb.md`](docs/service/kiosk-betrieb.md). Der Service ist von
-sich aus nur am eigenen Rechner zu erreichen. Andere Geräte im Netz können nach einer
+Auf einem frischen Ubuntu Server 26.04:
+
+```bash
+git clone https://github.com/chris01-byte/xoriancnc.git
+```
+
+```bash
+sudo xoriancnc/deploy/install.sh
+```
+
+Danach startet XorianCNC mit dem Rechner, füllt den Bildschirm und lässt sich mit `sudo xoriancnc update`
+aktualisieren und mit `sudo xoriancnc rollback` zurücknehmen. Alles Weitere steht in der
+[Anleitung zur Installation](docs/service/installation.md), ohne Fachwörter im
+[Wiki](docs/wiki/installation.md). Solange der
+[Pull Request 13](https://github.com/chris01-byte/xoriancnc/pull/13) offen ist, gehört beim Klonen
+`--branch claude/hopeful-maxwell-tedi6s` dazu.
+
+Der Service ist von sich aus nur am eigenen Rechner zu erreichen. Andere Geräte im Netz können nach einer
 eigenen Einrichtung zusehen, mit Kennwort und verschlüsselt, aber nichts bedienen.
 
-Kiosk und Installation sind noch nicht freigegeben, den Kiosk baut LP-15 neu.
+Erprobt ist die Installation in virtuellen Maschinen, noch an keinem echten Rechner.
 
 Checklisten für Betrieb und Hardware stehen unter
 [`docs/service/`](docs/service/), die vollständige Meilenstein-Historie unter

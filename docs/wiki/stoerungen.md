@@ -33,7 +33,7 @@ XorianCNC nennt fast immer den Grund. Er steht an drei Stellen:
 | Werte sind blass | Sie sind älter als eine halbe Sekunde | Warten, meist ist es gleich vorbei |
 | **„Keine Verbindung zur Maschine“** | Seit zwei Sekunden kommt nichts Neues. Ein Programm kann weiterlaufen | Soll die Maschine stehen: Not-Aus. Sonst warten, die Seite versucht es von allein |
 | **„Stopp nicht zugestellt“**, **„Stopp nicht bestätigt“**, **„Stopp nicht ausgeführt“** | Der Stopp kam nicht an, oder niemand meldet, dass die Maschine steht | Not-Aus |
-| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen oder die Adresse in das Feld einfügen. Am Kiosk: Maschine sicher stillsetzen, Rechner neu starten |
+| **„Kein Zugang“** | Diese Seite hat den Zugangsschlüssel nicht | Seite über die [richtige Adresse](#das-fenster-ist-zu) öffnen oder die Adresse in das Feld einfügen. Am Bildschirm der Maschine: Maschine sicher stillsetzen, Rechner neu starten |
 | „Das Maschinenprofil … gilt nicht“ | Das aktive Profil passt nicht zur neuen Fassung | Unter **„Konfiguration“** eine Kopie berichtigen und aktivieren |
 | **„Die Anzeige ist ausgefallen“** | Nur der Bildschirm ist abgestürzt. Die Maschine macht weiter, was sie gerade tat, auch ein Programm | Soll sie stehen: Not-Aus. Sonst kommt die Anzeige nach wenigen Sekunden von selbst wieder. Kommt es noch einmal vor, den Text unter **„Für einen Fehlerbericht“** festhalten |
 | Nicht lesbar: … | Einzelne Angaben fehlen, die übrigen stimmen | Der Grund steht im Protokoll. „Stopp“ und Ausschalten gehen trotzdem |
@@ -47,9 +47,8 @@ Alle Anzeigen mit Einzelheiten stehen unter [Steuerung und Meldungen](../service
 
 Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehen: Not-Aus.
 
-- **Am Kiosk** öffnet sich das Fenster nach wenigen Sekunden von allein wieder. Bleibt es zu, weil mitten in
-  einem Update der Strom ausfiel, hilft
-  [Kiosk-Betrieb](../service/kiosk-betrieb.md#nach-einem-stromausfall-mitten-im-update).
+- **Am Rechner der Maschine** kommt es von allein wieder, nach einem Absturz sofort. Sagt es länger als zwei Minuten, dass die
+  Steuerung nicht zu erreichen ist, hilft [diese Tabelle](installation.md#wenn-etwas-nicht-klappt).
 - **Sonst** braucht ein neues Fenster die Adresse mit dem Zugangsschlüssel. Im Ordner `xoriancnc` ein Terminal
   öffnen und eingeben:
 
@@ -58,7 +57,7 @@ Ein laufendes Programm fährt weiter, auch ohne Fenster. Soll die Maschine stehe
 ```
 
 Die Seite zeigt dann sofort, was die Maschine gerade tut. Wie man am installierten Rechner ein zweites Fenster
-öffnet, steht unter [Kiosk-Betrieb](../service/kiosk-betrieb.md#wer-bedienen-darf).
+öffnet, steht in der [Anleitung zur Installation](../service/installation.md#wer-bedienen-darf).
 
 ## Die Steuerung startet nicht
 
@@ -111,7 +110,8 @@ Die Meldungen sagen dann „Die Festplatte ist voll.“ oder „Die Festplatte l
 
 ### Der Dienst darf seine Daten nicht lesen
 
-So ist es oft, nachdem jemand eine Sicherung als root zurückgespielt hat. Am installierten Rechner:
+So ist es oft, nachdem jemand Dateien von Hand als root dorthin kopiert hat. Mit
+[„Sicherung zurückspielen“](installation.md#zurückspielen) passiert es nicht. Am Rechner der Maschine:
 
 ```bash
 sudo chown -R xorian:xorian /var/lib/xoriancnc

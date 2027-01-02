@@ -192,8 +192,8 @@ Bisher nur im Simulator geprüft. Ohne Rohteil und mit einem kurzen, bekannten W
 3. Programm mit reduziertem Vorschub und der Hand am Not-Aus über dem Werkstück laufen
    lassen: Nullpunkt in Z um eine bekannte Höhe anheben, dann im Startdialog kontrollieren.
 4. Den Startdialog offen lassen und in einem Terminal eine Achse 1 mm verfahren, mit
-   `sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/.venv/bin/python
-   /opt/xoriancnc/tools/send_command.py jog.increment x plus 1 100`. „Programm starten" muss
+   `sudo -u xorian env HOME=/var/lib/xoriancnc /opt/xoriancnc/current/.venv/bin/python
+   /opt/xoriancnc/current/tools/send_command.py jog.increment x plus 1 100`. „Programm starten" muss
    danach ablehnen.
 5. Im Lauf das Original speichern und löschen. Die Maschine muss unverändert weiterfahren.
 6. Zwei Nullpunkte `G54` und `G55` weit auseinander setzen und in `G55` ein Programm starten.
