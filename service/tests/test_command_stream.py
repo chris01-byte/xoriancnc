@@ -95,8 +95,8 @@ def test_a_clogged_client_delays_neither_the_stop_nor_the_end(
 
             started = time.monotonic()
             closing = asyncio.create_task(server.close())
-            await asyncio.sleep(0.05)
-            assert service.closed
+            # So lange, wie der Abschied dauert (1 s), darf keine Achse weiterfahren.
+            await _until(lambda: service.closed, 0.8)
             await asyncio.wait_for(closing, 10.0)
             # systemd wartet 20 s. Ohne Grenze wären es allein im Webserver 60 s.
             assert time.monotonic() - started < 6.0
@@ -418,9 +418,8 @@ def test_a_stop_is_confirmed_before_the_axes_stand() -> None:
     asyncio.run(scenario())
 
 
-def test_not_even_stops_pile_up_without_end(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_not_even_stops_pile_up_without_end() -> None:
     """Ein klemmender Knopf schickte sonst Tausende, und jeder belegte Speicher, bis alles steht."""
-    monkeypatch.setattr("core.commands._ANSWER_TIMEOUT_SECONDS", 0.6)
     service = FakeService()
     service.control.silent = {"program.stop"}
 
@@ -428,8 +427,14 @@ def test_not_even_stops_pile_up_without_end(monkeypatch: pytest.MonkeyPatch) -> 
         async with _connected(service) as websocket:
             for number in range(300):
                 await _send(websocket, f"stop-{number}", "program.stop")
+            await _until(lambda: len(service.control.open) > 32)
             await asyncio.sleep(0.3)
-            assert 32 < service.control.names.count("program.stop") < 100
+            assert len(service.control.open) < 100
+            # SAFETY: Verloren geht keiner, die übrigen warten nur.
+            service.control.silent.clear()
+            for answer in service.control.open:
+                answer.set_result(Answer())
+            await _until(lambda: service.control.names.count("program.stop") == 300)
 
     asyncio.run(scenario())
 
@@ -512,6 +517,7 @@ def test_a_resent_stop_waits_for_the_first_one() -> None:
         async with _connected(service) as websocket:
             await _send(websocket, "a", "program.stop")
             await websocket.send(json.dumps({**again, "resent": True}))
+            await _until(lambda: bool(service.control.names))
             await asyncio.sleep(0.1)
             assert service.control.names == ["program.stop"]
             service.control.open[0].set_result(Answer())
@@ -625,8 +631,8 @@ def test_a_lost_connection_ends_its_jogs_at_once() -> None:
             async with operator(_url(server)) as websocket:
                 await _send(websocket, "jog", "jog.start", **_JOG)
                 assert (await _receive_type(websocket, "command.response"))["status"] == "accepted"
-            await asyncio.sleep(0.05)
             # Vor dem Beenden des Servers prüfen, das verdeckte sonst den Fehler.
+            await _until(lambda: len(service.control.requests) > 1)
             (_, start), (name, stop) = service.control.requests
             assert (name, stop) == ("jog.stop", {"owner": start["owner"]})
         finally:
@@ -729,7 +735,9 @@ def test_who_connects_gets_the_last_fifty_messages() -> None:
         server = await _started(service)
         try:
             service.control.events = _notes(60)
-            await asyncio.sleep(0.1)
+            await _until(lambda: not service.control.events)
+            for _ in range(100):
+                await asyncio.sleep(0)  # Je Umlauf der Schleife hält der Service eine fest.
             async with operator(_url(server)) as websocket:
                 assert (await _receive(websocket))["type"] == "status"
                 first = [await _receive_type(websocket, "event") for _ in range(50)]
@@ -880,7 +888,7 @@ def test_nobody_uses_up_all_connections_at_the_machine(monkeypatch: pytest.Monke
         async with operator(_url(server)) as websocket:
             # Von welcher Adresse des Rechners sie kommen, ist gleich.
             crowd = [_open(server, f"127.0.0.{1 + number % 3}") for number in range(20)]
-            await asyncio.sleep(0.2)
+            await _until(lambda: not any(_is_open(sock) for sock in crowd[:16]))
             # Mit der ältesten wird gerade bedient, sie bleibt.
             await _receive_type(websocket, "status")
             assert [_is_open(sock) for sock in crowd] == [False] * 16 + [True] * 4

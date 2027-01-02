@@ -46,7 +46,12 @@ class Client:
                 pass
             return websocket.close_code
 
-    async def send(self, *commands: tuple[str, dict[str, object]]) -> list[dict[str, object]]:
+    async def send(
+        self,
+        *commands: tuple[str, dict[str, object]],
+        while_open: Callable[[], Awaitable[None]] | None = None,
+    ) -> list[dict[str, object]]:
+        """Schicke sie nacheinander. ``while_open`` läuft danach, bevor die Verbindung endet."""
         responses = []
         async with self._session.ws_connect(self._url) as websocket:
             await websocket.send_str(login())
@@ -62,6 +67,8 @@ class Client:
                     if document["type"] == "command.response" and document["id"] == str(number):
                         responses.append(document)
                         break
+            if while_open is not None:
+                await while_open()
         return responses
 
     async def entries(self, query: str = "") -> list[dict[str, object]]:
@@ -176,15 +183,22 @@ def test_a_held_jog_is_logged_once(run) -> None:  # type: ignore[no-untyped-def]
 
 def test_a_moved_slider_leaves_only_its_final_value(run, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """Ein Regler schickt Dutzende Werte. Einzeln verdrängten sie alles andere."""
-    monkeypatch.setattr("api.command_log._SETTLE_SECONDS", 0.1)
+    monkeypatch.setattr("api.command_log._SETTLE_SECONDS", 0.5)
 
     async def scenario(client: Client) -> None:
+        entries: list[dict[str, object]] = []
+
+        async def until_they_rest() -> None:
+            while len(entries) < 2:
+                found = await client.entries()
+                entries[:] = [entry for entry in found if entry["kind"] == "command"]
+
         values = [("feed", 100.0), ("feed", 95.0), ("rapid", 50.0), ("feed", 80.0)]
         await client.send(
-            *(("override.set", {"target": target, "value": value}) for target, value in values)
+            *(("override.set", {"target": target, "value": value}) for target, value in values),
+            # Wer nichts liest, wird nach 8 s getrennt, und dabei kämen sie ohnehin ins Protokoll.
+            while_open=lambda: asyncio.wait_for(until_they_rest(), 5.0),
         )
-        await asyncio.sleep(0.15)
-        entries = [entry for entry in await client.entries() if entry["kind"] == "command"]
         assert sorted(entry["data"]["params"]["value"] for entry in entries) == [50.0, 80.0]
 
     run(scenario, FakeMachineControl())
