@@ -1,6 +1,6 @@
 # Abnahme F1: am Simulator sicher bedienbar
 
-Stand 01.01.2027, nach LP-12. Seit LP-8 öffnet sich die Oberfläche nur noch mit dem Zugangsschlüssel.
+Stand 02.01.2027, nach LP-13. Seit LP-8 öffnet sich die Oberfläche nur noch mit dem Zugangsschlüssel.
 
 **F1 steht noch auf „nein".** Was Abschnitt 8 des [Lösungskonzepts](loesungskonzept.md) an Arbeit
 und Prüfung verlangt, ist getan. Es fehlt nur noch der Durchgang des Betreibers, alle Punkte unten
@@ -13,8 +13,8 @@ nicht dazu, das ist F2 und F3.
 
 | Voraussetzung | Beleg |
 |---|---|
-| LP-1 bis LP-12 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
-| Alle Integrationstests grün | 746 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
+| LP-1 bis LP-13 umgesetzt | [Abschnitt 7.1](loesungskonzept.md#71-reihenfolge) |
+| Alle Integrationstests grün | 756 Tests am echten LinuxCNC 2.9.4, bei jedem Stand auch in der CI |
 | Unabhängige Nachprüfung | nach jedem Paket zwei Prüfer, für LP-6, LP-7 und LP-9 in mehreren Runden, für die Oberfläche mit einem ganzen Durchgang im Browser, bis nichts Gefährliches mehr offen war. Für LP-8 zwei Code-Prüfungen, aber kein unabhängiger Angriffstest |
 
 ## Vorbereitung
@@ -109,6 +109,22 @@ Stimmt etwas nicht, den Punkt offen lassen und unter „Diagnose" das Protokoll 
       T2 und seine Länge, 30 mm.
 - [ ] Die Steuerung ist noch an: In einem Terminal den Service mit `Strg+C` beenden und neu starten, dann einschalten und
       referenzieren. Links steht „zuletzt T2?", und die Nullpunkte und Werkzeuge sind noch da.
+
+**Einrichtbetrieb, Inbetriebnahme und Parken**
+
+- [ ] „Maschine ausschalten" und wieder einschalten, aber nicht referenzieren. Unter **Einrichten** „Einrichtbetrieb" drücken,
+      die Rückfrage lesen und einschalten. Oben links steht gelb „Einrichtbetrieb".
+- [ ] „1 mm" wählen und „X+" schnell doppelt drücken: Die Achse fährt trotzdem nur 1 mm. Eine andere Ansicht öffnen und
+      zurückkommen: Er ist wieder aus.
+- [ ] Referenzieren und mit „Was steckt?" sagen, dass nichts steckt. Unter **Konfiguration** „Inbetriebnahme" drücken, ein
+      Kürzel eintragen und „Seite beginnen". Die Seite verlangt einen Schritt mit X. **Einen Augenblick nichts tun:** Es geht
+      nicht von selbst weiter. Erst nach dem Schritt fragt sie, wohin X gefahren ist.
+- [ ] Die vier Seiten durchgehen, so weit man mag. Im Simulator fährt Z nach der Referenzfahrt nur mit „Z−", denn sie steht
+      oben. Auf der Seite „Maßstab" zeigt die gedachte Messuhr genau so viel, wie gefahren ist.
+- [ ] Unter **Einrichten** „Parken und ausschalten" drücken. Der Dialog nennt vier Schritte. Die Taste eine Sekunde halten:
+      Z fährt ganz nach oben, dann X und Y zur Seite, dann Z langsam hinunter, und erst dort geht die Maschine aus.
+- [ ] Einschalten und referenzieren. Dasselbe noch einmal, und „Stopp" drücken, während X fährt: Alles steht, und die
+      Maschine bleibt ein.
 
 **Antasten** (Ansicht „Einrichten", das gedachte Teil liegt bei X 100 bis 220 und Y 80 bis 180)
 

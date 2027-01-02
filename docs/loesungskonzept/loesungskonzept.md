@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Grundlage | Prüfbericht vom 23.12.2026 mit 65 Befunden (`audit/2026-12-23/pruefbericht.md`), Commit `0ffe556` |
-| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-12 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
+| Stand | Geschrieben am 23.12.2026 als Plan, seitdem fortgeschrieben. LP-0 bis LP-13 sind umgesetzt, siehe [Stand der Umsetzung](#71-reihenfolge) |
 | Was gilt | Für fertige Pakete die [Entscheidungen](../wiki/referenz/entscheidungen.md) (ADR), der Vertrag und die Anleitungen, auch wo sie von diesem Text abweichen. Für offene Pakete dieser Text |
 | Erprobt | 15 Prototypen am echten LinuxCNC 2.9.4 im Simulator, die Mesa-Karte als Attrappe. **Nichts wurde an Hardware geprüft.** |
 | Prototypen | liegen in `docs/loesungskonzept/prototypen/`. Sie sind keine Vorlage zum Einbauen, sondern der Nachweis, dass der Entwurf trägt |
@@ -830,7 +830,22 @@ mit LP-15 getrennte Einheiten, der Service die strengere. Erst das trennt auch d
 
 ### N. Einrichtbetrieb, Assistent, Inbetriebnahme
 
-**Behebt** B-45, B-53 · **Paket** LP-13 · **Nachweis** P10
+**Behebt** B-45, B-53 · **Paket** LP-13 · **Nachweis** P10, umgesetzt am 02.01.2027
+([ADR-0041](../adr/ADR-0041-einrichtbetrieb.md), [ADR-0042](../adr/ADR-0042-inbetriebnahme-mit-nachweis.md),
+[ADR-0043](../adr/ADR-0043-parken-und-ausschalten.md))
+
+Beim Bauen kam dazu:
+
+- **Angaben und Nachweise sind getrennt.** Den ersten Nachweis gibt es nur mit einem ganzen Profil, denn mit einem halben
+  startet die Steuerung nicht. Deshalb füllt man es zuerst am Schreibtisch aus, auf acht Seiten, und weist es danach an
+  der Maschine nach.
+- **Ein Nachweis gilt für die Werte, mit denen er entstand,** und gehört zur Maschine. Wer eine Klemme ändert, prüft nur
+  diese neu.
+- **Was falsch ist, berichtigt die Steuerung selbst:** Eine vertauschte Klemme, eine verkehrte Drehrichtung oder ein
+  falscher Maßstab wird zu einem neuen Entwurf.
+- **Eine neunte Seite** für Taster und Messtaster.
+- **Ob Z ohne Strom absinkt,** zeigt nur der Not-Aus. Nach „Maschine ausschalten“ halten manche Antriebe den Motor weiter
+  fest.
 
 **Einrichtbetrieb.** Er schließt die Lücke, dass heute die allererste Bewegung
 eine Referenzfahrt mit ungeprüfter Richtung ist.
@@ -1002,13 +1017,14 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `tool_table_checksum` | Kennung der geltenden Werkzeugtabelle | Ereignis `tool_table_changed` | LP-5 |
 | `z_lock` | Z wird gerade festgehalten, mit seiner wirklichen Lage und dem Werkzeug, mit dem das Programm rechnet | `program.dry_run` | LP-12 |
 | `program.mode` | Laufart des jetzigen oder letzten Laufs | – | LP-12 |
+| `setup`, `parking`, `commissioning` | Einrichtbetrieb mit gefahrenem Weg, Parkstelle aus dem Profil, Stand der Inbetriebnahme | – | LP-13 |
 
 **Kommandos**
 
 | Kommando | Änderung | Paket |
 |---|---|---|
 | `control.restart` | neu, startet LinuxCNC nach einem Ausfall | LP-2 |
-| `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-13, hängt an E7 |
+| `machine.park_and_disable` | neu, fährt Z auf die Parkposition und schaltet dann ab | LP-13 |
 | `axis.leave_limit` | neu, fährt eine Achse langsam von ihrem Endschalter weg | LP-9 |
 | `program.check` | neu, liefert Prüfergebnis und `check_id`, seit LP-12 für die Laufart `mode` | LP-4, LP-12 |
 | `program.start` | verlangt `check_id` und `mode` (`normal`, `z_locked` oder `safe_approach`) statt `dry_run` | LP-4, LP-12 |
@@ -1020,6 +1036,7 @@ deshalb ersetzt, nicht mitgeschleppt. Die Nachrichtenversion steigt auf 2.
 | `tool.table.update` | nennt in `based_on`, von welcher Tabelle es ausgeht | LP-10 |
 | `probe.edge`, `probe.surface`, `probe.corner_outside`, `probe.corner_inside`, `probe.bore`, `probe.tool_length`, `probe.calibrate_length`, `probe.calibrate_tip`, `probe.calibrate_toolsetter`, `probe.apply` | neu geschnitten | LP-11 |
 | `setup.enter`, `setup.step`, `setup.leave` | neu | LP-13 |
+| `commissioning.get`, `commissioning.begin`, `commissioning.answer`, `commissioning.skip`, `commissioning.discard`, `commissioning.end`, `spindle.try` | neu, die Inbetriebnahme | LP-13 |
 
 **Ablehnungsgründe** sind eine geschlossene Liste im Vertrag. Neu: `not_available`,
 `control_failed`, `stale_check`, `out_of_travel`, `wrong_tool`, `rotated_wcs`.
@@ -1554,11 +1571,11 @@ Hinweise aus LP-9 für die nächsten Pakete:
   anderer Name.
 - LP-11: Das Profil nimmt noch jeden Vorschub fürs Antasten an, auch 100000 mm/min. Was ein Taster verträgt, folgt aus
   dem Bremsweg nach der Berührung und daraus, wie weit er nachgibt. Das zweite fehlt im Profil.
-- LP-13: Der Assistent kennt nur Name, Karte und Adresse. Klemmen, Kontakte und Zeiten trägt man bisher in den Text ein,
-  und die Vorlage dafür liegt nur im Repository. Jeder Fehler nennt schon Stelle, Erwartung und Fund.
-- LP-13: „Parken und ausschalten“ fehlt noch. Es hängt an E7.
-- LP-13: Schaltet ein Referenzschalter, ohne dass etwas fährt, merkt das weiter nur die offene Rückfrage auf einem
-  einzelnen Gerät (Hinweis aus LP-7). Die Probe jedes Schalters im Assistenten ist der richtige Ort dafür.
+- LP-13 (erledigt): Der Assistent kannte nur Name, Karte und Adresse. Klemmen, Kontakte und Zeiten trug man in den Text
+  ein, und die Vorlage dafür lag nur im Repository.
+- LP-13 (erledigt): „Parken und ausschalten“.
+- LP-13 (erledigt): Schaltet ein Referenzschalter, ohne dass etwas fährt, merkte das nur die offene Rückfrage auf einem
+  einzelnen Gerät (Hinweis aus LP-7). Jetzt betätigt jemand in der Inbetriebnahme jeden Schalter und zieht jeden Draht.
 - LP-15: Die Karte braucht einen eigenen Netzwerkanschluss mit fester Adresse. Einrichten muss ihn noch jemand von Hand.
 - LP-17: Portalfräsen mit zwei Motoren an einer Achse sind häufig und gehen noch nicht. Bisher ist im Code jedes Gelenk
   genau eine Achse.
@@ -1582,7 +1599,7 @@ Hinweise aus LP-10 für die nächsten Pakete:
   Nullen meist negativ.
 - LP-16: Welches Nullpunktsystem frei ist und welches Programm zuletzt wo gefräst hat, steht im Statusfeld `origins`.
   Ein Auftrag soll es nennen, statt immer G54 zu nehmen.
-- LP-13 oder LP-14: Der Startdialog fragt nach einem höheren Teil auch dann noch einmal, wenn es längst abgespannt ist.
+- LP-14: Der Startdialog fragt nach einem höheren Teil auch dann noch einmal, wenn es längst abgespannt ist.
   Ein Knopf „Tisch ist leer“ nähme ihm diese Fragen auf einmal ab. Er darf nur das Gedächtnis der Teile leeren und nie
   behaupten, dort sei Luft.
 - LP-17: Ein zweiter Motor an einer Achse gehört zu dem, wovon Maschinenkoordinaten abhängen
@@ -1590,19 +1607,21 @@ Hinweise aus LP-10 für die nächsten Pakete:
 
 Hinweise aus LP-11 für die nächsten Pakete:
 
-- LP-13: Eine Seite für Taster und Messtaster gehört in den Assistenten. Den Fingertest gibt es schon (`probing.probe.proven`),
-  und die Stelle des Messtasters kann er aus dem Istwert übernehmen.
-- LP-13: Wie weit eine Achse nach einer Berührung wirklich noch fährt, misst man an der Maschine. Ist es mehr als gerechnet,
-  stimmt die Beschleunigung im Profil nicht. Das wäre eine Prüfung, die der Assistent selbst machen kann.
+- LP-13 (erledigt): Eine Seite für Taster und Messtaster, und die Stelle des Messtasters kommt auf Knopfdruck aus dem
+  Istwert.
+- Offen: Wie weit eine Achse nach einer Berührung wirklich noch fährt, misst man an der Maschine. Ist es mehr als gerechnet,
+  stimmt die Beschleunigung im Profil nicht. Das steht in der Checkliste. Die Inbetriebnahme könnte es selbst messen,
+  sinnvoll ist das erst mit Zahlen einer echten Maschine (nach F3).
 - Eine Länge gleich nach dem Werkzeugwechsel zu messen, mitten im Programm, gibt es nicht. Sie bräuchte einen eigenen Ablauf
   im Wechsel, und die Startprüfung kennt die Länge dann erst im Lauf.
 - LinuxCNC lädt keinen Baustein zweimal. `timedelay` gehört jetzt der Steuerung und fehlt eigenen HAL-Zeilen.
 
 Hinweise aus LP-12 für die nächsten Pakete:
 
-- LP-13: Die Checkliste beginnt den Probelauf mit einer Messuhr an der Z-Achse
+- Offen: Die Checkliste beginnt den Probelauf mit einer Messuhr an der Z-Achse
   ([Abschnitt „Probelauf und ‚Sicher anfahren‘“](../service/hardware-inbetriebnahme.md#probelauf-und-sicher-anfahren)). Eine
-  Seite des Assistenten kann denselben Versuch führen: Ob Z steht, liest er aus der Sperre, nur die Messuhr nicht.
+  Seite der Inbetriebnahme könnte denselben Versuch führen. Das ist erst sinnvoll, wenn er an einer echten Maschine einmal
+  von Hand gelungen ist.
 - LP-14: Wo ein Programm zum ersten Mal schneidet, kennt die Vorschau jetzt (`first_cut`). Der Editor könnte die Stelle zeigen.
 - LP-16: Ein Auftrag soll die Laufart vorschlagen, aber nie wählen. „Sicher anfahren“ ist der richtige Vorschlag, sobald
   mehrere Teile aufgespannt sind.
@@ -1612,6 +1631,20 @@ Hinweise aus LP-12 für die nächsten Pakete:
   die Sperre, und die Anzeige der wirklichen Lage liest ihn.
 - LinuxCNC lädt keinen Baustein zweimal. `mux4`, `sum2` und `wcomp` gehören jetzt der Steuerung und fehlen eigenen
   HAL-Zeilen.
+
+Hinweise aus LP-13 für die nächsten Pakete:
+
+- **Wer im Profil etwas ergänzt,** trägt es an drei Stellen ein: im Schema, auf einer der Seiten unter
+  `ui/src/features/profile/` und, wenn sich an der Maschine zeigen muss, ob es stimmt, in `core/commissioning/items.py`. Dort
+  steht auch, von welchen Werten ein Nachweis abhängt.
+- **Ein Test kann jetzt eine ganze Fräse bedienen,** mit Händen an Schaltern und Drähten (`service/tests/hal/card_mill.py`).
+  Er fand sieben Mängel, die kein anderer Test bemerkt hatte. Neue Abläufe an der Maschine gehören dort hinein.
+- LP-14: Den Text eines Profils ändert seit LP-13 der Service, und Kommentare bleiben stehen (`config/profile_text.py`).
+  Der Expertenmodus speichert ihn schon unverändert. Es fehlt, dass zwei Fenster mit demselben Entwurf sich nicht
+  überschreiben.
+- LP-15: Nachweise liegen mit den übrigen Notizen unter `machines/`. Wer das sichert, sichert sie mit.
+- LP-17: Der Einrichtbetrieb fährt genau ein Gelenk. Hat eine Achse zwei Motoren, muss er beide zugleich bewegen, und Drehrichtung
+  und Maßstab sind je Motor nachzuweisen, **bevor** das Portal fest verschraubt ist.
 
 Abweichungen von diesem Konzept: Die Vorschau teilt mit der laufenden Steuerung nichts, auch
 keine Werkzeugdaten, und geht deshalb auch ohne sie. Die Verfahrgrenzen in LinuxCNC haben
@@ -1808,7 +1841,7 @@ Z bewegt sich in allen neun Fällen um weniger als 0,001 mm.
 **LP-13 Einrichtbetrieb und Assistent**
 
 1. Kommandos `setup.*`, eigene Seite, Anzeige.
-2. Acht Assistentenseiten nach Abschnitt 5 N mit Protokoll.
+2. Assistentenseiten nach Abschnitt 5 N mit Protokoll, umgesetzt als neun.
 3. `docs/service/hardware-inbetriebnahme.md` neu schreiben.
 
 *Dateien:* `core/machine/`, `ui/src/views/setup-view.tsx`,
@@ -1903,10 +1936,16 @@ anhalten, bevor sie weiter abweicht, als das Profil erlaubt.
 
 **F1** nimmt der Betreiber ab, siehe [Abnahme F1](abnahme-f1.md).
 
-**F2 nach LP-9: noch nicht.** Der Umfang ist da, und P13 besteht mit einer nachgebildeten Karte. Es fehlt der Durchgang
-an einer echten, für jeden Kartentyp einzeln. Die Seiten 1 bis 3 des Assistenten kommen erst mit LP-13, bis dahin führt
-die [Checkliste zur Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md) durch dieselben Schritte. Die
-Motoren bleiben dabei stromlos.
+**F2: noch nicht, aber die Software ist so weit.** P13 besteht mit einer nachgebildeten Karte, und seit LP-13 führen die
+Seiten 1 bis 3 der Inbetriebnahme durch den Versuch. Es fehlt der Durchgang an einer echten Karte, für jeden Kartentyp
+einzeln, nach dem ersten Abschnitt der
+[Checkliste](../service/hardware-inbetriebnahme.md#karte-und-verdrahtung-motoren-stromlos-f2). Die Motoren bleiben dabei
+stromlos.
+
+**F3 nach LP-13: noch nicht, aber auch dafür ist die Software so weit.** Einrichtbetrieb, Nachweise, Referenzfahrt,
+Nullpunkte, Antasten und Probelauf sind da und am echten LinuxCNC mit nachgebildeter Karte geprüft. Davor muss F2
+bestanden und Z gegen Absinken gesichert sein (E7), und zwar mechanisch: „Parken und ausschalten“ hilft bei Not-Aus und
+Stromausfall nicht.
 
 Eine Freigabe ersetzt keine Sicherheitsabnahme. Ob die Maschine sicher ist,
 entscheidet eine qualifizierte Person an der Hardware.
