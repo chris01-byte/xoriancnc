@@ -244,7 +244,11 @@ Drehzahl, rechnet sie so lange damit, wie die Spindel laut Profil zum Hochlaufen
 
 ## In das Profil eintragen
 
-Taster und Messtaster stehen im [Maschinenprofil](maschinenprofil.md) in zwei eigenen Abschnitten. Jedes Feld erklärt die
+Am einfachsten geht es unter **„Konfiguration“** auf **„Angaben“**, Seite **„Taster“**. Zu jedem Feld steht dort, was es
+bedeutet. Hängen sie an einer Karte, zeigt danach die letzte Seite der
+[Inbetriebnahme](neue-maschine.md#teil-2-die-inbetriebnahme), ob beide sich an der richtigen Klemme melden.
+
+Im [Maschinenprofil](maschinenprofil.md) sind es zwei eigene Abschnitte. Jedes Feld erklärt die
 [Nachschlageseite](referenz/maschinenprofil.md#probe). Ein Beispiel für eine Mesa-Karte:
 
 ```toml
@@ -275,7 +279,8 @@ retract_distance_mm = 2.0
 - **Ist der Vorschub der ersten Suche zu schnell,** lehnt die Prüfung ihn ab und nennt den größten, der geht. Er folgt aus
   der Beschleunigung der langsamsten Achse und daraus, wie weit der Taster nachgibt. Für den Messtaster zählt dasselbe,
   denn das letzte Stück zu ihm hin suchen auch X und Y.
-- **Wo der Messtaster steht:** Mit einem spitzen Werkzeug über seine Mitte fahren und X und Y bei **„Maschine“** ablesen.
+- **Wo der Messtaster steht:** Mit einem spitzen Werkzeug über seine Mitte fahren und auf der Seite **„Taster“** auf
+  **„Jetzige Stelle übernehmen“** drücken. Dafür müssen alle Achsen referenziert sein.
 - **Eine Tastplatte** für den Fräser trägt man als Messtaster ein. Das geht nur, wenn sie fest an einer Stelle liegt.
 
 Steht in einem alten Profil noch `tip_diameter_mm`, nennt die Prüfung, was sich geändert hat. Beim Simulator stellt die

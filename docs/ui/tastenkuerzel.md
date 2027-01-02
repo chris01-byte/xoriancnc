@@ -42,6 +42,8 @@ noch eine Taste hält, hält die Achse durch Loslassen an.
 
 Hat der Totmann die Achse angehalten, fährt sie erst nach einem neuen Druck.
 
+Im Einrichtbetrieb bewirken sie nichts. Dort fährt nur, wer auf die Taste am Bildschirm drückt.
+
 ## Werkzeugwechsel und Fortsetzen
 
 „T… ist eingesetzt" und „Fortsetzen" gelten erst, wenn Finger oder Maus sie eine Sekunde halten. Danach laufen

@@ -87,7 +87,7 @@ Alles liegt unter `~/.xoriancnc/`, beim installierten Dienst unter `/var/lib/xor
 |---|---|
 | `programs/` | hochgeladene Programme |
 | `profiles/` | eigene Maschinenprofile und Entwürfe |
-| `machines/<Maschine>/` | was an einer Maschine eingerichtet ist: Nullpunkte (`xoriancnc.var`), ihr Verlauf (`xoriancnc.history`), welche davon der Bediener kennt (`xoriancnc.known`), Werkzeuge (`xoriancnc.tools.json`) und Notizen des Service (`xoriancnc.notes`). Der Ordner heißt nach ihrem Namen im Profil |
+| `machines/<Maschine>/` | was an einer Maschine eingerichtet ist: Nullpunkte (`xoriancnc.var`), ihr Verlauf (`xoriancnc.history`), welche davon der Bediener kennt (`xoriancnc.known`), Werkzeuge (`xoriancnc.tools.json`) und Notizen des Service (`xoriancnc.notes`), darin auch die Nachweise der Inbetriebnahme. Der Ordner heißt nach ihrem Namen im Profil |
 | `runtime/<Profil>/run/` | je Start ein Ordner mit den erzeugten LinuxCNC-Dateien und ihrer Ausgabe. Nichts davon muss man sichern |
 | `log/` | Protokoll, eine Datei je Monat |
 | `access/` | Zugangsschlüssel und Startseite |
@@ -106,12 +106,13 @@ HAL-Zeilen.
 | `docs/api/` | der Vertrag zwischen Service und Oberfläche, als JSON-Schema |
 | `service/src/core/state_machine.py` | was wann erlaubt ist |
 | `service/src/core/machine/` | Maschinenprozess, Freigabekette, Stopp-Leiter |
+| `service/src/core/commissioning/` | Inbetriebnahme: was an dieser Maschine nachzuweisen ist und was als Nachweis zählt |
 | `service/src/core/preview/` | Vorschau |
-| `service/src/config/` | was ein Maschinenprofil enthalten darf, welche Karten es gibt |
+| `service/src/config/` | was ein Maschinenprofil enthalten darf, welche Karten es gibt, einzelne Werte darin ändern |
 | `service/src/core/configuration.py`, `mesa_hal.py` | macht aus dem Profil die Dateien für LinuxCNC |
 | `service/src/api/` | WebSocket, HTTP, Zugang |
 | `ui/src/state/` | Verbindung und Zustand der Oberfläche |
-| `ui/src/views/` | die sechs Ansichten |
+| `ui/src/views/`, `ui/src/features/` | die sechs Ansichten und ihre größeren Teile |
 | `ui/src/i18n/de.ts` | alle Texte der Oberfläche |
 | `service/tests/`, `ui/tests/`, `ui/browser-tests/` | Tests |
 | `deploy/` | Installation, Dienst, Kiosk |

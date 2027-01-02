@@ -19,7 +19,8 @@ Wichtig für Agenten: Keine echte Maschine ansteuern. „Stopp“ ist kein Not-A
 - [Antasten](docs/wiki/antasten.md): Taster und Messtaster, Abläufe, Kalibrieren, das gedachte Teil im Simulator
 - [Störungen](docs/wiki/stoerungen.md): Anzeige, Ursache, Abhilfe
 - [Sicherheit](docs/wiki/sicherheit.md): Schutzfunktionen, Ausfälle, Zugang, bekannte Grenzen
-- [Maschinenprofil](docs/wiki/maschinenprofil.md): eine Maschine beschreiben
+- [Eine Maschine einrichten](docs/wiki/neue-maschine.md): vom leeren Profil bis zur ersten Referenzfahrt, jede Seite der Inbetriebnahme, was ohne Nachweis gesperrt ist
+- [Maschinenprofil](docs/wiki/maschinenprofil.md): was die Angaben bedeuten, Karten, Fehler und Warnungen
 - [Häufige Fragen](docs/wiki/haeufige-fragen.md): kurze Antworten
 
 ## Nachschlagen (aus Vertrag und Quelltext erzeugt)

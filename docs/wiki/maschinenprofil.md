@@ -9,11 +9,16 @@ XorianCNC baut daraus die Einstellungen für LinuxCNC. Von Hand schreibt sie nie
 > Mit einer echten Mesa-Karte lief noch nichts davon. Geprüft ist es mit dem echten LinuxCNC und seinem echten
 > Kartentreiber, die Karte dahinter ist nachgebildet. Bis zur [Freigabestufe F2](inbetriebnahme.md#der-weg-zur-echten-maschine) keine Motoren anschließen.
 
+Diese Seite erklärt, was darin steht. Wie man eine neue Maschine damit in Gang bringt, Schritt für Schritt, steht unter
+[Eine Maschine einrichten](neue-maschine.md).
+
 - [Aufbau](#aufbau)
 - [Welche Karten gehen](#welche-karten-gehen)
 - [Ein Profil anlegen](#ein-profil-anlegen)
 - [Welche Angaben man braucht](#welche-angaben-man-braucht)
+- [Die Spindel](#die-spindel)
 - [Öffner oder Schließer](#öffner-oder-schließer)
+- [Wenn Z ohne Strom absinkt](#wenn-z-ohne-strom-absinkt)
 - [Fehler und Warnungen](#fehler-und-warnungen)
 - [Was es noch nicht gibt](#was-es-noch-nicht-gibt)
 - [Alte Profile](#alte-profile)
@@ -21,8 +26,8 @@ XorianCNC baut daraus die Einstellungen für LinuxCNC. Von Hand schreibt sie nie
 
 ## Aufbau
 
-Ein Profil ist eine Textdatei im Format TOML. Es nennt jeden Anschluss so, wie er auf der Karte steht. Dieser
-Ausschnitt beschreibt eine Achse:
+Ein Profil ist eine Textdatei im Format TOML. Meist sieht man sie nie, denn **„Angaben“** füllt sie aus. Es nennt jeden
+Anschluss so, wie er auf der Karte steht. Dieser Ausschnitt beschreibt eine Achse:
 
 ```toml
 [axes.x]
@@ -66,6 +71,7 @@ home = { input = 3, contact = "normally_closed" }
 | `[safety.estop_feedback]` | Rückmeldung der Not-Aus-Kette | bei einer Mesa-Karte |
 | `[probe]` | der Taster, der wie ein Werkzeug in der Spindel steckt. [So trägt man ihn ein](antasten.md#in-das-profil-eintragen) | nein |
 | `[toolsetter]` | der Messtaster, ein fester Schalter auf dem Tisch für Werkzeuglängen | nein |
+| `[parking]` | die Stelle, an die Z vor dem Ausschalten fährt, [wenn sie sonst absinkt](#wenn-z-ohne-strom-absinkt) | nein |
 
 **Jedes Feld mit Grenzen und Bedeutung** nennt die [Nachschlageseite](referenz/maschinenprofil.md).
 
@@ -90,34 +96,35 @@ an ihren Klemmen, bevor die Steuerung startet. **Weder diese 24 V noch der Strom
 nimmt nur den Antrieben und der Spindel die Leistung. Sonst fällt mit jedem Not-Aus die Karte aus, und die Steuerung
 muss neu starten.
 
-**Antwortet die Karte?** Im Assistenten fragt **„Steuerung erkennen“** die Karte nach ihrem Namen und sagt, ob sie zum
-Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nicht.
+**Antwortet die Karte?** Unter **„Angaben“** auf der Seite **„Maschine“** fragt **„Karte suchen“** die Karte nach ihrem
+Namen und sagt, ob sie zum Profil passt. Läuft die Steuerung schon mit einer Karte, fragt der Service nicht.
 
 ## Ein Profil anlegen
 
-1. Maschine ausschalten, denn nur dann lässt sich ein Profil aktivieren. Dann die Ansicht **„Konfiguration“** öffnen und
-   die Rückfrage bestätigen.
-2. **„Entwurf aus Profil erstellen“** kopiert ein Profil. Eines, das gilt oder schon einmal galt, lässt sich selbst nicht
-   ändern.
-3. **Für eine Mesa-Karte** im **„Expertenmodus“** den ganzen Text durch den Inhalt von
-   [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml) ersetzen und jede Zeile mit `TODO` ausfüllen. Der
-   **„Assistent“** kennt bisher nur Name, Art der Steuerung, Karte und Adresse. Sind sie anders geschrieben als in der
-   Vorlage, sagt er das, statt zu raten.
-4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt. Bis dahin steht der Text nur auf der Seite: Einen Wechsel
-   der Ansicht übersteht er, ein neues Laden der Seite nicht.
-5. **„Prüfen“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert. Nach jeder Korrektur noch
-   einmal prüfen: Manche zeigen sich erst, wenn andere behoben sind.
-6. Ist kein Fehler mehr da, nennt es die **Warnungen**. Jede lesen und einzeln abhaken.
-7. **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird, und es wird genau der Text, der dabei im
-   Editor steht. Die Steuerung startet neu. Scheitert das, startet das vorige Profil wieder. Welches gilt, steht neben
-   der Taste, und auch, ob es dieselben Werte hat wie das im Editor. Ging es nicht, sagt es die Meldungszeile oben.
+1. Die Ansicht **„Konfiguration“** öffnen und die Rückfrage bestätigen. Die Tasten rechts führen durch ihre Seiten.
+2. Für eine neue Maschine **„Neues Profil anlegen“** drücken. **„Entwurf aus Profil erstellen“** kopiert ein Profil, das
+   es schon gibt. Eines, das gilt oder schon einmal galt, lässt sich selbst nicht ändern.
+3. **„Angaben“** ausfüllen, acht Seiten. Ein Strich über jedem Reiter zeigt, ob sie vollständig ist, und unter den Feldern
+   steht, was das angetippte bedeutet. Erraten wird nichts: Was noch niemand eingetragen hat, bleibt leer.
+4. **„Entwurf speichern“** geht auch, wenn noch etwas fehlt. Bis dahin steht alles nur auf der Seite: Einen Wechsel
+   der Ansicht übersteht es, ein neues Laden der Seite nicht.
+5. **„Prüfen und aktivieren“** nennt die Fehler, jeden mit Stelle, erwartetem und gefundenem Wert, und danach die
+   **Warnungen**. Jede lesen und einzeln abhaken. Welche für das geltende Profil schon bestätigt sind, steht zusammengefasst
+   darunter.
+6. Die Maschine ausschalten und **„Profil „…“ aktivieren“** drücken. Auf der Taste steht, welches aktiv wird. Die
+   Steuerung startet neu. Scheitert das, startet das vorige Profil wieder. Welches gilt, steht neben der Taste, und auch,
+   ob es dieselben Werte hat wie dieses. Ging es nicht, sagt es die Meldungszeile oben.
 
-**Danach an der Maschine prüfen:** **„Funktionstests“** beim aktiven Profil bietet den Richtungstest der X-Achse an und
-zeigt dahinter, welcher Endschalter gerade ausgelöst ist. Beides gibt es nur, solange im Editor genau das steht, womit
-die Maschine läuft. Wer den Text ändert oder die Steuerung neu startet, muss auch die Haken neu setzen.
+**Wer lieber Text schreibt,** nimmt den **„Expertenmodus“**. Dort steht dasselbe Profil im Wortlaut, und man kann
+jederzeit hin und her wechseln. Kommentare bleiben stehen. Nur dort geht, was die Seiten nicht kennen, etwa
+`[spindle.modbus]`. Als Anfang dient [`vorlage-mesa.toml`](../../profiles/vorlage-mesa.toml).
 
-**Zurück zu einem früheren Profil:** Maschine ausschalten, dann unter **„Konfiguration“** in der Liste bei ihm
-**„Wieder verwenden“** drücken, danach **„Prüfen“** und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
+**Danach an der Maschine nachweisen, dass es stimmt:** An einer Karte lässt sich die Maschine vorher nicht einschalten.
+Dafür gibt es die Seite **„Inbetriebnahme“**, siehe
+[Eine Maschine einrichten](neue-maschine.md#teil-2-die-inbetriebnahme).
+
+**Zurück zu einem früheren Profil:** unter **„Profile“** in der Liste bei ihm **„Wieder verwenden“** drücken, danach
+**„Prüfen und aktivieren“**, Maschine ausschalten und **„Profil „…“ aktivieren“**. Es ist noch genau so, wie es zuletzt
 lief.
 
 **Werkzeuge und Nullpunkte bleiben,** solange der Maschinenname derselbe ist
@@ -160,6 +167,9 @@ lief.
 | Eingänge und Ausgänge | Handbuch der Karte und eigener Schaltplan |
 | Drehzahlen der Spindel, Hochlaufzeit `spinup_s` | Datenblatt, die Zeit vom Stillstand bis zur größten Drehzahl gemessen. Lieber etwas zu lang: So lange wartet der Vorschub |
 
+**Drehrichtung, Maßstab und Klemmen muss man nicht auf Anhieb treffen.** Die
+[Inbetriebnahme](neue-maschine.md#teil-2-die-inbetriebnahme) findet jeden Fehler darin und berichtigt ihn.
+
 ## Die Spindel
 
 | `output` | Wofür | Was dazugehört |
@@ -193,6 +203,28 @@ Jeder Eingang braucht die Art seines Kontakts:
 Für alles, was schützt, gehören Öffner an die Maschine. Bei der Rückmeldung des Not-Aus ist ein Schließer ein
 Fehler, bei Endschaltern und Störungsmeldungen eine Warnung.
 
+## Wenn Z ohne Strom absinkt
+
+Ein Schrittmotor hält nur, solange er Strom hat. Eine schwere Z-Achse ohne Bremse und ohne Gewichtsausgleich sinkt danach
+ab, und das Werkzeug trifft, was darunter liegt. Ob das bei dieser Maschine so ist, misst die Inbetriebnahme, und das
+Ergebnis steht danach als `holds_without_power` im Profil.
+
+- `true`: Sie bleibt stehen. Dann ist alles gut.
+- `false`: Sie sinkt ab. **Sicher davor schützt nur die Mechanik,** also eine Bremse oder ein Gewichtsausgleich. Die Software
+  kann aber vor dem Ausschalten dorthin fahren, wo es nichts ausmacht.
+- Nichts eingetragen: Niemand weiß es.
+
+Dafür trägt man unter **„Extras“** eine **„Parkstelle“** ein. In der Ansicht **„Einrichten“** gibt es dann die Taste
+[**„Parken und ausschalten“**](bedienung.md#parken-und-ausschalten).
+
+| Angabe | Bedeutung |
+|---|---|
+| `x_mm`, `y_mm` | Stelle auf dem Tisch, in Maschinenkoordinaten. Fehlen beide, bleiben X und Y, wo sie sind |
+| `z_mm` | so tief fährt Z dort, gemessen mit leerer Spindel. Am besten liegt ihre Nase dann fast auf, zum Beispiel auf einem Klotz Holz |
+| `max_tool_mm` | so lang darf ein Werkzeug dabei sein, ohne unten anzustoßen. 0 heißt: nur mit leerer Spindel |
+
+**Bei Not-Aus, Stromausfall und jeder Störung hilft das nicht.** Da bleibt Z, wo es ist, und sinkt von dort ab.
+
 ## Fehler und Warnungen
 
 **Ein Fehler sperrt die Aktivierung.** Einige Beispiele:
@@ -213,7 +245,8 @@ Fehler, bei Endschaltern und Störungsmeldungen eine Warnung.
 | mehrere Schalter an einem Eingang | Die Steuerung weiß nicht, welcher ausgelöst hat. Ist ein Referenzschalter dabei, schützt dort während seiner Referenzfahrt kein Endschalter |
 | Referenz von Hand | Steht die Achse nicht genau an ihrer Marke, stimmen Verfahrweg und Nullpunkte nicht |
 | Z referenziert nicht zuerst oder nicht nach oben | Ein Werkzeug über dem Teil trifft es, wenn X und Y fahren |
-| Freigabe für den Antrieb der Z-Achse | Bei „Maschine aus“ wird ihr Motor stromlos, und sie sinkt vielleicht ab |
+| Freigabe für den Antrieb der Z-Achse | Bei „Maschine aus“ wird ihr Motor stromlos, und sie [sinkt vielleicht ab](#wenn-z-ohne-strom-absinkt). Hat jemand gemessen, dass sie stehen bleibt, entfällt die Warnung |
+| Z sinkt ohne Strom ab | Auch bei Not-Aus und nach jedem Ausfall trifft das Werkzeug, was darunter liegt |
 | die Spindel meldet weder Drehzahl noch Störung | Der Vorschub beginnt nach der gerechneten Zeit, auch wenn sie steht |
 | die Spindel meldet keine Störung | Bleibt sie im Schnitt stehen, fahren die Achsen weiter, und das Werkzeug bricht |
 | eine Achse fährt hinter ihrem Referenzschalter noch mehr als 1 mm weiter | Ist dort weniger Platz, trifft sie den Endschalter oder den Anschlag |

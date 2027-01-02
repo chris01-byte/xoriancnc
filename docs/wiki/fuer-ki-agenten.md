@@ -79,6 +79,7 @@ Prüfe Aussagen über Verhalten am Code oder am Simulator, nicht an ihnen.
 | Was bedeutet ein Statusfeld? | [Statusfelder](referenz/status.md), Quelle `docs/api/status.schema.json` |
 | Was heißt ein Ablehnungsgrund? | [Ablehnungen und Meldungen](referenz/ablehnungen-und-meldungen.md) |
 | Welche Felder hat ein Profil? | [Maschinenprofil](referenz/maschinenprofil.md), Quelle `docs/api/profile.schema.json` |
+| Was ist an einer neuen Maschine nachzuweisen, und was ist davor gesperrt? | [Eine Maschine einrichten](neue-maschine.md), Quelle `service/src/core/commissioning/` |
 | Wie heißt der Knopf genau? | `ui/src/i18n/de.ts` |
 | Welcher Begriff ist richtig? | [Glossar](../glossar.md) |
 | Warum ist es so gebaut? | [Entscheidungen](referenz/entscheidungen.md) |
@@ -150,6 +151,8 @@ weißt.
 | Nach dem Antasten stimmt der Nullpunkt | Messen ändert nichts. Erst `probe.apply` setzt ihn, im genannten Koordinatensystem |
 | Nach `tool.table.update` rechnet LinuxCNC noch mit der alten Länge | Steckt das Werkzeug, gilt eine längere sofort. Eine kürzere wartet auf `tool.set_in_spindle`, wenn Z mit der alten genullt ist oder niemand weiß, womit. Eine Warnung sagt es. Passt danach beides nicht zusammen, steht es in `position.z_doubt` |
 | LinuxCNC hält an, solange der Taster etwas berührt | Es hält nur dort an, wo eine Berührung **beginnt**. Steht in `probing.touching` etwas, startet kein Programm, und getippte Fahrten sind abgelehnt, außer `G53 G0 Z0` |
+| Ein gültiges Profil passt zur Maschine | Gültig heißt: in sich stimmig. Ob die Klemmen stimmen, zeigt erst die Inbetriebnahme, Statusfeld `commissioning` |
+| `commissioning.answer` genügt als Nachweis | Der Service nimmt eine Antwort nur, wenn er davor das Signal oder die Fahrt selbst gesehen hat |
 | `mode` sagt, was die Maschine tut | Das sagt `activity`. `mode` ist nur die Betriebsart von LinuxCNC |
 | Eine Lücke in `docs/adr/` ist ein Versehen | Die Nummer 0033 ist für ein geplantes Paket vergeben |
 

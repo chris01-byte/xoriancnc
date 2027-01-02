@@ -10,8 +10,10 @@ Diese Seite erklärt die Arbeit am Bildschirm. Wie XorianCNC zum ersten Mal star
 - [Ein Arbeitstag](#ein-arbeitstag)
 - [Einschalten und referenzieren](#einschalten-und-referenzieren)
 - [Von Hand fahren](#von-hand-fahren)
+- [Einrichtbetrieb](#einrichtbetrieb)
 - [Ein Programm fahren](#ein-programm-fahren)
 - [Werkzeug wechseln](#werkzeug-wechseln)
+- [Parken und ausschalten](#parken-und-ausschalten)
 - [Meldungen](#meldungen)
 - [Tasten](#tasten)
 - [Zusehen](#zusehen)
@@ -37,11 +39,12 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | Anzeige | Bedeutung | Was zu tun ist |
 |---|---|---|
 | **„Not-Aus“** | Der Not-Aus ist gedrückt oder noch nicht zurückgesetzt | Entriegeln, dann einschalten |
-| **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“** |
+| **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“**. Steht darunter **„Zuerst die Inbetriebnahme“**, fehlt noch [ein Nachweis](neue-maschine.md#was-ohne-nachweis-nicht-geht) |
 | **„Nicht referenziert“** | Die Steuerung kennt die Lage der Achsen nicht | **„Referenzfahrt“** |
 | **„Bereit“** | Alles steht, die Maschine wartet | – |
 | **„Joggen“**, **„Referenzfahrt“**, **„Antasten“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
 | **„Probelauf“** | Ein Programm fährt ab, ohne zu fräsen: Z ist ganz oben gesperrt, X und Y fahren wirklich | Hände weg. [Mehr dazu](programme.md#probelauf) |
+| **„Einrichtbetrieb“** | Achsen fahren einzeln, auch ohne Referenz, je Druck ein Schritt | [Mehr dazu](#einrichtbetrieb) |
 | **„Pause“** | Ein Programm ist angehalten und geht auf Druck weiter | **„Fortsetzen“** oder **„Stopp“** |
 | **„Werkzeugwechsel“** | Das Programm wartet auf ein Werkzeug | [Werkzeug wechseln](#werkzeug-wechseln) |
 | **„Störung“** | LinuxCNC ist ausgefallen. In der Ansicht steht **„Steuerung ausgefallen“** mit der Ursache | [Störungen](stoerungen.md#was-ich-sehe) |
@@ -91,7 +94,8 @@ soll nichts in Gang setzen.
 5. Werkstück spannen, Nullpunkt setzen, von Hand oder durch [Antasten](antasten.md)
 6. Programm laden und die Bahn ansehen
 7. Starten, dabei bleiben, bei jedem Werkzeugwechsel bestätigen
-8. Am Ende **„Maschine ausschalten“**
+8. Am Ende **„Maschine ausschalten“** oder, wenn Z ohne Strom absinkt,
+   [**„Parken und ausschalten“**](#parken-und-ausschalten)
 
 Erst die Werkzeuge, dann der Nullpunkt: Wer danach eine Werkzeuglänge ändert, muss Z neu setzen.
 
@@ -135,6 +139,9 @@ stehen alle da, die es sein können. Zuerst an der Maschine nachsehen und nur di
 Steht die Achse gar nicht auf einem Schalter, ist wahrscheinlich ein Draht ab. Dann nicht fahren, sondern Schalter und
 Kabel prüfen.
 
+**An einer neuen Maschine** hat vielleicht noch niemand nachgewiesen, dass die Achse richtig herum läuft. Dann fährt sie
+auch hier nur 1 mm. Drückt sie dabei fester auf den Schalter, ihren Strom abschalten und sie von Hand wegdrehen.
+
 ## Von Hand fahren
 
 Das heißt hier Joggen. Auf jeder Taste des Kreuzes steht, was ein Druck bewirkt:
@@ -159,6 +166,29 @@ Bild auf und Bild ab fahren Z. Sobald man etwas anderes berührt, schaltet es si
 etwa `G0 X10`. Steht in diesem Wiki „in MDI“, ist dieses Feld gemeint. **Die Zeile fährt sofort,** ohne
 Rückfrage und ohne Prüfung, `G0` mit vollem Eilgang. **Ein Tippfehler schaltet die Spindel aus:** LinuxCNC hält danach
 alles an. Die Meldung sagt es, vor dem nächsten Schnitt `M3 S…` neu eingeben.
+
+## Einrichtbetrieb
+
+Ohne Referenzfahrt lässt sich keine Achse joggen, denn die Steuerung weiß nicht, wo ihr Weg endet. Für die allererste
+Bewegung einer neuen Maschine gibt es deshalb den Einrichtbetrieb: Je Druck fährt **eine** Achse **einen** kleinen Schritt,
+mit höchstens 2 mm/s.
+
+1. In der Ansicht **„Einrichten“** rechts **„Einrichtbetrieb“** drücken und die Rückfrage lesen. Die Taste ist da, solange
+   eine Achse keine Referenz hat.
+2. **„Schrittweite“** wählen, 0,01, 0,1 oder 1 mm, und die Achse fahren. Wer doppelt drückt, bekommt trotzdem nur einen
+   Schritt.
+3. Noch einmal auf **„Einrichtbetrieb“** drücken, dann ist er aus.
+
+![Der Einrichtbetrieb](bilder/einrichtbetrieb.png)
+
+> [!CAUTION]
+> **Darin gibt es keine Grenzen.** Anhalten können nur Endschalter, „Stopp“ und der Not-Aus.
+
+Joggen, MDI, Programme und Spindel gehen so lange nicht. Er endet von selbst: nach fünf Minuten ohne Druck, mit jeder
+Referenzfahrt, mit „Stopp“, mit dem Ausschalten und sobald jemand die Ansicht verlässt.
+
+An einer Karte geht er erst, wenn Not-Aus, Schalter und Antriebe
+[nachgewiesen](neue-maschine.md#was-ohne-nachweis-nicht-geht) sind.
 
 ## Ein Programm fahren
 
@@ -207,6 +237,23 @@ das Werkzeug. Die Kühlung läuft weiter, bis das Programm sie mit `M9` ausschal
 Abbrechen geht mit **„Stopp“** oben rechts. LinuxCNC rechnet dann weiter mit dem vorigen Werkzeug. Steckt
 schon das neue, muss man es sagen: unter **„Werkzeuge“** auf **„Was steckt?“** drücken. Mehr
 dazu unter [Welches Werkzeug steckt?](nullpunkte-und-werkzeuge.md#welches-werkzeug-steckt)
+
+## Parken und ausschalten
+
+Ohne Strom hält ein Motor nichts fest. Eine schwere Z-Achse ohne Bremse sinkt dann ab, und das Werkzeug trifft, was
+darunter liegt. Steht im Profil eine [Parkstelle](maschinenprofil.md#wenn-z-ohne-strom-absinkt), gibt es dagegen die Taste
+**„Parken und ausschalten“**. Man findet sie in der Ansicht **„Einrichten“**, sobald alle Achsen referenziert sind.
+
+![Parken und ausschalten](bilder/parken.png)
+
+Die Rückfrage nennt jeden Weg: Z ganz nach oben, X und Y zur Parkstelle, Z langsam hinunter. Erst dort geht die Maschine
+aus. Auf dem ganzen Weg darf nichts stehen. Dann die Taste eine Sekunde halten.
+
+- **Ein zu langes Werkzeug** träfe unten zuerst auf. Ist es länger, als dort Platz hat, oder hat niemand gesagt, was
+  steckt, fährt nichts los.
+- **„Stopp“** hält auch das Parken an. Die Maschine bleibt dann eingeschaltet, und Z hält.
+- **„Maschine ausschalten“** schaltet weiter immer sofort ab, und der Not-Aus auch. Z bleibt dann, wo es ist, und sinkt
+  vielleicht ab.
 
 ## Meldungen
 

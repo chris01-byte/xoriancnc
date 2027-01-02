@@ -335,10 +335,11 @@ für ein anderes Werkzeug.
 
 ## Wo das alles gespeichert ist
 
-Nullpunkte, ihr Verlauf, Werkzeuge und Bezugshöhe gehören zur **Maschine**, nicht zum Profil. Erkannt wird sie an ihrem
-Namen, im Profil **„Maschinenname“**. Eine Kopie des Profils mit anderer Geschwindigkeit behält also alles, solange
-dieser Name gleich bleibt. Ein anderer Name heißt: eine andere Maschine, und alles beginnt bei 0. Der Assistent sagt vor
-dem Aktivieren, wessen Daten danach gelten.
+Nullpunkte, ihr Verlauf, Werkzeuge, Bezugshöhe und die Nachweise der
+[Inbetriebnahme](neue-maschine.md#später-etwas-ändern) gehören zur **Maschine**, nicht zum Profil. Erkannt wird sie am
+**„Name der Maschine“** im Profil. Eine Kopie mit anderer Geschwindigkeit behält also alles, solange dieser Name gleich
+bleibt. Steht dort ein anderer, fragt **„Prüfen und aktivieren“**, ob es dieselbe Maschine ist. Bei **„Ja, sie heißt nur
+anders“** behält sie alles, sonst beginnt sie bei 0.
 
 - Der Simulator und eine echte Maschine teilen sich nie etwas, auch nicht unter demselben Namen.
 - Ändert man im Profil Schritte je mm, Richtung oder Referenz einer Achse, liegt dieselbe Stelle danach woanders. Der

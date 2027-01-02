@@ -5,7 +5,7 @@
 # Hinter vielen Werten steht hier eine Marke. Jeder davon muss von dieser Maschine kommen: gemessen,
 # abgelesen oder aus dem Datenblatt. Danach die Marke löschen. Die Werte sind Beispiele, keine
 # Empfehlungen. Jede Angabe erklärt docs/wiki/referenz/maschinenprofil.md, die Reihenfolge an der
-# Maschine docs/service/hardware-inbetriebnahme.md.
+# Maschine docs/wiki/neue-maschine.md.
 #
 # Kontakte: normally_closed ist ein Öffner. Reißt sein Draht ab, wirkt es wie ausgelöst, und die
 # Maschine hält an. Bei einem Schließer (normally_open) merkt es niemand.

@@ -75,12 +75,12 @@ In der Ansicht selbst, über ihrem Inhalt, steht „Steuerung ausgefallen" mit U
 
 | Ansicht | Taste | Inhalt |
 |---|---|---|
-| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten |
+| Einrichten | F1 | Tastenkreuz mit Schrittweite und Geschwindigkeit, Nullpunkte je Achse, neun Koordinatensysteme, Verlauf der Nullpunkte, Strecke messen, Referenzfahrt, Antasten, Einrichtbetrieb, Parken |
 | Ausführen | F2 | Bahnvorschau, der laufende Satz mit seinen Nachbarn, Start, Probelauf, Pause, Fortsetzen, Einzelsatz |
 | Werkzeuge | F3 | Werkzeugtabelle, Anlegen, Ändern, Löschen, was in der Spindel steckt, Bezugshöhe, Werkzeug messen |
 | Programm | F4 | Dateien, Text mit Zeilennummern, Bearbeiten, Prüfen, Laden, MDI-Eingabe |
-| Diagnose | F5 | Schalter und Eingänge, Freigabekette, Verbindungen, Umrichter, Protokoll |
-| Konfiguration | F6 | Maschinenprofile mit Assistent und Expertenmodus, hinter einer Rückfrage |
+| Diagnose | F5 | Schalter, jede Eingangsklemme der Karte, Freigabekette, Verbindungen, Umrichter, Protokoll |
+| Konfiguration | F6 | Maschinenprofile, hinter einer Rückfrage: Liste, Angaben Seite für Seite, Expertenmodus, Prüfen und aktivieren, Inbetriebnahme |
 
 Der übliche Weg: Einschalten → Referenzfahrt → Nullpunkte → Werkzeuge → Programm laden → Vorschau ansehen →
 Start.
@@ -91,6 +91,20 @@ Start.
 - **Joggen:** Auf jeder Taste steht, was ein Druck bewirkt: ein Schritt, oder „Dauernd", solange jemand
   hält. Solange eine Achse so fährt, lassen sich Schrittweite und Geschwindigkeit nicht umstellen. Nach jedem
   Einschalten gilt wieder die kleinste Geschwindigkeit, 10 % der Grenze aus dem Profil.
+- **Platz 7 der Tastenreihe** unter „Einrichten“ gehört dem, was es nur je nach Stand der Maschine gibt: Steht eine Achse auf
+  ihrem Endschalter, liegt dort „Vom Endschalter wegfahren“, fehlt eine Referenz, „Einrichtbetrieb“, und mit allen
+  Referenzen „Parken und ausschalten“, wenn im Profil eine Parkstelle steht.
+- **Einrichtbetrieb** (ADR-0041): Das Tastenkreuz bleibt an seinem Platz, „Dauernd“ und die Geschwindigkeit entfallen. Oben
+  steht „Nur Endschalter halten an“, daneben, wie weit jede Achse seit dem Einschalten gefahren ist. Solange ein Schritt
+  fährt, sind alle Tasten grau. Wer die Ansicht verlässt, beendet ihn.
+- **Parken und ausschalten** (ADR-0043) nennt jeden Weg, bevor etwas fährt, und ist eine Sekunde zu halten.
+- **Angaben:** acht Seiten mit Feldern, je Achse nebeneinander. Was das angetippte Feld bedeutet, steht fest darunter und
+  schiebt nichts. Ein fehlender Wert ist gelb umrandet und heißt „fehlt“, er wird nie geraten. Jede Änderung rechnet der
+  Service in den Text ein, und der Expertenmodus zeigt denselben Text.
+- **Inbetriebnahme** (ADR-0042): links die Seiten in fester Reihenfolge, in der Mitte groß der Auftrag, lesbar aus zwei
+  Schritten Abstand, darunter die Liste der Punkte mit Ergebnis. Die Fahrtasten liegen fest am unteren Rand: Erscheint nach
+  einem Schritt die Frage, bleibt jede an ihrem Platz. Weiter geht es, wenn der Service das Signal gesehen hat, nie auf
+  Knopfdruck.
 - **Start** öffnet den Startdialog mit dem Ergebnis der Startprüfung (ADR-0026). Sobald feststeht, wo das Programm zum
   ersten Mal schneidet, steht darin die Wahl zwischen „Von hier aus" und „Sicher anfahren". Jede Antwort wird für sich
   geprüft, und der Satz darunter sagt, was zuerst fährt. „Fortsetzen" ist eine Sekunde zu halten.
@@ -146,7 +160,8 @@ damit ein Finger, der etwas zu tief aufsetzt, nicht trifft, was dort durchrollt.
 - Der Fokus liegt in einem Dialog auf dem Text, nicht auf einem Knopf. So rollen ihn die Pfeil- und Bildtasten.
 - Was fährt, solange jemand hält, endet mit dem Loslassen, gleich was inzwischen aus der Taste wurde. Das
   Loslassen beobachtet deshalb das Fenster, nicht die Taste.
-- Was von selbst erscheint oder verschwindet, schiebt keine Taste an einen anderen Platz. Ein Hinweis zu einem
+- Was von selbst erscheint oder verschwindet, schiebt keine Taste an einen anderen Platz. `frame-configuration.spec.ts`
+  misst es an den Fahrtasten der Inbetriebnahme nach. Ein Hinweis zu einem
   Fenster gehört in dessen Titelzeile (`aside` an `Pane`). Geht beides nicht, schützt `useCover(true)` die Seite
   danach.
 - Kommt die Antwort auf ein Kommando erst nach einer Weile, gilt sie nur für das, was dann noch offen ist. Sonst

@@ -10,10 +10,10 @@
 
 ## Wo das Projekt steht
 
-**Stand 1. Januar 2027:** Alles läuft mit LinuxCNC 2.9.4 im Simulator, die Ansteuerung der Mesa-Karten mit einer
+**Stand 2. Januar 2027:** Alles läuft mit LinuxCNC 2.9.4 im Simulator, die Ansteuerung der Mesa-Karten mit einer
 nachgebildeten Karte. An einer Maschine ist nichts geprüft. Die Freigabestufe F1 (Simulator) kann der Betreiber
-abnehmen. F2 (Elektrik, Motoren stromlos) braucht jetzt eine echte Karte, F3 und F4 folgen, siehe
-[Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
+abnehmen. F2 (Elektrik, Motoren stromlos) braucht jetzt eine echte Karte, danach folgt F3 (Achsen ohne Werkzeug). Für
+beide ist die Software fertig. Siehe [Inbetriebnahme](inbetriebnahme.md#der-weg-zur-echten-maschine).
 
 ## Wie es dazu kam
 
@@ -25,6 +25,7 @@ abnehmen. F2 (Elektrik, Motoren stromlos) braucht jetzt eine echte Karte, F3 und
 | seit 23.12.2026 | Umbau, Paket für Paket. Dabei fallen weitere Fehler auf, auch in LinuxCNC selbst |
 | 25.12.2026 | Das Repository wird öffentlich, die Oberfläche bekommt ihr heutiges Aussehen |
 | 29.12.2026 | Die Software soll zu keiner bestimmten Maschine gehören: Karte, Schalter und Spindel sind Einstellungen im Profil |
+| 02.01.2027 | Eine neue Fräse lässt sich am Bildschirm einrichten, ohne eine Datei zu schreiben. Ein Test tut das von Anfang bis Ende, an einer nachgebildeten Maschine mit falsch angeschlossenen Drähten |
 
 **Warum so viele Mängel?** Die ersten Tests liefen gegen Attrappen, nicht gegen echtes LinuxCNC. Was dort grün
 war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test am echten LinuxCNC.
@@ -46,7 +47,7 @@ war, fuhr in Wirklichkeit anders. Seitdem beweist jede wichtige Zusage ein Test 
 | LP-10 | Nullpunkte, Werkzeuge, Profilstände | fertig |
 | LP-11 | Antasten und Werkzeuglänge | fertig |
 | LP-12 | Probelauf und „Sicher anfahren“ | fertig |
-| LP-13 | Einrichtbetrieb und Assistent | offen |
+| LP-13 | Einrichtbetrieb, Inbetriebnahme mit Nachweis, Parken | fertig |
 | LP-14 | Editor und Expertenmodus | offen |
 | LP-15 | Installation, Kiosk, Update | offen |
 | LP-16 | KI-Agenten bereiten Aufträge vor | geplant |

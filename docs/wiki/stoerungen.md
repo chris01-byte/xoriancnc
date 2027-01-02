@@ -9,6 +9,8 @@
 - [Was ich sehe](#was-ich-sehe)
 - [Das Fenster ist zu](#das-fenster-ist-zu)
 - [Die Steuerung startet nicht](#die-steuerung-startet-nicht)
+- [Die Maschine geht nicht an](#die-maschine-geht-nicht-an)
+- [Die Inbetriebnahme kommt nicht weiter](#die-inbetriebnahme-kommt-nicht-weiter)
 - [Ein Programm startet nicht](#ein-programm-startet-nicht)
 - [Meldungen, die nie vorkommen dürfen](#meldungen-die-nie-vorkommen-dürfen)
 - [Hilfe holen](#hilfe-holen)
@@ -68,7 +70,7 @@ Die Oberfläche nennt die Ursache und die letzten Zeilen von LinuxCNC. Die häuf
 | Auf diesem Rechner läuft schon ein anderes LinuxCNC | Es dort beenden. XorianCNC tut das absichtlich nicht selbst |
 | In einem Terminal dieses Rechners ist noch „halrun“ offen | Dort `exit` eingeben, dann **„Steuerung neu starten“** |
 | Zeile … in /etc/xoriancnc/custom.hal stimmt nicht | Diese Zeile der eigenen Verdrahtung verbessern, dann neu starten |
-| „Unter … antwortet keine Karte." | Hat die Mesa-Karte Strom, steckt das Netzwerkkabel, stimmt die Adresse im Profil, und ist der [Netzwerkanschluss](../service/hardware-inbetriebnahme.md) des Rechners dafür eingerichtet? |
+| „Unter … antwortet keine Karte." | Hat die Mesa-Karte Strom, steckt das Netzwerkkabel, stimmt die Adresse im Profil, und ist der [Netzwerkanschluss](maschinenprofil.md#welche-karten-gehen) des Rechners dafür eingerichtet? |
 | „Die Karte antwortet, ihre Klemmen aber nicht." | Die Klemmen der 7i76E brauchen eigene 24 V. Sind die da, passt vielleicht die Firmware der Karte nicht |
 | „Es antwortet eine …. Das Profil nennt eine andere Karte." | Im Profil unter `[controller]` die richtige Karte eintragen und jede Klemme neu prüfen, denn die Nummern bedeuten dort etwas anderes |
 | „… hat sich beim Start beendet", ohne weiteren Grund | Meist ein Fehler in eigenen HAL-Zeilen. Datei und Zeile stehen in der Ausgabe |
@@ -118,6 +120,7 @@ sudo chown -R xorian:xorian /var/lib/xoriancnc
 
 | Meldung | Abhilfe |
 |---|---|
+| **„Inbetriebnahme fehlt“** auf der Taste, **„Zuerst die Inbetriebnahme“** im Zustandsfeld | An dieser Maschine hat noch niemand nachgewiesen, dass Karte, Not-Aus und Schalter stimmen. Unter **„Konfiguration“** führt **„Inbetriebnahme“** durch die ersten drei Seiten: [Eine Maschine einrichten](neue-maschine.md#teil-2-die-inbetriebnahme). Nach einer geänderten Klemme steht dort **„neu nötig“** |
 | „Der Not-Aus steht noch an.“ | Entriegeln und den Schaltschrank wieder einschalten. Sonst ist die Rückmeldung unterbrochen, ein abgerissener Draht genügt |
 | „Endschalter ausgelöst: …“ | [Vom Endschalter wegfahren](bedienung.md#eine-achse-steht-auf-ihrem-endschalter) |
 | „Der Antrieb … meldet eine Störung. Hat er Strom?“ | Nachsehen, was der Antrieb anzeigt. Meist fehlt ihm der Strom |
@@ -126,6 +129,22 @@ sudo chown -R xorian:xorian /var/lib/xoriancnc
 
 Unter **„Diagnose“** steht, welcher Schalter ausgelöst und welcher Antrieb gestört ist. Steht dort **„keiner“** oder
 **„nicht angeschlossen“**, gibt es dieses Signal laut Profil nicht.
+
+## Die Inbetriebnahme kommt nicht weiter
+
+Was die Seite verlangt, steht groß da, und darunter, was ihr aufgefallen ist. Weiter geht es nur mit einem echten Signal.
+
+| Was man sieht | Abhilfe |
+|---|---|
+| Man drückt den Schalter, und nichts ändert sich | Am Eingang kommt nichts an. Bei einem Öffner mit dem Messgerät prüfen, ob er unterbricht. Unter **„Diagnose“** steht, an welchem Eingang Strom fließt |
+| „Gemeldet hat sich stattdessen Eingang …“ | Die Drähte sind anders angeschlossen als eingetragen. Was man dann tut, steht unter [Wenn etwas nicht stimmt](neue-maschine.md#wenn-etwas-nicht-stimmt) |
+| „… meldet sich schon“, obwohl ihn niemand berührt | Die Achse steht darauf, sein Draht ist ab, oder er ist ein Schließer und als Öffner eingetragen |
+| „Die Achse ist zurückgefahren“ beim Maßstab | Ihr Spiel zählt jetzt mit. Zwei Schritte in einer Richtung fahren, die Messuhr auf null stellen und die Seite neu beginnen |
+| „Referenziert, aber der Schalter ist noch ausgelöst.“ | Unter **„Angaben“**, Seite **„Referenz“**, den Wert **„Danach weg vom Schalter“** größer eintragen |
+| **„Laufen lassen“** ist grau | Alle Achsen referenzieren, unter **„Werkzeuge“** mit **„Was steckt?“** sagen, dass nichts steckt, und warten, bis die Spindel steht |
+| „Der Endschalter hat sich gemeldet, aber die Maschine ging nicht aus.“ | **Nicht weiterarbeiten.** Genau das darf nie geschehen. Protokoll speichern und [Hilfe holen](#hilfe-holen) |
+
+Mitten in einer Seite aufzuhören schadet nicht. Was nachgewiesen ist, bleibt auch nach einem Neustart.
 
 ## Ein Programm startet nicht
 

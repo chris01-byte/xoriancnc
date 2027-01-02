@@ -161,14 +161,14 @@ selbst, also wer die Maschine später benutzen will. Dafür gibt es eine Liste z
 ## Der Weg zur echten Maschine
 
 > [!CAUTION]
-> Mit dem heutigen Stand bitte keine Motoren bewegen. Eine Achse kann in die falsche Richtung fahren, und dagegen
-> hilft kein Knopf auf dem Bildschirm. Die folgenden Stufen gibt es, damit das niemandem passiert.
+> **Keine Stufe überspringen.** An einer echten Maschine lief noch nichts von dieser Software. Bis F2 bestanden ist,
+> bekommen die Motoren keinen Strom.
 
 | Stufe | Was dann geht | Was davor fertig sein muss |
 |---|---|---|
 | **F1** Simulator | alles üben | erreicht, wenn der Betreiber die Abnahme gemacht hat |
-| **F2** Elektrik, Motoren stromlos | Karte, Schalter und Not-Aus prüfen | die Software ist so weit. Jetzt braucht es die echte Karte und den [ersten Abschnitt der Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md#karte-und-verdrahtung-motoren-stromlos-f2) |
-| **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | Einrichtassistent (LP-13), Z gegen Absinken gesichert |
+| **F2** Elektrik, Motoren stromlos | Karte, Not-Aus und Schalter prüfen | die Software ist so weit. Jetzt braucht es die echte Karte und die [Seiten 1 bis 3](neue-maschine.md#teil-2-die-inbetriebnahme) der Inbetriebnahme |
+| **F3** Achsen ohne Werkzeug | langsam fahren, referenzieren, messen | F2, dazu Z gegen Absinken gesichert. Die Software ist so weit: Seiten 4 bis 9, danach die [Checkliste](../service/hardware-inbetriebnahme.md) |
 | **F4** Zerspanen | arbeiten | Installation und Kiosk (LP-14, LP-15), Abnahme von F1 bis F3 |
 
 Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
@@ -187,12 +187,14 @@ Die Pakete (LP) erklärt [Stand und Geschichte](geschichte.md).
 Die Warum-Fragen dazu beantworten die
 [Entscheidungen des Betreibers](../loesungskonzept/loesungskonzept.md#2-entscheidungen-des-betreibers).
 
-**Wenn es so weit ist,** führen zwei Anleitungen weiter. Beide sind Entwürfe, bis die Stufen F3 und F4
-erreicht sind, nur der erste Abschnitt der Hardware-Inbetriebnahme gilt schon jetzt:
+**Wenn es so weit ist,** geht es hier weiter:
 
-- [Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): jede Prüfung an der Maschine, in
-  Reihenfolge
-- [Kiosk-Betrieb](../service/kiosk-betrieb.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm
+- [Eine Maschine einrichten](neue-maschine.md): Schritt für Schritt vom leeren Profil bis zur ersten Referenzfahrt. Das
+  lässt sich jetzt schon im Simulator üben.
+- [Checkliste zur Hardware-Inbetriebnahme](../service/hardware-inbetriebnahme.md): was danach an der Maschine einmal zu
+  prüfen ist, etwa Ausfälle und der Bremsweg.
+- [Kiosk-Betrieb](../service/kiosk-betrieb.md): XorianCNC startet mit dem Rechner und füllt den Bildschirm. Ein Entwurf,
+  bis F4 erreicht ist.
 
 ## Wenn etwas nicht klappt
 

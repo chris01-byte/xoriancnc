@@ -32,6 +32,8 @@ kann.
 | **Stopp-Leiter:** Wirkt das Anhalten nicht, folgt von allein die nächste, härtere Stufe | Ein hängendes LinuxCNC lässt die Achsen nicht weiterfahren |
 | **Totmann:** Ein gehaltener Jog endet, wenn die Oberfläche ihn 0,5 s lang nicht erneuert | Eine Achse fährt nicht weiter, wenn Browser oder Netz hängen |
 | **Freigabekette im Echtzeitteil:** Fehlt das Lebenszeichen 0,15 s, bremst sie. Sobald jede Achse stehen kann, schaltet sie ab, im Simulator nach 0,48 s. Meldet die Karte oder ein Antrieb eine Störung, schaltet sie sofort ab | Auch ein Absturz der Steuerung hält die Achsen an und schaltet die Spindel aus. Eine Referenzfahrt endet dabei ohne Bremsen, mit dem Abschalten |
+| **Nachweis vor dem ersten Strom:** An einer Karte lässt sich eine neue Maschine erst einschalten, wenn die Steuerung Not-Aus und jeden Schalter [wirklich gesehen hat](neue-maschine.md#was-ohne-nachweis-nicht-geht) | Ein vertauschter Endschalter fällt nicht erst auf, wenn eine Achse an ihm vorbeifährt |
+| **Einrichtbetrieb:** Die allererste Bewegung einer Achse ist ein Schritt von höchstens 1 mm, je Druck einer | Ein Antrieb, der verkehrt herum läuft, zeigt sich nach einem Zehntel Millimeter und nicht im Anschlag |
 | **Endschalter** halten jede Fahrt an, auch die Referenzfahrt. Weg vom Schalter geht es danach nur langsam und nur in die andere Richtung | Eine Achse fährt nicht in ihren Anschlag |
 | **Drahtbruch:** An Öffnern sieht ein abgerissener Draht aus wie ein ausgelöster Schalter. Wo das Profil etwas anderes vorsieht, muss man es bestätigen | Ein Schutz, der nicht mehr wirkt, bleibt nicht unbemerkt |
 | **Drehzahl:** Der Vorschub wartet, bis die Spindel sie erreicht hat, gemeldet oder gerechnet. Fehlt im Programm das `M3`, fragt der Startdialog | Der Fräser fährt nicht mit stehender Spindel ins Teil |
@@ -40,6 +42,7 @@ kann.
 | **Laufkopie:** Gefahren wird die Fassung, die geprüft wurde | Eine Änderung an der Datei wirkt nicht mitten im Lauf |
 | **Probelauf:** Der Echtzeitteil hält Z ganz oben fest, und Spindel und Kühlung bleiben aus. Nichts im Programm kommt daran vorbei | Ob ein Programm an der richtigen Stelle arbeitet, zeigt sich, ohne dass etwas eintaucht |
 | **Halten statt Tippen** beim Werkzeugwechsel und bei „Fortsetzen“ | Ein Versehen setzt die Spindel nicht in Gang |
+| **Parken vor dem Ausschalten,** wenn es im Profil steht: Z fährt erst dorthin, wo nichts unter ihr liegt | Eine schwere Achse ohne Bremse sinkt nicht ins Teil. Bei Not-Aus und Stromausfall hilft das nicht |
 | **Alte Werte verschwinden** nach 2 s | Niemand verlässt sich auf eine eingefrorene Anzeige |
 
 Einzelheiten: [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md),
@@ -68,6 +71,8 @@ und Teil zerstören.
 - **Ob die Längen in der Werkzeugtabelle stimmen.** Sie rechnet mit dem, was dort steht.
 - **Ob Vorschub und Drehzahl zum Werkstoff passen.**
 - **Ob ein Mensch in der Maschine steht.**
+- **Ob Z ohne Strom hängen bleibt.** Sicher davor schützt nur eine Bremse oder ein Gewichtsausgleich.
+- **Ob jemand nach der Inbetriebnahme umgeklemmt hat.** Danach den Punkt selbst noch einmal prüfen.
 
 Deshalb ein neues Programm in drei Schritten fahren, jedes Mal die Regler für **Vorschub und Eilgang** auf 10 bis 20 %
 und eine Hand am Not-Aus. Der Regler für den Vorschub allein bremst `G0` nicht.

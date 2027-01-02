@@ -20,6 +20,11 @@ Vorgesehen sind Fräsen mit drei Achsen und einer Mesa-Karte 7i76E, 7i95 oder 7i
 [Maschinenprofil](maschinenprofil.md#welche-karten-gehen). Drehmaschinen, vierte Achsen, zwei Motoren an einer Achse
 und andere Karten gibt es nicht.
 
+### Muss ich für meine Maschine etwas programmieren?
+
+Nein. Am Bildschirm trägt man ein, was in Schaltplan und Datenblättern steht, und danach führt eine Inbetriebnahme Schritt
+für Schritt an die Maschine. Wie das geht, steht unter [Eine Maschine einrichten](neue-maschine.md).
+
 ### Was kostet es?
 
 Nichts. XorianCNC ist freie Software unter der GNU GPL ab Version 2, siehe [Lizenzen](../lizenzen.md).
@@ -34,6 +39,22 @@ Der Rechner an der Maschine braucht Ubuntu 26.04. Zum Ausprobieren genügt eine 
 
 Ohne Strom lassen sich Achsen von Hand verschieben, und die Steuerung merkt es nicht. Danach würde sie an die
 falsche Stelle fahren.
+
+### Warum lässt sich meine neue Maschine nicht einschalten?
+
+Solange auf der Taste **„Inbetriebnahme fehlt“** steht, hat noch niemand nachgewiesen, dass Not-Aus und Schalter wirken.
+Unter **„Konfiguration“** führt **„Inbetriebnahme“** durch die ersten drei Seiten, siehe
+[Was ohne Nachweis nicht geht](neue-maschine.md#was-ohne-nachweis-nicht-geht). Im Simulator gibt es das nicht.
+
+### Muss ich die Inbetriebnahme nach jeder Änderung am Profil wiederholen?
+
+Nein, nur was an der Änderung hängt. Wer eine Klemme ändert, prüft diese Klemme neu, siehe
+[Später etwas ändern](neue-maschine.md#später-etwas-ändern).
+
+### Z sinkt nach dem Ausschalten ab. Was kann ich tun?
+
+Sicher hilft nur die Mechanik: eine Bremse oder ein Gewichtsausgleich. Die Software kann vor dem Ausschalten an eine Stelle
+fahren, wo es nichts ausmacht. Dafür gibt es [**„Parken und ausschalten“**](bedienung.md#parken-und-ausschalten).
 
 ### Warum ist „Start“ grau?
 

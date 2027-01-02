@@ -23,7 +23,8 @@ Dieses Wiki erklärt die Software für Menschen und dient KI-Agenten als Nachsch
 | die Maschine selbst messen lassen, wo das Teil liegt und wie lang ein Werkzeug ist | [Antasten](antasten.md) |
 | eine Störung verstehen und beheben | [Störungen](stoerungen.md) |
 | wissen, was mich schützt und was nicht | [Sicherheit](sicherheit.md) |
-| eine eigene Maschine beschreiben | [Maschinenprofil](maschinenprofil.md) |
+| eine eigene Maschine einrichten und an ihr nachweisen, dass alles stimmt | [Eine Maschine einrichten](neue-maschine.md) |
+| nachlesen, was die Angaben zu einer Maschine bedeuten | [Maschinenprofil](maschinenprofil.md) |
 | verstehen, wie alles zusammenarbeitet | [Aufbau](aufbau.md) |
 | ein eigenes Programm anbinden | [Schnittstelle](schnittstelle.md) |
 | am Quelltext mitarbeiten | [Entwicklung](entwicklung.md) |
