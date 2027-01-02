@@ -51,6 +51,12 @@
     font-size: var(--text-small);
   }
 
+  .jog__moved,
+  .jog__choices .hint {
+    font-size: var(--text-small);
+    line-height: 1.2;
+  }
+
   .switches :is(th, td) {
     padding: 0 8px;
   }

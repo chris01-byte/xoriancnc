@@ -501,9 +501,8 @@ def test_how_far_z_sinks_without_power(mill: Mill, sunk_mm: float, holds: bool) 
 
     mill.activity = "idle"
     mill.look()
-    assert (mill.running or {})["step"] == "switch_off"
-    mill.activity = "off"
-    mill.look()
+    assert (mill.running or {})["step"] == "trip"
+    _press_the_estop(mill)
     assert (mill.running or {})["step"] == "measure"
     reason, message = _refusal(lambda: mill.measure("rest.z", sunk_mm))
     assert reason == "not_available" and "warten" in message
@@ -514,13 +513,64 @@ def test_how_far_z_sinks_without_power(mill: Mill, sunk_mm: float, holds: bool) 
     assert mill.fixes == {"axes.z.holds_without_power": holds}
 
 
+def _press_the_estop(mill: Mill) -> None:
+    mill.pressed.add("estop")
+    mill.activity = "estop"
+    mill.look(2)
+
+
+def test_switching_off_does_not_show_whether_z_holds(mill: Mill) -> None:
+    """# SAFETY: Ohne Ausgang für die Freigabe hat der Motor dann weiter Strom. Z bliebe stehen, und
+    im Profil stünde, sie halte auch ohne."""
+    mill.done_before("drives")
+    mill.begin("drives", "rest.z")
+    mill.activity = "idle"
+    mill.look()
+    mill.activity = "off"
+    mill.look(200)
+
+    assert (mill.running or {})["step"] == "trip"
+    assert _refusal(lambda: mill.measure("rest.z", 0.0))[0] == "not_available"
+    _press_the_estop(mill)
+    assert (mill.running or {})["step"] == "measure"
+
+
+def test_z_rests_only_while_the_estop_is_pressed(mill: Mill) -> None:
+    """# SAFETY: Entriegelt hat der Antrieb wieder Strom. Die Zeit danach zählt nicht."""
+    mill.done_before("drives")
+    mill.begin("drives", "rest.z")
+    mill.activity = "idle"
+    mill.look()
+    _press_the_estop(mill)
+    mill.look(50)
+    mill.pressed.discard("estop")
+    mill.activity = "off"
+    mill.look(200)
+
+    running = mill.running or {}
+    assert running["step"] == "switch_on" and "war nur 5 s gedrückt" in str(running["hint"])
+    assert _refusal(lambda: mill.measure("rest.z", 0.0))[0] == "not_available"
+
+    mill.activity = "idle"
+    mill.look()
+    assert (mill.running or {})["hint"] is None
+    _press_the_estop(mill)
+    mill.look(100)
+    mill.pressed.discard("estop")  # Wer erst danach ans Gerät geht, darf trotzdem eintragen.
+    mill.activity = "off"
+    mill.look(300)
+    mill.measure("rest.z", 0.0)
+    assert mill.proofs["rest.z"].result == "In 10 s ohne Strom 0 mm gesunken."
+
+
 def test_a_measured_value_that_is_already_there_is_no_correction(tmp_path: Path) -> None:
     mill = Mill.with_card(tmp_path, axes__z__holds_without_power=True)
     mill.done_before("drives")
     mill.begin("drives", "rest.z")
-    for activity in ("idle", "off"):
-        mill.activity = activity
-        mill.look(101)
+    mill.activity = "idle"
+    mill.look()
+    _press_the_estop(mill)
+    mill.look(101)
     mill.measure("rest.z", 0.02)
 
     assert mill.fixes == {} and mill.state("rest.z") == "proven"

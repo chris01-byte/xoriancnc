@@ -1019,6 +1019,21 @@ describe('Parken und ausschalten', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(de.parking.emptyOnly);
   });
 
+  it.each([
+    ['niemand hat gesagt, was steckt', { tool: { ...baseStatus.tool, confirmed: false } }],
+    ['ein Wechsel ist abgebrochen', { tool: { ...baseStatus.tool, doubtful_numbers: [2] } }],
+  ])('SAFETY: sagt vorher, wenn es nicht geht: %s', (_, tool) => {
+    // Erst nach einer Sekunde Halten lehnte der Service es ab, und der Dialog war zu.
+    const rendered = render(view(available, { ...parked({}), ...tool }));
+    open();
+    expect(screen.getByRole('dialog')).toHaveTextContent(de.parking.toolUnknown);
+    expect(hold(1200)).toBeDisabled();
+    rendered.rerender(view(available, parked({})));
+    expect(screen.queryByText(de.parking.toolUnknown)).not.toBeInTheDocument();
+    hold(1200);
+    expect(sendCommand).toHaveBeenCalledExactlyOnceWith('machine.park_and_disable', {});
+  });
+
   it('SAFETY: gibt es nur mit Parkstelle im Profil und mit Referenz', () => {
     const rendered = render(view(available, parked(null)));
     const key = () => screen.queryByRole('button', { name: de.parking.title });

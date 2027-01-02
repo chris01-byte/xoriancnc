@@ -16898,6 +16898,24 @@ FAULTS: tuple[Mutation, ...] = (
         "        if False:\n",
     ),
     Mutation(
+        "Ob Z hält, zeigt schon das Ausschalten",
+        PROOF_WATCHES,
+        '        elif self.step == "trip" and is_pressed:\n',
+        '        elif self.step == "trip":\n',
+    ),
+    Mutation(
+        "Die Zeit zählt weiter, wenn der Not-Aus entriegelt ist",
+        PROOF_WATCHES,
+        "        if is_pressed:\n            self._rested_seconds",
+        "        if True:\n            self._rested_seconds",
+    ),
+    Mutation(
+        "Ein kurz gedrückter Not-Aus genügt für Z ohne Strom",
+        PROOF_WATCHES,
+        "        if self._rested_seconds < _RESTS_FOR_SECONDS:\n",
+        "        if False:\n",
+    ),
+    Mutation(
         "Sinkt Z um 5 mm, heißt es, sie hält",
         PROOF_WATCHES,
         "        holds = measured_mm <= _HOLDS_WITHIN_MM\n",

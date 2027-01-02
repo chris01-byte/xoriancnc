@@ -294,6 +294,9 @@ export function SetupView({
       {isParking ? (
         <ParkingDialog
           canPark={availability.park}
+          isToolKnown={
+            status?.tool?.confirmed === true && status.tool.doubtful_numbers.length === 0
+          }
           onClose={() => setParking(false)}
           onPark={() => send('machine.park_and_disable', {})}
           place={status?.parking ?? null}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { axes, type StatusData } from '../../api/protocol';
 import { Choice } from '../../components/choice';
@@ -23,6 +23,7 @@ interface SetupPadProps {
 export function SetupPad({ canStep, mode, status }: SetupPadProps) {
   const [step, setStep] = useState<SetupStep>(0.1);
   const moved = status?.setup?.moved_mm;
+  const movedId = useId();
   return (
     <>
       <JogPad
@@ -40,17 +41,19 @@ export function SetupPad({ canStep, mode, status }: SetupPadProps) {
           value={step}
         />
         <p className="hint">{de.setup.setupSpeed}</p>
-        <dl className="jog__speeds" aria-label={de.setup.moved}>
-          {axes.map((axis) => (
-            <div key={axis}>
-              <dt>{de.axis[axis]}</dt>
-              <dd>{moved === undefined ? de.common.unknown : formatPosition(moved[axis])}</dd>
-            </div>
-          ))}
-          <div>
-            <dd>{de.setup.movedUnit}</dd>
-          </div>
-        </dl>
+        <div>
+          <p className="jog__legend" id={movedId}>
+            {de.setup.moved}
+          </p>
+          <dl className="jog__moved" aria-labelledby={movedId}>
+            {axes.map((axis) => (
+              <div key={axis}>
+                <dt>{de.axis[axis]}</dt>
+                <dd>{moved === undefined ? de.common.unknown : formatPosition(moved[axis])}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </div>
     </>
   );

@@ -24,7 +24,6 @@ Step = Literal[
     "pull_wires",
     "compare",
     "switch_on",
-    "switch_off",
     "drive",
     "home",
     "stop_it",
@@ -427,26 +426,44 @@ class CompareWatch(Watch):
 
 
 class RestWatch(Watch):
-    """Ein- und wieder ausschalten, warten, und jemand misst, wie weit Z gesunken ist (ADR-0043)."""
+    """Einschalten, Not-Aus drücken, warten, und jemand misst, wie weit Z gesunken ist (ADR-0043).
+
+    SAFETY: Switching the machine off proves nothing. Without an output for its enable a drive keeps
+    its motor under power then, and the heaviest Z would seem to hold. The E-stop takes the power
+    from every drive, and it is also what lets her sink when nobody expects it.
+    """
 
     def __init__(self, item: Item, holds: bool | None) -> None:
         super().__init__(item)
         self.step: Step = "switch_on"
         self._holds = holds
-        self._off_since: float | None = None
-        self._now = 0.0
+        self._chain = _Steady()
+        self._pressed_at: float | None = None
+        self._rested_seconds = 0.0
 
     def see(self, view: View) -> None:
-        self._now = view.now
+        is_pressed = not self._chain.take(view.estop_closed)
         if not view.is_off:
-            self.step, self._off_since = "switch_off", None
-        elif self.step == "switch_off":
-            self.step, self._off_since = "measure", view.now
+            self.step, self.hint, self._pressed_at, self._rested_seconds = "trip", None, None, 0.0
+        elif self.step == "trip" and is_pressed:
+            self.step, self._pressed_at = "measure", view.now
+        if self._pressed_at is None:
+            return
+        if is_pressed:
+            self._rested_seconds = view.now - self._pressed_at
+            return
+        self._pressed_at = None  # Ab jetzt hat der Antrieb vielleicht wieder Strom.
+        if self._rested_seconds < _RESTS_FOR_SECONDS:
+            self.step = "switch_on"
+            self.hint = (
+                f"Der Not-Aus war nur {seconds_text(self._rested_seconds, digits=0)} gedrückt. Z "
+                "sinkt vielleicht nur langsam. Bitte noch einmal, mindestens zehn Sekunden lang."
+            )
 
     def measure(self, measured_mm: float) -> None:
-        if self._off_since is None:
-            raise NotAskedError("Dafür muss die Maschine erst ein- und wieder ausgeschaltet sein.")
-        seconds = self._now - self._off_since
+        if self.step != "measure":
+            raise NotAskedError("Zuerst die Maschine einschalten und dann den Not-Aus drücken.")
+        seconds = self._rested_seconds
         if seconds < _RESTS_FOR_SECONDS:
             still = math.ceil(_RESTS_FOR_SECONDS - seconds)
             raise NotAskedError(f"Bitte noch {still} s warten. Z sinkt vielleicht nur langsam.")

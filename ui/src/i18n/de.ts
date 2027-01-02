@@ -275,10 +275,9 @@ export const de = {
       'Darin fährt eine Achse auch ohne Referenz, je Druck genau einen Schritt und nur langsam. Wo ihr Weg endet, weiß die Steuerung dabei nicht: Anhalten können sie nur die Endschalter, „Stopp“ und Not-Aus. Es darf nichts im Weg sein, auch keine Hand.',
     setupConfirm: 'Einrichtbetrieb einschalten',
     /** In der Titelzeile. Dort ist wenig Platz. */
-    setupHint: 'Ohne Grenzen, nur Endschalter',
+    setupHint: 'Nur Endschalter halten an',
     setupSpeed: 'Höchstens 2 mm/s. Nach fünf Minuten ohne Druck geht er von selbst aus.',
-    moved: 'Gefahren, seit er eingeschaltet ist',
-    movedUnit: 'mm gefahren',
+    moved: 'Seither gefahren (mm)',
     jogging: 'Joggen',
     step: 'Schrittweite',
     millimetres: '{value} mm',
@@ -325,6 +324,8 @@ export const de = {
     free: 'Auf dem ganzen Weg darf nichts stehen.',
     emptyOnly: 'In der Spindel darf dabei kein Werkzeug stecken.',
     longest: 'Das Werkzeug in der Spindel darf dabei höchstens {length} mm lang sein.',
+    toolUnknown:
+      'Es steht nicht fest, was in der Spindel steckt. Bitte zuerst unter „Werkzeuge“ mit „Was steckt?“ sagen.',
     unknown: 'Die Parkstelle ist gerade nicht zu lesen.',
   },
   origins: {
@@ -1060,7 +1061,6 @@ export const de = {
         pull_wires: 'Nacheinander jeden Draht abziehen und wieder anklemmen',
         compare: '{item}: mit dem Datenblatt vergleichen',
         switch_on: 'Maschine einschalten',
-        switch_off: 'Maschine ausschalten',
         drive: '{axis} einen Schritt fahren',
         home: 'Referenzfahrt von {axis} starten',
         stop_it: 'Jetzt einen Endschalter von {axis} betätigen und festhalten',
@@ -1103,10 +1103,14 @@ export const de = {
           'Puls, Pause und die beiden Zeiten für die Richtung stehen im Datenblatt des Antriebs. Dort dürfen sie höchstens so groß sein wie hier.',
       },
       rest: {
-        switch_on_detail: 'Vorher Z etwa in die Mitte fahren und nichts darunter legen.',
-        switch_off_detail: 'Vorher eine Messuhr an Z stellen oder die Höhe anzeichnen.',
+        switch_on_detail:
+          'Vorher Z von Hand etwa in die Mitte stellen. Darunter darf nichts liegen.',
+        trip: 'Not-Aus drücken',
+        trip_detail:
+          'Vorher eine Messuhr an Z stellen oder die Höhe anzeichnen. Nur der Not-Aus nimmt jedem Antrieb den Strom.',
         measure: 'Wie weit ist Z gesunken?',
-        measure_detail: 'Mindestens zehn Sekunden warten. Ist nichts zu sehen, 0 eintragen.',
+        measure_detail:
+          'Den Not-Aus mindestens zehn Sekunden gedrückt lassen. Ist nichts zu sehen, 0 eintragen. Danach entriegeln.',
       },
       direction: {
         drive_detail:

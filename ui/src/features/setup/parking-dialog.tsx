@@ -7,6 +7,8 @@ import { formatMillimetres } from '../../i18n/format';
 
 interface ParkingDialogProps {
   canPark: boolean;
+  /** Ob jemand gesagt hat, was in der Spindel steckt. Ein langes Werkzeug träfe zuerst auf. */
+  isToolKnown: boolean;
   onClose: () => void;
   onPark: () => void;
   /** `null`, wenn sie gerade nicht zu lesen ist. */
@@ -19,7 +21,13 @@ interface ParkingDialogProps {
  * SAFETY: Three moves follow one after the other. So the button has to be held, and nobody finds out
  * only then where they lead.
  */
-export function ParkingDialog({ canPark, onClose, onPark, place }: ParkingDialogProps) {
+export function ParkingDialog({
+  canPark,
+  isToolKnown,
+  onClose,
+  onPark,
+  place,
+}: ParkingDialogProps) {
   const { emptyOnly, free, goesDown, goesSideways, goesUp, longest, then, title } = de.parking;
   return (
     <Dialog onCancel={onClose} title={title}>
@@ -50,10 +58,15 @@ export function ParkingDialog({ canPark, onClose, onPark, place }: ParkingDialog
           </p>
         </>
       )}
+      {isToolKnown ? null : (
+        <p className="note" data-tone="danger">
+          {de.parking.toolUnknown}
+        </p>
+      )}
       <div className="dialog__actions">
         <TouchButton onClick={onClose}>{de.common.cancel}</TouchButton>
         <HoldButton
-          disabled={!canPark || place === null}
+          disabled={!canPark || !isToolKnown || place === null}
           onHeld={() => {
             onPark();
             onClose();

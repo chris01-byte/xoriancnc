@@ -1231,13 +1231,23 @@ export const configurationFaults: readonly FaultyFile[] = [
     faults: [
       [
         'Parken: fährt an eine Stelle, die niemand lesen kann',
-        'disabled={!canPark || place === null}',
-        'disabled={!canPark}',
+        'disabled={!canPark || !isToolKnown || place === null}',
+        'disabled={!canPark || !isToolKnown}',
       ],
       [
         'Parken: geht, auch wenn es nicht darf',
+        'disabled={!canPark || !isToolKnown || place === null}',
+        'disabled={!isToolKnown || place === null}',
+      ],
+      [
+        'Parken: geht, auch wenn niemand weiß, was steckt',
+        'disabled={!canPark || !isToolKnown || place === null}',
         'disabled={!canPark || place === null}',
-        'disabled={place === null}',
+      ],
+      [
+        'Parken: dass niemand weiß, was steckt, steht nirgends',
+        '{isToolKnown ? null : (',
+        '{isToolKnown || !canPark || place !== null ? null : (',
       ],
       [
         'Parken: dass kein Werkzeug stecken darf, steht nirgends',
@@ -1285,6 +1295,11 @@ export const configurationFaults: readonly FaultyFile[] = [
         'Parken: steht auch ohne Parkstelle da',
         ') : status?.parking === null ? null : (',
         ') : status === null ? null : (',
+      ],
+      [
+        'Parken: nach einem abgebrochenen Wechsel gilt das Werkzeug als bekannt',
+        'status?.tool?.confirmed === true && status.tool.doubtful_numbers.length === 0',
+        'status?.tool?.confirmed === true',
       ],
       [
         'Vom Endschalter weg: der Dialog erfährt nicht, welche Richtung unbekannt ist',

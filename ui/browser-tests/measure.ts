@@ -8,7 +8,8 @@ export async function expectNothingSticksOut(page: Page): Promise<void> {
     if (root.scrollWidth > window.innerWidth || root.scrollHeight > window.innerHeight) {
       found.push(`Die Seite rollt: ${root.scrollWidth} × ${root.scrollHeight}`);
     }
-    const parts = 'button, .state-field, .pane, .signal dt, .signal dd, .dialog__body';
+    const parts =
+      'button, .state-field, .pane, .jog__choices, .signal dt, .signal dd, .dialog__body';
     for (const element of document.querySelectorAll<HTMLElement>(parts)) {
       const { left, right, width } = element.getBoundingClientRect();
       if (width === 0) continue;

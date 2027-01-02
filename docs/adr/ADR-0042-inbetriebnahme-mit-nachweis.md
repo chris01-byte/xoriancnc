@@ -35,7 +35,7 @@ Der Service sieht zu. Fertig ist ein Punkt erst, wenn er das Signal wirklich ges
 | | jede Störungsmeldung | ebenso |
 | | jeder Draht an einem Öffner | Abgezogen meldet sich der Eingang, angeklemmt ist er wieder frei |
 | 4 Antriebe | jeder Antrieb | Die Rechnung geht auf, und jemand hat die Zeiten mit dem Datenblatt verglichen |
-| | Z ohne Strom | Ein- und ausgeschaltet, und jemand nennt, wie weit Z gesunken ist |
+| | Z ohne Strom | Eingeschaltet, den Not-Aus zehn Sekunden lang gedrückt, und jemand nennt, wie weit Z gesunken ist. Nur auszuschalten bewiese nichts: Ohne Ausgang für die Freigabe hat der Motor dann weiter Strom |
 | 5 Drehrichtung | jede Achse | Ein Schritt im Einrichtbetrieb ist gefahren, und jemand sagt, wohin |
 | 6 Maßstab | jede Achse | Mindestens 5 mm gefahren, und die Messuhr weicht um weniger als 0,5 % ab |
 | 7 Referenzfahrt | Halt am Endschalter | Während die Achse ihre Referenz sucht, löst jemand ihn aus, und sie steht |

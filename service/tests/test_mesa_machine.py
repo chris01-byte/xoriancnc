@@ -666,7 +666,8 @@ def test_a_stop_before_she_sets_off_switches_the_machine_off(mill: MesaRig) -> N
     mill.tear_wire(1)
     mill.notice_limit("x")
     for delay in range(90, 190, 4):
-        going = mill.runtime.request("axis.leave_limit", {"axis": "x", "direction": "plus"})
+        order = {"axis": "x", "direction": "plus", "is_proven": True}
+        going = mill.runtime.request("axis.leave_limit", order)
         time.sleep(delay / 1000.0)
         mill.accept("program.stop")
         going.result(10.0)

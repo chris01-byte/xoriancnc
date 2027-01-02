@@ -88,6 +88,34 @@
   min-height: 56px;
 }
 
+.jog__choices .hint {
+  padding: 0;
+}
+
+.jog__legend {
+  padding-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+/* Untereinander, damit die Tasten darüber bleiben, wo sie sind, gleich wie lang die Zahlen werden. */
+.jog__moved {
+  display: grid;
+  gap: 2px;
+  width: max-content;
+}
+
+.jog__moved div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 14px;
+}
+
+.jog__moved dt {
+  color: var(--color-text-muted);
+}
+
 .jog__speeds {
   display: grid;
   grid-auto-columns: auto;

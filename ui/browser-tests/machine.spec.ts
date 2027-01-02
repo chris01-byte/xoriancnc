@@ -624,6 +624,69 @@ test('SAFETY: „Sicher anfahren“ fährt zuerst nach oben und dann über den e
   await expect(page.locator('.program-bar')).toContainText('Fertig', { timeout: 60_000 });
 });
 
+test('SAFETY: Im Einrichtbetrieb fährt eine Achse ohne Referenz genau einen Schritt je Druck', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await goTo(page, 50, 50, -50);
+  await openView(page, 'Einrichten');
+  await button(page, 'Maschine ausschalten').click();
+  await expect(state(page)).toContainText('Maschine aus');
+  await button(page, 'Maschine einschalten').click();
+  await expect(state(page)).toContainText('Nicht referenziert');
+
+  await button(page, 'Einrichtbetrieb').click();
+  await button(page, 'Einrichtbetrieb einschalten').click();
+  await expect(state(page)).toContainText('Einrichtbetrieb');
+  await button(page, '1 mm').click();
+  let expected = await places(page);
+  for (const [index, axis, way] of [
+    [0, 'X plus', 1],
+    [1, 'Y minus', -1],
+    [2, 'Z minus', -1],
+  ] as const) {
+    // Auch wer doppelt drückt, bekommt einen Schritt. Der zweite wird nicht aufgehoben.
+    await button(page, `${axis}, 1 mm`).dblclick();
+    expected = expected.with(index, expected[index]! + way);
+    await expect.poll(() => places(page)).toEqual(expected);
+    expect(await expectStandstill(page)).toEqual(expected);
+    await expect(button(page, `${axis}, 1 mm`)).toBeEnabled();
+  }
+
+  // Wer die Ansicht verlässt, hat ihn ausgeschaltet.
+  await openView(page, 'Ausführen');
+  await expect(state(page)).toContainText('Nicht referenziert');
+});
+
+test('SAFETY: „Parken und ausschalten“ fährt nach oben, zur Seite, hinunter und geht erst dann aus', async ({
+  page,
+}) => {
+  await makeReady(page);
+  await tellWhatIsIn(page, 'nichts');
+  await goTo(page, 50, 50, -60);
+  await openView(page, 'Einrichten');
+  await button(page, 'Maschine').click();
+  await button(page, 'Parken und ausschalten').click();
+  const key = page.getByRole('dialog').getByRole('button', { name: /^Parken und ausschalten/ });
+  await expect(key).toBeEnabled();
+  await hold(page, key, () => expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 5000 }));
+
+  const seen: number[][] = [];
+  await expect
+    .poll(
+      async () => {
+        seen.push(await Promise.all(['X', 'Y', 'Z'].map((axis) => read(page, axis))));
+        return state(page).textContent();
+      },
+      { intervals: [50], timeout: wholeTravel },
+    )
+    .toContain('Maschine aus');
+  expect(seen.at(-1)).toEqual([200, 290, -40]);
+  const sideways = seen.filter(([x = 0, y = 0]) => x > 51 && y > 51 && (x < 199 || y < 289));
+  expect(sideways.length).toBeGreaterThan(5);
+  expect(Math.min(...sideways.map(([, , z = 0]) => z))).toBeCloseTo(0, 1);
+});
+
 test('SAFETY: „Maschine ausschalten“ schaltet aus, danach ist nichts mehr referenziert', async ({
   page,
 }) => {

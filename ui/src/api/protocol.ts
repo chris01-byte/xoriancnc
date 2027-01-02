@@ -95,7 +95,6 @@ export const commissioningSteps = [
   'pull_wires',
   'compare',
   'switch_on',
-  'switch_off',
   'drive',
   'home',
   'stop_it',

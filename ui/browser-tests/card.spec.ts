@@ -244,11 +244,12 @@ class Person {
     } else if (/^Nacheinander jeden Draht/.test(order)) await this.pullEveryWire();
     else if (/mit dem Datenblatt vergleichen$/.test(order)) {
       await key('Stimmt mit dem Datenblatt überein').click();
-    } else if (/^Maschine (ein|aus)schalten$/.test(order)) await softkey(page, order).click();
+    } else if (order === 'Maschine einschalten') await softkey(page, order).click();
     else if (/^Wie weit ist Z gesunken/.test(order)) {
-      await expect(this.task).toContainText('Mindestens zehn Sekunden warten');
+      await expect(this.task).toContainText('mindestens zehn Sekunden gedrückt lassen');
       await page.waitForTimeout(10_200);
       await this.measure(0);
+      await touch('release/estop');
     } else if (/ einen Schritt fahren$/.test(order)) await this.step(of as Axis, '0,1 mm');
     else if (/^Wohin ist (.) gefahren/.test(order)) await this.saysWhere();
     else if (/ mindestens 5 mm in derselben Richtung fahren$/.test(order)) {

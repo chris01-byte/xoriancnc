@@ -462,6 +462,21 @@ for (const [name, size] of Object.entries(screens)) {
       await expectNothingSticksOut(page);
     });
 
+    test('SAFETY: Was im Einrichtbetrieb gilt, ist ganz zu lesen', async ({ page }) => {
+      const moved_mm = { x: -1234.56, y: -1234.56, z: -123.45 };
+      await FakeService.open(page, {
+        ...baseStatus,
+        activity: 'setup',
+        homed: { x: false, y: false, z: false },
+        setup: { moving: null, moved_mm },
+      });
+      await expect(page.locator('.state-field')).toContainText('Einrichtbetrieb');
+      for (const told of ['Nur Endschalter halten an', 'Höchstens 2 mm/s.', '-123.450']) {
+        await expectToRead(page.getByText(told).first());
+      }
+      await expectNothingSticksOut(page);
+    });
+
     test('SAFETY: Was an Istwert und Tasten nicht stimmt, ist ganz zu lesen', async ({ page }) => {
       const z_doubt = { tool: 1, zeroed_length_mm: 150.125, length_mm: 141.5 };
       const tool = { ...baseStatus.tool, length_offset_active: true, length_offset_mm: 141.5 };

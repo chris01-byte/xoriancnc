@@ -164,7 +164,7 @@ describe('SAFETY: Der Auftrag', () => {
   it('hat keine Taste für „erledigt“, solange der Service auf ein Signal wartet', async () => {
     // Ein Häkchen beweist nichts. Weiter geht es erst, wenn sich wirklich etwas meldet (ADR-0042).
     const waiting = ['unplug', 'trip', 'clear', 'pull_wire', 'reconnect', 'pull_wires'] as const;
-    const moving = ['switch_on', 'switch_off', 'drive', 'home', 'stop_it'] as const;
+    const moving = ['switch_on', 'drive', 'home', 'stop_it'] as const;
     for (const step of [...waiting, ...moving]) {
       proofs = [proof('switch.x.min', 'open')];
       await opened({
