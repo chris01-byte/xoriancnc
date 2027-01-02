@@ -18,8 +18,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Auf einem Rechner dauern diese Tests zusammen über eine Viertelstunde, die Hälfte davon die der
+  # Installation.
   service:
-    name: Service ohne LinuxCNC
+    name: Service ohne LinuxCNC, Teil ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -37,7 +43,10 @@ jobs:
           diff --recursive --exclude=README.md --exclude=examples ../docs/api "$contracts"
       - run: python -m ruff check . ../tools
       - run: python -m ruff format --check . ../tools
-      - run: python -m pytest -m "not linuxcnc"
+      - name: Jede dritte Testdatei
+        run: >-
+          python -m pytest -m "not linuxcnc"
+          $(ls tests/test_*.py | awk 'NR % ${{ strategy.job-total }} == ${{ matrix.part }} - 1')
       # Nur hier läuft ein echtes systemd.
       - name: Der Service weiß, wann er der eingerichtete Dienst ist
         run: ../tools/check_service_unit.sh "$(command -v python)"
@@ -49,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ubuntu-latest
     # Ein einziger Fehler in einem Shell-Skript braucht bis zu zehn Minuten.
     timeout-minutes: 40

@@ -32,13 +32,13 @@ Die Adresse, die er nennt, braucht wie sonst den Teil ab `#key=` aus `--show-lin
 
 | Was | Befehl | Dauer |
 |---|---|---|
-| Service ohne LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"` | 2 min |
+| Service ohne LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m "not linuxcnc"` | 15 min, auf GitHub in drei Teilen |
 | Service am echten LinuxCNC | `cd service && ../.venv/bin/python -m pytest -m linuxcnc` | 45 min |
 | Verdrahtung am echten Kartentreiber | als root `service/tests/hal/run_with_card.sh su BENUTZER -c 'cd service && ../.venv/bin/python -m pytest -m linuxcnc tests/test_mesa_driver.py'` | 1 min |
 | Stil Python | `cd service && ../.venv/bin/python -m ruff check . ../tools` | Sekunden |
 | Oberfläche | `cd ui && npm test && npm run typecheck && npm run lint && npm run format:check` | 1 min |
 | Oberfläche im Browser | `cd ui && npm run build && cd browser-tests && npm ci && npm test` | 4 min |
-| Eine neue Fräse einrichten, im Browser | siehe unten | 4 min |
+| Eine neue Fräse einrichten, im Browser | siehe unten | 6 min |
 | Wiki aktuell? | `python3 tools/build_wiki.py --check` | Sekunden |
 
 Alles zusammen läuft bei jedem Pull Request auf GitHub. Was welcher Auftrag prüft, steht im
@@ -46,7 +46,8 @@ Alles zusammen läuft bei jedem Pull Request auf GitHub. Was welcher Auftrag pr�
 
 **Eine neue Fräse einrichten.** Ein Test füllt im Browser ein leeres Profil aus und tut danach an einer nachgebildeten
 Maschine nur, was der Bildschirm verlangt. Darunter laufen der echte Service, das echte LinuxCNC und ein Kartenmodell, an
-dem zwei Drähte vertauscht sind, eine Achse verkehrt herum läuft und eine zu weit fährt. Den Service dazu startet man in einem Terminal:
+dem der Not-Aus an einer anderen Klemme hängt, zwei Drähte vertauscht sind, eine Achse verkehrt herum läuft und eine zu
+weit fährt. Den Service dazu startet man in einem Terminal:
 
 ```bash
 cd service && ../.venv/bin/python -m tests.hal.card_mill --profile ../profiles/sim.toml --ui-directory ../ui/dist
