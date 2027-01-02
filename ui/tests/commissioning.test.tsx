@@ -283,11 +283,16 @@ describe('SAFETY: Der Auftrag', () => {
   it('SAFETY: lässt nachsehen, wenn das Gerät weg ist, an dem jemand geprüft hat', async () => {
     proofs = [{ ...proof('switch.x.min', 'open'), can_skip: true }];
     const at = { page: 'switches', proof: 'switch.x.min', step: 'abandoned' } as const;
-    await opened({ next: 'switches', running: running(at) });
+    const { show } = await opened({ next: 'switches', running: running(at) });
     expect(task()).toHaveTextContent('Nachsehen, ob noch jemand in die Maschine fasst');
     expect(task()).toHaveTextContent('Das Gerät, an dem CB hier geprüft hat, ist nicht mehr');
     expect(key(texts.pause)).toHaveClass('touch-button--primary');
     expect(screen.queryByRole('button', { name: texts.skip })).not.toBeInTheDocument();
+    // Was noch gefragt war, kann hier niemand beantworten. Gesehen hat es nur der andere.
+    const hint = 'Das Signal kam nicht zurück.';
+    show({ running: running({ ...at, hint, other_terminal: 7 }) });
+    expect(task()).toHaveTextContent(hint);
+    expect(within(task()).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('nennt nach dem Kabel, wie die Steuerung wieder anläuft, und danach nur noch das Ende', async () => {
