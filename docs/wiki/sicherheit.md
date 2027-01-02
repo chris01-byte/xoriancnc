@@ -35,7 +35,7 @@ kann.
 | **Nachweis vor dem ersten Strom:** An einer Karte lässt sich eine neue Maschine erst einschalten, wenn die Steuerung Not-Aus und jeden Schalter [wirklich gesehen hat](neue-maschine.md#was-ohne-nachweis-nicht-geht) | Ein vertauschter Endschalter fällt nicht erst auf, wenn eine Achse an ihm vorbeifährt |
 | **Einrichtbetrieb:** Die allererste Bewegung einer Achse ist ein Schritt von höchstens 1 mm, je Druck einer | Ein Antrieb, der verkehrt herum läuft, zeigt sich nach 1 mm und nicht im Anschlag |
 | **Referenz erst nach Nachweis:** An einer Karte sucht eine Achse ihre Referenz erst, wenn sie gezeigt hat, wohin und wie weit sie fährt, und langsam auf jeden ihrer Schalter gefahren ist | Die erste lange Fahrt geht in die richtige Richtung, und der Endschalter am Ende sitzt wirklich dort |
-| **Solange jemand in die Maschine fasst,** weil die Inbetriebnahme es verlangt, schaltet niemand ein, auch kein anderes Gerät | Wer einen Draht abzieht, sieht nicht, dass am Bildschirm jemand drückt |
+| **Solange jemand in die Maschine fasst,** weil die Inbetriebnahme es verlangt, schaltet niemand ein, auch kein anderes Gerät. Frei wird sie erst, wenn jemand sagt, dass er fertig ist, auch wenn sein Tablet inzwischen schläft | Wer einen Draht abzieht, sieht nicht, dass am Bildschirm jemand drückt |
 | **Endschalter** halten jede Fahrt an, auch die Referenzfahrt. Weg vom Schalter geht es danach nur langsam und nur in die andere Richtung | Eine Achse fährt nicht in ihren Anschlag |
 | **Drahtbruch:** An Öffnern sieht ein abgerissener Draht aus wie ein ausgelöster Schalter. Wo das Profil etwas anderes vorsieht, muss man es bestätigen | Ein Schutz, der nicht mehr wirkt, bleibt nicht unbemerkt |
 | **Drehzahl:** Der Vorschub wartet, bis die Spindel sie erreicht hat, gemeldet oder gerechnet. Fehlt im Programm das `M3`, fragt der Startdialog | Der Fräser fährt nicht mit stehender Spindel ins Teil |
@@ -46,6 +46,7 @@ kann.
 | **Halten statt Tippen** beim Werkzeugwechsel und bei „Fortsetzen“ | Ein Versehen setzt die Spindel nicht in Gang |
 | **Parken vor dem Ausschalten,** wenn es im Profil steht: Z fährt erst dorthin, wo nichts unter ihr liegt | Eine schwere Achse ohne Bremse sinkt nicht ins Teil. Bei Not-Aus und Stromausfall hilft das nicht |
 | **Alte Werte verschwinden** nach 2 s | Niemand verlässt sich auf eine eingefrorene Anzeige |
+| **Zerbricht die Anzeige selbst,** steht da, dass nur noch der Not-Aus anhält, und sie kommt von selbst wieder | Niemand steht vor einem leeren Bildschirm ohne „Stopp“ |
 
 Einzelheiten: [Freigabekette](../adr/ADR-0024-freigabekette-im-hal.md),
 [Zustandsmodell und Stopp-Leiter](../adr/ADR-0025-zustandsmodell-und-kommandos-im-maschinenprozess.md),

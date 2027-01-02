@@ -29,7 +29,9 @@ Einschalten geht dann. Jeder Kartentyp braucht diesen Durchgang einmal für sich
 
 1. Das Profil [ausfüllen](../wiki/neue-maschine.md#teil-1-die-angaben) und aktivieren. Pulszeiten und Klemmen gegen
    Datenblatt und Schaltplan prüfen, jede Warnung lesen.
-2. Am Bildschirm die Seiten **„Karte“**, **„Not-Aus“** und **„Schalter“** durchgehen, samt jedem Draht.
+2. Am Bildschirm die Seiten **„Karte“**, **„Not-Aus“** und **„Schalter“** durchgehen, samt jedem Draht. Auf jeder davon
+   an einem zweiten Gerät nachsehen: **„Maschine einschalten“** muss grau bleiben, bis hier **„Prüfen beenden“** gedrückt
+   ist, auch nach dem letzten Punkt.
 3. Unter **„Diagnose“** muss danach „Mesa-Karte: in Ordnung“ stehen und „Antriebe: in Ordnung“.
 4. Maschine einschalten, das geht erst jetzt. Einen Endschalter auslösen: Sie muss ausgehen und die Achse nennen. Den
    Schalter festhalten und einschalten: Es muss abgelehnt werden. **„Vom Endschalter wegfahren“** muss genau eine Richtung
@@ -64,6 +66,7 @@ Die ersten beiden Schritte gehören **vor die Seite „Referenzfahrt“**. Der N
    sein als der Bremsweg, den man [weiter unten](#stopp-totmann-und-referenz) misst.
 3. Jetzt die Seite **„Referenzfahrt“**. Jede Achse fährt dort zuerst mit 1 mm je Druck auf jeden ihrer Schalter. An einem
    Endschalter muss die Maschine von selbst ausgehen, und **„Vom Endschalter wegfahren“** muss danach von ihm weg fahren.
+   Hat dabei jemand den Not-Aus gedrückt, noch einmal: So ist nichts nachgewiesen.
    Hat jemand ein Ende übergangen: nachholen, sobald es geht, etwa wenn die Bremse von Z gelöst werden kann.
 4. Steht dort nach der Fahrt, der Schalter sei noch ausgelöst, unter **„Angaben“**, Seite **„Referenz“**, bei **„Danach weg
    vom Schalter“** einen größeren Weg eintragen. Sonst fragt die Oberfläche bei jeder Referenzfahrt nach, und niemand sieht

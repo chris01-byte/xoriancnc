@@ -68,7 +68,7 @@ hat. Zu jedem Punkt merkt sie sich Datum, Name und Messwert.
 
 | Seite | Maschine | Was man tut |
 |---|---|---|
-| 1 **„Karte“** | aus | Das Netzwerkkabel der Karte abziehen. Die Steuerung fällt aus, genau das soll sie. Kabel anstecken und **„Steuerung neu starten“** |
+| 1 **„Karte“** | aus | Das Netzwerkkabel der Karte abziehen. Die Steuerung fällt aus, genau das soll sie. Kabel anstecken, **„Steuerung neu starten“**, **„Prüfen beenden“** |
 | 2 **„Not-Aus“** | aus | Drücken, entriegeln, einen Draht seiner Rückmeldung abziehen, wieder anklemmen |
 | 3 **„Schalter“** | aus | Jeden Endschalter und Referenzschalter betätigen, jede Störungsmeldung auslösen, danach jeden Draht einmal abziehen |
 | 4 **„Antriebe“** | zuletzt ein | Die Zeiten mit dem Datenblatt vergleichen. Dann messen, ob Z ohne Strom absinkt |
@@ -83,16 +83,23 @@ Was an der eigenen Maschine nicht vorkommt, fehlt auch hier.
 **Auf jeder Seite**
 
 - **„Prüfen beenden“** hört auf. Später geht es mit **„Weiter prüfen“** an derselben Stelle weiter.
+- **Auf den Seiten 1 bis 3 und 9 fasst jemand in die Maschine.** So lange schaltet niemand ein, auch kein anderes Gerät,
+  und niemand aktiviert ein anderes Profil. **Erst „Prüfen beenden“ gibt sie wieder frei,** auch nach dem letzten Punkt:
+  Damit sagt man, dass keine Hand mehr darin ist. So lange steht oben links auf jedem Bildschirm
+  **„Jemand fasst in die Maschine“**. Antworten und beenden kann nur das Gerät, das begonnen hat. Ist es nicht mehr
+  verbunden, etwa weil ein Tablet schläft, bleibt die Maschine gesperrt. Dann nachsehen, ob noch jemand hineinfasst, und an
+  irgendeinem Gerät beenden.
 - **„Noch einmal“** wiederholt einen einzelnen Punkt. **Das alte Ergebnis gilt dann sofort nicht mehr,** auch wenn man die
   neue Prüfung abbricht.
 - **„Übergehen …“** gibt es nur dort, wo manche Maschine nicht mitspielt: beim Netzwerkkabel, bei einer Störungsmeldung,
   einem gelöteten Draht, Z ohne Strom, der Fahrt auf einen Schalter und der Spindel. Name und Grund stehen danach im
   Protokoll. Not-Aus, Schalter, Antriebe, Drehrichtung, Maßstab und Referenz lassen sich nicht übergehen.
-- **Auf den Seiten 1 bis 3 und 9 fasst jemand in die Maschine.** So lange schaltet niemand ein, auch kein anderes Gerät,
-  bis **„Prüfen beenden“** gedrückt ist. Antworten und beenden kann nur das Gerät, das begonnen hat.
+
+![Am Ende der Seite kommen die Hände aus der Maschine](bilder/haende-heraus.png)
 
 **Eine Achse von Hand schieben geht nur mit gedrücktem Not-Aus.** Sonst hält der Motor sie fest, bei manchen Antrieben auch
-dann, wenn die Maschine ausgeschaltet ist.
+dann, wenn die Maschine ausgeschaltet ist. Hält sie ohne Strom eine Bremse, diese so lösen, wie es in der Anleitung der
+Maschine steht, und die Achse dabei abstützen.
 
 ### Seite 1 bis 3, noch ohne Motoren
 
@@ -104,11 +111,13 @@ und ihn wieder einschalten. Nie unter Strom abziehen, das kann den Antrieb zerst
 Karte. Beim Drücken fallen auch die Meldungen der Antriebe ab. Welcher Eingang wirklich zum Not-Aus gehört, zeigt deshalb
 nur sein eigener Draht.
 
-**Schalter:** Vorher jede Achse so stellen, dass sie auf keinem ihrer Schalter steht. Verlangt ist immer genau einer, und
-der Bildschirm sagt in Worten, an welchem Ende er sitzt. „Ganz links“
-meint das Werkzeug über dem Tisch. Wer den vom anderen Ende drückt, hat beide vertauscht, und das fällt erst auf Seite 7
-auf. Jeden von Hand betätigen und nicht mit der Achse. Melden sich zwei zugleich, zählt keiner. Hängen mehrere an einem
-Eingang, kann die Steuerung sie nicht unterscheiden. Dann steht das dabei.
+**Schalter:** Vorher jede Achse so stellen, dass sie auf keinem ihrer Schalter steht, und **den Not-Aus danach wieder
+entriegeln.** Solange er gedrückt ist, zählt hier nichts, und nach dem Entriegeln wartet die Seite ein paar Sekunden, bis
+die Antriebe wieder laufen. Verlangt ist immer genau ein Schalter, und der Bildschirm sagt in Worten, an welchem Ende er
+sitzt. „Ganz links“ meint das Werkzeug über dem Tisch. Wer den vom anderen Ende drückt, hat beide vertauscht, und das fällt
+erst auf Seite 7 auf. Jeden von Hand betätigen und nicht mit der Achse, und keinen anfassen, bevor er verlangt ist. Melden
+sich zwei zugleich, zählt keiner. Hängen mehrere an einem Eingang, kann die Steuerung sie nicht unterscheiden. Dann steht
+das dabei.
 
 ### Seite 4: Zum ersten Mal Strom
 
@@ -147,10 +156,12 @@ noch Platz zum Bremsen ist. Wie man das prüft, steht in der
 
 **Zuerst fährt jede Achse langsam auf jeden ihrer Schalter,** Z vor den anderen, damit das Werkzeug oben ist:
 
-1. Bei gedrücktem Not-Aus von Hand bis etwa 5 mm vor den Schalter stellen, entriegeln, einschalten.
+1. Bei gedrücktem Not-Aus von Hand bis etwa 5 mm vor den Schalter stellen, von der Mitte her, entriegeln, einschalten.
 2. Mit 1 mm je Druck auf ihn fahren. An einem Endschalter muss die Maschine **von selbst ausgehen.** Tut sie es nicht,
-   sofort Not-Aus. An einem Referenzschalter bleibt sie an.
-3. Mit **„Vom Endschalter wegfahren“** geht es wieder herunter.
+   sofort Not-Aus. Nachgewiesen ist er damit nicht. An einem Referenzschalter bleibt sie an.
+3. Mit **„Vom Endschalter wegfahren“** geht es wieder herunter. Hat sich schon gezeigt, dass die Enden vertauscht sind oder
+   die Achse verkehrt herum läuft, lehnt die Steuerung das ab: Es führte tiefer hinein. Dann bei gedrücktem Not-Aus von
+   Hand wegdrehen.
 
 Erst so steht fest, an welchem Ende jeder Schalter sitzt. Meldet sich der vom anderen Ende, fragt der Bildschirm noch
 einmal nach der Fahrt und schlägt dann vor, was im Profil zu tauschen ist. An einer fahrenden Achse hat dabei niemand die
@@ -180,6 +191,7 @@ Profil zu berichtigen:
 |---|---|
 | Ein anderer Eingang meldet sich | War es der verlangte Schalter: **„Das war …: Eingang … ins Profil“**. War es der falsche: den richtigen betätigen |
 | Der Schalter meldet sich schon, bevor ihn jemand berührt | Steht die Achse darauf, sie von Hand wegstellen. Sonst ist er falsch herum eingetragen, sein Draht ist ab, oder er hängt an einer anderen Klemme. Ihn trotzdem betätigen, dann zeigt es sich |
+| Er meldet sich in Ruhe und hört damit auf, solange man ihn betätigt | Er ist falsch herum eingetragen. Auf der Taste steht **„Jemand betätigt ihn gerade: umgekehrt ins Profil“** oder **„Niemand betätigt ihn gerade: umgekehrt ins Profil“**, je nachdem, was er meldet. Nur drücken, wenn das stimmt, sonst **„Noch einmal beginnen“** |
 | Die Achse fährt gegen den Pfeil | **„Andersherum“** |
 | Die Achse fährt gar nicht | **„Gar nicht“**. Hat der Antrieb Strom, ist er freigegeben, stimmt der Schrittkanal? |
 | Das Maß stimmt nicht | Nichts weiter, die Steuerung hat es schon ausgerechnet |
@@ -190,6 +202,12 @@ Alles davon sammelt die Seite unter **„Im Profil zu berichtigen“**, und die 
 ohne die Berichtigung nicht mehr gelingt, wartet so lange. **„Entwurf mit diesen Werten“** macht aus allem zusammen ein
 neues Profil. Es geht denselben Weg wie jedes andere: prüfen, Warnungen lesen, aktivieren. Danach ist nur noch einmal zu
 prüfen, was an den geänderten Werten hängt. Bei den Schritten je Millimeter gehört dazu auch der Vergleich auf Seite 4.
+
+![Was im Profil zu berichtigen ist](bilder/berichtigen.png)
+
+Gehörte die gefundene Klemme laut Profil schon etwas anderem, steht auch das in der Liste, mit „vermutlich vertauscht“. Ob es
+stimmt, zeigt sich, wenn es selbst an der Reihe ist. Wer sich bei einer Antwort vertan hat, drückt neben der Berichtigung
+**„Verwerfen“** und prüft den Punkt noch einmal.
 
 ## Was ohne Nachweis nicht geht
 

@@ -39,7 +39,7 @@ Die Seite rollt nie. Was hier steht, steht in jeder Ansicht an derselben Stelle.
 | Anzeige | Bedeutung | Was zu tun ist |
 |---|---|---|
 | **„Not-Aus“** | Der Not-Aus ist gedrückt oder noch nicht zurückgesetzt | Entriegeln, dann einschalten |
-| **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“**. Steht darunter **„Zuerst die Inbetriebnahme“**, fehlt noch [ein Nachweis](neue-maschine.md#was-ohne-nachweis-nicht-geht) |
+| **„Maschine aus“** | Bereit zum Einschalten | **„Maschine einschalten“**. Steht darunter **„Zuerst die Inbetriebnahme“**, fehlt noch [ein Nachweis](neue-maschine.md#was-ohne-nachweis-nicht-geht). Steht dort **„Jemand fasst in die Maschine“**, prüft gerade jemand Schalter und Drähte, vielleicht an einem anderen Gerät |
 | **„Nicht referenziert“** | Die Steuerung kennt die Lage der Achsen nicht | **„Referenzfahrt“** |
 | **„Bereit“** | Alles steht, die Maschine wartet | – |
 | **„Joggen“**, **„Referenzfahrt“**, **„Antasten“**, **„Vorgang läuft“**, **„Programm läuft“** | Achsen fahren | Hände weg |
