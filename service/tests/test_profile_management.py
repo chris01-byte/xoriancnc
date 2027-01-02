@@ -26,8 +26,10 @@ from core.profile_manager import (
     ProfileStoreError,
 )
 from core.state_machine import Activity
+from core.stored_text import version_at
 from tests import mesa_profiles
 from tests.fakes import FakeMachineControl, FakeService
+from tests.overwriting import replace_profile
 from tests.visitors import ACCESS_KEY, operator_http, websocket_url
 from xoriand.app import _activation_blocker
 
@@ -169,7 +171,7 @@ def test_the_check_says_whose_data_apply(repository_root: Path, tmp_path: Path) 
     }
     assert document["warnings"] == []
     # Mit einem Fehler darin beschreibt es noch keine.
-    manager.put("kopie", "[machine]")
+    replace_profile(manager, "kopie", "[machine]")
     document = manager.validate("kopie").as_document()
     ApiSchemaValidator().validate_profile_validation(document)
     assert document["machine"] is None
@@ -368,7 +370,7 @@ def test_a_new_draft_is_one_even_after_a_power_failure(
 
     monkeypatch.setattr("core.profile_manager.os.replace", note)
     store.put("neu", "a = 1\n")
-    store.put("neu", "a = 2\n")
+    replace_profile(store, "neu", "a = 2\n")
     assert written == [".profiles.json", "neu.toml", "neu.toml"]
     assert (store.read("neu"), store.descriptor("neu").draft) == ("a = 2\n", True)
 
@@ -384,7 +386,7 @@ def test_a_draft_that_cannot_be_read_can_still_be_replaced(
     with pytest.raises(ProfileStoreError, match="lässt sich nicht lesen") as error:
         store.read("neu")
     assert error.value.reason == "internal_error"
-    store.put("neu", "a = 2\n")
+    store.put("neu", "a = 2\n", version_at(tmp_path / "neu.toml"))
     assert store.read("neu") == "a = 2\n"
 
 
@@ -534,7 +536,7 @@ def test_only_what_has_been_checked_is_activated(repository_root: Path, tmp_path
     manager = _manager(repository_root, tmp_path, activator)
     checked = manager.read("sim")
     manager.put("neu", checked)
-    manager.put("neu", f"{checked}\n# danach geändert\n")
+    replace_profile(manager, "neu", f"{checked}\n# danach geändert\n")
 
     answer = manager.activate("neu", checked)
     assert (answer.status, answer.reason) == ("rejected", "confirmation_required")
@@ -568,7 +570,7 @@ def test_every_warning_has_to_be_confirmed(repository_root: Path, tmp_path: Path
     assert activator.activated == "fraese"
     # SAFETY: Wer den Entwurf danach ändert, bestätigt die neue Angabe noch einmal.
     wanted["axes"]["x"]["switches"]["min"]["input"] = 20
-    manager.put("fraese", mesa_profiles.as_toml(wanted))
+    replace_profile(manager, "fraese", mesa_profiles.as_toml(wanted))
     assert _activate(manager, "fraese", ids).reason == "confirmation_required"
 
 
@@ -673,6 +675,17 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             assert validation_document["valid"] is False
             assert "axes" in {error["path"] for error in validation_document["errors"]}
             assert validation_document["warnings"] == []
+            # Was fehlt, steht in keiner Zeile. Was nicht zu lesen ist, in genau einer.
+            assert {error["line"] for error in validation_document["errors"]} == {None}
+            await session.put(
+                f"{base_url}/broken",
+                data="[machine]\nname = \n",
+                headers={"content-type": "text/plain; charset=utf-8"},
+            )
+            broken = await (await session.post(f"{base_url}/broken/validate")).json()
+            ApiSchemaValidator().validate_profile_validation(broken)
+            assert [error["line"] for error in broken["errors"]] == [2]
+            await session.delete(f"{base_url}/broken")
 
             for name, status in (("throwaway", 404), ("sim", 400), ("draft-machine", 200)):
                 deleted = await session.delete(f"{base_url}/{name}")

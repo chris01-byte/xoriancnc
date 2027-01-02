@@ -17,6 +17,7 @@ from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
+from tests.overwriting import replace_program
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -979,7 +980,7 @@ def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
     """# SAFETY: LinuxCNC öffnete früher beim Start die geänderte Datei, geprüft und angezeigt war
     die alte (B-36)."""
     workplace.load("G1 X20 F3000\nM2\n")
-    workplace.store.put("part.ngc", "G1 X100 F3000\nM2\n")
+    replace_program(workplace.store, "part.ngc", "G1 X100 F3000\nM2\n")
     workplace.service.programs.source_changed("part.ngc")
     # Nach dem Original sieht der Service nebenher.
     workplace.rig.wait(lambda: workplace.program["source"] == "changed", "geändert")

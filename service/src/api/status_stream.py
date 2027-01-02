@@ -16,6 +16,7 @@ import errno
 import json
 import logging
 import math
+import re
 import time
 import uuid
 from collections.abc import Callable, Collection, Coroutine, Mapping
@@ -49,6 +50,7 @@ from core.preview.job import DEFAULT_MAX_DEVIATION_MM, PreviewError
 from core.profile_manager import TOO_LONG, ProfileStoreError
 from core.program_store import ProgramStoreError
 from core.state_machine import OUTDATED_AFTER_SECONDS, STOPPING_ACTIONS
+from core.stored_text import StoredText, UnseenTextError, version_of
 from core.texts import seconds_text
 
 _LOGGER = logging.getLogger("xoriand.api")
@@ -67,6 +69,7 @@ _HEALTH_LINK_VALUES = {
     "modbus": {"sim", "connected", "disconnected", "error", "not_configured"},
 }
 _NEVER_CACHED = {"Cache-Control": "no-store"}
+_ONE_VERSION = re.compile(r'"([0-9a-f]{64})"')
 _NETWORK_RETRY_SECONDS = 30.0
 _WRONG_ADDRESS = (
     "XorianCNC antwortet unter dieser Adresse nicht. Es gelten nur die Namen, die beim Einrichten "
@@ -145,7 +148,9 @@ class ProgramService(Protocol):
     async def loaded_program_preview(self) -> Path:
         """Rechne die Vorschau der Laufkopie. Zurück kommt das fertige Dokument."""
 
-    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+    async def draft_preview(
+        self, name: str, text: str, max_deviation_mm: float, *, has_paths: bool = True
+    ) -> Path:
         """Rechne die Vorschau eines noch nicht gespeicherten Textes."""
 
     async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
@@ -176,8 +181,9 @@ class ProgramStore(Protocol):
     def list(self) -> list[object]:
         """Liefere beschreibende Programmdokumente in stabiler Reihenfolge."""
 
-    def put(self, name: str, text: str | bytes) -> object:
-        """Speichere ein Programm und liefere dessen Beschreibung."""
+    def put(self, name: str, text: str | bytes, seen: str | None = None) -> object:
+        """Speichere ein Programm und liefere dessen Beschreibung. ``seen`` ist die Fassung, die es
+        ersetzen soll."""
 
     def read(self, name: str) -> str:
         """Lies den unveränderten UTF-8-Programmtext."""
@@ -185,8 +191,8 @@ class ProgramStore(Protocol):
     def path_for(self, name: str) -> Path:
         """Gib den gesichert aufgelösten Speicherpfad zurück."""
 
-    def delete(self, name: str) -> None:
-        """Entferne ein gespeichertes Programm."""
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Entferne ein gespeichertes Programm, mit ``seen`` nur diese Fassung."""
 
 
 class ProfileManager(Protocol):
@@ -195,11 +201,12 @@ class ProfileManager(Protocol):
     def list(self) -> list[object]:
         """Liefere Profilbeschreibungen."""
 
-    def read(self, name: str) -> str:
-        """Lies unverändertes TOML."""
+    def read_stored(self, name: str) -> StoredText:
+        """Lies unverändertes TOML samt seiner Fassung."""
 
-    def put(self, name: str, text: str) -> object:
-        """Speichere einen Entwurf und liefere seine Beschreibung."""
+    def put(self, name: str, text: str, seen: str | None = None) -> object:
+        """Speichere einen Entwurf und liefere seine Beschreibung. ``seen`` ist die Fassung, die er
+        ersetzen soll."""
 
     def validate(self, name: str) -> object:
         """Validiere ein Profil vollständig."""
@@ -943,13 +950,15 @@ class StatusWebSocketServer:
         return web.json_response(document)
 
     async def _get_profile(self, request: web.Request) -> web.Response:
-        return await self._profile_text(request, lambda manager: manager.read)
+        return await self._profile_text(request, lambda manager: manager.read_stored)
 
     async def _get_activated_profile(self, request: web.Request) -> web.Response:
         return await self._profile_text(request, lambda manager: manager.read_activated)
 
     async def _profile_text(
-        self, request: web.Request, reader_of: Callable[[ProfileManager], Callable[[str], str]]
+        self,
+        request: web.Request,
+        reader_of: Callable[[ProfileManager], Callable[[str], StoredText | str]],
     ) -> web.Response:
         denied = self._require_profile_access(request)
         if denied is not None:
@@ -958,10 +967,11 @@ class StatusWebSocketServer:
         if isinstance(manager, web.Response):
             return manager
         try:
-            text = await asyncio.to_thread(reader_of(manager), request.match_info["name"])
+            found = await asyncio.to_thread(reader_of(manager), request.match_info["name"])
         except ProfileStoreError as error:
             return self._profile_store_error(error)
-        return web.Response(text=text, content_type="text/plain", charset="utf-8")
+        # Womit das Profil aktiviert ist, ersetzt niemand.
+        return _text_response(found) if isinstance(found, str) else _stored_text_response(found)
 
     async def _edit_profile(self, request: web.Request) -> web.Response:
         """Rechne aus, wie ein Profiltext mit einer Änderung lautet. Gespeichert wird nichts."""
@@ -1011,13 +1021,20 @@ class StatusWebSocketServer:
                 "invalid_params", "Der Profilentwurf muss gültiges UTF-8 sein.", status=400
             )
         try:
-            descriptor = await asyncio.to_thread(manager.put, request.match_info["name"], text)
+            seen = _seen_version(request)
+        except ValueError as error:
+            return self._profile_error("invalid_params", str(error), status=400)
+        name = request.match_info["name"]
+        try:
+            descriptor = await asyncio.to_thread(manager.put, name, text, seen)
+        except UnseenTextError as error:
+            return _with_version(self._profile_error(error.reason, str(error), status=409), error)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
-        self._log_change("profile", request, f"Profil {request.match_info['name']} gespeichert.")
+        self._log_change("profile", request, f"Profil {name} gespeichert.")
         document = {"v": 1, "profile": _as_profile_document(descriptor)}
         self._schema_validator.validate_profile_put(document)
-        return web.json_response(document)
+        return web.json_response(document, headers=_version_header(version_of(text)))
 
     async def _delete_profile(self, request: web.Request) -> web.Response:
         denied = self._require_profile_access(request)
@@ -1183,9 +1200,15 @@ class StatusWebSocketServer:
         if isinstance(text, web.Response):
             return text
         try:
+            seen = _seen_version(request)
+        except ValueError as error:
+            return self._http_error("invalid_params", str(error))
+        try:
             # SAFETY: On a busy disk this takes seconds. In the event loop every stop would wait
             # (B-85).
-            descriptor = await asyncio.to_thread(store.put, request.match_info["name"], text)
+            descriptor = await asyncio.to_thread(store.put, request.match_info["name"], text, seen)
+        except UnseenTextError as error:
+            return _with_version(self._http_error(error.reason, str(error)), error)
         except Exception as error:
             return self._store_error_response(error)
         self._source_changed(request)
@@ -1195,7 +1218,7 @@ class StatusWebSocketServer:
         )
         document = {"v": 1, "program": _descriptor_document(descriptor)}
         self._schema_validator.validate_program_upload(document)
-        return web.json_response(document, status=201)
+        return web.json_response(document, status=201, headers=_version_header(version_of(text)))
 
     async def _read_program_text(self, request: web.Request) -> str | web.Response:
         """Lies den Programmtext aus einer Anfrage oder liefere, was daran falsch ist."""
@@ -1229,9 +1252,7 @@ class StatusWebSocketServer:
             text = await asyncio.to_thread(store.read, request.match_info["name"])
         except Exception as error:
             return self._store_error_response(error)
-        return web.Response(
-            text=text, content_type="text/plain", charset="utf-8", headers=_NEVER_CACHED
-        )
+        return _stored_text_response(StoredText(text, version_of(text)))
 
     async def _delete_program(self, request: web.Request) -> web.Response:
         denied = self._require_program_access(request)
@@ -1241,7 +1262,13 @@ class StatusWebSocketServer:
         if isinstance(store, web.Response):
             return store
         try:
-            await asyncio.to_thread(store.delete, request.match_info["name"])
+            seen = _seen_version(request)
+        except ValueError as error:
+            return self._http_error("invalid_params", str(error))
+        try:
+            await asyncio.to_thread(store.delete, request.match_info["name"], seen)
+        except UnseenTextError as error:
+            return _with_version(self._http_error(error.reason, str(error)), error)
         except Exception as error:
             return self._store_error_response(error)
         self._source_changed(request)
@@ -1272,17 +1299,19 @@ class StatusWebSocketServer:
         denied = self._require_program_access(request)
         if denied is not None:
             return denied
-        deviation = _max_deviation(request)
-        if deviation is None:
-            return self._http_error("invalid_params", "max_deviation_mm ist ungültig.")
+        deviation = _max_deviation(request, others={"paths"})
+        has_paths = {"true": True, "false": False}.get(request.query.get("paths", "true"))
+        if deviation is None or has_paths is None:
+            return self._http_error("invalid_params", "max_deviation_mm oder paths ist ungültig.")
         text = await self._read_program_text(request)
         if isinstance(text, web.Response):
             return text
         service = self._program_service
         if service is None:
             return self._no_program_service()
+        name = request.match_info["name"]
         return await self._send_preview(
-            request, service.draft_preview(request.match_info["name"], text, deviation)
+            request, service.draft_preview(name, text, deviation, has_paths=has_paths)
         )
 
     async def _get_loaded_preview(self, request: web.Request) -> web.StreamResponse:
@@ -1445,6 +1474,46 @@ class StatusWebSocketServer:
         return web.json_response(document, status=status)
 
 
+def _text_response(text: str) -> web.Response:
+    """Liefere einen Text, nie aus dem Zwischenspeicher: Der Bediener hätte sonst einen alten."""
+    return web.Response(
+        text=text, content_type="text/plain", charset="utf-8", headers=_NEVER_CACHED
+    )
+
+
+def _stored_text_response(stored: StoredText) -> web.Response:
+    """Liefere ihn samt der Fassung, die ein Ersetzen nennen muss (ADR-0044)."""
+    response = _text_response(stored.text)
+    response.headers.extend(_version_header(stored.version))
+    return response
+
+
+def _version_header(version: str) -> dict[str, str]:
+    return {"ETag": f'"{version}"'}
+
+
+def _seen_version(request: web.Request) -> str | None:
+    """Nenne die Fassung, die der Absender gesehen hat. ``None``: Er nennt keine.
+
+    SAFETY: „*“ would mean whatever is there, so also what he has never seen.
+    """
+    named = request.headers.get("If-Match")
+    if named is None:
+        return None
+    version = _ONE_VERSION.fullmatch(named.strip())
+    if version is None:
+        raise ValueError("If-Match nennt genau eine Fassung, so wie sie im Kopf ETag stand.")
+    return version[1]
+
+
+def _with_version(response: web.Response, error: UnseenTextError) -> web.Response:
+    """Nenne dazu die Fassung, die jetzt dort steht, und ob eine andere genannt war."""
+    response.set_status(412 if error.is_named else 428)
+    if error.version is not None:
+        response.headers.extend(_version_header(error.version))
+    return response
+
+
 async def _protect(_request: web.Request, response: web.StreamResponse) -> None:
     """Gib jeder Antwort mit, dass fremde Seiten nichts mit ihr anfangen dürfen."""
     response.headers.extend(_PROTECTION)
@@ -1524,8 +1593,8 @@ def _as_profile_document(value: object, *arguments: object) -> dict[str, object]
     raise RuntimeError(message)
 
 
-def _max_deviation(request: web.Request) -> float | None:
-    if set(request.query) - {"max_deviation_mm"}:
+def _max_deviation(request: web.Request, others: Collection[str] = ()) -> float | None:
+    if set(request.query) - {"max_deviation_mm", *others}:
         return None
     raw_value = request.query.get("max_deviation_mm")
     if raw_value is None:

@@ -6,8 +6,9 @@ Was ein Profil bedeutet, steht hier. Ob es zusammenpasst, prüft ``config.profil
 from __future__ import annotations
 
 import math
+import re
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, TypeGuard
@@ -381,8 +382,9 @@ def checked_profile(
 
 
 def _read(path: Path) -> dict[str, Any]:
-    def refuse(message: str) -> ProfileValidationError:
-        issue = ProfileIssue("Datei", "ein lesbares Profil", "etwas anderes", message)
+    def refuse(message: str, line: int | None = None) -> ProfileValidationError:
+        place = "Datei" if line is None else f"Zeile {line}"
+        issue = ProfileIssue(place, "ein lesbares Profil", "etwas anderes", message, line)
         return ProfileValidationError(path, [issue])
 
     try:
@@ -398,17 +400,21 @@ def _read(path: Path) -> dict[str, Any]:
     try:
         document: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        raise refuse(f"Sie ist kein gültiges TOML: {error}") from error
+        line = re.search(r"\(at line (\d+), column \d+\)$", str(error))
+        raise refuse(
+            f"Sie ist kein gültiges TOML: {error}", None if line is None else int(line[1])
+        ) from error
     return document
 
 
-def still_marked(lines: Iterable[int]) -> ProfileIssue:
+def still_marked(lines: Sequence[int]) -> ProfileIssue:
     """Nenne die Zeilen, in denen noch ``TODO`` steht."""
     return ProfileIssue(
         f"Zeile {', '.join(map(str, lines))}",
         "ein geprüfter Wert der Maschine",
         TODO,
         "Jedes TODO muss weg, auch das in einem Kommentar.",
+        lines[0],
     )
 
 

@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from core.durable import sync_directory
+from core.stored_text import is_to_write, require_seen
 from core.unsafe_code import first_unsafe_line
 
 ProgramStoreReason = Literal["invalid_params", "not_found", "program_invalid", "internal_error"]
@@ -103,6 +105,7 @@ class ProgramStore:
         configured_root = (root or DEFAULT_PROGRAM_DIRECTORY).expanduser()
         self._root = configured_root.resolve()
         self._max_size_bytes = max_size_bytes
+        self._writing = threading.Lock()
 
     @property
     def root(self) -> Path:
@@ -132,8 +135,11 @@ class ProgramStore:
                 descriptors.append(_descriptor_from_stat(entry.name, entry_stat))
         return sorted(descriptors, key=lambda descriptor: descriptor.name)
 
-    def put(self, name: str, text: str | bytes) -> ProgramDescriptor:
-        """Speichere ``text`` nach allen Prüfungen atomisch ab."""
+    def put(self, name: str, text: str | bytes, seen: str | None = None) -> ProgramDescriptor:
+        """Speichere ``text`` nach allen Prüfungen atomisch ab. Darf im Thread laufen.
+
+        ``seen`` ist die Fassung, die er ersetzen soll. Ohne sie legt er nur an (ADR-0044).
+        """
         data = self._validated_content(text)
         # SAFETY: Preview, start and MDI refuse such lines, too. What is never stored cannot find a
         # way around them one day.
@@ -143,9 +149,15 @@ class ProgramStore:
         root = self._ensure_root()
         target = self._target_for_name(name)
         self._reject_unsafe_existing_target(target)
+        with self._writing:
+            if is_to_write(name, target, data.decode("utf-8"), seen):
+                self._write(root, target, data)
+        return self._describe(target)
 
+    @staticmethod
+    def _write(root: Path, target: Path, data: bytes) -> None:
         file_descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{name}.",
+            prefix=f".{target.name}.",
             suffix=".tmp",
             dir=root,
             text=False,
@@ -166,6 +178,8 @@ class ProgramStore:
         finally:
             temporary_path.unlink(missing_ok=True)
 
+    @staticmethod
+    def _describe(target: Path) -> ProgramDescriptor:
         try:
             target_stat = target.stat(follow_symlinks=False)
         except FileNotFoundError as error:
@@ -174,7 +188,7 @@ class ProgramStore:
         if not stat.S_ISREG(target_stat.st_mode):
             message = "Das gespeicherte Programm ist keine reguläre Datei."
             raise ProgramStoreError(message, reason="internal_error")
-        return _descriptor_from_stat(name, target_stat)
+        return _descriptor_from_stat(target.name, target_stat)
 
     def read(self, name: str) -> str:
         """Lies einen gespeicherten Programmtext als strikt dekodiertes UTF-8."""
@@ -220,11 +234,17 @@ class ProgramStore:
         self._assert_within_root(target)
         return target
 
-    def delete(self, name: str) -> None:
-        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel."""
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel.
+
+        Mit ``seen`` nur diese Fassung, sonst, was auch immer dort steht.
+        """
         target = self.path_for(name)
         try:
-            target.unlink()
+            with self._writing:
+                if seen is not None:
+                    require_seen(name, target, seen, "löschen")
+                target.unlink()
             with suppress(OSError):
                 sync_directory(self._root)
         except FileNotFoundError as error:

@@ -17,6 +17,8 @@ class ProfileIssue:
     expected: str
     found: str
     message: str
+    line: int | None = None
+    """Die Zeile im Text, falls es eine einzelne ist."""
 
     def __str__(self) -> str:
         return f"{self.path}: Erwartet: {self.expected}; gefunden: {self.found}. {self.message}"

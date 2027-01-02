@@ -16,6 +16,7 @@ from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
 from core.preview.job import PreviewError
 from core.program_store import ProgramStore
+from core.stored_text import version_of
 from tests.fakes import FakeService
 from tests.loop_turns import counted_turns
 from tests.visitors import ACCESS_KEY, operator_http, websocket_url
@@ -272,6 +273,10 @@ async def _draft(tmp_path: Path) -> None:
             answer = await session.post(url, data="G0 X1 (für später)\n".encode(), headers=headers)
             validator.validate_preview(await answer.json())
             assert programs.drafts == [("part.ngc", "G0 X1 (für später)\n")]
+            for query, status in (("paths=false", 200), ("paths=maybe", 400), ("path=false", 400)):
+                answer = await session.post(f"{url}?{query}", data=b"M2\n", headers=headers)
+                assert answer.status == status
+            assert programs.asks_for_paths == [True, False]
             assert await (await session.get(f"{base_url}/part.ngc")).text() == "M2\n"
             assert programs.changed == ["part.ngc"]
 
@@ -322,7 +327,7 @@ async def _client_that_leaves(tmp_path: Path) -> None:
     programs = _Programs(tmp_path)
     ended = asyncio.Event()
 
-    async def endless(*_: object) -> Path:
+    async def endless(*_: object, **__: object) -> Path:
         try:
             await asyncio.Event().wait()
         finally:
@@ -345,9 +350,12 @@ async def _client_that_leaves(tmp_path: Path) -> None:
         await server.close()
 
 
+_STORED = "M2\n"
+
+
 async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str) -> None:
     server = _server(tmp_path, ApiSchemaValidator())
-    ProgramStore(tmp_path / "programs").put("part.ngc", "M2\n")
+    ProgramStore(tmp_path / "programs").put("part.ngc", _STORED)
     await server.start()
     try:
         url = f"http://127.0.0.1:{server.bound_port}/api/v1/programs/part.ngc"
@@ -360,7 +368,9 @@ async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: st
                     return original(*arguments, **options)
 
                 monkeypatch.setattr(f"core.program_store.os.{call}", slow)
-            options = {"headers": {"content-type": "text/plain; charset=utf-8"}, "data": b"M2\n"}
+            seen = f'"{version_of(_STORED)}"'
+            headers = {"content-type": "text/plain; charset=utf-8", "If-Match": seen}
+            options = {"headers": headers, "data": b"M30\n"}
             answer = await session.request(method, url, **(options if method == "put" else {}))
             assert answer.status < 300
     finally:
@@ -392,6 +402,7 @@ class _Programs:
         self.failure: Exception | None = None
         self.changed: list[str] = []
         self.drafts: list[tuple[str, str]] = []
+        self.asks_for_paths: list[bool] = []
 
     def loaded_program(self) -> bytes | None:
         return self.loaded
@@ -402,8 +413,11 @@ class _Programs:
     async def loaded_program_preview(self) -> Path:
         return await self.stored_program_preview("loaded.ngc", 0.05)
 
-    async def draft_preview(self, name: str, text: str, max_deviation_mm: float) -> Path:
+    async def draft_preview(
+        self, name: str, text: str, max_deviation_mm: float, *, has_paths: bool = True
+    ) -> Path:
         self.drafts.append((name, text))
+        self.asks_for_paths.append(has_paths)
         return await self.stored_program_preview(name, max_deviation_mm)
 
     async def stored_program_preview(self, name: str, max_deviation_mm: float) -> Path:
@@ -423,6 +437,7 @@ class _Programs:
                 "path_count": 1,
             },
             "tools": [],
+            "first_cut": {"line": 2, "wcs": "g54", "x_mm": 0.0, "y_mm": 0.0},
             "paths": [
                 {"motion": "feed", "line": 2, "tool": 0, "points": [0.0, 0.0, 0.0, 1.0, 2.0, -1.0]}
             ],

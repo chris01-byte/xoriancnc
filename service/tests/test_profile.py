@@ -182,6 +182,33 @@ def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:
         load_profile(path)
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("# oben\n[machine\nname = 1\n", 2),
+        ("[machine]\nname = 'a'\nname = 'b'\n", 3),
+        ("[machine]\nname = \n", 2),
+        ("[machine]\nname = 'a' # TODO\n\n# TODO\n", 2),
+    ],
+)
+def test_the_editor_learns_the_line_of_a_mistake(tmp_path: Path, text: str, line: int) -> None:
+    """Der Expertenmodus zeigt sie an. Bisher zählte man sie im Text ab."""
+    path = tmp_path / "broken.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ProfileValidationError) as error:
+        load_profile(path)
+    (issue,) = error.value.issues
+    assert issue.line == line and issue.path.startswith(f"Zeile {line}")
+
+
+def test_what_is_missing_stands_in_no_line(tmp_path: Path) -> None:
+    path = tmp_path / "short.toml"
+    path.write_text("[machine]\nname = 'a'\n", encoding="utf-8")
+    with pytest.raises(ProfileValidationError) as error:
+        load_profile(path)
+    assert {issue.line for issue in error.value.issues} == {None}
+
+
 # ---- Nichts im Profil wird zu einem Befehl -------------------------------------------------------
 
 

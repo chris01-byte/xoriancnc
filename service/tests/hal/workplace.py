@@ -17,6 +17,7 @@ from core.work_place import WorkPlaces
 from core.zero_points import Known
 from tests.fakes import let_him_know, validate_snapshot
 from tests.hal.rig import Rig
+from tests.overwriting import replace_program
 
 _VALIDATOR = ApiSchemaValidator()
 _T = TypeVar("_T")
@@ -114,7 +115,7 @@ class Workplace:
 
     def load(self, text: str, name: str = "part.ngc") -> None:
         """Speichere und lade ein Programm."""
-        self.store.put(name, text)
+        replace_program(self.store, name, text)
         self.accept("program.load", name=name)
         self._switches_by_hand = _TURNS_THE_SPINDLE_ON.search(text) is None
 

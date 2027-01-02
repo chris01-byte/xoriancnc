@@ -66,6 +66,15 @@ def test_ordinary_code_passes(line: str) -> None:
     assert first_unsafe_line(f"{line}\nM2\n") is None
 
 
+def test_a_comment_that_only_looks_like_one_can_be_helped() -> None:
+    """Die Prüfung ist absichtlich grob. Dann muss sie aber sagen, wie es weitergeht."""
+    found = first_unsafe_line("G21\n(Vorschub so < 500)\nM2\n")
+    assert found is not None
+    line, reason = found
+    assert line == 2 and "„<“ dort durch ein Wort zu ersetzen, etwa „unter 500“" in reason
+    assert first_unsafe_line("G21\n(Vorschub so unter 500)\nM2\n") is None
+
+
 def test_the_first_line_counts_and_only_line_feeds_end_a_line() -> None:
     """Für LinuxCNC endet eine Zeile nur am Zeilenvorschub. Die Meldung soll die richtige nennen."""
     text = "G21\r\nG0 X1\x0bG0 X2\u2028G0 X3\n(LOGOPEN,a)\no<$(id)> call\n"

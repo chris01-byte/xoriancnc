@@ -26,7 +26,8 @@ _FORBIDDEN: Final = (
 )
 _BAD_NAME: Final = (
     "Der Name des Unterprogramms enthält Zeichen, die LinuxCNC als Befehl des Rechners oder als "
-    "Pfad deutet. Erlaubt sind Buchstaben, Ziffern, Punkt, Strich und Unterstrich."
+    "Pfad deutet. Erlaubt sind Buchstaben, Ziffern, Punkt, Strich und Unterstrich. Ist es nur ein "
+    "Kommentar, hilft es, „<“ dort durch ein Wort zu ersetzen, etwa „unter 500“."
 )
 
 

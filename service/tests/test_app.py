@@ -35,6 +35,7 @@ from core.profile_manager import (
     ProfileStoreError,
 )
 from tests import mesa_profiles
+from tests.overwriting import replace_profile
 from tests.visitors import load_setup, log_in
 from xoriand import app
 from xoriand.app import RuntimeSupervisor, _allow_open_files, main, run_service
@@ -535,7 +536,7 @@ def test_a_corrected_file_counts_until_somebody_works_with_the_draft(
     assert store.read("mine") == first.read_text(encoding="utf-8")
 
     # Von jetzt an zählt der Entwurf, und das steht überall, wo jemand etwas anderes glauben kann.
-    store.put("mine", corrected)
+    replace_profile(store, "mine", corrected)
     obstacle = str(app._active_profile(store, first).obstacle)
     assert "Es ist noch kein Profil aktiviert" in obstacle
     assert f"{first} zählt nicht mehr" in obstacle
@@ -667,7 +668,7 @@ def test_with_a_changed_file_nothing_starts_until_somebody_decides(home: Path) -
     store.put("another", text)  # Auch danach liegt er nur einmal da.
     assert "als Entwurf „mine-2“" in str(_asks(home, first))
     assert [one.name for one in store.list()] == ["mine", "another", "mine-2"]
-    store.put("mine-2", corrected)
+    replace_profile(store, "mine-2", corrected)
     assert "als Entwurf „mine-3“" in str(_asks(home, first))
     assert (store.read("mine-2"), store.read("mine-3")) == (corrected, again)
     # Den Entwurf aus einer Datei mit ähnlichem Namen lässt er in Ruhe.
@@ -808,7 +809,7 @@ def test_the_screen_comes_up_even_if_the_first_file_never_answers(
     first.write_text(_risky(home), encoding="utf-8")
     if is_edited:
         assert app._active_profile(store, first).obstacle is not None
-        store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+        replace_profile(store, "mine", _risky(home, axes__x__drive__steps_per_mm=640))
     cannot_be_read(first, "hangs")
     begin = time.monotonic()
     obstacle = str(app._active_profile(store, first).obstacle)
@@ -1029,7 +1030,9 @@ def test_whoever_names_a_file_by_hand_means_it_every_time(
 
     # Zwei Simulatoren bewegen nichts. Nach manchem Update lauten sie anders.
     app._active_profile(store, simulator)
-    store.put("sim", text := simulator.read_text(encoding="utf-8").replace("400.0", "500.0"))
+    replace_profile(
+        store, "sim", text := simulator.read_text(encoding="utf-8").replace("400.0", "500.0")
+    )
     assert text != simulator.read_text(encoding="utf-8")
     store.mark_active("sim")
     assert _asks(home, simulator, **by_hand) is None
@@ -1155,7 +1158,7 @@ def test_nobody_is_asked_about_an_untouched_file(home: Path) -> None:
     """# SAFETY: Er berichtigte den Entwurf auf der Seite und aktivierte ihn. Am nächsten Tag hieß
     es, die Datei laute anders. Wer dem folgte, trug die alten Werte wieder ein (B-258)."""
     store, first = _wait_for_somebody(home, _risky(home))
-    store.put("mine", _risky(home, axes__x__drive__steps_per_mm=640))
+    replace_profile(store, "mine", _risky(home, axes__x__drive__steps_per_mm=640))
     store.mark_active("mine")
     assert _asks(home, first) is None
     first.write_text(_risky(home, axes__x__drive__steps_per_mm=160), encoding="utf-8")

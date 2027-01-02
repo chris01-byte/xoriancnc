@@ -32,6 +32,7 @@ from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
 from core.machine_data import MachineFacts, is_another_machine, will_measure_otherwise
+from core.stored_text import StoredText, is_to_write, version_at
 
 _Result = TypeVar("_Result")
 
@@ -127,6 +128,7 @@ class ProfileValidationResult:
                     "expected": issue.expected,
                     "found": issue.found,
                     "message": issue.message,
+                    "line": issue.line,
                 }
                 for issue in self.errors
             ],
@@ -574,7 +576,8 @@ class ProfileStore:
         name = state["from_file"]
         if name is None or re.fullmatch(rf"{wanted}(-\d+)?", name) is None:
             name = _free_name(wanted, known)  # Unter dem eigenen steht meist, was bisher galt.
-        self.put(name, text)
+        # Hat jemand den von damals geändert, nennt ihn der Stand nicht mehr.
+        self.put(name, text, version_at(self._path_for(name)))
         self._write_state(**state | {"drafts": {*state["drafts"], name}, "from_file": name})
         return name
 
@@ -619,7 +622,11 @@ class ProfileStore:
 
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
-        return _text_of(self._require_existing(name))
+        return self.read_stored(name).text
+
+    def read_stored(self, name: str) -> StoredText:
+        """Lies es samt der Fassung, die ein Ersetzen nennen muss (ADR-0044)."""
+        return _stored_text_of(self._require_existing(name))
 
     def read_activated(self, name: str) -> str:
         """Nenne den Wortlaut, mit dem jemand das aktive Profil aktiviert hat.
@@ -667,8 +674,10 @@ class ProfileStore:
         text = in_force["text"] if isinstance(in_force, Mapping) else None
         return text if isinstance(text, str) else None
 
-    def put(self, name: str, text: str) -> ProfileDescriptor:
+    def put(self, name: str, text: str, seen: str | None = None) -> ProfileDescriptor:
         """Speichere auch unvollständiges TOML atomar als Entwurf.
+
+        ``seen`` ist die Fassung, die er ersetzen soll. Ohne sie legt er nur an (ADR-0044).
 
         SAFETY: Never over a profile that is in force or ever was. It is what somebody comes back to
         after a trial, and no other copy of it exists.
@@ -684,13 +693,16 @@ class ProfileStore:
                 "Das aktive Profil ist schreibgeschützt; bitte als Entwurf speichern.",
                 reason="invalid_params",
             )
-        if name not in state["drafts"]:
-            if name in self._names():
-                raise ProfileStoreError(
-                    f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
-                    "anderen Namen speichern.",
-                    reason="invalid_params",
-                )
+        is_new = name not in state["drafts"]
+        if is_new and name in self._names():
+            raise ProfileStoreError(
+                f"„{name}“ galt schon einmal und ist schreibgeschützt; bitte unter einem "
+                "anderen Namen speichern.",
+                reason="invalid_params",
+            )
+        if not is_to_write(name, self._path_for(name), text, seen):
+            return self.descriptor(name)
+        if is_new:
             # Zuerst der Vermerk: Fehlt danach der Text, gibt es das Profil einfach nicht.
             self._write_state(active=state["active"], drafts={*state["drafts"], name})
         self._write_text(name, text)
@@ -959,18 +971,25 @@ class ProfileManager:
         """Lies TOML unverändert."""
         return self._store.read(name)
 
+    def read_stored(self, name: str) -> StoredText:
+        """Lies es samt der Fassung, die ein Ersetzen nennen muss."""
+        return self._store.read_stored(name)
+
     def read_activated(self, name: str) -> str:
         """Nenne den Wortlaut, mit dem das aktive Profil aktiviert ist."""
         return self._store.read_activated(name)
 
-    def put(self, name: str, text: str) -> ProfileDescriptor:
-        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen."""
+    def put(self, name: str, text: str, seen: str | None = None) -> ProfileDescriptor:
+        """Speichere einen Entwurf unabhängig von seiner Vollständigkeit. Darf im Thread laufen.
+
+        ``seen`` ist die Fassung, die er ersetzen soll (ADR-0044).
+        """
         with self._writing:
             if name == self._activator.activating:
                 # SAFETY: The machine would run with other limits than the file that is about to be
                 # marked as active, and the next start of the service would silently use that file.
                 raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
-            return self._store.put(name, text)
+            return self._store.put(name, text, seen)
 
     def delete(self, name: str) -> None:
         """Lösche einen Entwurf. Darf im Thread laufen."""
@@ -1181,8 +1200,12 @@ def _free_name(wanted: str, taken: Collection[str]) -> str:
 
 
 def _text_of(path: Path) -> str:
+    return _stored_text_of(path).text
+
+
+def _stored_text_of(path: Path) -> StoredText:
     try:
-        return path.read_text(encoding="utf-8")
+        return StoredText.of(path.read_bytes())
     except (OSError, UnicodeDecodeError) as error:
         raise ProfileStoreError(
             f"{path} lässt sich nicht lesen.", reason="internal_error"
