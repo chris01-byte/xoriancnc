@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import threading
@@ -400,7 +401,8 @@ def test_a_draft_can_be_deleted_even_if_nobody_can_read_it(
     (tmp_path / "profiles/draft.toml").write_bytes(b"\xff\xfe")
     with pytest.raises(ProfileStoreError, match="lässt sich nicht lesen"):
         manager.read("draft")
-    manager.delete("draft")
+    version = next(one.version for one in manager.list() if one.name == "draft")
+    manager.delete("draft", version)
     assert [(one.name, one.draft) for one in manager.list()] == [("sim", False), ("other", True)]
     with pytest.raises(ProfileStoreError) as refused:
         manager.delete("draft")
@@ -469,12 +471,14 @@ def test_without_its_file_a_profile_comes_back_as_it_was_activated(
     path = tmp_path / "profiles/mine.toml"
     path.unlink() if content is None else path.write_bytes(content)
     (mine, other) = [one.as_document() for one in manager.list()]
+    version = None if content is None else f'"{hashlib.sha256(content).hexdigest()}"'
     assert mine == {
         "name": "mine",
         "draft": False,
         "active": True,
         # Verglichen ist damit nichts mehr.
         "changed_by_hand": False,
+        "version": version,
         "file_missing": True,
     }
     assert (other["name"], other["active"], other["file_missing"]) == ("sim", False, False)
@@ -642,6 +646,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 "draft": False,
                 "active": True,
                 "changed_by_hand": False,
+                "version": (await session.get(f"{base_url}/sim")).headers["ETag"],
                 "file_missing": False,
             }
             assert initial_document["profiles"] == [sim]
@@ -665,6 +670,7 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
                 "draft": True,
                 "active": False,
                 "changed_by_hand": False,
+                "version": stored.headers["ETag"],
                 "file_missing": False,
             }
 
@@ -685,10 +691,15 @@ async def _profile_http_lifecycle(repository_root: Path, tmp_path: Path) -> None
             broken = await (await session.post(f"{base_url}/broken/validate")).json()
             ApiSchemaValidator().validate_profile_validation(broken)
             assert [error["line"] for error in broken["errors"]] == [2]
-            await session.delete(f"{base_url}/broken")
-
-            for name, status in (("throwaway", 404), ("sim", 400), ("draft-machine", 200)):
-                deleted = await session.delete(f"{base_url}/{name}")
+            listed = (await (await session.get(base_url)).json())["profiles"]
+            seen = {one["name"]: {"If-Match": one["version"]} for one in listed}
+            for name, status in (
+                ("broken", 200),
+                ("throwaway", 404),
+                ("sim", 400),
+                ("draft-machine", 200),
+            ):
+                deleted = await session.delete(f"{base_url}/{name}", headers=seen.get(name))
                 assert deleted.status == status, name
             ApiSchemaValidator().validate_profile_delete(await deleted.json())
             text = '[machine]\nname = "Entwurf"\n'

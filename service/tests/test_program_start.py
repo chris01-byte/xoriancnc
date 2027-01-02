@@ -17,7 +17,7 @@ from core.simulator import linuxcnc_available
 from tests.hal.observer import POSITIONS, Observer
 from tests.hal.rig import Rig
 from tests.hal.workplace import Workplace, codes
-from tests.overwriting import replace_program
+from tests.overwriting import delete_program, replace_program
 
 pytestmark = [
     pytest.mark.linuxcnc,
@@ -988,7 +988,7 @@ def test_what_is_loaded_runs_no_matter_what_becomes_of_the_file(
     check = workplace.check()
     assert check["axes"]["x"]["max_mm"] == pytest.approx(20.0)
     assert workplace.start(check)["status"] == "accepted"
-    workplace.store.delete("part.ngc")
+    delete_program(workplace.store, "part.ngc")
     assert workplace.finish() == "finished"
 
     # Auch nach dem Löschen läuft es noch einmal.

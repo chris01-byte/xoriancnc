@@ -91,7 +91,9 @@ class Client:
         return (await self._session.put(f"{self.base}{path}", data=text, headers=headers)).status
 
     async def delete(self, path: str) -> int:
-        return (await self._session.delete(f"{self.base}{path}")).status
+        seen = (await self._session.get(f"{self.base}{path}")).headers["ETag"]
+        headers = {"If-Match": seen}
+        return (await self._session.delete(f"{self.base}{path}", headers=headers)).status
 
 
 @pytest.fixture

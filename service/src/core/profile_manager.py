@@ -32,7 +32,13 @@ from core.card_detection import ask_for_name
 from core.durable import sync_directory
 from core.errors import plain_reason
 from core.machine_data import MachineFacts, is_another_machine, will_measure_otherwise
-from core.stored_text import StoredText, is_to_write, version_at
+from core.stored_text import (
+    StoredText,
+    is_to_write,
+    readable_version_at,
+    require_seen,
+    version_at,
+)
 
 _Result = TypeVar("_Result")
 
@@ -87,6 +93,8 @@ class ProfileDescriptor:
     """Die Datei des aktiven Profils lautet anders als das, womit die Maschine arbeitet."""
     file_missing: bool = False
     """Seine Datei gibt es nicht mehr. Die Maschine arbeitet weiter damit, bis sie neu startet."""
+    version: str | None = None
+    """Fassung seiner Datei. ``None``: Sie fehlt oder lässt sich nicht lesen."""
 
     def as_document(self) -> dict[str, object]:
         """Liefere die Form aus ``profile-management.schema.json``."""
@@ -95,6 +103,7 @@ class ProfileDescriptor:
             "draft": self.draft,
             "active": self.active,
             "changed_by_hand": self.changed_by_hand,
+            "version": None if self.version is None else f'"{self.version}"',
             "file_missing": self.file_missing,
         }
 
@@ -618,7 +627,9 @@ class ProfileStore:
         is_active = name == state["active"]
         is_missing = is_active and not self._is_readable(name)
         is_changed = is_active and not is_missing and self._is_changed_by_hand(state)
-        return ProfileDescriptor(name, name in state["drafts"], is_active, is_changed, is_missing)
+        version = readable_version_at(self._path_for(name))
+        is_draft = name in state["drafts"]
+        return ProfileDescriptor(name, is_draft, is_active, is_changed, is_missing, version)
 
     def read(self, name: str) -> str:
         """Lies unverändertes TOML aus der gesicherten Ablage."""
@@ -708,8 +719,9 @@ class ProfileStore:
         self._write_text(name, text)
         return self.descriptor(name)
 
-    def delete(self, name: str) -> None:
-        """Lösche einen Entwurf, auch einen, der sich nicht mehr lesen lässt.
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche einen Entwurf in der Fassung, die jemand gesehen hat, auch einen, der sich nicht
+        mehr lesen lässt (ADR-0044).
 
         SAFETY: Never a profile that is in force or ever was. It is what somebody comes back to
         after a trial, and no other copy of it exists.
@@ -721,6 +733,7 @@ class ProfileStore:
                 "Entwürfe.",
                 reason="invalid_params",
             )
+        require_seen(name, path, seen)
         # Zuerst die Datei: Fehlt danach nur der Vermerk, ist ein neuer Entwurf wieder einer.
         try:
             path.unlink()
@@ -991,12 +1004,12 @@ class ProfileManager:
                 raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
             return self._store.put(name, text, seen)
 
-    def delete(self, name: str) -> None:
-        """Lösche einen Entwurf. Darf im Thread laufen."""
+    def delete(self, name: str, seen: str | None = None) -> None:
+        """Lösche einen Entwurf, und zwar die Fassung ``seen``. Darf im Thread laufen."""
         with self._writing:
             if name == self._activator.activating:
                 raise ProfileStoreError("Das Profil wird gerade aktiviert.", reason="busy")
-            self._store.delete(name)
+            self._store.delete(name, seen)
 
     def validate(self, name: str) -> ProfileValidationResult:
         """Prüfe ein gespeichertes Profil vollständig, ohne es zu aktivieren."""

@@ -46,7 +46,7 @@ from tests.fakes import (
     way_in_the_system_that_holds,
     way_without_shift,
 )
-from tests.overwriting import replace_program
+from tests.overwriting import delete_program, replace_program
 
 FITS = Summary((Extent(0.0, 10.0), Extent(0.0, 10.0), Extent(-10.0, 0.0)))
 TOO_FAR = Summary((Extent(0.0, 900.0, None, 3), *FITS.extents[1:]))
@@ -129,7 +129,7 @@ def test_linuxcnc_opens_the_copy_and_never_the_stored_file(shop: Shop, tmp_path:
 
     replace_program(shop.store, "part.ngc", "M2\n")
     assert path.read_text(encoding="utf-8") == text
-    shop.store.delete("part.ngc")
+    delete_program(shop.store, "part.ngc")
     assert path.read_text(encoding="utf-8") == text
 
 
@@ -150,7 +150,7 @@ def test_the_status_describes_the_loaded_version(shop: Shop) -> None:
     shop.source_becomes("changed")
     assert shop.program["checksum"] == loaded["checksum"]
 
-    shop.store.delete("part.ngc")
+    delete_program(shop.store, "part.ngc")
     shop.service.programs.source_changed("part.ngc")
     shop.source_becomes("deleted")
 

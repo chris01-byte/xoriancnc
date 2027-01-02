@@ -18,6 +18,7 @@ from aiohttp import ClientResponse, ClientSession
 
 from api.schemas import ApiSchemaValidator
 from api.status_stream import StatusWebSocketServer
+from core import stored_text
 from core.profile_manager import ProfileActivationResult, ProfileManager, ProfileStore
 from core.program_store import ProgramStore
 from tests.fakes import FakeService
@@ -44,9 +45,21 @@ class Shelf:
         suffix = ".toml" if kind == "profiles" else ""
         self.file = folder / kind / f"{NAMES[kind]}{suffix}"
 
+    async def get(self) -> ClientResponse:
+        return await self._session.get(f"{self._url}/{NAMES[self._kind]}")
+
+    async def listed(self) -> str | None:
+        """Nenne die Fassung, die in der Liste steht."""
+        document = await (await self._session.get(self._url)).json()
+        ApiSchemaValidator().validate_profile_list(document)
+        (own,) = (one for one in document["profiles"] if one["name"] == NAMES[self._kind])
+        version = own["version"]
+        assert version is None or isinstance(version, str)
+        return version
+
     async def read(self) -> tuple[str, str | None]:
         """Nenne Text und Fassung."""
-        answer = await self._session.get(f"{self._url}/{NAMES[self._kind]}")
+        answer = await self.get()
         assert answer.status == 200
         return await answer.text(), answer.headers.get("ETag")
 
@@ -162,7 +175,7 @@ def test_what_is_gone_does_not_come_back_by_itself(run: Run) -> None:
     async def scenario(shelf: Shelf) -> None:
         await shelf.save("; vorher\n")
         _, seen = await shelf.read()
-        assert (await shelf.remove()).status < 300
+        assert (await shelf.remove(seen)).status < 300
         answer = await shelf.save("; nachher\n", seen)
         assert await shelf.refusal(answer) == (412, "text_outdated")
         assert "ETag" not in answer.headers and not shelf.file.exists()
@@ -225,22 +238,68 @@ def test_exactly_one_version_can_be_named(run: Run, seen: str) -> None:
     run(scenario)
 
 
-@pytest.mark.parametrize("kind", ["programs"], indirect=True)
 def test_only_what_was_on_the_screen_is_deleted(run: Run) -> None:
-    """Jemand hat darunter inzwischen etwas anderes gespeichert."""
+    """Jemand hat darunter inzwischen etwas anderes gespeichert. Entwürfe von Profilen verschwanden
+    trotzdem, und Programme, wenn der Absender gar nichts nannte."""
 
     async def scenario(shelf: Shelf) -> None:
-        await shelf.save("; vorher\n")
+        await shelf.save("# vorher\n")
         _, seen = await shelf.read()
-        await shelf.save("; eine Stunde Arbeit\n", seen)
-        assert await shelf.refusal(await shelf.remove(seen)) == (412, "text_outdated")
-        text, version = await shelf.read()
-        assert text == "; eine Stunde Arbeit\n"
+        await shelf.save("# eine Stunde Arbeit\n", seen)
+        for names, status in ((seen, 412), (None, 428)):
+            refused = await shelf.remove(names)
+            assert await shelf.refusal(refused) == (status, "text_outdated")
+            text, version = await shelf.read()
+            assert text == "# eine Stunde Arbeit\n"
+            assert refused.headers["ETag"] == version
         assert (await shelf.remove("*")).status == 400
-        assert (await shelf.remove(version)).status == 204
+        assert (await shelf.remove(version)).status < 300
         assert (await shelf.remove(version)).status == 404
 
     run(scenario)
+
+
+@pytest.mark.parametrize("content", [b"; f\xfcr den Halter\n", b"; \x00", b"; " + b"x" * 2**21])
+@pytest.mark.parametrize("kind", ["programs"], indirect=True)
+def test_what_nobody_can_read_can_be_deleted(run: Run, content: bytes) -> None:
+    """Sonst bliebe es für immer liegen. Welche Fassung das ist, sagt die Ablehnung beim Lesen."""
+
+    async def scenario(shelf: Shelf) -> None:
+        shelf.file.parent.mkdir(exist_ok=True)
+        shelf.file.write_bytes(content)
+        answer = await shelf.get()
+        assert answer.status == 400
+        assert answer.headers["ETag"] == f'"{hashlib.sha256(content).hexdigest()}"'
+        assert (await shelf.remove(answer.headers["ETag"])).status == 204
+        assert not shelf.file.exists()
+
+    run(scenario)
+
+
+@pytest.mark.parametrize("kind", ["profiles"], indirect=True)
+def test_the_list_of_profiles_tells_their_versions(run: Run) -> None:
+    """In der Liste steht kein Text. Gelöscht wird, was darin stand, und nicht, was inzwischen ein
+    anderer unter dem Namen gespeichert hat."""
+
+    async def scenario(shelf: Shelf) -> None:
+        await shelf.save("# vorher\n")
+        listed = await shelf.listed()
+        assert listed == (await shelf.read())[1]
+        await shelf.save("# eine Stunde Arbeit\n", listed)
+        assert (await shelf.remove(listed)).status == 412
+        # Auch was sich nicht lesen lässt, hat eine, und was die Platte nicht hergibt, keine.
+        shelf.file.write_bytes(b"\xff\xfe")
+        assert await shelf.listed() == f'"{hashlib.sha256(bytes([255, 254])).hexdigest()}"'
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(stored_text, "version_at", _fails)
+            assert await shelf.listed() is None
+            assert (await shelf.remove()).status == 200
+
+    run(scenario)
+
+
+def _fails(_path: Path) -> str:
+    raise PermissionError
 
 
 def test_line_ends_from_windows_are_no_conflict(run: Run) -> None:

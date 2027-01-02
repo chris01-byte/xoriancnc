@@ -152,7 +152,8 @@ async def _program_lifecycle(tmp_path: Path) -> None:
                 refused = await session.get(f"{base_url}/nut.ngc/preview?max_deviation_mm={wrong}")
                 assert refused.status == 400
 
-            deleted = await session.delete(f"{base_url}/nut.ngc")
+            seen = (await session.get(f"{base_url}/nut.ngc")).headers["ETag"]
+            deleted = await session.delete(f"{base_url}/nut.ngc", headers={"If-Match": seen})
             assert deleted.status == 204
             assert await deleted.read() == b""
     finally:
@@ -310,13 +311,11 @@ async def _loaded_program(tmp_path: Path) -> None:
             preview = await session.get(f"{base_url}/loaded-program/preview")
             validator.validate_preview(await preview.json())
 
-            for request in (session.put, session.delete):
-                answer = await request(
-                    f"{base_url}/programs/part.ngc",
-                    data=b"G21\nG0 X12\nM2\n",
-                    headers={"content-type": "text/plain; charset=utf-8"},
-                )
+            headers = {"content-type": "text/plain; charset=utf-8"}
+            for request, data in ((session.put, b"G21\nG0 X12\nM2\n"), (session.delete, None)):
+                answer = await request(f"{base_url}/programs/part.ngc", data=data, headers=headers)
                 assert answer.status in {201, 204}
+                headers["If-Match"] = answer.headers.get("ETag", "")
             assert programs.changed == ["part.ngc", "part.ngc"]
             assert await (await session.get(f"{base_url}/loaded-program")).read() == programs.loaded
     finally:
@@ -370,8 +369,8 @@ async def _slow_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: st
                 monkeypatch.setattr(f"core.program_store.os.{call}", slow)
             seen = f'"{version_of(_STORED)}"'
             headers = {"content-type": "text/plain; charset=utf-8", "If-Match": seen}
-            options = {"headers": headers, "data": b"M30\n"}
-            answer = await session.request(method, url, **(options if method == "put" else {}))
+            data = b"M30\n" if method == "put" else None
+            answer = await session.request(method, url, headers=headers, data=data)
             assert answer.status < 300
     finally:
         monkeypatch.undo()

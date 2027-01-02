@@ -14,6 +14,7 @@ from core.program_store import (
     ProgramStore,
     UnsafeProgramError,
 )
+from tests.overwriting import delete_program
 
 
 def test_put_list_read_path_and_delete_program_atomically(tmp_path: Path) -> None:
@@ -31,7 +32,7 @@ def test_put_list_read_path_and_delete_program_atomically(tmp_path: Path) -> Non
     assert store.path_for("nut.ngc") == tmp_path / "programs" / "nut.ngc"
     assert not list((tmp_path / "programs").glob(".*.tmp"))
 
-    store.delete("nut.ngc")
+    delete_program(store, "nut.ngc")
 
     assert store.list() == []
     with pytest.raises(ProgramNotFoundError):

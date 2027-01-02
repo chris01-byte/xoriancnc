@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from core.durable import sync_directory
-from core.stored_text import is_to_write, require_seen
+from core.stored_text import is_to_write, readable_version_at, require_seen
 from core.unsafe_code import first_unsafe_line
 
 ProgramStoreReason = Literal["invalid_params", "not_found", "program_invalid", "internal_error"]
@@ -47,8 +47,11 @@ class InvalidProgramNameError(ProgramStoreError):
 class InvalidProgramContentError(ProgramStoreError):
     """Der Programmtext ist nicht UTF-8-kodiert oder zu gross."""
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, version: str | None = None) -> None:
         super().__init__(message, reason="invalid_params")
+        self.version = version
+        """Die Fassung, falls er schon so in der Ablage liegt. Ohne sie ließe er sich nicht einmal
+        löschen."""
 
 
 class UnsafeProgramError(ProgramStoreError):
@@ -209,15 +212,15 @@ class ProgramStore:
             raise ProgramStoreError(message, reason="internal_error") from error
         if len(data) > self._max_size_bytes:
             message = "Das gespeicherte Programm überschreitet die erlaubte Größe."
-            raise InvalidProgramContentError(message)
+            raise InvalidProgramContentError(message, readable_version_at(target))
         try:
             decoded = data.decode("utf-8", errors="strict")
         except UnicodeDecodeError as error:
             message = "Das gespeicherte Programm ist nicht gültig als UTF-8 kodiert."
-            raise InvalidProgramContentError(message) from error
+            raise InvalidProgramContentError(message, readable_version_at(target)) from error
         if "\x00" in decoded:
             message = "Das gespeicherte Programm enthält ein Null-Byte."
-            raise InvalidProgramContentError(message)
+            raise InvalidProgramContentError(message, readable_version_at(target))
         return decoded
 
     def path_for(self, name: str) -> Path:
@@ -235,15 +238,13 @@ class ProgramStore:
         return target
 
     def delete(self, name: str, seen: str | None = None) -> None:
-        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel.
-
-        Mit ``seen`` nur diese Fassung, sonst, was auch immer dort steht.
+        """Lösche genau ein gespeichertes Programm, niemals ein Verzeichnisziel, und nur in der
+        Fassung, die jemand gesehen hat (ADR-0044).
         """
         target = self.path_for(name)
         try:
             with self._writing:
-                if seen is not None:
-                    require_seen(name, target, seen, "löschen")
+                require_seen(name, target, seen)
                 target.unlink()
             with suppress(OSError):
                 sync_directory(self._root)

@@ -6,7 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 
 class UnseenTextError(RuntimeError):
@@ -19,6 +19,8 @@ class UnseenTextError(RuntimeError):
             text = f"„{name}“ gibt es nicht mehr."
         elif is_named:
             text = f"„{name}“ ist inzwischen geändert. Bitte ansehen und dann noch einmal {verb}."
+        elif verb == "löschen":
+            text = f"Zum Löschen von „{name}“ ist die Fassung zu nennen, die man gesehen hat."
         else:
             text = (
                 f"„{name}“ gibt es schon, mit einem anderen Text. Zum Ersetzen ist die Fassung zu "
@@ -78,8 +80,21 @@ def is_to_write(name: str, path: Path, text: str, seen: str | None) -> bool:
     return True
 
 
-def require_seen(name: str, path: Path, seen: str, verb: Literal["löschen"]) -> None:
-    """Wirf ``UnseenTextError``, wenn dort etwas anderes steht als diese Fassung."""
-    current = version_at(path)
+def readable_version_at(path: Path) -> str | None:
+    """Nenne die Fassung dessen, was dort liegt. ``None``: Dort liegt nichts, oder die Platte gibt
+    es nicht her."""
+    try:
+        return version_at(path)
+    except OSError:
+        return None
+
+
+def require_seen(name: str, path: Path, seen: str | None) -> None:
+    """Wirf ``UnseenTextError``, wenn dort etwas anderes liegt als diese Fassung. Was die Platte
+    nicht hergibt, hat niemand je gesehen, und es lässt sich trotzdem löschen.
+
+    SAFETY: The caller holds the same lock as for writing.
+    """
+    current = readable_version_at(path)
     if current is not None and current != seen:
-        raise UnseenTextError(name, current, is_named=True, verb=verb)
+        raise UnseenTextError(name, current, is_named=seen is not None, verb="löschen")

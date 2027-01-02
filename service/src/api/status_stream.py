@@ -192,7 +192,7 @@ class ProgramStore(Protocol):
         """Gib den gesichert aufgelösten Speicherpfad zurück."""
 
     def delete(self, name: str, seen: str | None = None) -> None:
-        """Entferne ein gespeichertes Programm, mit ``seen`` nur diese Fassung."""
+        """Entferne ein gespeichertes Programm, und zwar die Fassung ``seen``."""
 
 
 class ProfileManager(Protocol):
@@ -1043,9 +1043,15 @@ class StatusWebSocketServer:
         manager = self._require_profile_manager()
         if isinstance(manager, web.Response):
             return manager
+        try:
+            seen = _seen_version(request)
+        except ValueError as error:
+            return self._profile_error("invalid_params", str(error), status=400)
         name = request.match_info["name"]
         try:
-            await asyncio.to_thread(manager.delete, name)
+            await asyncio.to_thread(manager.delete, name, seen)
+        except UnseenTextError as error:
+            return _with_version(self._profile_error(error.reason, str(error), status=409), error)
         except ProfileStoreError as error:
             return self._profile_store_error(error)
         self._log_change("profile", request, f"Entwurf {name} gelöscht.")
@@ -1434,8 +1440,12 @@ class StatusWebSocketServer:
             reason = "internal_error"
             fallback = "Die Programmablage konnte nicht verwendet werden."
             _LOGGER.error(fallback, exc_info=error)
-        line = getattr(error, "line", None)
-        return self._http_error(reason, _error_message(error, fallback), status=status, line=line)
+        line, version = getattr(error, "line", None), getattr(error, "version", None)
+        message = _error_message(error, fallback)
+        response = self._http_error(reason, message, status=status, line=line)
+        if isinstance(version, str):
+            response.headers.extend(_version_header(version))
+        return response
 
     def _preview_error_response(self, error: Exception) -> web.Response:
         # Was keinen Grund nennt, liegt nie am Programm.
