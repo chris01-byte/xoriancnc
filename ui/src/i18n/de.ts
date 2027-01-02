@@ -722,6 +722,63 @@ export const de = {
       'TOML direkt bearbeiten. Vor der Aktivierung werden Schemafehler und Diff angezeigt.',
   },
   /** Die Seiten, auf denen jemand ein Maschinenprofil ausfüllt (ADR-0042). */
+  /** Seite „Sicherung“ der Konfiguration (ADR-0033). */
+  backup: {
+    title: 'Sicherung',
+    text: 'Eine Sicherung enthält alles, was auf dieser Maschine eingerichtet ist: Profile, Nullpunkte, Werkzeuge, Nachweise der Inbetriebnahme, Programme und Protokoll. Ein Kennwort steht nie darin.',
+    advice:
+      'Am besten nach der Inbetriebnahme und vor jedem Umbau auf einen USB-Stick. Vor jedem Update sichert sich die Maschine außerdem selbst.',
+    save: 'Sicherung speichern',
+    restore: 'Sicherung zurückspielen',
+    working: 'Einen Augenblick …',
+    planTitle: 'Diese Sicherung zurückspielen?',
+    from: 'Maschine „{machine}“, gesichert am {time} Uhr von Version {release}.',
+    otherMachine: 'Sie stammt von einer anderen Maschine als der, die gerade gilt.',
+    profile: 'Statt des Profils „{before}“ gilt danach „{after}“.',
+    noProfile: 'keines',
+    areas: {
+      profiles: 'Profile',
+      programs: 'Programme',
+      tools: 'Werkzeuge',
+      zero_points: 'Nullpunkte',
+    },
+    new: 'neu: {names}',
+    changed: 'danach anders: {names}',
+    gone: 'danach weg: {names}',
+    more: '{names} und {count} weitere',
+    nothing: 'Profile, Nullpunkte, Werkzeuge und Programme sind schon genau so.',
+    proofs: {
+      kept: 'Die Nachweise der Inbetriebnahme bleiben, wie sie heute sind.',
+      missing:
+        'Nachweise der Inbetriebnahme kommen keine mit, denn die Sicherung stammt von einer anderen Maschine. Sie ist danach neu in Betrieb zu nehmen.',
+      taken_over: 'Die Nachweise der Inbetriebnahme kommen aus der Sicherung.',
+    },
+    halLines:
+      'Die eigenen HAL-Zeilen in der Sicherung sind andere als auf diesem Rechner. Hier bleiben sie, wie sie sind. Zurück holt sie nur „sudo xoriancnc restore“ am Textbildschirm.',
+    asksAgain:
+      'Die Steuerung startet dabei neu. Danach fragt der Startdialog nach jedem Nullpunkt, denn seit der Sicherung kann jemand umgespannt haben.',
+    keeps: 'Was jetzt gilt, wird vorher ebenfalls gesichert.',
+    confirm: 'Zurückspielen',
+    restarting:
+      'Die Steuerung startet neu, danach gilt die Sicherung. Der Stand von eben liegt auf dieser Maschine unter {name}.',
+  },
+  /** USB-Sticks am Rechner der Maschine (ADR-0033). Auf anderen Geräten fragt der Browser selbst. */
+  sticks: {
+    called: 'USB-Stick „{label}“',
+    none: 'Bitte einen USB-Stick in den Rechner der Maschine stecken.',
+    nothing: {
+      backup: 'Darauf liegt keine Sicherung.',
+      program: 'Darauf liegt kein Programm (.ngc, .nc, .cnc, .tap, .gcode oder .txt).',
+    },
+    tooMany: 'Auf dem Stick liegt zu viel für diese Liste. Ein Teil fehlt hier.',
+    saveTitle: 'Auf einen USB-Stick speichern',
+    free: '{size} frei',
+    full: 'zu wenig Platz, nur {size} frei',
+    readOnly: 'schreibgeschützt',
+    writing: 'Wird geschrieben und geprüft. Den Stick noch stecken lassen.',
+    saved: '„{name}“ ist gespeichert und geprüft. Der Stick darf jetzt heraus.',
+    done: 'Fertig',
+  },
   profile: {
     title: 'Angaben',
     pages: {
@@ -1492,6 +1549,7 @@ export const de = {
   },
   diagnostics: {
     title: 'Diagnose',
+    version: 'Version',
     io: 'Endschalter und Signale',
     axis: 'Achse',
     switches: { min: 'Minimum', max: 'Maximum', home: 'Referenz' },

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { LogApi, LogDocument, LogEntry } from '../api/log-api';
+import type { StorageApi } from '../api/storage-api';
+import { useFileSaver } from '../features/files/use-file-saver';
 import { de, interpolate } from '../i18n/de';
 import { formatMoment } from '../i18n/format';
 import { Pane } from './pane';
@@ -10,10 +12,12 @@ interface LogPanelProps {
   api: LogApi;
   /** Ändert sich, sobald es vermutlich neue Einträge gibt. */
   refreshKey?: string;
+  storage: StorageApi;
 }
 
 /** Zeigt die neuesten Einträge des Protokolls und speichert einen Monat als Datei. */
-export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
+export function LogPanel({ api, refreshKey = '', storage }: LogPanelProps) {
+  const [saveFile, stickDialog] = useFileSaver(storage);
   const [month, setMonth] = useState<string | undefined>(undefined);
   const [log, setLog] = useState<LogDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,12 +45,8 @@ export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
 
   const save = async (selected: string) => {
     try {
-      const url = URL.createObjectURL(await api.download(selected));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `xoriancnc-${selected}.jsonl`;
-      link.click();
-      URL.revokeObjectURL(url);
+      const content = await api.download(selected);
+      saveFile(new File([content], `xoriancnc-${selected}.jsonl`));
     } catch (cause) {
       setError(messageFrom(cause));
     }
@@ -80,6 +80,7 @@ export function LogPanel({ api, refreshKey = '' }: LogPanelProps) {
           </li>
         ))}
       </ol>
+      {stickDialog}
       <Softkeys>
         <Softkey onPress={() => void load()} slot={2}>
           {de.diagnostics.logRefresh}

@@ -8,6 +8,7 @@ import { frameFaults } from './faults/frame.ts';
 import { holdFaults } from './faults/holding.ts';
 import { probingFaults } from './faults/probing.ts';
 import { stopFaults } from './faults/stopping.ts';
+import { storageFaults } from './faults/storage.ts';
 import { viewFaults } from './faults/views.ts';
 
 export interface Fault extends Damage {
@@ -34,6 +35,7 @@ export const faults: readonly Fault[] = [
   ...viewFaults,
   ...draftFaults,
   ...configurationFaults,
+  ...storageFaults,
 ].flatMap(({ faults: entries, file, tests }) =>
   entries.map(([name, before, after]) => ({ name, file, tests, before, after })),
 );

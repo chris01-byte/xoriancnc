@@ -634,6 +634,8 @@ export interface AccessResponse {
   status: 'accepted' | 'rejected';
   role?: AccessRole;
   access_token?: string;
+  /** Die Version, die auf der Maschine läuft (ADR-0033). */
+  release?: string;
   reason?: string;
   locked_seconds?: number;
 }
@@ -787,7 +789,8 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
   if (document.status === 'accepted') {
     if (
       !isOneOf(document.role, ['observer', 'operator']) ||
-      typeof document.access_token !== 'string'
+      typeof document.access_token !== 'string' ||
+      typeof document.release !== 'string'
     ) {
       return null;
     }
@@ -798,6 +801,7 @@ function parseAccessResponse(document: Record<string, unknown>): AccessResponse 
       status: 'accepted',
       role: document.role,
       access_token: document.access_token,
+      release: document.release,
     };
   }
   if (document.status === 'rejected' && typeof document.reason === 'string') {

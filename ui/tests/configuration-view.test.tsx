@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProfileApiError, type ProfileDescriptor } from '../src/api/profile-api';
 import type { ProfileActivation, ProfileValidation } from '../src/api/profile-api';
 import type { ProfileActivationStatus, StatusData } from '../src/api/protocol';
+import type { StorageApi } from '../src/api/storage-api';
 import type { ProfileDraft } from '../src/features/profile/draft';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
 import { ConfigurationView } from '../src/views/configuration-view';
+import { fakeStorage, plan } from './fake-storage';
 import { baseStatus } from './fixtures';
 import {
   accepted,
@@ -1616,15 +1618,43 @@ describe('Inbetriebnahme', () => {
   });
 });
 
+describe('Sicherung', () => {
+  it('liegt auf einer eigenen Seite und stört den Entwurf im Editor nicht', async () => {
+    const storage = fakeStorage();
+    storage.check.mockResolvedValue(plan);
+    storage.restore.mockRejectedValue(new Error('Die Maschine ist noch eingeschaltet.'));
+    const onFailure = vi.fn<(message: string) => void>();
+    await opened(fakeProfiles(), 'expert', { onFailure, storage });
+    type(editor(), 'noch nicht gespeichert');
+
+    press(de.backup.title);
+    await waitFor(() => expect(button(de.backup.save)).toBeEnabled());
+    fireEvent.change(screen.getByLabelText(de.backup.restore, { selector: 'input' }), {
+      target: { files: { item: () => new File(['x'], 'a.xoriancnc.tar.gz') } },
+    });
+    const confirm = await screen.findByRole('button', { name: de.backup.confirm });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    // SAFETY: Woran es scheitert, steht auch dann da, wenn jemand schon woanders ist.
+    await waitFor(() =>
+      expect(onFailure).toHaveBeenCalledWith('Die Maschine ist noch eingeschaltet.'),
+    );
+    press(texts.expert);
+    await waitFor(() => expect(editor()).toHaveValue('noch nicht gespeichert'));
+  });
+});
+
 type PageProps = Omit<
   ComponentProps<typeof ConfigurationView>,
-  'draft' | 'onAccepted' | 'onAttempt' | 'onDraft' | 'onFailure' | 'onNotActivated'
+  'draft' | 'onAccepted' | 'onAttempt' | 'onDraft' | 'onFailure' | 'onNotActivated' | 'storage'
 > & {
   isShown?: boolean;
   onAccepted?: () => void;
   onAttempt?: () => void;
   onFailure?: (message: string) => void;
   onNotActivated?: (message: string, open?: string) => void;
+  storage?: StorageApi;
 };
 
 /** Die App hebt auf, was im Editor steht, auch während jemand eine andere Ansicht ansieht. */
@@ -1636,6 +1666,7 @@ function Page({ isShown = true, ...props }: PageProps) {
     onAttempt: nothing,
     onFailure: nothing,
     onNotActivated: nothing,
+    storage: fakeStorage(),
   };
   const shown = { ...silent, service: props.status, ...props, draft, onDraft: setDraft };
   return isShown ? <ConfigurationView {...shown} /> : null;

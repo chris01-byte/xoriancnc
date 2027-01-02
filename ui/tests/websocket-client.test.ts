@@ -66,7 +66,8 @@ describe('MachineWebSocketClient', () => {
 describe('Anmeldung', () => {
   const demand = (method = 'access_key') => ({ v: 1, type: 'access.required', method });
   const token = 'a'.repeat(43);
-  const accepted = { status: 'accepted', role: 'operator', access_token: token };
+  const release = '0.15.0-a1b2c3d4';
+  const accepted = { status: 'accepted', role: 'operator', access_token: token, release };
   const refused = { status: 'rejected', reason: 'invalid_secret' };
   const locked = { status: 'rejected', reason: 'locked', locked_seconds: 60 };
 
@@ -619,9 +620,11 @@ describe('Alter der Verbindung', () => {
       status: 'accepted',
       role: 'operator',
       access_token,
+      release: '0.15.0-a1b2c3d4',
     });
     await again;
     expect(client.accessToken).toBe(access_token);
+    expect(store.getSnapshot().release).toBe('0.15.0-a1b2c3d4');
 
     socket().disconnect();
     expect(client.accessToken).toBeNull();

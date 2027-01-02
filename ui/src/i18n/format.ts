@@ -58,6 +58,30 @@ export function formatMoment(iso: string, now: Date = new Date(), withSeconds = 
   return `${day}, ${time}`;
 }
 
+/** Tag und Uhrzeit, immer mit dem Jahr. */
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleString('de-DE', {
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+/** Größe einer Datei oder eines Platzes. */
+export function formatSize(bytes: number): string {
+  const units = ['kB', 'MB', 'GB', 'TB'] as const;
+  let size = Math.max(1, bytes / 1000);
+  let unit = 0;
+  while (size >= 1000 && unit < units.length - 1) {
+    size /= 1000;
+    unit += 1;
+  }
+  const rounded = size.toLocaleString('de-DE', { maximumFractionDigits: size < 10 ? 1 : 0 });
+  return `${rounded} ${units[unit]}`;
+}
+
 /** Geschätzte Dauer. Genauer als auf fünf Sekunden ist sie nie. */
 export function formatDuration(seconds: number): string {
   if (seconds < 100) {

@@ -52,6 +52,8 @@ export interface MachineStoreState {
    * `visibleStatus` in `action-availability.ts` herausgibt.
    */
   status: StatusData | null;
+  /** Die Version, die auf der Maschine läuft. Ohne Verbindung weiß es niemand. */
+  release: string | null;
   /** Ob dieses Gerät schon einmal angemeldet war. Das bleibt auch nach einer Unterbrechung so. */
   wasLoggedIn: boolean;
   freshness: Freshness;
@@ -84,6 +86,7 @@ export const initialState: MachineStoreState = {
   connection: 'connecting',
   login: { method: 'access_key', refusal: null, lockedUntil: null, retries: false },
   status: null,
+  release: null,
   wasLoggedIn: false,
   freshness: 'fresh',
   measuredAt: null,
@@ -148,7 +151,7 @@ export class MachineStore {
 
   /** Die Verbindung ist weg. Die letzten Werte bleiben stehen und altern. */
   public markInterrupted(): void {
-    this.setState({ connection: 'interrupted', lastSeq: null });
+    this.setState({ connection: 'interrupted', lastSeq: null, release: null });
   }
 
   /** Ohne Anmeldung gibt es weder Status noch Meldungen, auch keine alten. */
@@ -202,6 +205,11 @@ export class MachineStore {
       stopNotice: recovered && stopNotice?.state === 'refused' ? null : stopNotice,
     });
     return 'accepted';
+  }
+
+  /** Merk dir, welche Version antwortet. */
+  public showRelease(release: string): void {
+    this.setState({ release });
   }
 
   /** Nimm eine Meldung auf. Nach dem Verbinden schickt der Service auch bekannte noch einmal. */

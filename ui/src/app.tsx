@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createLogApi } from './api/log-api';
 import { createProfileApi } from './api/profile-api';
 import { createProgramApi } from './api/program-api';
+import { createStorageApi } from './api/storage-api';
 import { AccessDialog } from './components/access-dialog';
 import { Clock } from './components/clock';
 import { ConfirmDialog } from './components/confirm-dialog';
@@ -40,6 +41,7 @@ import { describeMachine } from './state/machine-view';
 import { isOnlyTheFailure, rejectionsOf, unreadMessages, useReadUntil } from './state/messages';
 import { usePositionMode } from './state/use-position-mode';
 import { useMachineStore } from './state/use-machine-store';
+import { useMatchingPage } from './state/release';
 import { useTabDraft } from './state/tab-draft';
 import { useToolTable } from './state/use-tool-table';
 import {
@@ -62,6 +64,7 @@ export function App() {
     [store],
   );
   const state = useMachineStore(store);
+  useMatchingPage(state);
   const programApi = useMemo(
     () => createProgramApi({ accessToken: () => client.accessToken }),
     [client],
@@ -71,6 +74,10 @@ export function App() {
     [client],
   );
   const logApi = useMemo(() => createLogApi({ accessToken: () => client.accessToken }), [client]);
+  const storageApi = useMemo(
+    () => createStorageApi({ accessToken: () => client.accessToken }),
+    [client],
+  );
 
   const [activeView, setActiveView] = useState<ViewId>('setup');
   const [programDraft, setProgramDraft] = useTabDraft('xorian.program-draft', isProgramDraft);
@@ -257,6 +264,7 @@ export function App() {
                 onFailure={(message) => store.recordFailure(message)}
                 sendCommand={sendCommand}
                 status={machine}
+                storage={storageApi}
               />
             ) : activeView === 'tools' ? (
               <ToolsView sendCommand={sendCommand} status={machine} toolTable={toolTable} />
@@ -265,7 +273,9 @@ export function App() {
                 connection={state.connection}
                 logApi={logApi}
                 messages={state.messages}
+                release={state.release}
                 status={visible}
+                storage={storageApi}
               />
             ) : (
               <ConfigurationView
@@ -281,6 +291,7 @@ export function App() {
                 sendCommand={sendCommand}
                 service={visible}
                 status={machine}
+                storage={storageApi}
               />
             )}
           </div>

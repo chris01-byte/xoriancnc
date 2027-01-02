@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { LogApi } from '../api/log-api';
+import type { StorageApi } from '../api/storage-api';
 import {
   axes,
   type ControlState,
@@ -26,11 +27,21 @@ interface DiagnosticsViewProps {
   connection: ConnectionState;
   logApi: LogApi;
   messages: readonly Message[];
+  /** Die Version, die auf der Maschine läuft. */
+  release: string | null;
   status: StatusData | null;
+  storage: StorageApi;
 }
 
 /** Zeigt, was der Service beobachtet. Nichts hier ändert etwas an der Maschine. */
-export function DiagnosticsView({ connection, logApi, messages, status }: DiagnosticsViewProps) {
+export function DiagnosticsView({
+  connection,
+  logApi,
+  messages,
+  release,
+  status,
+  storage,
+}: DiagnosticsViewProps) {
   // Nur Verbindungen, Umrichter und Protokoll gelten auch ohne bereite Steuerung.
   const machine = readyStatus(status);
   const missing = machine === null ? de.diagnostics.notReady : de.diagnostics.unreadable;
@@ -71,6 +82,11 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
             )}
           </Known>
           {status === null ? null : <NetworkSignal network={readNetwork(status.access)} />}
+          <dl className="signals">
+            <Signal label={de.diagnostics.version} state={release === null ? 'unknown' : 'normal'}>
+              {release ?? de.connection[connection]}
+            </Signal>
+          </dl>
         </Pane>
         <Pane title={de.diagnostics.spindle}>
           <SpindleSignals spindle={status?.spindle} />
@@ -83,6 +99,7 @@ export function DiagnosticsView({ connection, logApi, messages, status }: Diagno
       </div>
       <LogPanel
         api={logApi}
+        storage={storage}
         refreshKey={`${messages[0]?.event.event_id ?? ''}/${status?.link?.linuxcnc}/${status?.machine_state}`}
       />
     </section>

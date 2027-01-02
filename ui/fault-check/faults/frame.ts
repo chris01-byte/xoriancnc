@@ -89,8 +89,8 @@ export const frameFaults: readonly FaultyFile[] = [
       ],
       [
         'Diagnose zeigt zu alte Werte',
-        '                messages={state.messages}\n                status={visible}\n',
-        '                messages={state.messages}\n                status={state.status}\n',
+        '                release={state.release}\n                status={visible}\n',
+        '                release={state.release}\n                status={state.status}\n',
       ],
       [
         'Spreizen auf dem Touchpad vergrößert',

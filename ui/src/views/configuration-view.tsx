@@ -19,11 +19,13 @@ import {
 } from '../api/profile-api';
 import { isMissing, isOutdated, unseenVersion } from '../api/stored-text';
 import { axes, type ProfileActivationStatus, type StatusData } from '../api/protocol';
+import type { StorageApi } from '../api/storage-api';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { Pane } from '../components/pane';
 import { ProgramEditor } from '../components/program-editor';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
+import { BackupPage } from '../features/backup/backup-page';
 import { Commissioning } from '../features/commissioning/commissioning';
 import { CheckPage } from '../features/profile/check-page';
 import { lineDiff } from '../features/profile/diff';
@@ -50,6 +52,7 @@ interface ConfigurationViewProps {
   activation?: ProfileActivationStatus | null;
   /** Warum die Steuerung gerade nicht läuft. */
   failure?: string | null;
+  storage: StorageApi;
   /** Der Service hat den Auftrag zum Aktivieren angenommen. */
   onAccepted(): void;
   /** Der Bediener verlangt wieder etwas. */
@@ -68,7 +71,7 @@ interface Doomed {
 }
 
 /** Ob es auf dieser Seite um das Profil im Editor geht. */
-const needsDraft = (page: Page) => page !== 'list' && page !== 'commissioning';
+const needsDraft = (page: Page) => !['list', 'commissioning', 'backup'].includes(page);
 
 /** So viele Texte merkt sich die Seite. Mehr sind nie zugleich unterwegs. */
 const rememberedTexts = 5;
@@ -124,6 +127,7 @@ export function ConfigurationView({
   status,
   activation = null,
   failure = null,
+  storage,
 }: ConfigurationViewProps) {
   const {
     formPage,
@@ -567,6 +571,7 @@ export function ConfigurationView({
     ['expert', de.configuration.expert, 4],
     ['check', de.configuration.validate, 5],
     ['commissioning', de.commissioning.title, 6],
+    ['backup', de.backup.title, 7],
   ] as const;
 
   return (
@@ -616,6 +621,8 @@ export function ConfigurationView({
           sendCommand={sendCommand}
           status={service}
         />
+      ) : page === 'backup' ? (
+        <BackupPage api={storage} ask={ask} isBusy={isBusy} />
       ) : page === 'list' || !hasEditor ? (
         <Pane title={de.configuration.profiles}>
           {opened > 0 || profiles === null ? null : (

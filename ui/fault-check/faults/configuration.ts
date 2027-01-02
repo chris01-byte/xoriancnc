@@ -418,8 +418,8 @@ export const configurationFaults: readonly FaultyFile[] = [
       ],
       [
         'Inbetriebnahme: ohne Liste der Profile ist auch sie gesperrt',
-        "const needsDraft = (page: Page) => page !== 'list' && page !== 'commissioning';",
-        "const needsDraft = (page: Page) => page !== 'list';",
+        "!['list', 'commissioning', 'backup'].includes(page)",
+        "!['list', 'backup'].includes(page)",
       ],
       [
         'Inbetriebnahme: eine Berichtigung gilt als gespeichert',

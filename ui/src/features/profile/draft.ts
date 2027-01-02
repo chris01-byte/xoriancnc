@@ -1,8 +1,11 @@
 import { isCount, isRecord } from '../../api/protocol';
 import { formPages, type FormPageId } from './form-pages';
 
-/** Was die Ansicht zeigt: die Liste, das Profil im Editor auf drei Arten, oder die Inbetriebnahme. */
-const pages = ['list', 'form', 'expert', 'check', 'commissioning'] as const;
+/**
+ * Was die Ansicht zeigt: die Liste, das Profil im Editor auf drei Arten, die Inbetriebnahme oder die
+ * Sicherung.
+ */
+const pages = ['list', 'form', 'expert', 'check', 'commissioning', 'backup'] as const;
 export type Page = (typeof pages)[number];
 
 /** Das Profil im Editor. */

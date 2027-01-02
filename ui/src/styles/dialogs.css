@@ -537,3 +537,59 @@
   font-size: var(--text-large);
   font-weight: 700;
 }
+
+/* Was auf einem USB-Stick liegt, als Liste zum Antippen. */
+.stick-dialog h3 {
+  margin-bottom: 4px;
+  font-size: var(--text-key);
+}
+
+.stick-dialog__files {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.stick-dialog__files .touch-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  text-align: left;
+}
+
+.stick-dialog__files span {
+  overflow-wrap: anywhere;
+}
+
+.stick-dialog__files small {
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+
+/* Was sich beim Zurückspielen ändert. */
+.backup-plan {
+  display: grid;
+  gap: 10px;
+}
+
+.backup-plan dl {
+  display: grid;
+  gap: 8px;
+}
+
+.backup-plan dt {
+  font-weight: 700;
+}
+
+.backup-plan dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-plan dd[data-kind='gone'] {
+  font-weight: 600;
+}

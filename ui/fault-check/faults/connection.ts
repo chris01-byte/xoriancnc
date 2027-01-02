@@ -280,8 +280,8 @@ export const connectionFaults: readonly FaultyFile[] = [
       ],
       [
         'Abbruch der Verbindung bleibt unerwähnt',
-        "    this.setState({ connection: 'interrupted', lastSeq: null });\n  }",
-        '    this.setState({ lastSeq: null });\n  }',
+        "    this.setState({ connection: 'interrupted', lastSeq: null, release: null });\n",
+        '    this.setState({ lastSeq: null, release: null });\n',
       ],
       ['Nach einer Unterbrechung warnt die Anmeldung vor nichts', '      wasLoggedIn: true,\n', ''],
       [

@@ -14,6 +14,7 @@ import {
   type ProgramDescriptor,
 } from '../api/program-api';
 import type { StatusData } from '../api/protocol';
+import type { StorageApi } from '../api/storage-api';
 import { isMissing, isOutdated, unseenVersion, type StoredText } from '../api/stored-text';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
@@ -23,6 +24,7 @@ import { ProgramSource } from '../components/program-source';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { SourceNotice } from '../components/source-notice';
 import { TouchButton } from '../components/touch-button';
+import { FilePicker, type FilePickerHandle } from '../features/files/file-picker';
 import type { ProgramDraft } from '../features/program/draft';
 import { isEditable, mostEditableLines } from '../features/program/editable';
 import { MdiPanel } from '../features/program/mdi-panel';
@@ -45,6 +47,7 @@ interface ProgramViewProps {
   onFailure(message: string): void;
   sendCommand: CommandSender;
   status: StatusData | null;
+  storage: StorageApi;
 }
 
 interface CheckResult {
@@ -78,6 +81,7 @@ export function ProgramView({
   onFailure,
   sendCommand,
   status,
+  storage,
 }: ProgramViewProps) {
   const [programs, setPrograms] = useState<readonly ProgramDescriptor[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
@@ -116,7 +120,7 @@ export function ProgramView({
   const check = latestCheck !== null && latestCheck.checked === draft?.text ? latestCheck : null;
   const [showsSearch, setShowsSearch] = useState(false);
   const [jump, setJump] = useState<{ line: number } | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const filePicker = useRef<FilePickerHandle>(null);
   const loaded = status?.program ?? null;
   // Ein Entwurf gehört fest zu seinem Programm, was auch immer inzwischen geladen wird.
   const name = draft?.name ?? selectedName ?? loaded?.name ?? null;
@@ -216,8 +220,7 @@ export function ProgramView({
     return () => controller.abort();
   }, [api, loadedVersion, name, readings, showsLoaded]);
 
-  const choose = async (file: File | null) => {
-    if (file === null) return;
+  const choose = async (file: File) => {
     try {
       const chosen = { name: file.name, text: await file.text() };
       if (toProgramName(file.name) === file.name) await upload(chosen, null);
@@ -425,22 +428,18 @@ export function ProgramView({
 
       <MdiPanel canExecute={availability.mdi} gcodes={status?.active_gcodes} mdi={mdi} />
 
-      <input
-        accept=".gcode,.nc,.ngc,text/plain"
-        aria-label={de.program.upload}
-        hidden
-        onChange={(event) => {
-          void choose(event.currentTarget.files?.item(0) ?? null);
-          event.currentTarget.value = '';
-        }}
-        ref={fileInput}
-        type="file"
+      <FilePicker
+        api={storage}
+        kind="program"
+        label={de.program.upload}
+        onFile={(file) => void choose(file)}
+        ref={filePicker}
       />
 
       <Softkeys>
         {draft === null ? (
           <>
-            <Softkey disabled={uploading} onPress={() => fileInput.current?.click()} slot={2}>
+            <Softkey disabled={uploading} onPress={() => filePicker.current?.open()} slot={2}>
               {de.program.upload}
             </Softkey>
             <Softkey

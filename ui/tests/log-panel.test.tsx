@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogApi, type LogApi, type LogDocument } from '../src/api/log-api';
 import { LogPanel } from '../src/components/log-panel';
 import { de } from '../src/i18n/de';
+import { fakeStorage } from './fake-storage';
 
 const december: LogDocument = {
   months: ['2026-12', '2026-11'],
@@ -34,7 +35,7 @@ afterEach(() => {
 describe('LogPanel', () => {
   it('zeigt die Einträge, lädt bei Neuigkeiten nach und wechselt den Monat', async () => {
     const api = fakeApi();
-    const { rerender } = render(<LogPanel api={api} refreshKey="1" />);
+    const { rerender } = render(<LogPanel api={api} refreshKey="1" storage={fakeStorage()} />);
 
     const entry = (await screen.findByText('milltask hat sich beendet.')).closest('li');
     expect(entry).toHaveAttribute('data-severity', 'error');
@@ -43,7 +44,7 @@ describe('LogPanel', () => {
     expect(screen.getAllByText(de.diagnostics.logDetails)).toHaveLength(1);
     expect(entry).toHaveTextContent('task: Segmentation fault');
 
-    rerender(<LogPanel api={api} refreshKey="2" />);
+    rerender(<LogPanel api={api} refreshKey="2" storage={fakeStorage()} />);
     await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
 
     const month = (name: string) => screen.getByRole('button', { name });
@@ -61,7 +62,7 @@ describe('LogPanel', () => {
     const api = fakeApi();
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:log', revokeObjectURL: vi.fn() });
-    render(<LogPanel api={api} />);
+    render(<LogPanel api={api} storage={fakeStorage()} />);
     await screen.findByText('program.start angenommen');
 
     fireEvent.click(screen.getByRole('button', { name: de.diagnostics.logSave }));
@@ -74,7 +75,7 @@ describe('LogPanel', () => {
   it('nennt den Grund, wenn das Protokoll nicht lesbar ist', async () => {
     const api = fakeApi();
     api.read.mockRejectedValue(new Error('Das Protokoll ist nicht verfügbar.'));
-    render(<LogPanel api={api} />);
+    render(<LogPanel api={api} storage={fakeStorage()} />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('nicht verfügbar');
   });

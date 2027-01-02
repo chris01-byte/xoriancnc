@@ -11,6 +11,7 @@ import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
 import type { ProgramActionAvailability } from '../src/state/action-availability';
 import { ProgramView } from '../src/views/program-view';
+import { fakeStorage } from './fake-storage';
 import {
   acceptedResponse,
   everythingAllowed,
@@ -81,6 +82,7 @@ function View({
       onFailure={onFailure}
       sendCommand={sendCommand}
       status={status}
+      storage={fakeStorage()}
     />
   );
 }

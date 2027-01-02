@@ -6,17 +6,25 @@ import type { FeelerState, StatusData, StatusFields } from '../src/api/protocol'
 import { de } from '../src/i18n/de';
 import { MachineStore } from '../src/state/machine-store';
 import { DiagnosticsView } from '../src/views/diagnostics-view';
+import { fakeStorage } from './fake-storage';
 import { baseStatus, cardStatus, fullStatus, parsed, statusDelta, withoutField } from './fixtures';
 
 afterEach(cleanup);
 
-function renderView(status: StatusData | null) {
+function renderView(status: StatusData | null, release: string | null = '0.15.0-a1b2c3d4') {
   const logApi: LogApi = {
     read: vi.fn<LogApi['read']>().mockReturnValue(new Promise(() => undefined)),
     download: vi.fn<LogApi['download']>(),
   };
   return render(
-    <DiagnosticsView connection="online" logApi={logApi} messages={[]} status={status} />,
+    <DiagnosticsView
+      connection="online"
+      logApi={logApi}
+      messages={[]}
+      release={release}
+      status={status}
+      storage={fakeStorage()}
+    />,
   );
 }
 
@@ -44,6 +52,15 @@ function limitSwitches(axis: string): (readonly [string | null, string | undefin
 }
 
 describe('Signale', () => {
+  it('nennt die Version, die auf der Maschine läuft, oder warum sie niemand kennt', () => {
+    renderView(baseStatus);
+    expect(signal(de.diagnostics.version)).toEqual(['0.15.0-a1b2c3d4', 'normal']);
+
+    cleanup();
+    renderView(null, null);
+    expect(signal(de.diagnostics.version)).toEqual([de.connection.online, 'unknown']);
+  });
+
   it('SAFETY: sagen „ausgelöst“, wenn ein Schalter ausgelöst ist, und nicht umgekehrt', () => {
     // Wörtlich und nicht aus der Sprachdatei: Vertauscht jemand sie dort, fällt es sonst nicht auf.
     const x = { min: true, max: false, home: false };

@@ -340,6 +340,7 @@ export class MachineWebSocketClient {
     this.triedSecrets.delete(response.id);
     if (response.status === 'accepted' && response.access_token !== undefined) {
       this.accessTokenValue = response.access_token;
+      this.store.showRelease(response.release ?? '');
       if (secret !== undefined) this.memory.keep(secret);
       return;
     }
