@@ -351,7 +351,7 @@ def test_the_window_closes_with_its_session(kiosk: _Kiosk, name: str) -> None:
 def _runs(pid: int) -> bool:
     try:
         return Path(f"/proc/{pid}/stat").read_text("utf-8").split()[2] != "Z"
-    except FileNotFoundError:
+    except OSError:  # Verschwindet er beim Lesen, heißt der Fehler ProcessLookupError.
         return False
 
 
