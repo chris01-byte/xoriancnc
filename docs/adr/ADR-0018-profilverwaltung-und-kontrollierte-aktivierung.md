@@ -74,8 +74,8 @@ Maschine fuhr, obwohl der Simulator genannt war. systemd führt jeden Prozess in
 nicht: Eine eigene bekommt auch, was jemand mit `systemd-run` startet. Unter dem Konto eines Benutzers (`user.slice`)
 zählt auch eine Unit mit demselben Namen als von Hand. Ob der Service sich richtig erkennt, prüft die CI an einem echten systemd.
 
-`install.sh` lässt dem Dienst die Datei, die er schon nennt (B-279). Vorher stand nach einer zweiten Installation ohne
-`XORIAN_PROFILE` wieder der Simulator darin. Wer danach seine eigene Datei berichtigte, bekam keine Frage mehr.
+Eine zweite Installation lässt dem Dienst die Datei, die er schon nennt (B-279). Vorher stand danach wieder der Simulator darin.
+Wer dann seine eigene Datei berichtigte, bekam keine Frage mehr.
 
 Auch beim allerersten Start wartet der Service höchstens 3 s auf die Datei und sagt dann, woran es liegt (B-280).
 

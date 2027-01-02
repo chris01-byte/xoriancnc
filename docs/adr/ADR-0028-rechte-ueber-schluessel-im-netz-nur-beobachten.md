@@ -113,7 +113,7 @@ entfällt mit Profil 2 (LP-9).
   etwa eine Bremse schalten können. Ein leerer Abschnitt `[custom_hal]`, wie ihn die alte Vorlage
   hatte, stört nicht.
 - Gilt das aktive Profil nach einem Update nicht mehr, startet nur die Steuerung nicht. Der Bildschirm
-  bleibt an und nennt den Grund. `update.sh` probiert das vorher aus und lässt dann die alte Fassung
+  bleibt an und nennt den Grund. Ein Update probiert das vorher aus und lässt dann die alte Version
   laufen. Dasselbe gilt für alles andere, was unter den Daten fehlt oder beschädigt ist: Profil,
   Werkzeugtabelle, Nullpunkte, Protokoll.
 - G-Code, der Dateien schreibt oder Befehle ausführt, wird schon beim Speichern abgelehnt, mit Zeile

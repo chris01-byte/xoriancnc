@@ -19,8 +19,9 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Auto-Modus               | `mode: auto`        | Programmausführung. |
 | Bahnplaner               | `planner`           | Teil von LinuxCNC, der aus den Bewegungen eines Programms den Weg der Achsen rechnet (ADR-0026). |
 | Bahntoleranz             | `G64 P`             | So weit darf die Maschine an einer Ecke neben der programmierten Bahn fahren. Ohne Angabe 0,05 mm (ADR-0025). |
-| Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC für den Kiosk bereit sind. |
+| Bereitschaft              | `health`            | HTTP-Schnappschuss, ob Service und LinuxCNC bereit sind. |
 | Befund                   | `finding`           | Einzelnes Ergebnis der Startprüfung. Es sperrt den Start oder verlangt eine Bestätigung (ADR-0026). |
+| Bildschirm der Maschine  | `screen`            | Das Fenster am Rechner der Maschine: ein eigenes Programm, das nur die Oberfläche zeigt (ADR-0033). |
 | Dauernd                  | `continuous`        | Joggen, solange jemand die Taste hält. Gegenstück: ein Schritt je Druck. |
 | Beschäftigt              | `busy`              | Ablehnungsgrund: Die Maschine ist nicht bereit, sie tut gerade etwas anderes. |
 | Bekannter Nullpunkt      | `known`             | Dorthin hat der Bediener die Null selbst gelegt, oder er hat sie im Startdialog bestätigt. Führt ein anderer Stand das Programm woandershin, fragt die Startprüfung (ADR-0026). |
@@ -59,7 +60,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Kennwort                 | `password`          | Geheimnis für den Zugang im Netz, mindestens acht Zeichen. |
 | Kommando                 | `command`           | UI→Service-Anfrage mit `id` und Antwort. |
 | Konfiguration            | `configuration`     | Hauptansicht mit Assistent + Expertenmodus. |
-| Kiosk                    | `kiosk`             | Vollbild-Bedienoberfläche am lokalen Maschinenrechner. |
+| Kiosk                    | `kiosk`             | Frühere Bezeichnung für den Bildschirm der Maschine. |
 | Laufart                  | `run_mode`, `mode`  | Wie ein Programm läuft: normal, als Probelauf oder mit „Sicher anfahren“ (ADR-0032). Jeder Start nennt sie ausdrücklich. |
 | Laufkopie                | `run_copy`          | Unveränderliche Kopie eines Programms, angelegt beim Laden. Nur sie öffnet LinuxCNC (ADR-0026). |
 | Laufordner               | `run_directory`     | Ordner eines Starts mit INI, HAL, Werkzeugtabelle und Ausgabe von LinuxCNC. |
@@ -86,6 +87,7 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Override                 | `override`          | Prozentuale Anpassung von Vorschub/Eilgang/Spindeldrehzahl. |
 | Parken und ausschalten   | `park_and_disable`  | Z dorthin fahren, wo es ohne Strom nichts trifft, und erst dann ausschalten (ADR-0043). |
 | Parkstelle               | `parking`           | Stelle und Höhe dafür, aus dem Profil. |
+| Probezeit                | `trial`             | Die ersten 60 s einer neuen Version. Bewährt sie sich nicht, gilt danach wieder die alte (ADR-0033). |
 | Programm                 | `program`           | G-Code-Datei. |
 | Probelauf                | `dry_run`, `z_locked` | Laufart, bei der Z ganz oben festgehalten ist. X und Y fahren, Spindel und Kühlmittel bleiben aus, und niemand wechselt Werkzeuge (ADR-0032). |
 | Rahmen                   | `frame`             | Was in jeder Ansicht an derselben Stelle steht: Kopfzeile, Istwerte, Tastenreihen (ADR-0035). |
@@ -98,15 +100,21 @@ Spalte „API/Code" = englischer Bezeichner, Spalte „UI" = deutscher Anzeigete
 | Schließer                | `normally_open`     | Kontakt, der erst beim Auslösen leitet. Ein abgerissener Draht bleibt unbemerkt. |
 | Schrittweite             | `step`              | So weit fährt ein Druck beim Joggen: 0,01, 0,1 oder 1 mm. |
 | Sicher anfahren          | `safe_approach`     | Laufart, bei der Z zuerst ganz nach oben fährt und X und Y dann über den ersten Schnitt. Erst dort beginnt das Programm (ADR-0032). |
+| Sicherung                | `backup`            | Eine Datei mit allem, was an der Maschine eingerichtet ist: Profile, Nullpunkte, Werkzeuge, Nachweise, Programme, Protokoll (ADR-0033). |
 | Simulator                | `sim`               | LinuxCNC ohne Hardware (`profiles/sim.toml`). |
 | Solllage                 | `commanded_position` | Wohin LinuxCNC die Achsen zuletzt geschickt hat. Die gemessene Lage weicht davon ab. |
 | Spindel                  | `spindle`           | Hauptspindel inkl. Drehzahl/Status. |
 | Spindelprobe             | `spindle.try`       | Die Spindel läuft ein paar Sekunden ohne Werkzeug und geht von selbst wieder aus. |
 | Spindel steht            | `at_rest`, `spindle_at_rest` | Der Umrichter misst unter 5 U/min, und zwar nach dem letzten Ein- oder Ausschalten. Dass sie ausgeschaltet ist, genügt nicht (ADR-0027). |
 | Auslauf                  | `at_rest: false`    | Die Spindel ist ausgeschaltet und dreht noch. |
+| Starter                  | `starter`           | Kleines Programm unter dem Konto von LinuxCNC. Es startet LinuxCNC, begleitet genau einen Lauf und räumt danach auf (ADR-0033). |
 | Störungsmeldung          | `fault`             | Signal eines Antriebs oder des Umrichters, dass er nicht mehr kann. Es hält alle Achsen an. |
+| USB-Stick                | `stick`             | Stick am Rechner der Maschine. Lesen und schreiben kann ihn nur der Service. |
+| Version                  | `release`           | Ein Stand von XorianCNC, etwa 0.15.0-a1b2c3d4. Jede liegt auf der Maschine in ihrem eigenen Ordner (ADR-0033). Nicht zu verwechseln mit der Fassung eines Textes. |
 | Warnung zum Profil       | `profile_warning`   | Erlaubte Angabe mit Folgen, die der Bediener vor dem Aktivieren einzeln bestätigt. |
 | Z-Sperre                 | `z_lock`            | Baustein im Echtzeitteil, der Z im Probelauf festhält. Sie löst sich erst, wenn LinuxCNC die Achse wieder dort vermutet, wo sie steht, und die Spindel aus ist (ADR-0032). |
+| Zurückgehen              | `rollback`          | Auf die vorige Version umschalten. |
+| Zurückspielen            | `restore`           | Die Daten durch die aus einer Sicherung ersetzen. |
 | Zweifelhaftes Werkzeug   | `doubtful_numbers`  | Steckt nach einem abgebrochenen Wechsel vielleicht schon, obwohl LinuxCNC noch mit dem vorigen rechnet. |
 | Referenzschalter         | `home` / `on_switch` | Schalter, an dem eine Achse ihre Maschinenposition findet. `on_switch` nennt Achsen, die nach Augenschein darauf stehen. |
 | Steuerung                | `control`           | LinuxCNC samt Maschinenprozess. Sie startet, ist bereit oder ausgefallen, unabhängig vom Service. |

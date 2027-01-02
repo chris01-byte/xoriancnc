@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "backup.schema.json",
+  "title": "XorianCNC backup (v1)",
+  "description": "Sicherung und Zurückspielen (ADR-0033). Eine Sicherung ist ein tar.gz. Darin stehen die Ordner machines, profiles, programs und log so, wie der Service sie ablegt, falls vorhanden etc/custom.hal, und zuletzt manifest.json. Fehlt das, ist sie nicht vollständig. Der Zugang im Netz und der Zugangsschlüssel stehen nie darin.",
+  "$defs": {
+    "manifest": {
+      "type": "object",
+      "description": "Letzter Eintrag jeder Sicherung.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "kind": { "const": "xoriancnc-backup" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "release": { "type": "string", "minLength": 1, "description": "Version, die sie geschrieben hat." },
+        "data_format": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Aufbau der Daten. Steht hier eine höhere Zahl, als die laufende Version kennt, lehnt sie das Zurückspielen ab."
+        },
+        "machine": { "type": "string", "description": "Name der Maschine aus dem aktiven Profil." },
+        "active_profile": { "type": ["string", "null"] },
+        "files": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "description": "Prüfsumme (SHA-256) je Datei. Was fehlt, zu viel ist oder nicht stimmt, macht die ganze Sicherung ungültig."
+        }
+      },
+      "required": ["v", "kind", "created_at", "release", "data_format", "machine", "active_profile", "files"],
+      "additionalProperties": false
+    },
+    "area": { "enum": ["profiles", "zero_points", "tools", "programs"] },
+    "change": {
+      "type": "object",
+      "description": "Was sich in einem Bereich ändert. Nach dem Zurückspielen steht dort genau das aus der Sicherung.",
+      "properties": {
+        "area": { "$ref": "#/$defs/area" },
+        "new": { "$ref": "#/$defs/names", "description": "Gibt es jetzt nicht." },
+        "changed": { "$ref": "#/$defs/names", "description": "Steht jetzt anders da." },
+        "gone": { "$ref": "#/$defs/names", "description": "Gibt es danach nicht mehr." }
+      },
+      "required": ["area", "new", "changed", "gone"],
+      "additionalProperties": false
+    },
+    "names": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "restore_plan": {
+      "type": "object",
+      "description": "Antwort auf POST /restore/check. Geändert ist noch nichts.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "plan_id": { "$ref": "common.schema.json#/$defs/message_id" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "release": { "type": "string", "minLength": 1 },
+        "machine": { "type": "string" },
+        "is_this_machine": {
+          "type": "boolean",
+          "description": "Ob die Sicherung von der Maschine stammt, die gerade gilt."
+        },
+        "active_profile": {
+          "type": "object",
+          "description": "Dieses Profil gilt jetzt, und dieses gilt danach.",
+          "properties": {
+            "before": { "type": ["string", "null"] },
+            "after": { "type": ["string", "null"] }
+          },
+          "required": ["before", "after"],
+          "additionalProperties": false
+        },
+        "changes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/change" },
+          "description": "Jeder Bereich, in dem sich etwas ändert. Leer: Es ist alles schon so."
+        },
+        "proofs": {
+          "enum": ["kept", "taken_over", "missing"],
+          "description": "Nachweise der Inbetriebnahme. kept = es bleiben die von heute, denn sie beschreiben die Maschine und nicht die Daten; taken_over = hier gab es noch keine, und die aus der Sicherung gelten; missing = die Sicherung stammt von einer anderen Maschine als der, die hier nachgewiesen ist, und sie ist neu in Betrieb zu nehmen."
+        },
+        "has_other_hal_lines": {
+          "type": "boolean",
+          "description": "Die Sicherung enthält andere eigene HAL-Zeilen als dieser Rechner. Der Service darf sie nicht ändern, das kann nur sudo xoriancnc restore."
+        }
+      },
+      "required": ["v", "plan_id", "created_at", "release", "machine", "is_this_machine", "active_profile", "changes", "proofs", "has_other_hal_lines"],
+      "additionalProperties": false
+    },
+    "restore_request": {
+      "type": "object",
+      "description": "Body von POST /restore.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "plan_id": { "$ref": "common.schema.json#/$defs/message_id" }
+      },
+      "required": ["v", "plan_id"],
+      "additionalProperties": false
+    },
+    "restore_started": {
+      "type": "object",
+      "description": "Antwort auf POST /restore. Der Service sichert den jetzigen Stand, tauscht die Daten und startet sich neu. So lange ist die Verbindung weg.",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "kept_as": { "type": "string", "minLength": 1, "description": "Name der Sicherung mit dem Stand von eben." }
+      },
+      "required": ["v", "kept_as"],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
+        "reason": { "$ref": "common.schema.json#/$defs/rejection_reason" },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "required": ["v", "reason", "message"],
+      "additionalProperties": false
+    }
+  }
+}

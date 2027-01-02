@@ -15,7 +15,7 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `command.schema.json` | Kommandos UI→Service und Antwortformat |
 | `access.schema.json` | Anmeldung und Rollen (ADR-0028) |
 | `event.schema.json`   | Ereignisse Service→UI: was geschehen ist |
-| `health.schema.json`  | HTTP-Bereitschaft für Kiosk und Update |
+| `health.schema.json`  | HTTP-Bereitschaft für Installation und Update |
 | `tool.schema.json`    | Werkzeugtabelle, Werkzeugtypen und verlangtes Werkzeug |
 | `zero.schema.json`    | Nullpunkte und ihr Verlauf (ADR-0030) |
 | `probe.schema.json`   | Antasten: Abläufe, Signale und Ergebnis (ADR-0031) |
@@ -25,7 +25,10 @@ laufen als JSON über WebSocket (ADR-0002); Dateien und Vorschau-Geometrie
 | `preview.schema.json` | Vorschau-Geometrie für die 3D-Bahndarstellung (ADR-0006) |
 | `profile-management.schema.json` | HTTP-Vertrag für Profile, Entwürfe und Aktivierung |
 | `log.schema.json`     | Protokoll: Eintrag der Monatsdatei und HTTP-Antwort |
+| `backup.schema.json`  | Sicherung: was darin steht, und was sich beim Zurückspielen ändert (ADR-0033) |
+| `stick.schema.json`   | USB-Sticks am Rechner der Maschine |
 | `machine-process.schema.json` | Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023) |
+| `machine-start.schema.json` | Interne Verbindung zwischen Service und Starter: LinuxCNC starten und beenden (ADR-0033) |
 | `examples/`           | Validierbare Beispieldokumente als Referenz |
 
 Das Service-Paket liefert dieselben Schemata mit. Unter
@@ -61,6 +64,12 @@ URL-dekodierte Escape-Versuche werden abgewiesen.
 | `POST /profile-edit` | `200 application/json`, `profile_edit` | Anfrage: `profile_edit_request`. Rechnet aus, wie ein Profiltext mit einzelnen Änderungen lautet, und nennt seine Werte. Gespeichert wird nichts |
 | `GET /log?month=…&limit=…` | `200 application/json`, `log` | Neueste Einträge des Protokolls; ohne `month` der laufende Monat, `limit` höchstens 1000, Standard 200 |
 | `GET /log/{month}` | `200 application/x-ndjson` | Protokolldatei eines Monats zum Speichern, ein Eintrag je Zeile |
+| `GET /backup` | `200 application/gzip` | [Sicherung](#sicherung-und-usb-sticks) aller Daten, ihr Name steht in `Content-Disposition` |
+| `POST /restore/check` | `200 application/json`, `restore_plan` | Body ist eine Sicherung, höchstens 256 MiB. Prüft sie und sagt, was sich ändern würde. Geändert wird nichts |
+| `POST /restore` | `202 application/json`, `restore_started` | Anfrage: `restore_request`. Spielt zurück, was `plan_id` nennt, nur bei ausgeschalteter Maschine, sonst `409` |
+| `GET /sticks` | `200 application/json`, `stick_list` | Eingesteckte USB-Sticks mit ihren Programmen und Sicherungen |
+| `GET /sticks/{stick}/files/{path}` | `200 application/octet-stream` | Eine Datei vom Stick, höchstens 256 MiB |
+| `PUT /sticks/{stick}/files/{name}` | `201 application/json`, `written` | Datei auf den Stick schreiben, höchstens 256 MiB. Steht dort schon eine andere, `409` mit `text_outdated` |
 
 Programm-HTTP-Fehler haben die Form aus
 `program.schema.json#/$defs/http_error`: `{ "error": "<code>", "reason":
@@ -112,6 +121,27 @@ Fassung, und die Liste der Profile nennt sie je Profil (`version`). So lässt si
 keine, weil die Platte nicht antwortet, geht es ohne.
 
 Vergleichen und Ändern sind ein Schritt: Von zwei Anfragen mit derselben Fassung gelingt höchstens eine.
+
+### Sicherung und USB-Sticks
+
+Grundlage ist ADR-0033. Alle diese Anfragen brauchen die Rolle `operator`. Fehler haben die Form `error` aus
+`backup.schema.json`.
+
+Eine **Sicherung** enthält Profile, Nullpunkte, Werkzeuge, Nachweise, Programme und Protokoll, nie ein Kennwort oder einen
+Schlüssel. Zuletzt steht darin ein Verzeichnis mit der Prüfsumme jeder Datei. Fehlt es, weil jemand den Stick zu früh
+herauszog, passt eine Summe nicht oder ist eine Datei zu viel, gilt die ganze Sicherung nicht.
+
+**Zurückspielen** geht in zwei Schritten: `POST /restore/check` nimmt die Datei an und sagt je Bereich, was neu ist, was
+anders und was danach fehlt. `POST /restore` führt genau das aus. Ein Plan gilt nur, solange sich nichts
+davon geändert hat, sonst `409` mit `check_outdated`. Das Protokoll bleibt, wie es ist, nur fehlende Monate kommen dazu.
+
+SAFETY: Vorher sichert der Service den jetzigen Stand. Danach gelten alle Nullpunkte als unbestätigt, und welche Teile auf
+dem Tisch stehen, gilt als unbekannt. Zwischen Sicherung und heute kann jemand alles umgespannt haben. Nachweise der
+Inbetriebnahme beschreiben die Maschine und nicht die Daten: Gibt es hier schon welche, bleiben sie. Eine andere Maschine
+bekommt sie nie aus einer Sicherung.
+
+**USB-Sticks** hängt das System von selbst ein. `GET /sticks/{stick}/files/{path}` liefert nur, was die Liste nennt.
+Geschrieben wird immer ganz oben auf dem Stick. Die Antwort kommt erst, wenn die Datei wieder gelesen dasselbe ergibt.
 
 ## Status, Meldungen und Alter der Werte
 
@@ -451,7 +481,7 @@ unabhängig davon hartverdrahtet und voll funktionsfähig. Bei einem neuen
 Umrichterfehler sendet der Service einmalig `spindle_drive_fault`. Kommt derselbe immer wieder,
 meldet er ihn in wachsenden Abständen von einer Minute bis zu einer Stunde.
 
-## Meilenstein 8: Kiosk-Bereitschaft
+## Meilenstein 8: Bereitschaft des Service
 
 `GET /api/v1/health` ist ein kleiner HTTP-Schnappschuss für den lokalen
 Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
@@ -460,8 +490,8 @@ Kiosk-Start und den betrieblichen Update-Pfad. Er enthält `service`,
 Nur `service: "ready"` bei bereiter Steuerung liefert HTTP `200`. Startet sie
 noch oder ist sie ausgefallen, liefert Health `503` mit der Ursache in `cause`, ebenso
 wenn `activity` nicht lesbar oder älter als 2 s ist.
-Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `update.sh`
-startet nur bei `idle`, `off` oder `estop` neu.
+Auch dann läuft der Service, und die Oberfläche zeigt, was fehlt. `release` nennt die Version. Daran und an
+`operators` erkennt `xoriancnc update`, ob sich eine neue bewährt (ADR-0033).
 
 ## Meilenstein 9: Profilverwaltung
 

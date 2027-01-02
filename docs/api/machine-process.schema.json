@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "machine-process.schema.json",
   "title": "XorianCNC machine process (v1)",
-  "description": "Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023): Unix-Socket vom Typ SOCK_SEQPACKET, ein JSON-Objekt je Paket. Der Service öffnet den Socket, der Maschinenprozess verbindet sich. Das Ende der Verbindung ist der Auftrag zum geordneten Abschalten. Die UI sieht diese Nachrichten nie.",
+  "description": "Interne Verbindung zwischen Service und Maschinenprozess (ADR-0023): Unix-Socket vom Typ SOCK_SEQPACKET, ein JSON-Objekt je Paket. Der Starter öffnet den Socket, der Maschinenprozess verbindet sich, und der Starter reicht die Verbindung an den Service weiter (machine-start.schema.json). Ihr Ende ist der Auftrag zum geordneten Abschalten. Die UI sieht diese Nachrichten nie.",
   "oneOf": [
     { "$ref": "#/$defs/ready" },
     { "$ref": "#/$defs/command" },
@@ -27,7 +27,7 @@
     },
     "command": {
       "type": "object",
-      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Service im Laufordner geschrieben hat, und wird erst angenommen, wenn LinuxCNC mit genau diesen Werten rechnet. program.load öffnet die Laufkopie (ADR-0026).",
+      "description": "Service→Maschinenprozess, mit denselben Namen wie in command.schema.json. Er prüft jedes Kommando gegen activity, bevor er es ausführt (ADR-0025). Anhaltende Kommandos (machine.disable, program.stop, jog.stop) sind immer erlaubt und ersetzen, was gerade läuft. tool.table.update lädt die Datei neu, die der Starter im Laufordner geschrieben hat, und wird erst angenommen, wenn LinuxCNC mit genau diesen Werten rechnet. program.load öffnet die Laufkopie (ADR-0026) und nichts, was anderswo liegt. SAFETY: Eine mit gesperrten Befehlen startet nie (start_blocked), gleich was der Service sagt (ADR-0033).",
       "properties": {
         "v": { "$ref": "common.schema.json#/$defs/protocol_version" },
         "type": { "const": "command" },

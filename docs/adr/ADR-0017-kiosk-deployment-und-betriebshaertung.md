@@ -1,6 +1,7 @@
 # ADR-0017: Kiosk-Deployment und Betriebshärtung
 
-**Status:** angenommen; seit 2026-12-23 geändert durch
+**Status:** abgelöst durch [ADR-0033](ADR-0033-ubuntu-2604-installation-bildschirm-update.md)
+seit 2027-01-02; davor seit 2026-12-23 geändert durch
 [ADR-0023](ADR-0023-maschinenprozess-als-display-programm.md): Der Kiosk wartet nur
 noch auf einen erreichbaren Service, nicht auf eine bereite Steuerung, und systemd
 beendet nur den Service selbst (`KillMode=process` statt `mixed`); seit 2026-12-26 geändert durch
