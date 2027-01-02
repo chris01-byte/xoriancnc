@@ -5,13 +5,15 @@ import { TouchButton } from '../../components/touch-button';
 import { de } from '../../i18n/de';
 
 interface SaveAsDialogProps {
+  /** Warum ein anderer Name nötig ist. */
+  hint?: string;
   name: string;
   onCancel: () => void;
   onSave: (name: string) => void;
 }
 
-/** Fragt nach dem Namen, unter dem der Entwurf gespeichert wird. */
-export function SaveAsDialog({ name: initialName, onCancel, onSave }: SaveAsDialogProps) {
+/** Fragt nach dem Namen, unter dem ein Text gespeichert wird. */
+export function SaveAsDialog({ hint, name: initialName, onCancel, onSave }: SaveAsDialogProps) {
   const [name, setName] = useState(initialName);
   return (
     <Dialog onCancel={onCancel} title={de.program.saveAs}>
@@ -21,6 +23,7 @@ export function SaveAsDialog({ name: initialName, onCancel, onSave }: SaveAsDial
           onSave(name);
         }}
       >
+        {hint === undefined ? null : <p>{hint}</p>}
         <label className="field">
           <span>{de.program.saveName}</span>
           <input onChange={(event) => setName(event.currentTarget.value)} required value={name} />

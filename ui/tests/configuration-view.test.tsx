@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProfileApiError, type ProfileDescriptor } from '../src/api/profile-api';
 import type { ProfileActivation, ProfileValidation } from '../src/api/profile-api';
 import type { ProfileActivationStatus, StatusData } from '../src/api/protocol';
+import type { ProfileDraft } from '../src/features/profile/draft';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
-import { ConfigurationView, type ProfileDraft } from '../src/views/configuration-view';
+import { ConfigurationView } from '../src/views/configuration-view';
 import { baseStatus } from './fixtures';
 import {
   accepted,
@@ -21,6 +22,7 @@ import {
   warning,
   type FakeProfiles,
 } from './profile-service';
+import { stored, versionOf } from './stored';
 
 afterEach(cleanup);
 
@@ -60,7 +62,7 @@ ip = "10.0.0.5"
 `;
     type(editor(), text);
     await check();
-    expect(api.save.mock.calls).toEqual([['draft-sim', text]]);
+    expect(api.save.mock.calls).toEqual([['draft-sim', text, null]]);
     // Gelesen hat ihn der Service, geändert nicht.
     expect(api.edit.mock.calls.flatMap(([, changes]) => changes)).toEqual([]);
     press(texts.expert);
@@ -284,7 +286,8 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     await waitFor(() =>
       expect(api.activate).toHaveBeenCalledWith('neu', `${profileToml}# neu\n`, [], undefined),
     );
-    expect(api.save.mock.lastCall).toEqual(['neu', `${profileToml}# neu\n`]);
+    const neu = `${profileToml}# neu\n`;
+    expect(api.save.mock.lastCall).toEqual(['neu', neu, versionOf(neu)]);
   });
 
   it('öffnet, was zuletzt gedrückt wurde, auch wenn es zuerst ankommt', async () => {
@@ -326,7 +329,7 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     // Die Liste auf dieser Seite ist vielleicht Stunden alt.
     const api = fakeProfiles();
     await opened(api, 'expert');
-    await api.save('neu', 'title = "Vom anderen Gerät"\n');
+    await api.save('neu', 'title = "Vom anderen Gerät"\n', null);
     api.save.mockClear();
     type(nameField(), 'neu');
     press(texts.saveDraft);
@@ -367,10 +370,10 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     const api = fakeProfiles([descriptor('fraese')]);
     await opened(api, 'form');
     const corrected = `${profileToml}# berichtigt\n`;
-    await api.save('fraese', corrected);
+    api.shelf.becomes('fraese', corrected);
     press(texts.validate);
     expect(await screen.findByRole('alert')).toHaveTextContent('an anderer Stelle geändert');
-    expect(await api.read('fraese')).toBe(corrected);
+    expect(api.shelf.text('fraese')).toBe(corrected);
     expect(api.validate).not.toHaveBeenCalled();
 
     await toList();
@@ -378,7 +381,24 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     await screen.findByRole('navigation', { name: de.profile.title });
     await check();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(api.save.mock.lastCall).toEqual(['fraese', corrected]);
+    expect(api.save.mock.lastCall).toEqual(['fraese', corrected, versionOf(corrected)]);
+  });
+
+  it('SAFETY: überschreibt auch nichts, was jemand in genau diesem Augenblick speichert', async () => {
+    // Zwischen dem Lesen und dem Speichern lagen einige Millisekunden. Jetzt vergleicht der Service.
+    const api = fakeProfiles([descriptor('fraese')]);
+    await opened(api, 'form');
+    const corrected = `${profileToml}# berichtigt\n`;
+    const read = api.read.getMockImplementation();
+    api.read.mockImplementation(async (name) => {
+      const answer = await read!(name);
+      api.shelf.becomes('fraese', corrected);
+      return answer;
+    });
+    press(texts.validate);
+    expect(await screen.findByRole('alert')).toHaveTextContent('an anderer Stelle geändert');
+    expect(api.shelf.text('fraese')).toBe(corrected);
+    expect(api.validate).not.toHaveBeenCalled();
   });
 
   it('hält einen eigenen Entwurf nicht für fremd, wenn die Antwort verloren ging', async () => {
@@ -387,8 +407,8 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     const { leave, back } = await opened(api, 'expert');
     type(editor(), '# Neu');
     const keep = api.save.getMockImplementation();
-    api.save.mockImplementationOnce(async (stored, text) => {
-      await keep?.(stored, text);
+    api.save.mockImplementationOnce(async (...args) => {
+      await keep?.(...args);
       throw new Error('Keine Verbindung.');
     });
     press(texts.saveDraft);
@@ -399,7 +419,7 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     type(editor(), '# Noch neuer');
     press(texts.saveDraft);
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
-    expect(await api.read('draft-sim')).toBe('# Noch neuer');
+    await waitFor(() => expect(api.shelf.text('draft-sim')).toBe('# Noch neuer'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -409,8 +429,8 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     const { leave, back } = await opened(api, 'expert');
     type(editor(), '# Neu');
     const keep = api.save.getMockImplementation();
-    api.save.mockImplementationOnce(async (stored, text) => {
-      await keep?.(stored, text);
+    api.save.mockImplementationOnce(async (...args) => {
+      await keep?.(...args);
       return new Promise(() => undefined);
     });
     press(texts.saveDraft);
@@ -427,7 +447,9 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     const api = fakeProfiles([active(), descriptor('alt')]);
     const { leave, back } = await opened(api, 'list');
     let answer: (text: string) => void = () => undefined;
-    api.read.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    api.read.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = (text) => resolve(stored(text)))),
+    );
     press(texts.resume);
     leave();
     back();
@@ -495,7 +517,7 @@ describe('Welcher Text zu welchem Profil gehört', () => {
     // Wer dessen Namen eintippte, überschrieb es beim Prüfen mit dem Versuch (B-218).
     const api = fakeProfiles([active('spindelprobe'), former('fraese')]);
     const right = `${profileToml}# die richtige\n`;
-    api.read.mockImplementation(async (stored) => (stored === 'fraese' ? right : profileToml));
+    api.read.mockImplementation(async (name) => stored(name === 'fraese' ? right : profileToml));
     await opened(api, 'expert');
     type(nameField(), 'fraese');
     press(texts.validate);
@@ -636,9 +658,9 @@ describe('Die Liste der Profile', () => {
   it('löscht einen Entwurf erst nach einer Rückfrage, auch einen, der sich nicht öffnen lässt', async () => {
     // Er ließ sich weder öffnen noch ersetzen. Es blieb nur ein anderer Name.
     const api = fakeProfiles([active(), descriptor('kaputt')]);
-    api.read.mockImplementation(async (stored) => {
-      if (stored === 'kaputt') throw new Error('kaputt.toml lässt sich nicht lesen.');
-      return profileToml;
+    api.read.mockImplementation(async (name) => {
+      if (name === 'kaputt') throw new Error('kaputt.toml lässt sich nicht lesen.');
+      return stored(profileToml);
     });
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     await listed('kaputt');
@@ -657,9 +679,9 @@ describe('Die Liste der Profile', () => {
     // Nur mit einem anderen kommt die Maschine dann wieder in Gang.
     const api = fakeProfiles([active('kaputt'), descriptor('neu')]);
     const read = api.read.getMockImplementation();
-    api.read.mockImplementation(async (stored) => {
-      if (stored === 'kaputt') throw new Error('Die Datei ist beschädigt.');
-      return (await read?.(stored)) ?? '';
+    api.read.mockImplementation(async (name) => {
+      if (name === 'kaputt') throw new Error('Die Datei ist beschädigt.');
+      return read!(name);
     });
     render(<Page api={api} sendCommand={acceptedCommand} status={baseStatus} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Die Datei ist beschädigt.');
@@ -926,18 +948,58 @@ describe('Prüfen und aktivieren', () => {
     expect(apply()).toBeDisabled();
   });
 
+  it('führt bei einem Fehler im Text in den Expertenmodus und zeigt dort die Zeile', async () => {
+    // „at line 3, column 5“ stand da, und wer dorthin wollte, zählte die Zeilen im Text ab.
+    const api = fakeProfiles([active(), descriptor('fraese')]);
+    const line = 3;
+    const problem = { path: 'Zeile 3', expected: 'x', found: 'y', message: 'Kein TOML.', line };
+    api.validate.mockImplementation(async (name) => ({
+      ...valid(name),
+      valid: false,
+      errors: [problem],
+    }));
+    await opened(api, 'check');
+    const list = await screen.findByRole('region', { name: texts.validation });
+    expect(list).toHaveTextContent('Zeile 3');
+    expect(within(list).getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(within(list).getByRole('button', { name: texts.expert }));
+    expect(await screen.findByRole('textbox', { name: texts.expert })).toBeInTheDocument();
+    expect(document.querySelector('[data-faulty]')).toHaveTextContent('3');
+    // Nur für genau den Text, der geprüft ist.
+    type(editor(), '# ganz anders');
+    expect(document.querySelector('[data-faulty]')).not.toBeInTheDocument();
+  });
+
+  it('sucht und ersetzt auch im Expertenmodus', async () => {
+    const api = fakeProfiles([active(), descriptor('fraese')]);
+    await opened(api, 'expert');
+    expect(screen.queryByLabelText(de.program.search)).not.toBeInTheDocument();
+    press(de.program.searchAndReplace);
+    type(screen.getByLabelText(de.program.search), 'Simulator');
+    type(screen.getByLabelText(de.program.replace), 'Fräse');
+    press(de.program.replaceAll);
+    expect(editor()).toHaveValue(profileToml.replace('Simulator', 'Fräse'));
+  });
+
   it('sagt, was noch fehlt, und führt zu der Seite, auf der es steht', async () => {
     const api = fakeProfiles();
-    api.validate.mockImplementation(async (stored) => ({
-      ...valid(stored),
+    api.validate.mockImplementation(async (name) => ({
+      ...valid(name),
       valid: false,
       errors: [
-        { path: 'axes.y.drive.step_channel', expected: '', found: 'nichts', message: 'Fehlt.' },
+        {
+          path: 'axes.y.drive.step_channel',
+          expected: '',
+          found: 'nichts',
+          message: 'Fehlt.',
+          line: null,
+        },
         {
           path: 'spindle.max_rpm',
           expected: 'mindestens 1000',
           found: '5',
           message: 'Zu klein.',
+          line: null,
         },
       ],
     }));
@@ -1060,7 +1122,7 @@ describe('Prüfen und aktivieren', () => {
     await screen.findByText(texts.valid);
     api.list.mockResolvedValue([active('draft-sim')]);
     if (inForce === null) api.read.mockRejectedValue(new Error('Die Platte antwortet nicht.'));
-    else api.read.mockResolvedValue(inForce);
+    else api.read.mockResolvedValue(stored(inForce));
     show({ activation: activation('draft-sim', 'ready') });
     await waitFor(() => expect(api.read).toHaveBeenLastCalledWith('draft-sim'));
     await settled();
@@ -1181,7 +1243,8 @@ describe('Nach „aktivieren“', () => {
     type(editor(), later);
     await waitFor(() => expect(button(texts.saveDraft)).toBeEnabled());
     press(texts.saveDraft);
-    await waitFor(() => expect(api.save).toHaveBeenLastCalledWith('draft-sim', later));
+    const seen = versionOf(profileToml);
+    await waitFor(() => expect(api.save).toHaveBeenLastCalledWith('draft-sim', later, seen));
     await finish();
     await waitFor(() =>
       expect(api.activate).toHaveBeenCalledWith('draft-sim', profileToml, [], undefined),
@@ -1390,7 +1453,7 @@ describe('SAFETY: sagt neben der Taste, womit die Maschine arbeitet', () => {
       );
     } else {
       api.read.mockImplementationOnce(
-        () => new Promise((resolve) => late.push(() => resolve(profileToml))),
+        () => new Promise((resolve) => late.push(() => resolve(stored(profileToml)))),
       );
     }
     show({ activation: activation('sim', 'rolled_back') });
@@ -1398,7 +1461,7 @@ describe('SAFETY: sagt neben der Taste, womit die Maschine arbeitet', () => {
     await waitFor(() => expect(late).toHaveLength(1));
 
     api.list.mockResolvedValue([...before, descriptor('sim-2')]);
-    api.read.mockResolvedValue(`${profileToml}# 640\n`);
+    api.read.mockResolvedValue(stored(`${profileToml}# 640\n`));
     show({ activation: activation('sim', 'rolled_back') });
     show({ activation: activation('sim', 'ready') });
     await waitFor(() => says(inForceButOther));
@@ -1470,16 +1533,14 @@ describe('Inbetriebnahme', () => {
   it('SAFETY: berichtigt das Profil, das gilt, in einem neuen Entwurf und prüft ihn gleich', async () => {
     // Im Editor liegt vielleicht etwas ganz anderes.
     const api = fakeProfiles([active(), descriptor('alt')]);
-    api.read.mockImplementation(async (stored) =>
-      stored === 'sim' ? profileToml : '# etwas anderes\n',
-    );
+    api.shelf.becomes('alt', '# etwas anderes\n');
     await opened(api, 'commissioning', { sendCommand: found });
     fireEvent.click(await screen.findByRole('button', { name: de.commissioning.correct }));
     await screen.findByText(texts.valid);
     const changes = corrections.map(({ path, value }) => ({ path, value }));
     expect(api.edit).toHaveBeenCalledWith(profileToml, changes);
-    const [stored, text] = api.save.mock.lastCall ?? [];
-    expect(stored).toBe('draft-sim');
+    const [name, text] = api.save.mock.lastCall ?? [];
+    expect(name).toBe('draft-sim');
     expect(text).toContain('reverse = true');
     expect(text).toContain('name = "Simulator"');
     expect(apply()).toBeEnabled();

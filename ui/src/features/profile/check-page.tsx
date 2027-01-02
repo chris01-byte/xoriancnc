@@ -1,6 +1,10 @@
 import type { ReactNode } from 'react';
 
-import type { MachineFacts, ProfileValidation } from '../../api/profile-api';
+import type {
+  MachineFacts,
+  ProfileValidation,
+  ProfileValidationError,
+} from '../../api/profile-api';
 import { Choice } from '../../components/choice';
 import { Pane } from '../../components/pane';
 import { TouchButton } from '../../components/touch-button';
@@ -23,6 +27,7 @@ interface CheckPageProps {
   name: string;
   onActivate: () => void;
   onCheckAgain: () => void;
+  onExpert: () => void;
   onIsSameMachine: (isSame: boolean) => void;
   onPage: (page: FormPageId) => void;
   onRead: (ids: readonly string[]) => void;
@@ -46,7 +51,7 @@ export function CheckPage(props: CheckPageProps) {
       ) : validation.valid ? (
         <ValidProfile {...props} validation={validation} />
       ) : (
-        <Problems onPage={props.onPage} validation={validation} />
+        <Problems onExpert={props.onExpert} onPage={props.onPage} validation={validation} />
       )}
       <p className="hint">{inForce}</p>
       <div className="actions">
@@ -164,32 +169,54 @@ function Check(props: { children: ReactNode; isSet: boolean; onChange(isSet: boo
 
 /** Was noch fehlt oder nicht stimmt, nach den Seiten geordnet, auf denen es steht. */
 function Problems({
+  onExpert,
   onPage,
   validation,
 }: {
+  onExpert: () => void;
   onPage: (page: FormPageId) => void;
   validation: ProfileValidation;
 }) {
+  // Was an einer Zeile hängt, steht in keinem Feld. Das geht nur im Text.
+  const inTheText = validation.errors.filter(({ line }) => line !== null);
+  const inTheForm = validation.errors.filter(({ line }) => line === null);
   return (
     <section aria-label={de.configuration.validation} className="note" data-tone="danger">
       <strong>{de.configuration.invalid}</strong>
-      {formPages.map((page) => {
-        const here = validation.errors.filter((problem) => pageOf(problem.path) === page);
-        if (here.length === 0) return null;
-        return (
-          <div className="profile-check__page" key={page}>
-            <TouchButton onClick={() => onPage(page)}>{de.profile.pages[page]}</TouchButton>
-            <ul>
-              {here.map((problem) => (
-                <li key={`${problem.path} ${problem.expected}`}>
-                  {`${labelOf(problem.path)}: ${problemText(problem)}`}
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
+      <ProblemsOfPage label={de.configuration.expert} onOpen={onExpert} problems={inTheText} />
+      {formPages.map((page) => (
+        <ProblemsOfPage
+          key={page}
+          label={de.profile.pages[page]}
+          onOpen={() => onPage(page)}
+          problems={inTheForm.filter((problem) => pageOf(problem.path) === page)}
+        />
+      ))}
     </section>
+  );
+}
+
+function ProblemsOfPage({
+  label,
+  onOpen,
+  problems,
+}: {
+  label: string;
+  onOpen: () => void;
+  problems: readonly ProfileValidationError[];
+}) {
+  if (problems.length === 0) return null;
+  return (
+    <div className="profile-check__page">
+      <TouchButton onClick={onOpen}>{label}</TouchButton>
+      <ul>
+        {problems.map((problem) => (
+          <li key={`${problem.path} ${problem.expected}`}>
+            {`${labelOf(problem.path)}: ${problemText(problem)}`}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

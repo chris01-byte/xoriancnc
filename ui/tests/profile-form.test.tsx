@@ -639,6 +639,7 @@ const problem = (path: string, found: string, message = 'Falsch.'): ProfileValid
   expected: 'etwas anderes',
   found,
   message,
+  line: null,
 });
 
 interface Opening {

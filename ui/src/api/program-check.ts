@@ -20,6 +20,8 @@ export interface ProgramCheck {
   /** Hier schneidet es zum ersten Mal, im Nullpunktsystem aus `origin`. `null`, wenn es offen ist. */
   first_cut: { x_mm: number; y_mm: number } | null;
   findings: Finding[];
+  /** Was für den Service sonst noch auf dem Tisch steht. Leer, solange er nach nichts davon fragt. */
+  other_parts: OtherPart[];
   /** `null` ohne Vorschau. */
   axes: Record<Axis, AxisRange> | null;
   tools: UsedTool[];
@@ -37,6 +39,13 @@ export interface Finding {
   severity: (typeof severities)[number];
   message: string;
   line: number | null;
+}
+
+/** Ein früheres Teil, so wie ein Bediener es kennt. */
+export interface OtherPart {
+  /** Dieses Programm hat dort zuletzt gefräst. `null`: Dort hat zuletzt jemand genullt. */
+  program: string | null;
+  wcs: Wcs;
 }
 
 export interface AxisRange {
@@ -75,6 +84,8 @@ export function parseProgramCheck(value: unknown): ProgramCheck | null {
     !(value.first_cut === null || isPlace(value.first_cut)) ||
     !Array.isArray(value.findings) ||
     !value.findings.every(isFinding) ||
+    !Array.isArray(value.other_parts) ||
+    !value.other_parts.every(isOtherPart) ||
     !(value.axes === null || isRanges(value.axes)) ||
     !Array.isArray(value.tools) ||
     !value.tools.every(isUsedTool) ||
@@ -98,6 +109,14 @@ function isFinding(value: unknown): value is Finding {
     severities.includes(value.severity as Finding['severity']) &&
     typeof value.message === 'string' &&
     (value.line === null || Number.isInteger(value.line))
+  );
+}
+
+function isOtherPart(value: unknown): value is OtherPart {
+  return (
+    isRecord(value) &&
+    (value.program === null || typeof value.program === 'string') &&
+    wcsValues.includes(value.wcs as Wcs)
   );
 }
 

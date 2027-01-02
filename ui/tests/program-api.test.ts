@@ -20,7 +20,7 @@ describe('ProgramApi', () => {
     );
     const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await expect(api.upload('nut/ngc', 'G0 X0')).resolves.toMatchObject({ name: 'nut.ngc' });
+    await expect(api.save('nut/ngc', 'G0 X0', null)).resolves.toBeNull();
     expect(fetchFn).toHaveBeenCalledWith(
       'http://service.test/api/v1/programs/nut%2Fngc',
       expect.objectContaining({
@@ -29,6 +29,40 @@ describe('ProgramApi', () => {
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       }),
     );
+  });
+
+  it('SAFETY: nennt beim Ersetzen und Löschen die Fassung, die es gelesen hat', async () => {
+    const answered = (version: string) => ({ headers: { etag: version } });
+    const program = { name: 'nut.ngc', size_bytes: 12, modified_at: '2026-07-10T12:00:00Z' };
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('G21\n', answered('"a"')))
+      .mockResolvedValueOnce(Response.json({ v: 1, program }, answered('"b"')))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
+    const { text, version } = await api.read('nut.ngc');
+    expect([text, version]).toEqual(['G21\n', '"a"']);
+    await expect(api.save('nut.ngc', 'M2', version)).resolves.toBe('"b"');
+    await api.remove('nut.ngc', '"b"');
+    await api.remove('nut.ngc', null);
+    const named = fetchFn.mock.calls.map(([, init]) => new Headers(init?.headers).get('if-match'));
+    expect(named).toEqual([null, '"a"', '"b"', null]);
+  });
+
+  it('nennt zu einer Ablehnung die Fassung, die jetzt dort steht', async () => {
+    const refusal = { error: 'text_outdated', reason: 'text_outdated', message: 'Geändert.' };
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(refusal, { status: 412, headers: { etag: '"c"' } }))
+      .mockResolvedValueOnce(Response.json(refusal, { status: 412 }));
+    const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
+    for (const version of ['"c"', null]) {
+      await expect(api.save('nut.ngc', 'M2', '"a"')).rejects.toMatchObject({
+        reason: 'text_outdated',
+        version,
+      });
+    }
   });
 
   it('macht den vertraglichen HTTP-Fehler inklusive Satz sichtbar', async () => {
@@ -56,11 +90,12 @@ describe('ProgramApi', () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(preview));
     const api = createProgramApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await api.checkDraft('nut.ngc', 'G0 X0');
+    await expect(api.checkDraft('nut.ngc', 'G0 X0')).resolves.toEqual(preview.first_cut);
 
+    // Ohne die Bahn: Von einem großen Programm stünde sonst die Seite, und „Stopp“ mit ihr.
     expect(fetchFn.mock.calls).toEqual([
       [
-        'http://service.test/api/v1/programs/nut.ngc/preview',
+        'http://service.test/api/v1/programs/nut.ngc/preview?paths=false',
         expect.objectContaining({ method: 'POST', body: 'G0 X0' }),
       ],
     ]);

@@ -20,6 +20,8 @@ import { Stop } from './components/stop';
 import { StopNoticeBar } from './components/stop-notice';
 import { TechnologyPanel } from './components/technology-panel';
 import { ToolChangeDialog } from './components/tool-change-dialog';
+import { isProfileDraft } from './features/profile/draft';
+import { isProgramDraft } from './features/program/draft';
 import { useMdi } from './features/program/use-mdi';
 import { type CommandSender } from './features/setup/use-continuous-jog';
 import { useJogChoice } from './features/setup/use-jog-choice';
@@ -38,16 +40,17 @@ import { describeMachine } from './state/machine-view';
 import { isOnlyTheFailure, rejectionsOf, unreadMessages, useReadUntil } from './state/messages';
 import { usePositionMode } from './state/use-position-mode';
 import { useMachineStore } from './state/use-machine-store';
+import { useTabDraft } from './state/tab-draft';
 import { useToolTable } from './state/use-tool-table';
 import {
   isNetworkPage,
   MachineWebSocketClient,
   serviceWebSocketUrl,
 } from './state/websocket-client';
-import { ConfigurationView, type ProfileDraft } from './views/configuration-view';
+import { ConfigurationView } from './views/configuration-view';
 import { DiagnosticsView } from './views/diagnostics-view';
 import { ExecuteView } from './views/execute-view';
-import { ProgramView, type ProgramDraft } from './views/program-view';
+import { ProgramView } from './views/program-view';
 import { SetupView } from './views/setup-view';
 import { ToolsView } from './views/tools-view';
 
@@ -70,8 +73,8 @@ export function App() {
   const logApi = useMemo(() => createLogApi({ accessToken: () => client.accessToken }), [client]);
 
   const [activeView, setActiveView] = useState<ViewId>('setup');
-  const [programDraft, setProgramDraft] = useState<ProgramDraft | null>(null);
-  const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
+  const [programDraft, setProgramDraft] = useTabDraft('xorian.program-draft', isProgramDraft);
+  const [profileDraft, setProfileDraft] = useTabDraft('xorian.profile-draft', isProfileDraft);
   const [configuration, setConfiguration] = useState<'locked' | 'asking' | 'open'>('locked');
   const [showsMessages, setShowsMessages] = useState(false);
   const [typedSecret, setTypedSecret] = useState('');

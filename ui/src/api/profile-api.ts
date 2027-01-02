@@ -1,6 +1,7 @@
 import { de } from '../i18n/de';
 import { isCount, wcsValues, type Wcs } from './protocol';
 import { serviceHttpBaseUrl } from './program-api';
+import { onlyThisVersion, versionOf, type StoredText } from './stored-text';
 
 /** Werte aus common.schema.json#/$defs/mesa_board. */
 export const mesaBoards = ['7i76e', '7i95', '7i96s'] as const;
@@ -22,6 +23,8 @@ export interface ProfileValidationError {
   expected: string;
   found: string;
   message: string;
+  /** Die Zeile im Text, falls es eine einzelne ist. */
+  line: number | null;
 }
 
 /** Erlaubt, aber mit Folgen, die der Bediener kennen muss. Jede ist einzeln zu bestätigen. */
@@ -100,10 +103,11 @@ export interface ControllerDetection {
 
 export interface ProfileApi {
   list(): Promise<ProfileDescriptor[]>;
-  read(name: string): Promise<string>;
+  read(name: string): Promise<StoredText>;
   /** Der Text, mit dem das aktive Profil aktiviert ist, `null`, wenn ihn niemand mehr weiß. */
   readActivated(name: string): Promise<string | null>;
-  save(name: string, content: string): Promise<ProfileDescriptor>;
+  /** Speichert einen Entwurf. `seen` ist die Fassung, die er ersetzen soll. */
+  save(name: string, content: string, seen: string | null): Promise<ProfileDescriptor>;
   /** Löscht einen Entwurf, auch einen, der sich nicht mehr öffnen lässt. */
   remove(name: string): Promise<void>;
   validate(name: string): Promise<ProfileValidation>;
@@ -168,7 +172,11 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         if (!isProfileList(document)) throw invalidResponse(200);
         return document.profiles;
       }),
-    read: (name) => answered(async (signal) => (await ask(pathOf(name), { signal })).text()),
+    read: (name) =>
+      answered(async (signal) => {
+        const response = await ask(pathOf(name), { signal });
+        return { text: await response.text(), version: versionOf(response) };
+      }),
     readActivated: (name) =>
       answered(async (signal) => {
         const response = await send(`${pathOf(name)}/activated`, { signal });
@@ -176,11 +184,11 @@ export function createProfileApi(options: CreateProfileApiOptions = {}): Profile
         if (!response.ok) throw await responseError(response);
         return response.text();
       }),
-    save: (name, content) =>
+    save: (name, content, seen) =>
       answered(async (signal) => {
         const init = {
           method: 'PUT',
-          headers: { 'content-type': 'text/plain; charset=utf-8' },
+          headers: { 'content-type': 'text/plain; charset=utf-8', ...onlyThisVersion(seen) },
           body: content,
           signal,
         };
@@ -389,7 +397,8 @@ function isValidationError(value: unknown): value is ProfileValidationError {
     typeof value.path === 'string' &&
     typeof value.expected === 'string' &&
     typeof value.found === 'string' &&
-    typeof value.message === 'string'
+    typeof value.message === 'string' &&
+    (value.line === null || isCount(value.line))
   );
 }
 

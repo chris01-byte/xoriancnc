@@ -44,7 +44,7 @@ describe('ProfileApi', () => {
   });
 
   it('speichert TOML als text/plain und URL-kodiert den Entwurfsnamen', async () => {
-    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
+    const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () =>
       jsonResponse({
         v: 1,
         profile: {
@@ -58,7 +58,11 @@ describe('ProfileApi', () => {
     );
     const api = createProfileApi({ baseUrl: 'http://service.test', fetchFn });
 
-    await expect(api.save('draft/sim', '[machine]')).resolves.toMatchObject({ draft: true });
+    await expect(api.save('draft/sim', '[machine]', null)).resolves.toMatchObject({ draft: true });
+    // Ohne Fassung legt er nur an. Mit ihr ersetzt er genau die.
+    await api.save('draft/sim', '[machine]', '"a"');
+    const named = fetchFn.mock.calls.map(([, init]) => new Headers(init?.headers).get('if-match'));
+    expect(named).toEqual([null, '"a"']);
     expect(fetchFn).toHaveBeenCalledWith(
       'http://service.test/api/v1/profiles/draft%2Fsim',
       expect.objectContaining({
@@ -116,7 +120,9 @@ describe('ProfileApi', () => {
       content: '[machine]\nname = "Fräse"\n',
       values: { machine: { name: 'Fräse' } },
       unreadable: null,
-      errors: [{ path: 'machine.type', expected: '', found: 'nichts', message: 'Fehlt.' }],
+      errors: [
+        { path: 'machine.type', expected: '', found: 'nichts', message: 'Fehlt.', line: null },
+      ],
     };
     const fetchFn = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(answer));
     const api = createProfileApi({

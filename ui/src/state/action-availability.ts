@@ -71,6 +71,7 @@ const rules = {
   'program.load': { during: nothingMoves },
   'program.set_single_block': { during: ['idle', 'program_paused'] },
   'program.check': { during: idle, needsReference: true, needsProgram: true },
+  'program.forget_parts': { during: idle, needsReference: true, needsProgram: true },
   'program.start': { during: idle, needsReference: true, needsProgram: true },
   'program.pause': { during: ['program'] },
   'program.resume': { during: ['program_paused'] },

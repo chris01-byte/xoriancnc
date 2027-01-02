@@ -1,4 +1,6 @@
 import { de } from '../i18n/de';
+import { wcsValues, type Wcs } from './protocol';
+import { onlyThisVersion, versionOf, type StoredText } from './stored-text';
 
 /**
  * HTTP-Client für die Programmablage und die serverseitig berechnete
@@ -36,16 +38,33 @@ export interface ProgramPreview {
     path_count: number;
   };
   tools: Array<{ tool: number; first_line: number }>;
+  first_cut: FirstCut | null;
   paths: PreviewPath[];
+}
+
+/** Hier schneidet ein Programm zum ersten Mal, so wie die Stelle in ihm steht. */
+export interface FirstCut {
+  line: number;
+  wcs: Wcs;
+  x_mm: number;
+  y_mm: number;
 }
 
 export interface ProgramApi {
   list(signal?: AbortSignal): Promise<ProgramDescriptor[]>;
-  upload(name: string, content: string, signal?: AbortSignal): Promise<ProgramDescriptor>;
-  read(name: string, signal?: AbortSignal): Promise<string>;
-  remove(name: string, signal?: AbortSignal): Promise<void>;
-  /** Lässt einen Entwurf vom Interpreter lesen, ohne ihn zu speichern. Fehler nennen die Zeile. */
-  checkDraft(name: string, content: string): Promise<void>;
+  /**
+   * Speichert einen Text und nennt seine neue Fassung. `seen` ist die, die er ersetzen soll. Mit
+   * `null` legt er nur an.
+   */
+  save(name: string, content: string, seen: string | null): Promise<string | null>;
+  read(name: string, signal?: AbortSignal): Promise<StoredText>;
+  /** Löscht genau die Fassung `seen`, mit `null` das, was auch immer dort steht. */
+  remove(name: string, seen: string | null): Promise<void>;
+  /**
+   * Lässt einen Entwurf vom Interpreter lesen, ohne ihn zu speichern, und nennt seinen ersten
+   * Schnitt. Fehler nennen die Zeile.
+   */
+  checkDraft(name: string, content: string): Promise<FirstCut | null>;
   /** Text der Laufkopie, auch wenn das Original inzwischen anders aussieht oder fehlt. */
   readLoaded(signal?: AbortSignal): Promise<string>;
   loadedPreview(signal?: AbortSignal): Promise<ProgramPreview>;
@@ -55,18 +74,22 @@ export class ProgramApiError extends Error {
   public readonly reason: string;
   public readonly line: number | null;
   public readonly status: number;
+  /** Die Fassung, die jetzt dort steht, falls der Service sie nennt. */
+  public readonly version: string | null;
 
   public constructor(options: {
     message: string;
     reason: string;
     line?: number | null;
     status: number;
+    version?: string | null;
   }) {
     super(options.message);
     this.name = 'ProgramApiError';
     this.reason = options.reason;
     this.line = options.line ?? null;
     this.status = options.status;
+    this.version = options.version ?? null;
   }
 }
 
@@ -95,25 +118,18 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
       }
       return document.programs;
     },
-    async upload(name, content, signal) {
+    async save(name, content, seen) {
+      const headers = { ...plainText, ...onlyThisVersion(seen) };
       const response = await request(
         fetchFn,
         programUrl(programsUrl, name),
-        withAccess(
-          {
-            method: 'PUT',
-            headers: plainText,
-            body: content,
-            signal,
-          },
-          accessToken,
-        ),
+        withAccess({ method: 'PUT', headers, body: content }, accessToken),
       );
       const document = await jsonDocument(response);
       if (!isProgramUpload(document)) {
         throw invalidResponse(response.status);
       }
-      return document.program;
+      return versionOf(response);
     },
     async read(name, signal) {
       const response = await request(
@@ -121,23 +137,27 @@ export function createProgramApi(options: CreateProgramApiOptions = {}): Program
         programUrl(programsUrl, name),
         withAccess({ signal }, accessToken),
       );
-      return response.text();
+      return { text: await response.text(), version: versionOf(response) };
     },
-    async remove(name, signal) {
+    async remove(name, seen) {
       await request(
         fetchFn,
         programUrl(programsUrl, name),
-        withAccess({ method: 'DELETE', signal }, accessToken),
+        withAccess({ method: 'DELETE', headers: onlyThisVersion(seen) }, accessToken),
       );
     },
     async checkDraft(name, content) {
       const response = await request(
         fetchFn,
-        `${programUrl(programsUrl, name)}/preview`,
+        // Die Bahn selbst braucht der Editor nicht, und sie kann sehr groß sein.
+        `${programUrl(programsUrl, name)}/preview?paths=false`,
         withAccess({ method: 'POST', headers: plainText, body: content }, accessToken),
       );
-      // Die Bahn selbst braucht der Editor nicht. Ein großes Dokument bliebe sonst halb gelesen.
-      await response.body?.cancel();
+      const document = await jsonDocument(response);
+      if (!isProgramPreview(document)) {
+        throw invalidResponse(response.status);
+      }
+      return document.first_cut;
     },
     async readLoaded(signal) {
       const response = await request(fetchFn, loadedUrl, withAccess({ signal }, accessToken));
@@ -206,6 +226,7 @@ async function responseError(response: Response): Promise<ProgramApiError> {
         reason: document.reason,
         line: document.line,
         status: response.status,
+        version: versionOf(response),
       });
     }
   } catch {
@@ -255,6 +276,7 @@ function isProgramPreview(value: unknown): value is ProgramPreview {
     !isPreviewStats(value.stats) ||
     !Array.isArray(value.tools) ||
     !value.tools.every(isPreviewTool) ||
+    !(value.first_cut === null || isFirstCut(value.first_cut)) ||
     !Array.isArray(value.paths) ||
     !value.paths.every(isPreviewPath)
   ) {
@@ -286,6 +308,17 @@ function isPreviewStats(value: unknown): value is ProgramPreview['stats'] {
     (value.estimated_seconds === undefined ||
       value.estimated_seconds === null ||
       isFiniteNumber(value.estimated_seconds))
+  );
+}
+
+function isFirstCut(value: unknown): value is FirstCut {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.line) &&
+    (value.line as number) >= 1 &&
+    wcsValues.includes(value.wcs as Wcs) &&
+    isFiniteNumber(value.x_mm) &&
+    isFiniteNumber(value.y_mm)
   );
 }
 

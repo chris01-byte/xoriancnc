@@ -546,6 +546,7 @@ export type CommandAction =
   | 'override.set'
   | 'program.load'
   | 'program.check'
+  | 'program.forget_parts'
   | 'program.start'
   | 'program.pause'
   | 'program.resume'

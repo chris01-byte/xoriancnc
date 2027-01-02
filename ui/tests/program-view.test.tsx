@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProgramApiError } from '../src/api/program-api';
 import type { StatusData } from '../src/api/protocol';
+import type { ProgramDraft } from '../src/features/program/draft';
 import { mostEditableLines } from '../src/features/program/editable';
 import { useMdi } from '../src/features/program/use-mdi';
 import type { CommandSender } from '../src/features/setup/use-continuous-jog';
 import { de, interpolate } from '../src/i18n/de';
 import type { ProgramActionAvailability } from '../src/state/action-availability';
-import { ProgramView, type ProgramDraft } from '../src/views/program-view';
+import { ProgramView } from '../src/views/program-view';
 import {
   acceptedResponse,
   everythingAllowed,
@@ -17,33 +18,35 @@ import {
   rejectedResponse,
   withProgram,
 } from './fixtures';
+import { refusedProgram, Shelf, stored, versionOf } from './stored';
+
+const original = 'G21\nG999\nM2';
 
 let api: ReturnType<typeof fakeProgramApi>;
 /** Was auf der Maschine gespeichert ist. */
-let stored: Map<string, string>;
+let shelf: Shelf;
 
 beforeEach(() => {
-  api = fakeProgramApi();
-  stored = new Map([
-    ['part.ngc', 'G21\nG999\nM2'],
-    ['other.ngc', 'G0 X99\nM2'],
-  ]);
+  shelf = new Shelf(
+    [
+      ['part.ngc', original],
+      ['other.ngc', 'G0 X99\nM2'],
+    ],
+    refusedProgram,
+  );
+  api = fakeProgramApi(shelf);
   const descriptor = (name: string) => ({
     name,
     size_bytes: 1,
     modified_at: '2026-07-11T00:00:00Z',
   });
-  api.list.mockImplementation(() => Promise.resolve([...stored.keys()].map(descriptor)));
+  api.list.mockImplementation(async () => shelf.names.map(descriptor));
   api.read.mockImplementation((name) => {
-    const text = stored.get(name);
+    const text = shelf.text(name);
     return text === undefined
       ? Promise.reject(new ProgramApiError({ message: 'Fehlt.', reason: 'not_found', status: 404 }))
       : // Nicht sofort, wie im Netz. Sonst fällt nicht auf, wenn ein Test zu früh drückt.
-        new Promise((done) => setTimeout(() => done(text), 5));
-  });
-  api.upload.mockImplementation((name, text) => {
-    stored.set(name, text);
-    return Promise.resolve(descriptor(name));
+        new Promise((done) => setTimeout(() => done(stored(text)), 5));
   });
 });
 afterEach(cleanup);
@@ -107,14 +110,16 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await startEditing();
     expect(screen.getByText(de.program.editingLoaded)).toBeInTheDocument();
-    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.save).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
       target: { value: 'G21\nM2' },
     });
     fireEvent.click(screen.getByRole('button', { name: de.program.save }));
 
-    await waitFor(() => expect(api.upload.mock.calls).toEqual([['part.ngc', 'G21\nM2']]));
+    await waitFor(() =>
+      expect(api.save.mock.calls).toEqual([['part.ngc', 'G21\nM2', versionOf(original)]]),
+    );
   });
 
   it('prüft einen Entwurf, ohne ihn zu speichern, und nennt die Zeile', async () => {
@@ -135,12 +140,12 @@ describe('ProgramView', () => {
     );
     expect(api.checkDraft).toHaveBeenCalledWith('part.ngc', 'G21\nG999\nM2');
     fireEvent.click(screen.getByRole('button', { name: de.program.check }));
-    expect(await screen.findByText(de.program.checkValid)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(de.program.checkValid))).toBeInTheDocument();
 
     // Geändert ist nichts, also fragt es auch nicht.
     fireEvent.click(screen.getByRole('button', { name: de.program.discard }));
     expect(screen.getByRole('button', { name: de.program.edit })).toBeInTheDocument();
-    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.save).not.toHaveBeenCalled();
   });
 
   it('SAFETY: nennt nur den Text geprüft, der auch geprüft wurde', async () => {
@@ -148,39 +153,44 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await edit('G21\nM2');
     press(de.program.check);
-    expect(await screen.findByText(de.program.checkValid)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(de.program.checkValid))).toBeInTheDocument();
     const code = screen.getByRole('textbox', { name: de.program.code });
     fireEvent.change(code, { target: { value: 'G21\nG999\nM2' } });
-    expect(screen.queryByText(de.program.checkValid)).not.toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(de.program.checkValid))).not.toBeInTheDocument();
 
     // Auch wenn die Antwort erst kommt, während schon wieder jemand tippt.
     let answer: () => void = () => undefined;
-    api.checkDraft.mockReturnValueOnce(new Promise<void>((done) => (answer = done)));
+    api.checkDraft.mockReturnValueOnce(new Promise((done) => (answer = () => done(null))));
     press(de.program.check);
     fireEvent.change(code, { target: { value: 'G21\nG998\nM2' } });
     await act(async () => answer());
-    expect(screen.queryByText(de.program.checkValid)).not.toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(de.program.checkValid))).not.toBeInTheDocument();
   });
 
   it('verliert nichts, was jemand während des Speicherns tippt', async () => {
     let answer: () => void = () => undefined;
-    api.upload.mockImplementationOnce((name, text) => {
-      stored.set(name, text);
-      const saved = { name, size_bytes: 1, modified_at: '2026-07-11T00:00:00Z' };
-      return new Promise((done) => (answer = () => done(saved)));
+    api.save.mockImplementationOnce((name, text, seen) => {
+      const version = shelf.save(name, text, seen);
+      return new Promise((done) => (answer = () => done(version)));
     });
     render(view(withProgram()));
     await edit('G21\nM2');
     press(de.program.save);
-    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     const code = () => screen.getByRole('textbox', { name: de.program.code });
     fireEvent.change(code(), { target: { value: 'G21\nG0 X1\nM2' } });
     await act(async () => answer());
     expect(code()).toHaveValue('G21\nG0 X1\nM2');
+    // In der Datei steht jetzt der gespeicherte Text, nicht mehr der vom Anfang.
+    fireEvent.change(code(), { target: { value: original } });
+    press(de.program.discard);
+    expect(screen.getByRole('dialog', { name: de.program.discardTitle })).toBeInTheDocument();
+    press(de.common.cancel);
+    fireEvent.change(code(), { target: { value: 'G21\nG0 X1\nM2' } });
 
     // Weiter gespeichert wird von dem aus, was jetzt in der Datei steht: keine fremde Änderung.
     press(de.program.save);
-    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nG0 X1\nM2'));
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nG0 X1\nM2'));
     expect(screen.queryByText(de.program.overwriteTitle)).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: de.program.edit })).toBeInTheDocument();
   });
@@ -188,10 +198,9 @@ describe('ProgramView', () => {
   /** Der nächste Upload ist gleich gespeichert, die Antwort darauf kommt aber erst auf Zuruf. */
   function slowUpload() {
     let answer: () => void = () => undefined;
-    api.upload.mockImplementationOnce((name, text) => {
-      stored.set(name, text);
-      const saved = { name, size_bytes: 1, modified_at: '2026-07-11T00:00:00Z' };
-      return new Promise((done) => (answer = () => done(saved)));
+    api.save.mockImplementationOnce((name, text, seen) => {
+      const version = shelf.save(name, text, seen);
+      return new Promise((done) => (answer = () => done(version)));
     });
     return () => act(async () => answer());
   }
@@ -204,7 +213,7 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await edit('G21\nM2');
     press(de.program.save);
-    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     press(de.program.discard);
     press(de.program.discardConfirm);
     press('other.ngc');
@@ -213,8 +222,8 @@ describe('ProgramView', () => {
     expect(isChosen('other.ngc')).toBe(true);
     expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G0 X1\nM2');
     press(de.program.save);
-    await waitFor(() => expect(stored.get('other.ngc')).toBe('G0 X1\nM2'));
-    expect(stored.get('part.ngc')).toBe('G21\nM2');
+    await waitFor(() => expect(shelf.text('other.ngc')).toBe('G0 X1\nM2'));
+    expect(shelf.text('part.ngc')).toBe('G21\nM2');
   });
 
   it.each([
@@ -228,7 +237,7 @@ describe('ProgramView', () => {
       const rendered = render(view(status));
       await edit('G21\nM2');
       press(de.program.save);
-      await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+      await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
       rendered.rerender(<View isShown={false} status={status} />);
       rendered.rerender(view(status));
       const editor = () => screen.queryByRole('textbox', { name: de.program.code });
@@ -244,7 +253,7 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await edit('G0 X77\nM2');
     press(de.program.save);
-    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     press(de.program.discard);
     press(de.program.discardConfirm);
     await answer();
@@ -252,14 +261,16 @@ describe('ProgramView', () => {
   });
 
   it('fragt nicht mehr nach, wenn der Entwurf inzwischen verworfen ist', async () => {
-    let read: (text: string) => void = () => undefined;
+    let refuse: () => void = () => undefined;
     render(view(withProgram()));
     await edit('G21\nM2');
-    api.read.mockImplementationOnce(() => new Promise((done) => (read = done)));
+    api.save.mockImplementationOnce(
+      () => new Promise((_, reject) => (refuse = () => reject(refusedProgram('"neu"')))),
+    );
     press(de.program.save);
     press(de.program.discard);
     press(de.program.discardConfirm);
-    await act(async () => read('(vom zweiten Gerät)'));
+    await act(async () => refuse());
     expect(screen.queryByText(de.program.overwriteTitle)).not.toBeInTheDocument();
   });
 
@@ -272,7 +283,7 @@ describe('ProgramView', () => {
     render(view(withProgram()));
     await screen.findByText('G999');
     upload();
-    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     press('other.ngc');
     await late();
     expect(await screen.findByRole('button', { name: 'neu.ngc' })).toBeInTheDocument();
@@ -291,7 +302,7 @@ describe('ProgramView', () => {
     fireEvent.change(screen.getByLabelText(de.program.upload), {
       target: { files: { item: () => new File(['G0 X42'], 'neu.ngc') } },
     });
-    await waitFor(() => expect(api.upload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     await startEditing();
     await late();
     await screen.findByRole('button', { name: 'neu.ngc' });
@@ -301,7 +312,14 @@ describe('ProgramView', () => {
 
   it('verwirft Änderungen erst nach einer Rückfrage', async () => {
     render(view(withProgram()));
-    await edit('G21\nM2');
+    const unsaved = interpolate(de.program.unsaved, { name: 'part.ngc' });
+    await startEditing();
+    // Noch ist nichts geändert, also steht auch nicht da, dass etwas nicht gespeichert ist.
+    expect(screen.queryByText(unsaved)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: de.program.code }), {
+      target: { value: 'G21\nM2' },
+    });
+    expect(screen.getByText(unsaved)).toBeInTheDocument();
     press(de.program.discard);
     expect(screen.getByRole('dialog', { name: de.program.discardTitle })).toHaveTextContent(
       'part.ngc',
@@ -311,11 +329,11 @@ describe('ProgramView', () => {
     press(de.program.discard);
     press(de.program.discardConfirm);
     expect(screen.queryByRole('textbox', { name: de.program.code })).not.toBeInTheDocument();
-    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.save).not.toHaveBeenCalled();
   });
 
   it('lässt ein zu großes Programm nicht bearbeiten und sagt, warum', async () => {
-    stored.set('part.ngc', 'G1 X1\n'.repeat(mostEditableLines + 1));
+    shelf.becomes('part.ngc', 'G1 X1\n'.repeat(mostEditableLines + 1));
     render(view(withProgram()));
     await startEditing();
     expect(screen.queryByRole('textbox', { name: de.program.code })).not.toBeInTheDocument();
@@ -329,11 +347,17 @@ describe('ProgramView', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'other.ngc' }));
     press(de.program.load);
     expect(sendCommand).toHaveBeenLastCalledWith('program.load', { name: 'other.ngc' });
+    // Erst wenn zu sehen ist, was gelöscht wird.
+    expect(screen.getByRole('button', { name: de.program.delete })).toBeDisabled();
+    await screen.findByText('X99');
     press(de.program.delete);
     expect(api.remove).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toHaveTextContent('other.ngc');
     press(de.program.deleteConfirm);
-    await waitFor(() => expect(api.remove).toHaveBeenCalledExactlyOnceWith('other.ngc'));
+    await waitFor(() =>
+      expect(api.remove).toHaveBeenCalledExactlyOnceWith('other.ngc', versionOf('G0 X99\nM2')),
+    );
+    expect(shelf.names).toEqual(['part.ngc']);
   });
 
   it('hebt die laufende Zeile nur hervor, wo sie auch steht', async () => {
@@ -365,29 +389,185 @@ describe('ProgramView', () => {
     // Hervorgehoben war „G1 X90 (Tiefe 5)“, gefahren wurde Tiefe 25.
     const rendered = render(view(withProgram({ state: 'loaded', checksum: 'a' })));
     await screen.findByText('G999');
-    stored.set('part.ngc', 'G21\nG1 Z-25\nM2');
+    shelf.becomes('part.ngc', 'G21\nG1 Z-25\nM2');
 
     rendered.rerender(view(withProgram({ state: 'active', line: 2, checksum: 'b' })));
 
     await waitFor(() => expect(activeLine()).toBe('G1 Z-25'));
   });
 
-  it('zeigt nach einem Upload unter demselben Namen den neuen Text', async () => {
+  /** Wählt eine Datei am Rechner. */
+  const choose = (name: string, text: string) =>
+    fireEvent.change(screen.getByLabelText(de.program.upload), {
+      target: { files: { item: () => new File([text], name, { type: 'text/plain' }) } },
+    });
+  /** Bestätigen lässt sich eine Rückfrage erst, wenn sie zu lesen war. */
+  const confirm = async (name: string) => {
+    const key = await screen.findByRole('button', { name });
+    await waitFor(() => expect(key).toBeEnabled());
+    fireEvent.click(key);
+  };
+
+  it('ersetzt auch beim Hochladen kein Programm ohne Rückfrage', async () => {
+    // Im CAM heißt alles „1001.nc“, und eine Stunde Arbeit von der Maschine war still weg (B-40).
     render(view(withProgram()));
     await screen.findByText('G999');
+    choose('part.ngc', 'G0 X42\nM2');
+    const dialog = await screen.findByRole('dialog', { name: de.program.overwriteTitle });
+    expect(dialog).toHaveTextContent('„part.ngc“ gibt es schon.');
+    expect(shelf.text('part.ngc')).toBe(original);
+    press(de.common.cancel);
+    expect(shelf.text('part.ngc')).toBe(original);
 
-    const file = new File(['G0 X42\nM2'], 'part.ngc', { type: 'text/plain' });
-    fireEvent.change(screen.getByLabelText(de.program.upload), {
-      target: { files: { item: () => file } },
-    });
-
+    choose('part.ngc', 'G0 X42\nM2');
+    await confirm(de.program.overwriteConfirm);
+    // Und danach steht dort der neue Text.
     expect(await screen.findByText('X42')).toBeInTheDocument();
+    expect(shelf.text('part.ngc')).toBe('G0 X42\nM2');
+  });
+
+  it('SAFETY: ersetzt genau das, wonach es gefragt hat, und fragt sonst noch einmal', async () => {
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    choose('other.ngc', 'G0 X42\nM2');
+    await screen.findByText(interpolate(de.program.nameTaken, { name: 'other.ngc' }));
+    shelf.becomes('other.ngc', '(eben am anderen Gerät)');
+    await confirm(de.program.overwriteConfirm);
+    await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+    await screen.findByText(interpolate(de.program.nameTaken, { name: 'other.ngc' }));
+    expect(shelf.text('other.ngc')).toBe('(eben am anderen Gerät)');
+    await confirm(de.program.overwriteConfirm);
+    await waitFor(() => expect(shelf.text('other.ngc')).toBe('G0 X42\nM2'));
+  });
+
+  it('legt eine Datei, deren Name hier nicht geht, unter einem anderen ab', async () => {
+    // So heißen sie aus dem CAM. Bisher stand dort nur „Der Programmname ist ungültig“.
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    choose('Halter für Ö-Ring 2.nc', 'G0 X42\nM2');
+    const dialog = await screen.findByRole('dialog', { name: de.program.saveAs });
+    expect(dialog).toHaveTextContent('„Halter für Ö-Ring 2.nc“ geht hier nicht');
+    expect(within(dialog).getByRole('textbox')).toHaveValue('Halter-fuer-Oe-Ring-2.nc');
+    expect(api.save).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: de.program.save }));
+    await waitFor(() => expect(shelf.text('Halter-fuer-Oe-Ring-2.nc')).toBe('G0 X42\nM2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('löscht nur, was auf dem Bildschirm stand', async () => {
+    // Inzwischen hat jemand eine Stunde Arbeit darunter gespeichert.
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    shelf.becomes('part.ngc', 'G0 X42\n(eine Stunde Arbeit)\nM2');
+    press(de.program.delete);
+    await confirm(de.program.deleteConfirm);
+    const question = interpolate(de.program.deleteChanged, { name: 'part.ngc' });
+    expect(await screen.findByText(question)).toBeInTheDocument();
+    expect(shelf.names).toContain('part.ngc');
+    // Wer jetzt abbricht, sieht, was dort steht.
+    press(de.common.cancel);
+    expect(await screen.findByText('X42')).toBeInTheDocument();
+    press(de.program.delete);
+    await confirm(de.program.deleteConfirm);
+    await waitFor(() => expect(shelf.names).not.toContain('part.ngc'));
+  });
+
+  it('speichert wieder, was inzwischen jemand gelöscht hat, ohne zu fragen', async () => {
+    render(view(withProgram()));
+    await edit('G21\nM2');
+    shelf.becomes('part.ngc', null);
+    press(de.program.save);
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('zeigt beim Speichern eine gesperrte Zeile und behält den Entwurf', async () => {
+    const reason = 'Diese Zeile ist gesperrt. Ist es nur ein Kommentar, hilft ein Wort.';
+    api.save.mockRejectedValueOnce(
+      new ProgramApiError({ message: reason, reason: 'program_invalid', line: 2, status: 422 }),
+    );
+    render(view(withProgram()));
+    await edit('G21\n(Vorschub so < 500)\nM2');
+    press(de.program.save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(`Fehler in Zeile 2: ${reason}`);
+    expect(document.querySelector('[data-faulty]')).toHaveTextContent('2');
+    expect(screen.getByRole('textbox', { name: de.program.code })).toBeInTheDocument();
+    expect(shelf.text('part.ngc')).toBe(original);
+  });
+
+  it('nennt beim Hochladen die gesperrte Zeile', async () => {
+    const message = 'Diese Zeile ist gesperrt.';
+    api.save.mockRejectedValueOnce(
+      new ProgramApiError({ message, reason: 'program_invalid', line: 7, status: 422 }),
+    );
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    choose('neu.ngc', '(LOGOPEN,x)');
+    expect(await screen.findByRole('alert')).toHaveTextContent(`Zeile 7: ${message}`);
+  });
+
+  it('zeigt nach dem Prüfen, wo es zum ersten Mal schneidet', async () => {
+    api.checkDraft.mockResolvedValue({ line: 40, wcs: 'g55', x_mm: 12.5, y_mm: -3 });
+    render(view(withProgram()));
+    await edit(`${'(weit oben)\n'.repeat(39)}G1 Z-1 F100\nM2`);
+    const code = screen.getByRole('textbox', { name: de.program.code });
+    press(de.program.check);
+    const note = await screen.findByRole('status');
+    expect(note).toHaveTextContent('in Zeile 40, bei X 12,5 und Y -3 (G55).');
+    expect(document.querySelector('[data-marked]')).toHaveTextContent('40');
+    // Von selbst springt es nicht dorthin: Wer prüft, schreibt meist gerade woanders.
+    expect(code.scrollTop).toBe(0);
+    press(interpolate(de.program.showLine, { line: 40 }));
+    expect(code.scrollTop).toBeGreaterThan(0);
+    // Auch noch einmal, nachdem jemand weitergerollt ist.
+    code.scrollTop = 0;
+    press(interpolate(de.program.showLine, { line: 40 }));
+    expect(code.scrollTop).toBeGreaterThan(0);
+  });
+
+  it('sagt, wenn es nirgends schneidet', async () => {
+    render(view(withProgram()));
+    await startEditing();
+    press(de.program.check);
+    expect(await screen.findByRole('status')).toHaveTextContent(de.program.noCut);
+    expect(screen.queryByRole('button', { name: /Zeile \d+ zeigen/ })).not.toBeInTheDocument();
+  });
+
+  it('SAFETY: wechselt nach einem späten Löschen nicht das gewählte Programm', async () => {
+    let answer: () => void = () => undefined;
+    api.remove.mockImplementationOnce(
+      (name) => new Promise((done) => (answer = () => done(void shelf.becomes(name, null)))),
+    );
+    render(view(withProgram()));
+    await screen.findByText('G999');
+    choose('neu.ngc', 'G0 X42');
+    await waitFor(() => expect(isChosen('neu.ngc')).toBe(true));
+    await screen.findByText('X42');
+    press(de.program.delete);
+    await confirm(de.program.deleteConfirm);
+    press('other.ngc');
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByText('neu.ngc')).not.toBeInTheDocument());
+    expect(isChosen('other.ngc')).toBe(true);
+  });
+
+  it('löscht auch, was sich nicht lesen lässt', async () => {
+    // Jemand hat die Datei am Rechner in den Ordner kopiert, in einer anderen Kodierung.
+    api.read.mockRejectedValue(
+      new ProgramApiError({ message: 'Kein UTF-8.', reason: 'invalid_params', status: 400 }),
+    );
+    render(view(withProgram()));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kein UTF-8.');
+    press(de.program.delete);
+    await confirm(de.program.deleteConfirm);
+    await waitFor(() => expect(shelf.names).toEqual(['other.ngc']));
   });
 
   it('zeigt keinen alten Text, wenn sich der neue nicht lesen lässt', async () => {
     const rendered = render(view(withProgram({ checksum: 'a' })));
     await screen.findByText('G999');
-    stored.clear();
+    shelf.becomes('part.ngc', null);
 
     rendered.rerender(view(withProgram({ checksum: 'b' })));
 
@@ -398,13 +578,13 @@ describe('ProgramView', () => {
   it('überschreibt keine fremde Änderung ohne Rückfrage', async () => {
     render(view(withProgram()));
     await edit('G21\nM2');
-    stored.set('part.ngc', 'G21\n(vom zweiten Gerät)\nM2');
+    shelf.becomes('part.ngc', 'G21\n(vom zweiten Gerät)\nM2');
 
     press(de.program.save);
     expect(
       await screen.findByText(interpolate(de.program.changedMeanwhile, { name: 'part.ngc' })),
     ).toBeInTheDocument();
-    expect(api.upload).not.toHaveBeenCalled();
+    expect(shelf.text('part.ngc')).toBe('G21\n(vom zweiten Gerät)\nM2');
     press(de.common.cancel);
     expect(screen.getByRole('textbox', { name: de.program.code })).toHaveValue('G21\nM2');
 
@@ -412,7 +592,7 @@ describe('ProgramView', () => {
     const overwrite = await screen.findByRole('button', { name: de.program.overwriteConfirm });
     await waitFor(() => expect(overwrite).toBeEnabled());
     fireEvent.click(overwrite);
-    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nM2'));
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
   });
 
   it('ersetzt unter einem anderen Namen nichts ohne Rückfrage', async () => {
@@ -432,11 +612,17 @@ describe('ProgramView', () => {
     expect(
       await screen.findByText(interpolate(de.program.nameTaken, { name: 'other.ngc' })),
     ).toBeInTheDocument();
-    expect(api.upload).not.toHaveBeenCalled();
+    expect(shelf.text('other.ngc')).toBe('G0 X99\nM2');
     press(de.common.cancel);
 
+    // Unter dem alten Namen ersetzt er, was er vor sich hat. Danach fragt niemand.
+    saveAs('part.ngc');
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await edit('G21\nM2');
+
     saveAs('new.ngc');
-    await waitFor(() => expect(stored.get('new.ngc')).toBe('G21\nM2'));
+    await waitFor(() => expect(shelf.text('new.ngc')).toBe('G21\nM2'));
   });
 
   it('speichert einen Entwurf nie in ein anderes Programm', async () => {
@@ -455,8 +641,8 @@ describe('ProgramView', () => {
     );
     press(de.program.save);
 
-    await waitFor(() => expect(stored.get('part.ngc')).toBe('G21\nM2'));
-    expect(stored.get('other.ngc')).toBe('G0 X99\nM2');
+    await waitFor(() => expect(shelf.text('part.ngc')).toBe('G21\nM2'));
+    expect(shelf.text('other.ngc')).toBe('G0 X99\nM2');
     expect(screen.getByRole('button', { name: 'other.ngc' })).toBeEnabled();
   });
 

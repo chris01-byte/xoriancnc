@@ -118,7 +118,7 @@ describe('Vertrag', () => {
   const runningProof: RunningProof = {
     page: 'switches',
     proof: 'switch.x.min',
-    by: 'CB',
+    by: 'AB',
     step: 'trip',
     tripped: false,
     other_terminal: null,

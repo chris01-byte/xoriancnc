@@ -7,8 +7,14 @@ import {
   type SetStateAction,
 } from 'react';
 
-import { type ProgramApi, ProgramApiError, type ProgramDescriptor } from '../api/program-api';
+import {
+  type FirstCut,
+  type ProgramApi,
+  ProgramApiError,
+  type ProgramDescriptor,
+} from '../api/program-api';
 import type { StatusData } from '../api/protocol';
+import { isOutdated, type StoredText } from '../api/stored-text';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { LockedDialog } from '../components/locked-dialog';
 import { Pane } from '../components/pane';
@@ -17,21 +23,16 @@ import { ProgramSource } from '../components/program-source';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { SourceNotice } from '../components/source-notice';
 import { TouchButton } from '../components/touch-button';
+import type { ProgramDraft } from '../features/program/draft';
 import { isEditable, mostEditableLines } from '../features/program/editable';
 import { MdiPanel } from '../features/program/mdi-panel';
+import { toProgramName } from '../features/program/program-name';
 import { SaveAsDialog } from '../features/program/save-as-dialog';
 import type { Mdi } from '../features/program/use-mdi';
 import type { CommandSender } from '../features/setup/use-continuous-jog';
 import { de, interpolate } from '../i18n/de';
+import { formatMillimetres } from '../i18n/format';
 import type { ProgramActionAvailability } from '../state/action-availability';
-
-/** Ein Programm, das gerade jemand bearbeitet. */
-export interface ProgramDraft {
-  name: string;
-  /** Womit das Bearbeiten begann. */
-  original: string;
-  text: string;
-}
 
 interface ProgramViewProps {
   api: ProgramApi;
@@ -47,9 +48,22 @@ interface ProgramViewProps {
 interface CheckResult {
   /** Der Text, der geprüft wurde. Für jeden anderen gilt es nicht. */
   checked: string;
+  firstCut: FirstCut | null;
   isValid: boolean;
   line: number | null;
   message: string;
+}
+
+/** Ein Text unterwegs in die Ablage. */
+interface Upload {
+  name: string;
+  text: string;
+}
+
+/** Was es unter diesem Namen schon gibt und was niemand gesehen hat, bevor er danach gefragt ist. */
+interface Unseen {
+  name: string;
+  version: string;
 }
 
 /** Programme ablegen, ansehen, bearbeiten und laden, dazu die MDI-Eingabe. */
@@ -66,15 +80,27 @@ export function ProgramView({
   const [selectedName, setSelectedName] = useState<string | null>(null);
   /** Zählt Anlässe, den Text neu zu lesen. Unter demselben Namen kann ein anderer stehen. */
   const [readings, setReadings] = useState(0);
-  const [source, setSource] = useState<{ name: string; text: string } | null>(null);
+  const [source, setSource] = useState<({ name: string } & StoredText) | null>(null);
+  /** Dieses ließ sich zuletzt nicht lesen. */
+  const [unreadable, setUnreadable] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [asking, setAsking] = useState<'delete' | 'discard' | 'saveAs' | 'tooLarge' | null>(null);
-  const [overwriting, setOverwriting] = useState<string | null>(null);
+  const [asking, setAsking] = useState<'discard' | 'saveAs' | 'tooLarge' | null>(null);
+  /** Hier stünde danach der Entwurf oder, mit `file`, die hochgeladene Datei. */
+  const [overwriting, setOverwriting] = useState<(Unseen & { file?: Upload }) | null>(null);
+  /** Was gelöscht werden soll. `isNew`: Erst beim Löschen kam heraus, dass es sich geändert hat. */
+  const [doomed, setDoomed] = useState<{
+    name: string;
+    version: string | null;
+    isNew?: true;
+  } | null>(null);
+  /** Eine Datei, deren Name hier nicht geht. */
+  const [nameless, setNameless] = useState<Upload | null>(null);
   const [latestCheck, setCheck] = useState<CheckResult | null>(null);
   // SAFETY: „Keine Interpreterfehler gefunden“ stood above a line that had been changed since.
   const check = latestCheck !== null && latestCheck.checked === draft?.text ? latestCheck : null;
   const [showsSearch, setShowsSearch] = useState(false);
+  const [jump, setJump] = useState<{ line: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const loaded = status?.program ?? null;
   // Ein Entwurf gehört fest zu seinem Programm, was auch immer inzwischen geladen wird.
@@ -131,48 +157,80 @@ export function ProgramView({
     if (name === null) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    const reading = showsLoaded ? api.readLoaded(signal) : api.read(name, signal);
+    // Von der Laufkopie ist nichts gespeichert. Wer sie speichert, legt das Programm neu an.
+    const reading = showsLoaded
+      ? api.readLoaded(signal).then((text) => ({ text, version: null }))
+      : api.read(name, signal);
     reading.then(
-      (text) => {
+      (stored) => {
         if (signal.aborted) return;
-        setSource({ name, text });
+        setSource({ name, ...stored });
+        setUnreadable(null);
         setError(null);
       },
       (cause: unknown) => {
         if (signal.aborted) return;
         setSource(null);
+        setUnreadable(name);
         fail(de.program.readError, cause);
       },
     );
     return () => controller.abort();
   }, [api, loadedVersion, name, readings, showsLoaded]);
 
-  const upload = async (file: File | null) => {
+  const choose = async (file: File | null) => {
     if (file === null) return;
+    try {
+      const chosen = { name: file.name, text: await file.text() };
+      if (toProgramName(file.name) === file.name) await upload(chosen, null);
+      else setNameless(chosen);
+    } catch (cause) {
+      fail(de.program.uploadError, cause);
+    }
+  };
+
+  /** Legt eine Datei ab. Gibt es den Namen schon, fragt die Ansicht zuerst (B-40). */
+  const upload = async (file: Upload, seen: string | null) => {
+    setNameless(null);
+    setOverwriting(null);
     setUploading(true);
     try {
-      const descriptor = await api.upload(file.name, await file.text());
+      await saveText(api, file, seen);
       const { current } = present;
       const isSame = current.draft === null && current.name === name;
-      if (isSame || current.name === descriptor.name) select(descriptor.name);
+      if (isSame || current.name === file.name) select(file.name);
       setError(null);
       await refreshPrograms();
     } catch (cause) {
-      fail(de.program.uploadError, cause);
+      const [version, line] = [unseenVersion(cause), lineOf(cause)];
+      if (version !== null) setOverwriting({ name: file.name, version, file });
+      else if (line === null) fail(de.program.uploadError, cause);
+      else {
+        const message = interpolate(de.program.inLine, { line, message: errorMessage(cause) });
+        setError(interpolate(de.program.uploadError, { message }));
+      }
     } finally {
       setUploading(false);
     }
   };
 
-  const remove = async (doomed: string) => {
-    setAsking(null);
+  const remove = async ({ name: removed, version }: { name: string; version: string | null }) => {
+    setDoomed(null);
     try {
-      await api.remove(doomed);
-      setSelectedName(null);
+      await api.remove(removed, version);
+      // Nur wenn inzwischen niemand ein anderes gewählt hat.
+      setSelectedName((current) => (current === removed ? null : current));
       setError(null);
       await refreshPrograms();
     } catch (cause) {
-      fail(de.program.deleteError, cause);
+      const present = unseenVersion(cause);
+      if (present === null) {
+        fail(de.program.deleteError, cause);
+        return;
+      }
+      // Wer jetzt abbricht, sieht, was inzwischen dort steht.
+      setReadings((count) => count + 1);
+      setDoomed({ name: removed, version: present, isNew: true });
     }
   };
 
@@ -186,54 +244,44 @@ export function ProgramView({
     onDraft(next);
   };
 
-  const save = async (target: string, overwrite = false) => {
+  /** Speichert den Entwurf. `seen` ist die Fassung, die er ersetzt. */
+  const save = async (target: string, seen: string | null) => {
     if (draft === null) return;
     setAsking(null);
     setOverwriting(null);
+    const { text: saved } = draft;
     try {
-      if (!overwrite) {
-        // Ein anderes Gerät oder ein Upload kann die Datei inzwischen ersetzt haben.
-        const stored = await storedText(api, target);
-        const expected = target === draft.name ? draft.original : null;
-        if (stored !== null && stored !== expected && stored !== draft.text) {
-          if (present.current.draft?.name === draft.name) setOverwriting(target);
-          return;
-        }
-      }
-      const { text: saved } = draft;
-      await api.upload(target, saved);
+      const version = await saveText(api, { name: target, text: saved }, seen);
       const { current } = present;
-      if (current.draft?.name === draft.name) setSource({ name: target, text: saved });
+      if (current.draft?.name === draft.name) setSource({ name: target, text: saved, version });
       if (current.draft?.name === draft.name || current.name === target) select(target);
       // SAFETY: What counts is the draft of this moment. Whoever leaves this view and comes back has a
       // new one before him, and `present` belongs to the old one.
       onDraft((latest) => {
         if (latest?.name !== draft.name) return latest;
         // Was jemand inzwischen getippt hat, ist noch nicht gespeichert.
-        return latest.text === saved ? null : { name: target, original: saved, text: latest.text };
+        const rest = { name: target, original: saved, text: latest.text, version };
+        return latest.text === saved ? null : rest;
       });
       await refreshPrograms();
     } catch (cause) {
-      fail(de.program.uploadError, cause);
+      const version = unseenVersion(cause);
+      if (version === null) {
+        if (lineOf(cause) === null) fail(de.program.uploadError, cause);
+        else setCheck(refusal(saved, cause));
+      } else if (present.current.draft?.name === draft.name) {
+        setOverwriting({ name: target, version });
+      }
     }
   };
 
   const checkDraft = async ({ name: checkedName, text }: ProgramDraft) => {
     try {
-      await api.checkDraft(checkedName, text);
-      setCheck({ checked: text, isValid: true, line: null, message: de.program.checkValid });
+      const firstCut = await api.checkDraft(checkedName, text);
+      const message = `${de.program.checkValid} ${firstCutText(firstCut)}`;
+      setCheck({ checked: text, firstCut, isValid: true, line: null, message });
     } catch (cause) {
-      const line = cause instanceof ProgramApiError ? cause.line : null;
-      const message = errorMessage(cause);
-      setCheck({
-        checked: text,
-        isValid: false,
-        line,
-        message:
-          line === null
-            ? interpolate(de.program.checkError, { message })
-            : interpolate(de.program.errorLine, { line, message }),
-      });
+      setCheck(refusal(text, cause));
     }
   };
 
@@ -265,7 +313,9 @@ export function ProgramView({
       <Pane
         aside={
           <span>
-            {draft === null ? name : interpolate(de.program.unsaved, { name: draft.name })}
+            {draft === null || draft.text === draft.original
+              ? name
+              : interpolate(de.program.unsaved, { name: draft.name })}
           </span>
         }
         className="code"
@@ -283,17 +333,23 @@ export function ProgramView({
           </p>
         ) : null}
         {check === null ? null : (
-          <p
-            className="note"
+          <div
+            className="note code-check"
             data-tone={check.isValid ? 'running' : 'danger'}
             role={check.isValid ? 'status' : 'alert'}
           >
-            {check.message}
-          </p>
+            <p>{check.message}</p>
+            {check.firstCut === null ? null : (
+              <ShowLine line={check.firstCut.line} onShow={setJump} />
+            )}
+          </div>
         )}
         {draft !== null ? (
           <ProgramEditor
             faultyLine={check?.line ?? null}
+            jump={jump}
+            label={de.program.code}
+            markedLine={check?.firstCut?.line ?? null}
             onChange={(text) => onDraft((latest) => latest && { ...latest, text })}
             showsSearch={showsSearch}
             text={draft.text}
@@ -316,7 +372,7 @@ export function ProgramView({
         aria-label={de.program.upload}
         hidden
         onChange={(event) => {
-          void upload(event.currentTarget.files?.item(0) ?? null);
+          void choose(event.currentTarget.files?.item(0) ?? null);
           event.currentTarget.value = '';
         }}
         ref={fileInput}
@@ -341,8 +397,14 @@ export function ProgramView({
               {de.program.edit}
             </Softkey>
             <Softkey
-              disabled={!programs.some((program) => program.name === name)}
-              onPress={() => setAsking('delete')}
+              disabled={
+                !programs.some((program) => program.name === name) ||
+                // Erst ansehen: Gelöscht wird nur, was hier steht, außer es lässt sich nicht lesen.
+                (shown === null && unreadable !== name)
+              }
+              onPress={() => {
+                if (name !== null) setDoomed({ name, version: shown?.version ?? null });
+              }}
               slot={4}
             >
               {de.program.delete}
@@ -372,7 +434,7 @@ export function ProgramView({
             <Softkey onPress={() => setAsking('saveAs')} slot={6}>
               {de.program.saveAs}
             </Softkey>
-            <Softkey onPress={() => void save(draft.name)} slot={7}>
+            <Softkey onPress={() => void save(draft.name, draft.version)} slot={7}>
               {de.program.save}
             </Softkey>
           </>
@@ -387,15 +449,18 @@ export function ProgramView({
         </Softkey>
       </Softkeys>
 
-      {asking === 'delete' && name !== null ? (
+      {doomed === null ? null : (
         <ConfirmDialog
           confirmLabel={de.program.deleteConfirm}
-          onCancel={() => setAsking(null)}
-          onConfirm={() => void remove(name)}
-          text={interpolate(de.program.deleteText, { name })}
+          onCancel={() => setDoomed(null)}
+          onConfirm={() => void remove(doomed)}
+          text={interpolate(
+            doomed.isNew === true ? de.program.deleteChanged : de.program.deleteText,
+            { name: doomed.name },
+          )}
           title={de.program.deleteTitle}
         />
-      ) : null}
+      )}
       {asking === 'tooLarge' ? (
         <LockedDialog
           onClose={() => setAsking(null)}
@@ -419,17 +484,31 @@ export function ProgramView({
         <SaveAsDialog
           name={draft.name}
           onCancel={() => setAsking(null)}
-          onSave={(target) => void save(target)}
+          onSave={(target) => void save(target, target === draft.name ? draft.version : null)}
         />
       ) : null}
+      {nameless === null ? null : (
+        <SaveAsDialog
+          hint={interpolate(de.program.nameRefused, { name: nameless.name })}
+          name={toProgramName(nameless.name)}
+          onCancel={() => setNameless(null)}
+          onSave={(target) => void upload({ ...nameless, name: target }, null)}
+        />
+      )}
       {overwriting === null ? null : (
         <ConfirmDialog
           confirmLabel={de.program.overwriteConfirm}
           onCancel={() => setOverwriting(null)}
-          onConfirm={() => void save(overwriting, true)}
+          onConfirm={() => {
+            // Genau das, wonach gefragt war. Kam schon wieder etwas dazwischen, kommt die Frage neu.
+            const { file, name: target, version } = overwriting;
+            void (file === undefined ? save(target, version) : upload(file, version));
+          }}
           text={interpolate(
-            overwriting === draft?.name ? de.program.changedMeanwhile : de.program.nameTaken,
-            { name: overwriting },
+            overwriting.file === undefined && overwriting.name === draft?.name
+              ? de.program.changedMeanwhile
+              : de.program.nameTaken,
+            { name: overwriting.name },
           )}
           title={de.program.overwriteTitle}
         />
@@ -438,14 +517,65 @@ export function ProgramView({
   );
 }
 
-/** Was jetzt unter diesem Namen gespeichert ist, `null`, wenn es ihn nicht gibt. */
-async function storedText(api: ProgramApi, name: string): Promise<string | null> {
+function ShowLine({ line, onShow }: { line: number; onShow: (jump: { line: number }) => void }) {
+  return (
+    <TouchButton onClick={() => onShow({ line })}>
+      {interpolate(de.program.showLine, { line })}
+    </TouchButton>
+  );
+}
+
+/**
+ * Speichert einen Text und nennt seine neue Fassung. Hat inzwischen jemand gelöscht, was er ersetzen
+ * soll, legt er ihn neu an: Verloren geht dabei nichts.
+ */
+async function saveText(
+  api: ProgramApi,
+  { name, text }: Upload,
+  seen: string | null,
+): Promise<string | null> {
   try {
-    return await api.read(name);
-  } catch (error) {
-    if (error instanceof ProgramApiError && error.reason === 'not_found') return null;
-    throw error;
+    return await api.save(name, text, seen);
+  } catch (cause) {
+    const isGone =
+      cause instanceof ProgramApiError && cause.reason === isOutdated && cause.version === null;
+    if (!isGone || seen === null) throw cause;
+    return api.save(name, text, null);
   }
+}
+
+/** Die Fassung, die dort steht, falls der Service deshalb ablehnt. */
+function unseenVersion(cause: unknown): string | null {
+  return cause instanceof ProgramApiError && cause.reason === isOutdated ? cause.version : null;
+}
+
+/** Was an einem Text nicht stimmt, und in welcher Zeile. */
+function refusal(checked: string, cause: unknown): CheckResult {
+  const [line, message] = [lineOf(cause), errorMessage(cause)];
+  return {
+    checked,
+    firstCut: null,
+    isValid: false,
+    line,
+    message:
+      line === null
+        ? interpolate(de.program.checkError, { message })
+        : interpolate(de.program.errorLine, { line, message }),
+  };
+}
+
+function lineOf(cause: unknown): number | null {
+  return cause instanceof ProgramApiError ? cause.line : null;
+}
+
+function firstCutText(place: FirstCut | null): string {
+  if (place === null) return de.program.noCut;
+  return interpolate(de.program.firstCut, {
+    line: place.line,
+    wcs: place.wcs.toUpperCase(),
+    x: formatMillimetres(place.x_mm),
+    y: formatMillimetres(place.y_mm),
+  });
 }
 
 function errorMessage(error: unknown): string {

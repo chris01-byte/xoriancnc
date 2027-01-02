@@ -1345,6 +1345,13 @@ export const de = {
     endedEarly:
       'Der letzte Lauf endete vorzeitig, das Teil ist nicht fertig. Ein neuer Start beginnt wieder mit der ersten Zeile.',
     blocked: 'Start gesperrt',
+    otherParts: 'Stehen diese Teile noch auf dem Tisch?',
+    otherPartsHint:
+      'Der Service kann nicht nachsehen. Ankreuzen, was noch dasteht. Was weg ist, vergisst er, und danach warnt er nicht mehr davor.',
+    milledPart: '„{program}“ in {wcs} steht noch da',
+    touchedPart: 'In {wcs} genullt, steht noch da',
+    allGone: 'Keines davon ist mehr da',
+    othersGone: 'Die anderen sind weg',
     toConfirm: 'Vor dem Start bestätigen',
     notes: 'Hinweise',
     nothingFound: 'Die Bahn liegt im Verfahrweg, alle Werkzeuge stehen in der Tabelle.',
@@ -1579,8 +1586,12 @@ export const de = {
     saveFirst: 'erst speichern',
     check: 'Prüfen',
     checkValid: 'Keine Interpreterfehler gefunden.',
+    firstCut: 'Zum ersten Mal schneidet es in Zeile {line}, bei X {x} und Y {y} ({wcs}).',
+    noCut: 'Mit den Nullpunkten, die jetzt gelten, schneidet es nirgends.',
+    showLine: 'Zeile {line} zeigen',
     checkError: 'Prüfung fehlgeschlagen: {message}',
     errorLine: 'Fehler in Zeile {line}: {message}',
+    inLine: 'Zeile {line}: {message}',
     unsaved: '{name}, nicht gespeichert',
     discard: 'Verwerfen',
     discardTitle: 'Änderungen verwerfen',
@@ -1597,6 +1608,8 @@ export const de = {
     changedMeanwhile:
       '„{name}“ wurde geändert, seit das Bearbeiten begann. Beim Überschreiben gehen diese Änderungen verloren.',
     nameTaken: '„{name}“ gibt es schon. Beim Überschreiben geht es verloren.',
+    nameRefused:
+      '„{name}“ geht hier nicht als Name. Erlaubt sind Buchstaben, Ziffern, Punkt, Strich und Unterstrich.',
     searchAndReplace: 'Suchen und ersetzen',
     search: 'Suchen',
     findNext: 'Weitersuchen',
@@ -1607,6 +1620,8 @@ export const de = {
     delete: 'Löschen',
     deleteTitle: 'Programm löschen',
     deleteText: 'Soll das Programm „{name}“ endgültig gelöscht werden?',
+    deleteChanged:
+      '„{name}“ wurde geändert, seit es auf diesem Bildschirm steht. Beim Löschen gehen auch diese Änderungen verloren.',
     deleteConfirm: 'Programm löschen',
     deleteError: 'Löschen fehlgeschlagen: {message}',
     load: 'In Maschine laden',
@@ -1640,6 +1655,7 @@ export const de = {
     wrong_tool: 'LinuxCNC wartet auf ein anderes Werkzeug.',
     table_outdated:
       'Die Werkzeugtabelle hat sich inzwischen geändert. Bitte noch einmal ansehen und dann ändern.',
+    text_outdated: 'Dort steht inzwischen ein anderer Text. Bitte ansehen und dann entscheiden.',
     not_executed: 'LinuxCNC hat das Kommando nicht ausgeführt.',
     wrong_program_state: 'Das Programm ist nicht im erforderlichen Zustand.',
     check_outdated: 'Seit der Startprüfung hat sich etwas geändert. Bitte neu prüfen.',

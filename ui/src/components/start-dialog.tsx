@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   parseProgramCheck,
   type Finding,
+  type OtherPart,
   type ProgramCheck,
   type ProgramOrigin,
 } from '../api/program-check';
@@ -13,6 +14,7 @@ import { formatDuration, formatMillimetres, formatMoment } from '../i18n/format'
 import { useSettled } from '../state/press-guard';
 import { Choice } from './choice';
 import { Dialog } from './dialog';
+import { OtherParts } from './other-parts';
 import { SourceNotice } from './source-notice';
 import { TouchButton } from './touch-button';
 
@@ -79,6 +81,25 @@ export function StartDialog({
     setProblem(null);
     setConfirmed(new Set());
     setAttempt((count) => count + 1);
+  };
+
+  /** Der Service vergisst sie, und danach prüft er noch einmal, ohne sie. */
+  const forget = async ({ check_id }: ProgramCheck, parts: readonly OtherPart[]) => {
+    setStarting(true);
+    try {
+      const response = await sendCommand('program.forget_parts', { check_id, parts });
+      if (response.status === 'accepted') {
+        checkAgain(mode);
+        return;
+      }
+      setCheck(null);
+      setProblem(response.message ?? commandReasonText(response.reason));
+    } catch {
+      setCheck(null);
+      setProblem(de.localErrors.connectionLost);
+    } finally {
+      setStarting(false);
+    }
   };
 
   const start = async ({ check_id, findings, mode: checkedMode }: ProgramCheck) => {
@@ -161,6 +182,13 @@ export function StartDialog({
       ) : (
         <>
           <Findings confirmed={confirmed} findings={check.findings} onToggle={toggle} />
+          {check.other_parts.length === 0 ? null : (
+            <OtherParts
+              isDisabled={starting || !isSettled}
+              onGone={(parts) => void forget(check, parts)}
+              parts={check.other_parts}
+            />
+          )}
           <CheckFacts check={check} />
         </>
       )}

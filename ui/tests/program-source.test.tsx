@@ -90,6 +90,7 @@ describe('ProgramEditor', () => {
   const editor = (text: string, props: object = {}) => (
     <ProgramEditor
       faultyLine={null}
+      label={de.program.code}
       onChange={vi.fn()}
       showsSearch={false}
       text={text}
@@ -115,9 +116,15 @@ describe('ProgramEditor', () => {
     expect(shown()).toEqual(['1', '2', '3']);
   });
 
-  it('springt zur Zeile mit dem Fehler und markiert ihre Nummer', () => {
-    render(editor('G1\n'.repeat(300), { faultyLine: 200 }));
-    expect(field().scrollTop).toBe(lineHeightPx * 195);
+  it.each([
+    ['einem großen Feld stehen vier Zeilen darüber', 20, 195],
+    ['einem flachen ist die Zeile selbst noch zu sehen', 3, 198],
+  ])('springt zur Zeile mit dem Fehler, und in %s', (_, linesInSight, first) => {
+    const { rerender } = render(editor('G1\n'.repeat(300)));
+    const clientHeight = { value: lineHeightPx * linesInSight + 5 };
+    Object.defineProperty(field(), 'clientHeight', clientHeight);
+    rerender(editor('G1\n'.repeat(300), { faultyLine: 200 }));
+    expect(field().scrollTop).toBe(lineHeightPx * first);
     fireEvent.scroll(field());
     expect(document.querySelector('[data-faulty]')).toHaveTextContent('200');
   });

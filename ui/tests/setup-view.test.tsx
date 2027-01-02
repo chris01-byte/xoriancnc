@@ -1095,7 +1095,7 @@ describe('Einrichten', () => {
         running: {
           page,
           proof: null,
-          by: 'CB',
+          by: 'AB',
           step: 'trip',
           tripped: null,
           other_terminal: null,

@@ -259,6 +259,18 @@
   font-size: var(--text-key);
 }
 
+/* Der Hinweis nimmt dem Text so wenig Platz wie möglich. */
+.code-check {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.code-check p {
+  flex: 1 1 260px;
+}
+
 .editor {
   display: flex;
   flex: 1;
@@ -301,13 +313,18 @@
   padding-right: 14px;
 }
 
+.editor__numbers li[data-marked] {
+  background: var(--color-action);
+  color: var(--color-state-text);
+}
+
 .editor__numbers li[data-faulty] {
   background: var(--color-danger);
   color: var(--color-state-text);
 }
 
 .editor textarea {
-  padding: 0;
+  padding: 0 8px;
   border: 0;
   font-family: var(--font-code);
   font-size: 19px;

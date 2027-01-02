@@ -8,24 +8,37 @@ import { TouchButton } from './touch-button';
 /** Mehr Nummern sieht niemand auf einmal, samt Rand in beide Richtungen. */
 const drawnNumbers = 120;
 const numbersBefore = 30;
-/** So viele Zeilen bleiben über einer Stelle zu sehen, zu der gesprungen wird. */
+/** So viele Zeilen bleiben höchstens über einer Stelle zu sehen, zu der gesprungen wird. */
 const contextLines = 4;
 
 interface ProgramEditorProps {
   /** Die Zeile, in der die Prüfung einen Fehler fand. */
   faultyLine: number | null;
+  /** Dorthin springt es. Ein neues Objekt mit derselben Zeile springt noch einmal. */
+  jump?: { line: number } | null;
+  label: string;
+  /** Hervorgehoben, ohne dorthin zu springen: Wer gerade woanders schreibt, soll dort bleiben. */
+  markedLine?: number | null;
   onChange: (text: string) => void;
   showsSearch: boolean;
   text: string;
 }
 
 /**
- * Textfeld mit Zeilennummern, für Programme bis zur Größe in `editable.ts`.
+ * Textfeld mit Zeilennummern, für Programme bis zur Größe in `editable.ts` und für Profile.
  *
  * SAFETY: Only the numbers in sight exist in the page, and nothing else follows the text while
  * somebody types. Each key otherwise holds the page, and with it „Stopp“.
  */
-export function ProgramEditor({ faultyLine, onChange, showsSearch, text }: ProgramEditorProps) {
+export function ProgramEditor({
+  faultyLine,
+  jump = null,
+  label,
+  markedLine = null,
+  onChange,
+  showsSearch,
+  text,
+}: ProgramEditorProps) {
   const [top, setTop] = useState(0);
   const numbers = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -39,6 +52,10 @@ export function ProgramEditor({ faultyLine, onChange, showsSearch, text }: Progr
   useEffect(() => {
     if (faultyLine !== null && field.current !== null) showLine(field.current, faultyLine);
   }, [faultyLine]);
+
+  useEffect(() => {
+    if (jump !== null && field.current !== null) showLine(field.current, jump.line);
+  }, [jump]);
 
   const findNext = (search: string) => {
     const area = field.current;
@@ -63,14 +80,18 @@ export function ProgramEditor({ faultyLine, onChange, showsSearch, text }: Progr
         <div aria-hidden="true" className="editor__numbers" ref={numbers}>
           <ol style={{ paddingTop: first * lineHeightPx, height: (count + 2) * lineHeightPx }}>
             {drawn.map((number) => (
-              <li data-faulty={number === faultyLine || undefined} key={number}>
+              <li
+                data-faulty={number === faultyLine || undefined}
+                data-marked={number === markedLine || undefined}
+                key={number}
+              >
                 {number}
               </li>
             ))}
           </ol>
         </div>
         <textarea
-          aria-label={de.program.code}
+          aria-label={label}
           onChange={(event) => onChange(event.currentTarget.value)}
           onScroll={({ currentTarget: { scrollTop } }) => {
             if (numbers.current !== null) numbers.current.scrollTop = scrollTop;
@@ -124,5 +145,8 @@ function SearchBar({ onFind, onReplace }: SearchBarProps) {
 }
 
 function showLine(area: HTMLTextAreaElement, line: number): void {
-  area.scrollTop = Math.max(0, line - 1 - contextLines) * lineHeightPx;
+  // Auf einem quer gehaltenen Telefon sind nur vier Zeilen zu sehen, und sie lag darunter.
+  const inSight = Math.floor(area.clientHeight / lineHeightPx);
+  const above = Math.min(contextLines, Math.floor(inSight / 2));
+  area.scrollTop = Math.max(0, line - 1 - above) * lineHeightPx;
 }

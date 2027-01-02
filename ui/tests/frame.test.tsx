@@ -82,7 +82,7 @@ describe('Zustandsfeld', () => {
       const running: RunningProof = {
         page,
         proof: null,
-        by: 'CB',
+        by: 'AB',
         step: 'done',
         tripped: null,
         other_terminal: null,

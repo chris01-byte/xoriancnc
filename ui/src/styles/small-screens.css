@@ -313,9 +313,16 @@
     overflow: visible;
   }
 
-  .configuration-view > :is(.profile-form, .commissioning) {
+  .configuration-view > :is(.profile-form, .commissioning, .expert) {
     flex: none;
     min-height: 0;
+  }
+
+  /* Nur der Text rollt für sich, sonst käme niemand mehr an ihm vorbei zu den Tasten. */
+  .expert > .editor {
+    flex: none;
+    height: 60vh;
+    min-height: 240px;
   }
 
   .profile-form__fields,

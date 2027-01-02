@@ -19,7 +19,7 @@ import { cardStatus } from './fixtures';
 import { pointer } from './pointer';
 
 const texts = de.commissioning;
-const by = 'CB';
+const by = 'AB';
 
 /** Was der Service zu jedem Kommando sagt. Die Nachweise nennt `proofs`. */
 const sendCommand = vi.fn<CommandSender>();
@@ -285,7 +285,7 @@ describe('SAFETY: Der Auftrag', () => {
     const at = { page: 'switches', proof: 'switch.x.min', step: 'abandoned' } as const;
     const { show } = await opened({ next: 'switches', running: running(at) });
     expect(task()).toHaveTextContent('Nachsehen, ob noch jemand in die Maschine fasst');
-    expect(task()).toHaveTextContent('Das Gerät, an dem CB hier geprüft hat, ist nicht mehr');
+    expect(task()).toHaveTextContent('Das Gerät, an dem AB hier geprüft hat, ist nicht mehr');
     expect(key(texts.pause)).toHaveClass('touch-button--primary');
     expect(screen.queryByRole('button', { name: texts.skip })).not.toBeInTheDocument();
     // Was noch gefragt war, kann hier niemand beantworten. Gesehen hat es nur der andere.
@@ -923,7 +923,7 @@ describe('Neben der Inbetriebnahme', () => {
     const enable = () => key(new RegExp(`^${de.setup.enable}`));
     expect(enable()).toBeDisabled();
     expect(enable()).toHaveTextContent(texts.someoneInside);
-    expect(screen.getByText(/CB prüft gerade/)).toBeInTheDocument();
+    expect(screen.getByText(/AB prüft gerade/)).toBeInTheDocument();
     show({ running: running({ page: 'drives', proof: 'rest.z', step: 'switch_on' }) });
     expect(enable()).toBeEnabled();
     show({ running: null });

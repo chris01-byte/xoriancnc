@@ -14,6 +14,8 @@ import type {
   ProfileValues,
   ProfileWarning,
 } from '../src/api/profile-api';
+import type { StoredText } from '../src/api/stored-text';
+import { refusedProfile, Shelf, stored } from './stored';
 
 export const profileToml = `[machine]
 name = "Simulator"
@@ -49,15 +51,18 @@ export type FakeProfiles = ReturnType<typeof fakeProfiles>;
 /** Ein Service, der Profile so einfach liest und ablegt, wie es die Tests brauchen. */
 export function fakeProfiles(initial: ProfileDescriptor[] = [active()]) {
   let profiles = [...initial];
-  const toml = new Map(initial.map(({ name }) => [name, profileToml]));
+  const shelf = new Shelf(
+    initial.map(({ name }) => [name, profileToml]),
+    refusedProfile,
+  );
   return {
     list: vi.fn<ProfileApi['list']>().mockImplementation(async () => profiles),
     read: vi
       .fn<ProfileApi['read']>()
-      .mockImplementation(async (name) => toml.get(name) ?? profileToml),
+      .mockImplementation(async (name) => stored(shelf.text(name) ?? profileToml)),
     readActivated: vi.fn<ProfileApi['readActivated']>().mockResolvedValue(profileToml),
-    save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content) => {
-      toml.set(name, content);
+    save: vi.fn<ProfileApi['save']>().mockImplementation(async (name, content, seen) => {
+      shelf.save(name, content, seen);
       const saved = descriptor(name);
       profiles = [...profiles.filter((profile) => profile.name !== name), saved];
       return saved;
@@ -70,7 +75,7 @@ export function fakeProfiles(initial: ProfileDescriptor[] = [active()]) {
       .mockImplementation(async (content, changes) => edited(content, changes)),
     validate: vi.fn<ProfileApi['validate']>().mockImplementation(async (name) => valid(name)),
     activate: vi.fn<ProfileApi['activate']>().mockImplementation(async (name, content) => {
-      if (toml.get(name) !== content) {
+      if (shelf.text(name) !== content) {
         const message = `„${name}“ lautet inzwischen anders.`;
         return { name, status: 'rejected', reason: 'confirmation_required', message };
       }
@@ -82,23 +87,25 @@ export function fakeProfiles(initial: ProfileDescriptor[] = [active()]) {
       return accepted(name);
     }),
     detect: vi.fn<ProfileApi['detect']>().mockImplementation(async (name) => detected(name)),
-  } satisfies ProfileApi;
+    shelf,
+  } satisfies ProfileApi & { shelf: Shelf };
 }
 
 /** Der Service gibt jeden Text erst her, wenn der Test es sagt. */
 export function answersOnDemand(api: FakeProfiles) {
-  const waiting = new Map<string, (text: string) => void>();
+  const waiting = new Map<string, (answer: StoredText) => void>();
   const given = new Map<string, string>();
   api.read.mockImplementation((name) => {
     const text = given.get(name);
-    if (text !== undefined) return Promise.resolve(text);
+    if (text !== undefined) return Promise.resolve(stored(text));
     return new Promise((resolve) => waiting.set(name, resolve));
   });
   return {
     give: async (name: string, text: string) => {
       await waitFor(() => expect(waiting.has(name)).toBe(true));
       given.set(name, text);
-      await act(async () => waiting.get(name)?.(text));
+      api.shelf.becomes(name, text);
+      await act(async () => waiting.get(name)?.(stored(text)));
     },
   };
 }
@@ -154,6 +161,7 @@ export function missingIn(
       expected: 'einen Wert',
       found: 'nichts',
       message: 'Diese Angabe fehlt.',
+      line: null,
     }));
 }
 

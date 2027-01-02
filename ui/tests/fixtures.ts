@@ -5,6 +5,7 @@ import { parseServerDocument, type ApiEvent, type StatusMessage } from '../src/a
 import type { ProgramActionAvailability } from '../src/state/action-availability';
 import { initialState, type MachineStoreState, type Message } from '../src/state/machine-store';
 import { baseStatus, preview } from './status-fixtures';
+import { refusedProgram, Shelf, stored } from './stored';
 
 export * from './status-fixtures';
 
@@ -34,17 +35,23 @@ export const everythingAllowed: ProgramActionAvailability = {
   mdi: true,
 };
 
-/** Programmablage, die alles annimmt. Einzelne Antworten legt der Test fest. */
-export function fakeProgramApi(): { [Name in keyof ProgramApi]: Mock<ProgramApi[Name]> } {
+/** Programmablage mit einem Programm. Einzelne Antworten legt der Test fest. */
+export function fakeProgramApi(
+  shelf = new Shelf([['part.ngc', 'G21\nG999\nM2']], refusedProgram),
+): { [Name in keyof ProgramApi]: Mock<ProgramApi[Name]> } {
   const saved = { name: 'part.ngc', size_bytes: 10, modified_at: '2026-07-11T00:00:00Z' };
   return {
     list: vi.fn<ProgramApi['list']>().mockResolvedValue([saved]),
-    upload: vi
-      .fn<ProgramApi['upload']>()
-      .mockImplementation((name) => Promise.resolve({ ...saved, name })),
-    read: vi.fn<ProgramApi['read']>().mockResolvedValue('G21\nG999\nM2'),
-    remove: vi.fn<ProgramApi['remove']>().mockResolvedValue(undefined),
-    checkDraft: vi.fn<ProgramApi['checkDraft']>().mockResolvedValue(undefined),
+    save: vi
+      .fn<ProgramApi['save']>()
+      .mockImplementation(async (name, text, seen) => shelf.save(name, text, seen)),
+    read: vi
+      .fn<ProgramApi['read']>()
+      .mockImplementation(async (name) => stored(shelf.text(name) ?? 'G21\nG999\nM2')),
+    remove: vi
+      .fn<ProgramApi['remove']>()
+      .mockImplementation(async (name, seen) => shelf.remove(name, seen)),
+    checkDraft: vi.fn<ProgramApi['checkDraft']>().mockResolvedValue(null),
     readLoaded: vi.fn<ProgramApi['readLoaded']>().mockResolvedValue('G21\nG0 X7\nM2'),
     loadedPreview: vi.fn<ProgramApi['loadedPreview']>().mockResolvedValue(preview),
   };

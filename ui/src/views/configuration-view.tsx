@@ -17,16 +17,18 @@ import {
   type ProfileDescriptor,
   type ProfileValidation,
 } from '../api/profile-api';
+import { isOutdated } from '../api/stored-text';
 import { axes, type ProfileActivationStatus, type StatusData } from '../api/protocol';
 import { ConfirmDialog } from '../components/confirm-dialog';
 import { Pane } from '../components/pane';
+import { ProgramEditor } from '../components/program-editor';
 import { Softkey, Softkeys } from '../components/softkeys';
 import { TouchButton } from '../components/touch-button';
 import { Commissioning } from '../features/commissioning/commissioning';
 import { CheckPage } from '../features/profile/check-page';
 import { lineDiff } from '../features/profile/diff';
+import type { Page, ProfileDraft } from '../features/profile/draft';
 import { ProfileFormPane } from '../features/profile/form';
-import type { FormPageId } from '../features/profile/form-pages';
 import { nextDraftName, toProfileName } from '../features/profile/names';
 import { useProfileForm } from '../features/profile/use-profile-form';
 import { canActivate, openWarnings } from '../features/profile/warnings';
@@ -56,28 +58,6 @@ interface ConfigurationViewProps {
   onFailure(message: string): void;
   /** Ein Profil ist nicht aktiv geworden. `open` nennt es, wenn die Antwort fehlt. */
   onNotActivated(message: string, open?: string): void;
-}
-
-/** Was die Ansicht zeigt: die Liste, das Profil im Editor auf drei Arten, oder die Inbetriebnahme. */
-type Page = 'list' | 'form' | 'expert' | 'check' | 'commissioning';
-
-/** Das Profil im Editor. */
-export interface ProfileDraft {
-  page: Page;
-  formPage: FormPageId;
-  name: string;
-  /** Wie viele schon geöffnet waren. Eine späte Antwort gehört vielleicht zu einem davor. */
-  opened: number;
-  /** Was davon beim Service liegt, und unter welchem Namen, wenn es ein Entwurf ist. */
-  stored: Stored;
-  /** Was die Seite davon gespeichert hat, auch wenn die Antwort noch aussteht oder verloren ging. */
-  sent: readonly Stored[];
-  text: string;
-}
-
-interface Stored {
-  name: string | null;
-  text: string;
 }
 
 /** Ob es auf dieser Seite um das Profil im Editor geht. */
@@ -320,7 +300,7 @@ export function ConfigurationView({
       // SAFETY: Somebody has changed the file, and here it is decided whether it counts. Compared with
       // itself, there was „no difference“ to what the machine works with (B-301). Or it is gone.
       const isFiled = active !== undefined && !active.file_missing;
-      const file = isFiled ? await api.read(active.name) : null;
+      const file = isFiled ? (await api.read(active.name)).text : null;
       const isAsFiled = isFiled && !active.changed_by_hand;
       const activated =
         active === undefined ? '' : isAsFiled ? file : await api.readActivated(active.name);
@@ -406,20 +386,27 @@ export function ConfigurationView({
     if (known?.draft === false) {
       // SAFETY: Nobody changes what is in force or ever was. As it is, it may be checked and
       // activated again.
-      if (present === text) return name;
+      if (present?.text === text) return name;
       throw new Error(interpolate(de.configuration.isProtected, { name }));
     }
-    if (present !== null && present !== text && !own.some((one) => one.text === present)) {
-      // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
-      // would bring the old values back.
-      throw new Error(interpolate(de.configuration.isOutdated, { name }));
-    }
+    // SAFETY: Somebody has corrected it, at the terminal or in another window. What stands here
+    // would bring the old values back.
+    const refuse = () => new Error(interpolate(de.configuration.isOutdated, { name }));
+    const isOwn = present === null || own.some((one) => one.text === present.text);
+    if (!isOwn && present.text !== text) throw refuse();
     const now = { name, text };
     const keep = (change: (current: ProfileDraft) => Partial<ProfileDraft>) =>
       // SAFETY: Somebody may have opened another one meanwhile. This name does not belong to it.
       edit((current) => (current.opened === opened ? change(current) : {}));
     keep((current) => ({ sent: [now, ...current.sent].slice(0, rememberedTexts) }));
-    const descriptor = await api.save(name, text);
+    // SAFETY: Between reading and saving somebody else may have been faster. Then the service refuses,
+    // for it compares and saves in one step (ADR-0044).
+    const descriptor = await api
+      .save(name, text, present?.version ?? null)
+      .catch((cause: unknown) => {
+        const isUnseen = cause instanceof ProfileApiError && cause.reason === isOutdated;
+        throw isUnseen ? refuse() : cause;
+      });
     // Weiß inzwischen niemand mehr, welche es gibt, ist es nicht nur dieses.
     setProfiles((current) => current && replaceDescriptor(current, descriptor));
     keep(() => ({ stored: now }));
@@ -682,6 +669,8 @@ export function ConfigurationView({
         />
       ) : page === 'expert' ? (
         <ExpertEditor
+          // Gilt nur für den Text, der geprüft ist. Wer weiterschreibt, hat vielleicht schon eine mehr.
+          faultyLine={validation?.errors.find(({ line }) => line !== null)?.line ?? null}
           isAsking={isAsking}
           onName={editName}
           onSave={onSave}
@@ -700,6 +689,7 @@ export function ConfigurationView({
           onActivate={() => void ask(activate, toProfileName(profileName))}
           onCheckAgain={onValidate}
           onIsSameMachine={(value) => holdSameMachine({ subject, value })}
+          onExpert={() => edit(() => ({ page: 'expert' }))}
           onPage={(wanted) => edit(() => ({ page: 'form', formPage: wanted }))}
           onRead={(value) => holdRead({ subject: `${opened}`, value })}
           read={read}
@@ -825,6 +815,8 @@ function waysToOpen(
 }
 
 function ExpertEditor(props: {
+  /** Hier stimmt laut der letzten Prüfung dieses Textes etwas nicht. */
+  faultyLine: number | null;
   isAsking: boolean;
   onName(value: string): void;
   onSave(): void;
@@ -832,6 +824,7 @@ function ExpertEditor(props: {
   profileName: string;
   toml: string;
 }) {
+  const [showsSearch, setShowsSearch] = useState(false);
   return (
     <Pane
       aside={<strong className="profile-form__name">{toProfileName(props.profileName)}</strong>}
@@ -846,15 +839,19 @@ function ExpertEditor(props: {
           value={props.profileName}
         />
       </label>
-      <textarea
-        aria-label={de.configuration.expert}
-        onChange={(event) => props.onToml(event.currentTarget.value)}
-        spellCheck={false}
-        value={props.toml}
+      <ProgramEditor
+        faultyLine={props.faultyLine}
+        label={de.configuration.expert}
+        onChange={props.onToml}
+        showsSearch={showsSearch}
+        text={props.toml}
       />
       <div className="actions">
         <TouchButton disabled={props.isAsking} onClick={props.onSave}>
           {de.configuration.saveDraft}
+        </TouchButton>
+        <TouchButton aria-pressed={showsSearch} onClick={() => setShowsSearch(!showsSearch)}>
+          {de.program.searchAndReplace}
         </TouchButton>
       </div>
     </Pane>
@@ -875,7 +872,7 @@ function replaceDescriptor(
 
 /** Liest ein Profil. Ist seine Datei weg oder unlesbar, gilt, womit es aktiviert ist. */
 async function readText(api: ProfileApi, { file_missing, name }: ProfileDescriptor) {
-  const text = await (file_missing ? api.readActivated(name) : api.read(name));
+  const text = file_missing ? await api.readActivated(name) : (await api.read(name)).text;
   if (text === null) throw new Error(de.configuration.unknownText);
   return text;
 }

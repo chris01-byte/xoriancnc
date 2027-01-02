@@ -323,6 +323,7 @@ export const programCheck: ProgramCheck = {
   program: 'part.ngc',
   mode: 'normal',
   first_cut: null,
+  other_parts: [],
   findings: [],
   axes: {
     x: { min_mm: 5, max_mm: 120.5, travel_min_mm: 0, travel_max_mm: 400 },
@@ -353,6 +354,7 @@ export const preview: ProgramPreview = {
   bounds: { min: [0, 0, 0], max: [1, 1, 1] },
   stats: { length_feed_mm: 1, length_rapid_mm: 0, path_count: 1 },
   tools: [],
+  first_cut: { line: 1, wcs: 'g54', x_mm: 0, y_mm: 0 },
   paths: [{ motion: 'feed', line: 1, tool: 1, points: [0, 0, 0, 1, 1, 1] }],
 };
 

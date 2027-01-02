@@ -10,8 +10,8 @@
   flex: 1 0 auto;
 }
 
-/* Hier rollen nur die Felder. Was sie bedeuten und wie es weitergeht, bleibt immer zu sehen. */
-.configuration-view > :is(.profile-form, .commissioning) {
+/* Hier rollt nur die Mitte. Was sie bedeutet und wie es weitergeht, bleibt immer zu sehen. */
+.configuration-view > :is(.profile-form, .commissioning, .expert) {
   flex: 1 1 0;
   min-height: 360px;
 }
@@ -304,10 +304,15 @@
   margin-top: 8px;
 }
 
-.expert textarea {
-  min-height: 300px;
-  padding: 8px;
-  font-family: var(--font-code);
+.expert > .editor {
+  flex: 1;
+  border: 1px solid var(--color-line);
+}
+
+.expert > .field {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
 }
 
 .expert > .actions {
