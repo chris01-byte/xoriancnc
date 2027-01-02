@@ -668,42 +668,45 @@ test('Im Simulator lässt sich die Inbetriebnahme üben', async ({ page }) => {
   const order = page.locator('.task__order');
   const begin = page.getByRole('button', { name: /^(Seite beginnen|Weiter prüfen)$/ });
   const next = page.getByRole('button', { name: /^Weiter mit „/ });
-  const step = async (axis: string, distance: string) => {
+  const step = async (axis: string) => {
     const mode = button(page, 'Einrichtbetrieb');
     if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
     await expect(mode).toHaveAttribute('aria-pressed', 'true');
-    await button(page, distance).click();
-    // Z ist oben am Ende ihres Wegs, X und Y sind nach der Referenzfahrt am Anfang.
-    await pressStep(page, `${axis} ${axis === 'Z' ? 'minus' : 'plus'}, ${distance}`);
+    // Z ist oben am Ende ihres Wegs, X und Y sind nach der Referenzfahrt am Anfang. Vorgewählt ist
+    // 1 mm: Ein Zehntel sieht an der Maschine niemand.
+    await pressStep(page, `${axis} ${axis === 'Z' ? 'minus' : 'plus'}, 1 mm`);
   };
 
   for (const axis of ['X', 'Y', 'Z']) {
     await begin.click();
     await expect(order).toHaveText(`${axis} einen Schritt fahren`);
-    await step(axis, '0,1 mm');
-    await expect(order).toHaveText(`Wohin ist ${axis} gefahren?`);
+    await step(axis);
+    await expect(order).toHaveText(`Wohin ist ${axis} gerade gefahren?`);
     await button(page, 'Wie der Pfeil').click();
     await expect(order).toHaveCount(0);
   }
   await next.click();
   for (const axis of ['X', 'Y', 'Z']) {
-    await step(axis, '1 mm');
-    await step(axis, '1 mm');
+    await step(axis);
+    await step(axis);
     await begin.click();
-    for (let count = 0; count < 5; count += 1) await step(axis, '1 mm');
+    for (let count = 0; count < 5; count += 1) await step(axis);
     await expect(order).toHaveText('Was zeigt die Messuhr?');
     await page.getByLabel('Gemessen (mm)').fill('5');
     await button(page, 'Übernehmen').click();
     await expect(order).toHaveCount(0);
   }
   await next.click();
-  for (const axis of ['X', 'Y', 'Z']) {
-    await begin.click();
-    await expect(order).toHaveText(`Referenzfahrt von ${axis} starten`);
+  await begin.click();
+  // Zuerst Z, damit das Werkzeug oben ist, und jede ist gleich nach der vorigen verlangt.
+  for (const axis of ['Z', 'X', 'Y']) {
+    const wanted = page.getByText(`Referenzfahrt von ${axis} starten`);
+    await expect(wanted).toBeVisible();
     await toolbar.getByRole('button', { name: 'Referenzfahrt' }).click();
     await button(page, 'Referenzfahrt starten').click();
-    await expect(order).toHaveCount(0, { timeout: wholeTravel });
+    await expect(wanted).toHaveCount(0, { timeout: wholeTravel });
   }
+  await expect(order).toHaveCount(0);
   await next.click();
   for (const way of ['rechts', 'links']) {
     await begin.click();

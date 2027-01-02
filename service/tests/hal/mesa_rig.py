@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from config.inputs import uses_by_input
 from core.machine.readings import limits_of
 from core.mesa_cards import CARD_PINS
 from core.simulator import SimulatorRuntime
@@ -125,6 +126,15 @@ class _CardRig(Rig):
                     found.append(_Switch(signal.input, index, place, direction, closed))
         return found
 
+    def flows_at_rest(self, number: int) -> bool:
+        """Sage, ob an diesem Eingang Strom fließt, solange niemand etwas auslöst.
+
+        Wo nichts angeschlossen ist, fließt nie welcher. Mit Strom überall fiel nicht auf, dass sich
+        ein Schalter an einer freien Klemme dort zum ersten Mal zeigt (B-415).
+        """
+        uses = uses_by_input(self.profile).get(number)
+        return uses is not None and uses[0].signal.is_normally_closed
+
     def generate(self) -> Path:
         """Erzeuge die Konfiguration, die gleich startet, und liefere ihre HAL-Datei."""
         generated = self.runtime.generate()
@@ -183,7 +193,7 @@ class MesaRig(_CardRig):
         self._replace_driver()
         self.runtime.start()
         for number in range(card_model.CARDS[self.board].inputs):
-            self.current(number, number != AT_SPEED)
+            self.current(number, self.flows_at_rest(number))
         return self
 
     def _replace_driver(self) -> None:
@@ -286,7 +296,7 @@ class DriverRig(_CardRig):
         """Schalte die Karte frisch ein, mit allen Schaltern an ihrem Platz."""
         world = self.world
         world.board = mesa_profiles.BOARDS.index(self.answers_as)
-        world.current = 0xFFFFFFFF & ~(1 << AT_SPEED)
+        world.current = sum(1 << number for number in range(32) if self.flows_at_rest(number))
         world.broken = world.terminals_off = world.unplugged = 0
         # Ohne Echtzeitkern verspätet sich der Takt manchmal um mehr als die 5 ms der Karte.
         world.watchdog_slack = 20.0

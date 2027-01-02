@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from core.errors import SimulatorStartupError
+from core.machine.release_chain import CARD_FAILED, CARD_SILENT
 from core.simulator import linuxcnc_available
 from tests.hal.mesa_rig import AT_SPEED, ESTOP, WORLD_VARIABLE, DriverRig
 from tests.mesa_profiles import BOARDS
@@ -104,10 +105,13 @@ def test_inputs_reach_the_control_the_right_way_round(tmp_path: Path) -> None:
         assert limits["y"] == {"min": False, "max": True, "home": False}
 
 
-@pytest.mark.parametrize("fault", ["unplugged", "terminals_off"])
-def test_a_card_that_falls_silent_stops_everything(tmp_path: Path, fault: str) -> None:
+@pytest.mark.parametrize(
+    ("fault", "cause"), [("unplugged", CARD_SILENT), ("terminals_off", CARD_FAILED)]
+)
+def test_a_card_that_falls_silent_stops_everything(tmp_path: Path, fault: str, cause: str) -> None:
     """# SAFETY: Kabel ab, oder den Klemmen fehlen die 24 V. Nach dem Neustart bewegt sich nichts
-    von selbst, und die Steuerung ist wieder da (B-186, B-187)."""
+    von selbst, und die Steuerung ist wieder da (B-186, B-187). Nur das abgezogene Kabel zählt bei
+    der Inbetriebnahme als Nachweis, also muss die Steuerung beides auseinanderhalten (B-421)."""
     with DriverRig(tmp_path) as mill:
         mill.make_ready()
         mill.current(AT_SPEED, True)
@@ -121,7 +125,7 @@ def test_a_card_that_falls_silent_stops_everything(tmp_path: Path, fault: str) -
         assert mill.world.outputs == 0
         mill.wait(lambda: mill.runtime.control_state == "failed", "Ausfall gemeldet", 5.0)
         failure = mill.runtime.control_failure
-        assert failure is not None and failure.cause.startswith("Die Mesa-Karte hat sich abgesch")
+        assert failure is not None and failure.cause == cause
 
         setattr(mill.world, fault, 0)
         time.sleep(0.3)

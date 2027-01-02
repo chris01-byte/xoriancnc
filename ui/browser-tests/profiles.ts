@@ -148,7 +148,7 @@ export function atTask(running: Partial<RunningProof> & { page: CommissioningPag
   ) as StatusFields['commissioning']['pages'];
   return {
     ...(withoutPower.includes(running.page) ? isOff : isOn),
-    ...(running.page === 'direction' || running.page === 'scale'
+    ...(running.page === 'direction' || running.page === 'scale' || running.step === 'drive'
       ? {
           activity: 'setup' as const,
           setup: { moving: null, moved_mm: { x: 0, y: 0, z: 0 } },
@@ -160,7 +160,7 @@ export function atTask(running: Partial<RunningProof> & { page: CommissioningPag
       next: running.page,
       running: { ...idle, ...running },
       required: true,
-      directions_unproven: [],
+      unproven_axes: [],
     },
   };
 }
@@ -180,10 +180,24 @@ const proofsOf: Record<CommissioningPage, readonly string[]> = {
   drives: ['drive.x', 'drive.y', 'drive.z', 'rest.z'],
   direction: ['direction.x', 'direction.y', 'direction.z'],
   scale: ['scale.x', 'scale.y', 'scale.z'],
-  homing: ['x', 'y', 'z'].flatMap((name) => [`stop.${name}`, `reference.${name}`]),
+  homing: [
+    ...['z', 'x', 'y'].flatMap((name) => [
+      `stop.${name}.max`,
+      `stop.${name}.home`,
+      `stop.${name}.min`,
+    ]),
+    ...['z', 'x', 'y'].map((name) => `reference.${name}`),
+  ],
   spindle: ['spindle.cw', 'spindle.ccw'],
   probes: ['switch.probe', 'switch.toolsetter'],
 };
+
+/** An welchem Ende der Schalter sitzt, um den es geht. */
+function sideOf(proof: string): ProofEntry['side'] {
+  const [, axis, kind] = proof.split('.');
+  if (kind === 'min' || kind === 'max') return kind;
+  return kind === 'home' ? (axis === 'z' ? 'max' : 'min') : null;
+}
 
 /** Öffnet die Inbetriebnahme bei diesem Auftrag. */
 export async function openTask(
@@ -196,8 +210,10 @@ export async function openTask(
       id: proof,
       page: id,
       state: index === 0 && id !== running.page ? 'proven' : 'open',
+      waits: proof === 'wire.7',
       can_skip: proof.startsWith('fault') || proof.startsWith('wire') || proof === 'cable',
       terminals: [1],
+      side: sideOf(proof),
       about: '1066,666667 Schritte je mm bei 12000 mm/min: 213,3 kHz, der Antrieb schafft 200 kHz.',
       result: 'Ausgelöst. Sie stand nach höchstens 0,4 mm.',
       by: 'Maximilian Mustermann',
@@ -217,6 +233,7 @@ export async function openTask(
         text: 'Referenzschalter Y: Eingang 8 statt 7.',
       },
     ],
+    spindle: { lowest_rpm: 3000, highest_rpm: 24_000, is_fixed: false },
   };
   service.answers['commissioning.get'] = ({ id }) => ({ ...acceptedResponse(id), data: document });
   service.show(atTask(running));

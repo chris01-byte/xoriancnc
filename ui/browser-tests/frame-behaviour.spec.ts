@@ -370,6 +370,24 @@ test.describe('SAFETY: Fallen aus dem Prüfbericht', () => {
   });
 });
 
+test('SAFETY: Zerbricht die Oberfläche, steht da, was noch anhält, und sie kommt von selbst wieder', async ({
+  page,
+}) => {
+  await FakeService.open(page, running);
+  await expect(stopButton(page)).toBeVisible();
+  // Damit schreibt sie jeden Istwert. So etwas kommt in keinem Ablauf vor, darum hier von Hand.
+  await page.evaluate(() => {
+    Number.prototype.toFixed = () => {
+      throw new Error('Zerbrochen');
+    };
+  });
+
+  await expect(page.getByRole('heading', { name: 'Die Anzeige ist ausgefallen' })).toBeVisible();
+  await expect(page.getByText('Not-Aus an der Maschine drücken')).toBeInViewport();
+  await expect(stopButton(page)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.state-field')).toContainText('Programm läuft');
+});
+
 test('F1 bis F6 wechseln die Ansicht, aber nicht hinter einem Dialog', async ({ page }) => {
   await FakeService.open(page);
   await page.evaluate(() => Object.assign(window, { stillHere: true }));

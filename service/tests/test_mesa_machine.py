@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from core.machine.release_chain import CARD_FAILED, CARD_SILENT
 from core.simulator import linuxcnc_available
 from tests import mesa_profiles
 from tests.hal.mesa_rig import AT_SPEED, ESTOP, MesaRig
@@ -121,15 +122,18 @@ def test_a_faulty_spindle_stops_all_axes(mill: MesaRig) -> None:
     assert mill.io["spindle_fault"] is True
 
 
-@pytest.mark.parametrize("disturbance", ["bite-watchdog", "lose-packets", "cut-terminals"])
-def test_a_card_that_gives_up_stops_all_axes(mill: MesaRig, disturbance: str) -> None:
+@pytest.mark.parametrize(
+    ("disturbance", "cause"),
+    [("bite-watchdog", CARD_FAILED), ("lose-packets", CARD_SILENT), ("cut-terminals", CARD_FAILED)],
+)
+def test_a_card_that_gives_up_stops_all_axes(mill: MesaRig, disturbance: str, cause: str) -> None:
     """# SAFETY: Danach geht es erst nach einem Neustart der Steuerung weiter, denn der Treiber
     spricht nicht mehr mit ihr. Was ihre Eingänge zeigen, ist von da an alt."""
     _stop_in_the_cut(mill, lambda: mill.disturb(disturbance))
 
     mill.wait(lambda: mill.runtime.control_state == "failed", "Ausfall gemeldet", 5.0)
     failure = mill.runtime.control_failure
-    assert failure is not None and failure.cause.startswith("Die Mesa-Karte hat sich abgeschaltet")
+    assert failure is not None and failure.cause == cause
     # Ohne Steuerung zeigt nichts mehr alte Werte.
     assert mill.io["limits"]["x"] == {"min": None, "max": None, "home": None}  # type: ignore[index]
 

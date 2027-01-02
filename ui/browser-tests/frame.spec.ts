@@ -639,7 +639,8 @@ const sentences: readonly [
 ][] = [
   ['idle', { at_rest: null }, 'Achsen stehen, Spindel aus oder im Auslauf'],
   ['jogging', { at_rest: null }, 'Achse fährt, Spindel aus oder im Auslauf'],
-  ['program', { direction: 'cw', at_rest: true }, 'Achsen fahren, Spindel ein, aber steht'],
+  ['moving', { direction: 'cw', at_rest: true }, 'Fahrt möglich, Spindel ein, aber steht'],
+  ['moving', { at_rest: null }, 'Fahrt möglich, Spindel aus oder im Auslauf'],
   ['homing', { at_rest: false }, 'Achsen fahren, Spindel läuft noch aus'],
   [
     'program',

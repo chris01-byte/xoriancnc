@@ -20,6 +20,7 @@ Die zweite Komponente ``card-model`` ist die Außenwelt der Karte:
 * ``cut-terminals``: An den Klemmen der 7i76E fehlen die 24 V. Ihre Eingänge bleiben stehen, wie sie
   waren, und nach 23 Takten gibt der Treiber die Leitung zu ihnen auf (sserial.c)
 * ``axis-N``: wirkliche Lage der Achse in mm
+* ``push-N``: So weit hat jemand die Achse von Hand geschoben, in mm. Die Steuerung merkt es nicht
 """
 
 from __future__ import annotations
@@ -321,6 +322,7 @@ def main() -> None:
         world.newpin(name, hal.HAL_BIT, hal.HAL_IN)
     for axis in range(AXES):
         world.newpin(f"axis-{axis}", hal.HAL_FLOAT, hal.HAL_OUT)
+        world.newpin(f"push-{axis}", hal.HAL_FLOAT, hal.HAL_IN)
     world.ready()
 
     board = hal.component(card.component)
@@ -334,11 +336,16 @@ def main() -> None:
 
     link = SerialLink() if card.link_state is not None else None
     generators = [StepGenerator() for _ in range(card.step_channels)]
+    pushed = [0.0] * AXES
     previous = time.monotonic()
     while True:
         time.sleep(CYCLE_SECONDS)
         now = time.monotonic()
         elapsed, previous = now - previous, now
+        for axis, before in enumerate(pushed):
+            pushed[axis] = world[f"push-{axis}"]
+            axis_position[axis] += pushed[axis] - before
+            world[f"axis-{axis}"] = axis_position[axis]
         if world["bite-watchdog"]:
             board["watchdog.has_bit"] = True
         if world["lose-packets"]:
@@ -357,7 +364,6 @@ def main() -> None:
                 axis_position[channel] += wiring.really_moved(
                     channel, moved, pins["position-scale"]
                 )
-                world[f"axis-{channel}"] = axis_position[channel]
         if link is not None:
             is_fresh = link.advance(is_cut=world["cut-terminals"])
             board[card.link_state] = link.state

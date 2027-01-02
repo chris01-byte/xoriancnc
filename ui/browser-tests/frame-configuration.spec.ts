@@ -46,7 +46,23 @@ const tasks: Record<string, Parameters<typeof openTask>[1]> = {
     page: 'direction',
     proof: 'direction.y',
     step: 'answer',
-    moved_mm: 0.1,
+    moved_mm: 1,
+  },
+  'auf den Endschalter fahren': {
+    page: 'homing',
+    proof: 'stop.z.max',
+    step: 'drive',
+    tripped: false,
+    moved_mm: 0,
+    hint: 'Die Achse steht schon auf diesem Endschalter. Zuerst mit „Vom Endschalter wegfahren“ oder, bei gedrücktem Not-Aus, von Hand herunter.',
+  },
+  'der Endschalter vom anderen Ende hat sich gemeldet': {
+    page: 'homing',
+    proof: 'stop.x.max',
+    step: 'answer',
+    tripped: false,
+    moved_mm: 0.6,
+    hint: 'Gemeldet hat sich Endschalter X minus, und der sollte am anderen Ende sitzen.',
   },
   'die Messuhr ablesen': { page: 'scale', proof: 'scale.x', step: 'measure', moved_mm: 10 },
   'die Spindel laufen lassen': { page: 'spindle', proof: 'spindle.ccw', step: 'answer' },
@@ -124,7 +140,7 @@ const at: Partial<RunningProof> & { page: 'direction' } = {
   step: 'drive',
   moved_mm: 0,
 };
-const question = { ...at, step: 'answer', moved_mm: 0.1 } as const;
+const question = { ...at, step: 'answer', moved_mm: 1 } as const;
 
 for (const name of ['1280 × 800', '1024 × 600', '390 × 844'] as const) {
   test.describe(`SAFETY: Die Fahrtasten der Inbetriebnahme auf ${name}`, () => {
@@ -134,7 +150,7 @@ for (const name of ['1280 × 800', '1024 × 600', '390 × 844'] as const) {
       // Nach dem ersten Schritt erscheint die Frage. Sie schob die Tasten nach unten, und wo eben noch
       // „X+“ war, lag „Gar nicht“.
       const service = await openTask(page, at);
-      const key = button(page, 'X plus, 0,1 mm');
+      const key = button(page, 'X plus, 1 mm');
       await seeTask(page);
       const before = await key.boundingBox();
       for (const running of [
@@ -154,7 +170,7 @@ for (const name of ['1280 × 800', '1024 × 600', '390 × 844'] as const) {
         service.show(atTask(question));
         return { v: 1, type: 'command.response', id, status: 'accepted' };
       };
-      const key = button(page, 'X plus, 0,1 mm');
+      const key = button(page, 'X plus, 1 mm');
       await seeTask(page);
       const { height, width, x, y } = (await key.boundingBox())!;
       service.takeSent();
