@@ -289,19 +289,18 @@ Fragen noch einmal, ebenso, solange ein Programm in einem Nullpunktsystem nur f�
 ist nichts davon bestätigt.
 
 **Frühere Teile.** Handelt ein `low_start` von einem Teil, das der Service außer dem dieses Programms noch auf dem Tisch
-vermutet, nennt `other_parts` alle, die er noch kennt: welches Programm dort zuletzt gefräst hat, `null` nach einem
-Nullen, in welchem Nullpunktsystem und wo auf dem Tisch. Der Name allein genügt nicht, denn mancher nennt jedes Teil
-`1001.nc` und nimmt immer G54. Hat ein Programm von einem Nullpunkt aus an mehreren Stellen gefräst, steht in `spots` jede.
-Welche Teile nicht mehr dastehen, sagt ihm `program.forget_parts` mit ihren Nummern und dieser `check_id`. Er vergisst genau
-die, und die nächste Prüfung fragt nicht mehr danach. Das Teil am Nullpunkt dieses Programms steht nie darin, und was er von
-einem freien Weg weiß, bleibt. Hat an einem davon seither jemand gefräst oder genullt, bleibt es ebenfalls. Erlaubt ist es,
-wann `program.check` erlaubt ist (ADR-0030).
+vermutet, nennt `other_parts` alle, die er noch kennt: den Bereich auf dem Tisch (`region`), welches Programm dort zuletzt
+gefräst hat, `null` nach einem Nullen, und in welchem Nullpunktsystem. In welchen Bereichen kein früheres Teil mehr steht,
+sagt ihm `program.forget_parts` mit ihren Nummern und dieser `check_id`. Er vergisst genau die, und die nächste Prüfung
+fragt dort nicht mehr. Was am Nullpunkt dieses Programms steht, ist nie darunter, und was er von einem freien Weg weiß,
+bleibt. Hat in einem davon seither jemand gefräst oder genullt, bleibt er ebenfalls. Erlaubt ist es, wann `program.check`
+erlaubt ist (ADR-0030).
 
-SAFETY: Der Service kann nicht nachsehen. Die UI nennt die Teile deshalb beim Namen, sagt, wo sie stehen, und verlangt, dass
-jemand den Knopf eine Sekunde lang hält. Vor einem Teil, das trotzdem noch dasteht, warnt der Startdialog danach nicht mehr.
-Mit `may_be_own` gekennzeichnet ist, was dort steht, wo auch dieses Programm fräst: Nach dem ersten Programm kommt oft ein
-zweites am selben Teil, mit einem eigenen Nullpunkt. Das Teil steht noch da und heißt hier wie das erste. Die UI kreuzt es
-deshalb von sich aus als vorhanden an.
+SAFETY: Der Service kann nicht nachsehen, und in einem Bereich, den er vergessen hat, warnt der Startdialog nicht mehr. Die UI
+fragt deshalb nach dem Bereich und nicht nach dem Programm: Es kann dort eine ganze Reihe von Teilen gefräst haben, von denen
+nur das mittlere weg ist, und gleich daneben kann das eines anderen Programms stehen. Und jemand muss den Knopf eine Sekunde
+lang halten. Mit `may_be_own` gekennzeichnet ist, wo auch dieses Programm fräst: Nach dem ersten Programm kommt oft ein
+zweites am selben Teil, mit einem eigenen Nullpunkt. Die UI kreuzt diesen Bereich deshalb von sich aus an.
 
 Ob ein Nullpunkt „woandershin führt“, vergleicht der Service: Er liest das Programm auch von dem
 Stand aus, den der Bediener kennt. `line` ist die erste Zeile, ab der sich beide Wege trennen.
